@@ -242,7 +242,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "cast_auto", "cast_auto_area", "band_a1", "band_a2", "band_a3", "band_b1", "band_b2",
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
-                 "effects_4", "effects_3")
+                 "effects_4", "effects_3", "undead_c")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -7665,6 +7665,99 @@ def effects_4(v, work, opts):
     print(f"eclplay (effects 4) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
 
 
+# Part 35c (the hits on the undead: 0x42 78e4:0e98, 0x67 1a95 -> 0d35, 0xa8 35ca, 0xa9 35e8), the flow undead_c. Four cases,
+# each the original's stop against eclplay's turn mark taken by number (never by RandSeed: marks share seeds):
+# - skel: the real fixture, SKEL WARRIOR x2 (MONCHA 24: 0x67 0x8a 0x5c 0x8d 0x8f 0x42) on the open ground; BALTHIR's melee
+#   by a step (move's keys) into SKEL WARRIOR 2 (record 7) with his readied type 0x12 (byte 7 1, bonus 2): 0x42 halves the
+#   7 a SHARKMAN takes to 3 (0x3c -> 0x39), 0x67 keeps it (bonus 2). The tail is the melee by a step's: 4 draws, RandSeed
+#   1ad549da. Turn mark 01. 0x8a 0x8d 0x8f sit on events 9 and 0x0c (part 35a), which a melee does not reach.
+# - unarmed: BALTHIR's node 1 (his 0x69) rewritten to 0x67; SHARKMAN 2 (race 6, no weapon: 0d35's no-item branch) hits him for
+#   0, not 5 (0x6a stays 0x6a). TIMASALIN's menu is effects_1's base: 13 draws, RandSeed 949f681b. Turn mark 03.
+# - bonus: the dungeon; ROARK's node 2 (his 0x2f) rewritten to 0xa9; TIMASALIN's Move into ROARK, Yes (ally_yes's keys): her
+#   type 0x12 of bonus 2 halves 6 to 3 (0x62 -> 0x5f). The tail: 4 draws, RandSeed 6e21bac8. Turn mark 01.
+# - fire: BALTHIR's node 1 rewritten to 0xa8 and Fireball memorised (+0xce 0x2f): C, C (WALKER's menu), E (the pending cast at
+#   its Aim), T: the burst's 2d6 of 9 (fire and magic, type 9; his caster level 2) is 11 on BALTHIR, the dice count (DS:b7f4,
+#   2) added, and 9 on WALKER, who holds no 0xa8. DS:b7f4 is 0 at his first menu (Burning Hands, which rolls none, would add
+#   0). The tail: 127 draws, RandSeed c9f3f259. Turn mark 03.
+# The real MUMMY (MONCHA 38: 0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9 0xaa 0xab) waits for parts 35a and 35d: its 0xab runs at the
+# battle's setup and 0x62 at any damage.
+UNDEAD_C_SKEL = 24                      # MONCHA 24, SKEL WARRIOR
+UNDEAD_C_STRUCK = CAST_SHARKMAN_2       # record 7: the second monster, struck by BALTHIR's step down
+UNDEAD_C_ROARK = EFFECTS_4_ROARK        # record 4 (and member 4 of the saved game)
+UNDEAD_C_WALKER = 5                     # record 5, WALKER KEYS
+UNDEAD_C_FIREBALL = 0x2F                # Fireball (+0xce)
+UNDEAD_C_B7F4 = 0xB7F4                  # DS:b7f4, the dice count of the last 148f:199e (rolls.dice)
+UNDEAD_C_CASES = {
+    # name: (block, rewrites, changes, keys, (draws, seed) at the stop, eclplay's turn mark, {record: its hit points' drop})
+    "skel": ("skel", {}, {}, MOVE_WILD_KEYS, (MOVE_WILD_DRAWS, MOVE_WILD_SEED), "01", {UNDEAD_C_STRUCK: 3}),
+    "unarmed": ("wild", {CAST_BALTHIR: {1: (0x67, 0, 0xFF, 0)}}, {}, EFFECTS_1_NAMES, (13, 0x949F681B), "03",
+                {CAST_BALTHIR: 0}),
+    "bonus": ("dungeon", {UNDEAD_C_ROARK: {2: (0xA9, 0, 0xFF, 0)}}, {}, ALLY_YES_KEYS, (4, 0x6E21BAC8), "01",
+              {UNDEAD_C_ROARK: 3}),
+    "fire": ("wild", {CAST_BALTHIR: {1: (0xA8, 0, 0xFF, 0)}}, {CAST_BALTHIR: {CAST_MEMO: UNDEAD_C_FIREBALL}}, "CCET",
+             (127, 0xC9F3F259), "03", {CAST_BALTHIR: 11, UNDEAD_C_WALKER: 9}),
+}
+
+
+def undead_c_run(keys):
+    """The run of one case from the first menu: DS:b7f4 there, then KEYS: E, E (effects_1_run: TIMASALIN's menu), C, C, E, T
+    (cast_run_clw: the pending cast's tail), or else KEYS to the turn's tail."""
+    def run(box, menu, work, tag):
+        out = dict(b7f4=box.ds_byte(UNDEAD_C_B7F4))
+        if keys == EFFECTS_1_NAMES:
+            out["stop"] = effects_1_run(box, menu, work, tag)["second"]
+        elif keys == "CCET":
+            out["stop"] = cast_run_clw(box, menu, work, tag)["tail"]
+        else:
+            out["stop"] = cast_traps(box, menu["handle"], [(MOVE_TAIL, "5045:066a", keys, None)])[0]
+        return out
+    return run
+
+
+def undead_c_case(v, work, opts, blocks, name):
+    """One case: the original's RandSeed at the stop and the records' hit points, then eclplay's turn mark by number against the
+    stop (command_state: RandSeed, records, combat blocks, turn list; chains_agree)."""
+    block, rewrites, changes, keys, want, number, drops = UNDEAD_C_CASES[name]
+    patched = blocks[block]
+    save = dqk_modify.modified(rewrites, changes)
+    o = cast_original(work, patched, save, f"undead-c-{name}", opts.verbose, undead_c_run(keys))
+    m0, stop = o["menu"]["seed"], o["stop"]
+    draws = L.draws(m0, stop["seed"])
+    v.check(stop["seed"] == want[1] and want[0] in (None, draws), f"the original's RandSeed at the stop ({name}) is "
+            f"{want[1]:#x}" + ("" if want[0] is None else f", {want[0]} draws past the menu"), f"{draws} draws, {stop['seed']:#x}")
+    if name == "fire":
+        v.check(o["b7f4"] == 0, "DS:b7f4 (the last roll's dice count) is 0 at BALTHIR's first menu", o["b7f4"])
+    for record, drop in drops.items():
+        hp = (rec_byte(o["menu"]["records"][record], HIT_POINTS), rec_byte(stop["records"][record], HIT_POINTS))
+        v.check(hp[0] - hp[1] == drop, f"record {record}'s hit points fall by {drop} ({name})", f"{hp[0]:#x} -> {hp[1]:#x}")
+    if name == "skel":
+        struck = cstr(bytes.fromhex(stop["records"][UNDEAD_C_STRUCK])[0x68:0x78])
+        v.check(struck == "SKEL WARRIOR", f"record {UNDEAD_C_STRUCK} is a SKEL WARRIOR", struck)
+    entry = saved_entry(work / f"undead-c-{name}-save", save)
+    p = turn_port(work, patched, f"undead-c-{name}", keys, entry=entry)
+    mark = cast_mark(p, number)
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, f"eclplay writes turn mark {number} after {keys!r} ({name})", p["last"])
+        return
+    command_state(v, f"part 35c's {name} (turn mark {number})", stop, mark, m0)
+    chains_agree(v, stop["chains"], mark["base"].with_suffix(".effects"), f" ({name}, turn mark {number})")
+    print(f"eclplay (undead_c, {name}) ends {p['last']!r}; turn mark {number}", flush=True)
+
+
+def undead_c(v, work, opts):
+    """Part 35c's hits on the undead, the flow undead_c: SKEL WARRIOR's real 0x42 and 0x67 against BALTHIR's melee, 0x67's
+    no-weapon branch against SHARKMAN 2, 0xa9 against TIMASALIN's blow on ROARK, and 0xa8 against Fireball; each against
+    eclplay's turn mark (RandSeed, records, blocks, turn list, effect chains)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    blocks = dict(skel=hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=UNDEAD_C_SKEL))),
+                  wild=hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0]))),
+                  dungeon=hlib.replace(glb, JUMP, dqkecl.assemble(fight_block())))
+    only = os.environ.get("UNDEAD_C_CASES")  # a comma list of cases, for a rerun of some
+    for name in UNDEAD_C_CASES:
+        if only is None or name in only.split(","):
+            undead_c_case(v, work, opts, blocks, name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -7784,6 +7877,8 @@ def main():
         effects_4(v, work, opts)
     if "effects_3" in flows:
         effects_3(v, work, opts)
+    if "undead_c" in flows:
+        undead_c(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
