@@ -338,3 +338,23 @@ From part 33 (spell band d, 2026-11-24):
 - **Flow lesson:** eclplay writes a mark for every turn, the original's tail
   trap only stops at the party's command turns, and End draws nothing, so
   several marks can share a RandSeed. Take marks by number, never by seed.
+
+From part 35 (the undead, 2026-12-05):
+
+- 35c: **The real MUMMY flow** (MONCHA 38: 0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9
+  0xaa 0xab) waits for parts 35a (0x62, event 6) and 35d (0xab, the battle's
+  setup). `undead_c` puts 0xa8 and 0xa9 on party members with `dqk_modify`
+  (a SHARKMAN's chain comes from MONCHA, which no flow patches); once the
+  pairs merge, a melee and a Fireball on MUMMIES can replace those cases.
+- 35c: **0xa8 at event 5 is unmeasured with a type set**: `52db:01dd` clears
+  DS:bebd after its events and 849a:10f9's end clears it after a spell, so
+  every melee the flows reach sees type 0. A path that leaves a type set
+  before a melee's damage (none found) would add the dice count there.
+- 35c: **`0d35`'s other callers** are part 37's: 0x3c (`0d8c`, need 3) and
+  0x7d (`210a`, need 2) are rows of `COK_FX_QUEEN_NEEDS_BONUS` with their
+  value; 0xc1 (`4223`) calls `0d35(0xff)` and goes on with more.
+- 35c: **Repo tests only:** a missile against 0x42, 0x67 or 0xa9 (`07d4`
+  takes the ammunition first; saved game A's bows and arrows all have type
+  byte 7 1 and bonus 2, so a shot looks like the melee), a cursed weapon
+  (bonus 0xff passes 0x67 but not 0xa9), a monster of race 7 striking a
+  holder of 0x67 bare, and an arrows' type past ITEMS (stopped).
