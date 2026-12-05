@@ -7345,7 +7345,7 @@ static void test_band_c6_slay(void)
 
 /* Poison. The caster's combat record NULL (outside combat): nothing at all, no draw. In combat the spell's apply rolls
  * its targets' saves, then event 9 runs on the caster's target (its combat record's), not the spell's target, with the
- * pending 0x40; with no handler to cancel it, 0x40 runs on the caster and stops, cited (78e4:0e7d, part 35). The seed
+ * pending 0x40; with no handler to cancel it, 0x40 runs on the caster and stops, cited (78e4:0e7d, part 37). The seed
  * after shows the event 9 went to the caster's target: a 0x5f holder there draws its d100 once more; the spell's
  * target holding 0x5f draws nothing. */
 static void test_band_c6_poison(void)
@@ -7832,7 +7832,7 @@ static bool d1_null(cok_effects *fx, void *context)
 
 /* Energy Drain (0x67): the caster's combat target is the first target's record, NULL allowed (a target written as it is, a
  * freed one too: 093b reads it). Effect 0x65 runs on the caster (the hook's target), once; its real row is the cited stop
- * (7e76:093b, part 38). A caster outside its combat record is read through NULL (undefined). Mutants: the target left
+ * (7e76:093b, part 35). A caster outside its combat record is read through NULL (undefined). Mutants: the target left
  * unwritten; 0x65 run on the first target. */
 static void test_band_d1_drain(void)
 {

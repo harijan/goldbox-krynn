@@ -185,6 +185,50 @@ Steps 1 and 2 run one after another; inside step 2, characters and the start
 menu can run side by side. Step 5 can run beside step 3 or 4, since it
 touches only the sound files.
 
+### Step 4's remaining effects: parts 35-39
+
+Measured on 2026-12-01. After part 34, 130 rows of the effects' handler table
+(`cok_dark_queen_effect_handlers`) are still `COK_FX_MISSING`. They cover 121
+routines and about 20 KB of the original: 99 routines in 78e4, 22 in 7e76 and
+`52db:10a3`. 112 of the 130 are on an event list (`cok_dark_queen_event_lists`).
+A row stops a run only when a holder has the effect, so the parts follow what
+holds each one, not the routines' addresses.
+
+The holders were found by decoding all 98 MONCHA records (the 5-byte effects
+after the 0x19e-byte record) and the 679 LOAD MONSTER instructions in ECL.GLB
+whose monster is an immediate (`ecldump --game dark-queen`). Monsters carry 74
+of the missing ids. 71 of those are carried by the 83 monsters a script loads.
+0x61, 0x6c and 0xca are carried only by monsters that no script loads (115
+TASSLEHOFF, 119 DAWNSHINE, 73 SALAMANDER, 84 BALDRIC). The other 56 ids are
+added during play, by spells, attacks, items or other effects.
+
+| Part | Holders | Ids | Routines, bytes |
+| --- | --- | --- | --- |
+| 35 | The undead: ZOMBIE (0x62 0x8d 0x8f 0x9e), SKEL WARRIOR, MUMMY, ZOMBIE MINOTAUR, GHAST, SPECTRE, the VAMPIREs, WRAITH, LICH | 0x42 0x58 0x62 0x65 0x66 0x67 0x7c 0x7e 0x84 0x89 0x8a 0x8d 0x8e 0x8f 0x9e 0xa8 0xa9 0xaa 0xab | 19, ~1.4 KB |
+| 36 | The dragons and their heads (breath on event 0x0e: `7e76:12a1`, `0ebf`, `10ab`; the fear 0x49), the mages (THENOL, MINOTAUR, DARK WIZARD), the draconians' living powers, BAKALI | 0x49 0x54 0x55 0x5a 0x5b 0x60 0x79 0x7a 0x7b 0x97 0xa5 0xb4 0xbb 0xc0 0xc7 0xcc | 12, ~2.3 KB |
+| 37 | The other monsters: sea (worm, snake, squid, eye, anemone), fire (elemental, minion, fireshadow, giant mage), IRON GOLEM, UMBER HULK, OTYUGH, WHISPER SPIDER, BEHOLDER, SHAMBLING MOUND, BLACK PUDDING, DISIR, GAS SPORE, 2 HEADED TROLL; also the three no script loads | 0x3c 0x40 0x46 0x4c 0x4f 0x56 0x5d 0x61 0x6c 0x70 0x75 0x7d 0x85 0x86 0x87 0xa1 0xad 0xae 0xaf 0xb0 0xb5 0xb6 0xb8 0xba 0xc1 0xc5 0xc6 0xc9 0xca 0xcd 0xce 0xd0 0xd1 0xd3 0xd4 | 35, ~5.4 KB |
+| 38 | Added during play: spells' lasting effects, monsters' attacks (0x41, the stone of `7e76:069f`, a monster's touch), items | 0x1e 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x53 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x94 0x95 0x9b 0xa2 0xa3 0xa6 0xa7 0xac 0xb1 0xb2 0xb9 0xc4 0xc8 0xcb 0xcf 0xd6 0xd7 | 52, ~8.8 KB |
+| 39 | Event 0x0d's list (on a death) joins the clouds and the pending lists already planned for part 39: the draconians' death throes (0x9a, 0xbc, 0xbd are the pending-list stop's) | 0x98 0x99 0x9a 0x9c 0xa0 0xb3 0xbc 0xbd | 8, ~2.3 KB |
+
+The sizes run from each routine to the next known handler, so they include any
+helpers in between. They are rough.
+
+- **The order is 35 first.** It is the smallest, and saved game A's ZOMBIEs
+  stop on the save, damage and effect-added events until it is in. (MONCHA's
+  ZOMBIE holds 0x62 0x8d 0x8f 0x9e and 0x9f, which does nothing. 0x8e is not in
+  its record but is in the same family, between 0x8d and 0x8f.) After part 35
+  the existing flows can use saved game A's real monsters.
+- **The parts run one at a time. Each splits into lettered sub-parts** on
+  parallel branches, merged in pairs after review, as parts 33 and 34 were. A
+  sub-part takes one monster family, with that monster as the DOSBox-X flow's
+  fixture where the shipped saves or `dqk_modify` can reach it.
+- **Part 38 starts by finding each id's source**: the spell, attack, item or
+  effect that adds it. That source is its flow's way in. 0x63 (`78e4:14a6`,
+  ~1.5 KB) is the largest single routine left.
+- **Cited labels move with this split.** In the code: 0x40 (`78e4:0e7d`) is
+  part 37, not 35; 0x70 (`78e4:1b39`) is part 37, not 36; 0x65 (`7e76:093b`)
+  is part 35, not 38. 0x41 stays part 38.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
@@ -230,8 +274,9 @@ From part 32 (spell band c, 2026-11-22):
   as an unused local `stale`.
 - **Event 9's list** lacks 0x3f 0x4c 0x4f 0x7b 0x9e 0xa5 0x5d 0x8d 0x8f 0x8a
   0x8e (parts 35-38): a Haste, Slow or other event-9 target holding one stops.
-- **Saved game A's ZOMBIEs** carry the undead effects 0x8d 0x8e 0x8f 0x9e,
-  which sit in the effect-added and saving-throw event lists (parts 37/38):
+- **Saved game A's ZOMBIEs** carry the undead effects 0x62 0x8d 0x8f 0x9e
+  (MONCHA's record 37; 0x8e is not in it), which sit in the damage,
+  effect-added and saving-throw event lists (part 35):
   until those are ported, a spell or save on a ZOMBIE stops, so the band c
   flows use the SHARKMEN and the party only.
 - **Unreachable today, guard if that changes:** ROB with "all" on a readied
@@ -250,10 +295,10 @@ From part 33 (spell band d, 2026-11-24):
 
 - **0x7e holders stop in any saving throw**: 0x7e is on event 0x0c's list
   (the saves) and its row (`78e4:2117`) is unported, so a save against a
-  holder of 0x7e stops there. Whichever part ports `78e4:2117` (35-38) lifts
+  holder of 0x7e stops there. Part 35 ports `78e4:2117` and lifts
   it; 0x8b's 0x7e/0x4f immunity is repo-tested on a rules copy until then.
 - **Energy Drain stops at the level drain** (`7e76:093b`, effect 0x65, part
-  38). When it is ported, a freed (non-combatant) target must stop as
+  35). When it is ported, a freed (non-combatant) target must stop as
   undefined; a NULL target just returns.
 - **Flesh to Stone never adds 0x41** (`7e76:069f`, part 38); a member who
   starts a battle as stone hits the placement's body stop `59c7:1c0d`, so a

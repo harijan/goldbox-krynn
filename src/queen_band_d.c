@@ -39,7 +39,7 @@ static cok_character *combatant_of(cok_adventure *game, const uint8_t *record)
     return n == 0 ? NULL : game->combat.combatant[n].character;
 }
 
-/* The ids and the effect and damage types of band d1. Effect 0x65 is the level drain (7e76:093b, a cited row: part 38);
+/* The ids and the effect and damage types of band d1. Effect 0x65 is the level drain (7e76:093b, a cited row: part 35);
  * the damage types 0x48 (Destruction, Disintegrate) and 0x40 (Flesh to Stone) are the spells' own. */
 enum {
     SPELL_ENERGY_DRAIN = 0x67,
@@ -60,7 +60,7 @@ enum {
 /* d1: the kills (7fd8:2ebc, 2eee, 31cc, 344d, 41e7) */
 
 /* 7fd8:2ebc, Energy Drain (0x67; computer only): the caster's combat target (block +0x0b) is set to the first target's
- * record, NULL allowed, then effect 0x65's handler runs on the caster with no node (7e76:093b: a row cited, part 38, so the
+ * record, NULL allowed, then effect 0x65's handler runs on the caster with no node (7e76:093b: a row cited, part 35, so the
  * cast stops there). A caster with no record or no combat record is read through NULL: undefined. The target is stored as
  * it is; a first target freed since (&cok_arena_freed) is read by 093b, where the stop is. */
 static bool energy_drain(cok_adventure *game)
