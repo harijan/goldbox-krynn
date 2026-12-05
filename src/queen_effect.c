@@ -619,6 +619,86 @@ static bool slow_poison(cok_adventure *game, cok_character *c)
     return ok;
 }
 
+/* part 35c: hits on the undead (0x42, 0x67, 0xa8, 0xa9). None of the four tests the removing flag (none reads
+ * [bp+0xe]), so none is applied_only: a removal runs them as a run does. */
+
+/* 78e4:07d4 on the selected member (DS:ad67), the item the blow is struck with (missile_item): NULL where none is
+ * readied. With no selected member 07d4 reads 0000:000c: the port stops, cited by the routine. */
+static bool struck_item(cok_adventure *game, unsigned cite, cok_character **a, const uint8_t **m)
+{
+    *a = selected_member(game);
+    *m = NULL;
+    if (*a == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:%04x reads the selected character (DS:ad67) with none "
+                                                    "(78e4:07d4)", cite);
+        return false;
+    }
+    return missile_item(game, *a, m);
+}
+
+/* 78e4:0e98 (0x42, SKEL WARRIOR's; ev 5; not applied_only). The item struck with (07d4) whose type's byte 7
+ * (DS:ae3e + 16 * the item's type, unsigned) is 1 or below halves the damage word (idiv: signed). No item, nothing.
+ * Type byte 7 is 0x80 for the third kind of weapon (0x43's, 78e4:0eeb). A type past ITEMS reads past the table:
+ * the port stops, as queen_ai.c's type_of. */
+static bool type7_half(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x0e98, &a, &m)) return false;
+    if (m == NULL) return true;
+    uint8_t kind = m[cok_game_rules(game)->item_record.type];
+    if (kind >= COK_ITEM_TYPES) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (DS:ae3e, "
+                                                    "dqk 78e4:0e98)");
+        return false;
+    }
+    if (game->item_types.type[kind][7] <= 1) set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
+/* 78e4:0d35 (need), which 78e4:1a95 (0x67; ev 5; not applied_only) runs with 1: the damage word is 0 unless the item
+ * struck with (07d4) has a bonus (+0x30) of need or more, compared unsigned (jae: a cursed bonus, 0xff, passes), or,
+ * with no item, the selected member's race word (+0x58) is 7 and its highest level (+0x91, unsigned) is at least
+ * (need - 1) * 2 + 5 as a byte (5 for 1). The row's value is the need (0d8c, 0x3c's, passes 3: part 37). */
+static bool needs_bonus(cok_adventure *game, uint8_t need)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x0d35, &a, &m)) return false;
+    if (m != NULL) {
+        if (m[rules->item_record.bonus] >= need) return true;
+    } else if (cok_combat_field_word(rules, a->record, COK_FIELD_RACE) == 7 &&
+               cok_field_u8(rules->character, a->record, COK_FIELD_HIGHEST_LEVEL) >= (uint8_t)((need - 1) * 2 + 5)) {
+        return true;
+    }
+    set_damage(game, 0);
+    return true;
+}
+
+/* 78e4:35ca (0xa8, MUMMY's; ev 5, 6; not applied_only). A damage type (DS:bebd) with both fire (1) and magic (8) adds
+ * the dice count of the last roll (DS:b7f4, rolls.dice, zero-extended) to the damage word. At event 5 the type is the
+ * last one left: 52db:01dd clears it after the events (attack.c's order). */
+static void fire_dice(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 1) != 0 && (r->damage_type & 8) != 0) set_damage(game, (int16_t)(r->amount16 + r->dice));
+}
+
+/* 78e4:35e8 (0xa9, MUMMY's; ev 5; not applied_only). The item struck with (07d4) whose bonus (+0x30) is above 0,
+ * signed (jle: a cursed 0xff does not), halves the damage word (idiv: signed). No item, nothing. */
+static bool bonus_half(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x35e8, &a, &m)) return false;
+    if (m != NULL && (int8_t)m[cok_game_rules(game)->item_record.bonus] > 0)
+        set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -727,6 +807,16 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return fire_absorb(game, c, effect);
     case COK_FX_QUEEN_SLOW_POISON:
         return slow_poison(game, c);
+    /* part 35c: hits on the undead */
+    case COK_FX_QUEEN_TYPE7_HALF:
+        return type7_half(game);
+    case COK_FX_QUEEN_NEEDS_BONUS:
+        return needs_bonus(game, h->value);
+    case COK_FX_QUEEN_FIRE_DICE:
+        fire_dice(game);
+        return true;
+    case COK_FX_QUEEN_BONUS_HALF:
+        return bonus_half(game);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

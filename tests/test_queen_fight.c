@@ -9391,6 +9391,236 @@ static void test_band_d6_stone_body(void)
     battle_clear();
 }
 
+/* Part 35c: hits on the undead (queen_effect.c's type7_half, needs_bonus, fire_dice and bonus_half: dqk 78e4:0e98,
+ * 1a95 -> 0d35, 35ca, 35e8). Event 5 runs on the holder t with a the selected member (DS:ad67), whose readied weapon
+ * (07d4) the three weapon routines read. */
+static cok_rules uc_rules;
+static cok_rules_effect uc_handlers[0x100];
+
+/* A duel with a selected and t holding id (flag on_remove), the damage word (and byte) at amount. */
+static void uc_duel(cok_character **a, cok_character **t, uint8_t id, bool on_remove, int16_t amount)
+{
+    game.vm.mode = 5; /* the battle */
+    duel(a, t);
+    CHECK(cok_character_add_effect(*t, id, 0, 0, on_remove) != NULL);
+    game.vm.character = (*a)->record;
+    set_rolls(amount, 0, 0);
+}
+
+/* a's readied weapon: an item of the type and bonus, in slot 0 (the item's index + 1). */
+static void uc_weapon(cok_character *a, uint8_t type, uint8_t bonus)
+{
+    uint8_t item[COK_ITEM_SIZE] = {0};
+    item[0x28] = type;
+    item[0x30] = bonus;
+    CHECK(cok_character_insert_item(a, a->item_count, item));
+    a->slots[0] = a->item_count;
+}
+
+static void uc_end(void)
+{
+    game.vm.character = NULL;
+    set_rolls(0, 0, 0);
+    game.effects.rolls.dice = 0;
+    game.rules = game.effects.rules = R;
+    battle_clear();
+}
+
+/* 0x42 (78e4:0e98, SKEL WARRIOR's; ev 5): the weapon whose type's byte 7 is 0 or 1 halves the damage word (signed: -7 is -3;
+ * 300 is 150, the byte 150 with it); 2 and 0x80 do not; no weapon does nothing. A bow's arrows (07d4's ammunition) decide, not
+ * the bow. An arrows' type past ITEMS stops (DS:ae3e, 0e98); no selected member stops (07d4 through DS:ad67). A removal runs
+ * it too (no flag test). Mutants: `< 1` for `<= 1`, the byte halved (amount alone), the bow's type read. */
+static void test_undead_c_type7(void)
+{
+    enum { K = 3 }; /* an item type whose row is borrowed (restored at the end) */
+    uint8_t row[16];
+    memcpy(row, game.item_types.type[K], sizeof row);
+    static const struct { uint8_t b7; int16_t amount, want; } cases[] = {
+        {0, 9, 4}, {1, 9, 4}, {2, 9, 9}, {0x80, 9, 9}, {1, -7, -3}, {1, 300, 150}, {0x81, 300, 300},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_character *a, *t;
+        uc_duel(&a, &t, 0x42, false, cases[k].amount);
+        memcpy(game.item_types.type[K], row, sizeof row);
+        game.item_types.type[K][7] = cases[k].b7;
+        game.item_types.type[K][14] = 0; /* no ammunition */
+        uc_weapon(a, K, 0);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+    }
+    /* No weapon readied (slot 0 empty, an item carried): nothing. */
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x42, false, 9);
+    game.item_types.type[K][7] = 1;
+    uc_weapon(a, K, 0);
+    a->slots[0] = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.effects.rolls.amount16 == 9);
+    /* A bow (type K, flags 9: arrows in slot 11): the arrows' type (K + 1) decides. */
+    uint8_t next[16];
+    memcpy(next, game.item_types.type[K + 1], sizeof next);
+    static const struct { uint8_t bow7, arrows7; int16_t want; } shot[] = {{0x80, 1, 4}, {1, 0x80, 9}};
+    for (size_t k = 0; k < sizeof shot / sizeof *shot; ++k) {
+        uc_duel(&a, &t, 0x42, false, 9);
+        game.item_types.type[K][7] = shot[k].bow7;
+        game.item_types.type[K][14] = 9;
+        game.item_types.type[K + 1][7] = shot[k].arrows7;
+        uc_weapon(a, K + 1, 0); /* the arrows, item 1 */
+        uc_weapon(a, K, 0);     /* the bow, item 2, readied */
+        a->slots[11] = 1;
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == shot[k].want);
+    }
+    /* Arrows of a type past ITEMS: the table is read past, a stop. */
+    uc_duel(&a, &t, 0x42, false, 9);
+    game.item_types.type[K][14] = 9;
+    uc_weapon(a, 200, 0);
+    uc_weapon(a, K, 0);
+    a->slots[11] = 1;
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && strstr(game.error, "ae3e") != NULL &&
+          strstr(game.error, "0e98") != NULL);
+    memcpy(game.item_types.type[K + 1], next, sizeof next);
+    /* No selected member: 07d4 reads through DS:ad67, a stop. */
+    uc_duel(&a, &t, 0x42, false, 9);
+    game.item_types.type[K][14] = 0;
+    game.vm.character = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && strstr(game.error, "ad67") != NULL &&
+          strstr(game.error, "0e98") != NULL);
+    /* A removal runs it (no flag test): halved. */
+    uc_duel(&a, &t, 0x42, true, 9);
+    game.item_types.type[K][7] = 0;
+    uc_weapon(a, K, 0);
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0x42), 0x42) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 4 && cok_character_find_effect(t, 0x42) == NULL);
+    memcpy(game.item_types.type[K], row, sizeof row);
+    uc_end();
+}
+
+/* 0x67 (78e4:1a95 -> 0d35(1); ev 5): the damage word and byte are 0 unless the weapon's bonus is 1 or more, unsigned (0x80 and
+ * a cursed 0xff pass, 0 does not), or with no weapon the selected member's race word is 7 and its highest level 5 or more (4
+ * fails, race 6 fails, the word 0x107 fails). The row's value is the need: a copy with 3 needs a bonus of 3 or a highest level
+ * of 9. No selected member stops (0d35). A removal runs it. Mutants: the bonus compared signed, `>` for `>=`, the race's byte
+ * alone, the need 1 hard-coded. */
+static void test_undead_c_needs_bonus(void)
+{
+    static const struct { uint8_t bonus; int16_t want; } armed[] = {{0, 0}, {1, 9}, {2, 9}, {0x80, 9}, {0xff, 9}};
+    for (size_t k = 0; k < sizeof armed / sizeof *armed; ++k) {
+        cok_character *a, *t;
+        uc_duel(&a, &t, 0x67, false, 9);
+        uc_weapon(a, 0x12, armed[k].bonus);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == armed[k].want && game.effects.rolls.amount == (uint8_t)armed[k].want);
+    }
+    static const struct { uint16_t race; uint8_t highest; int16_t want; } bare[] = {
+        {7, 5, 300}, {7, 4, 0}, {7, 0xff, 300}, {6, 18, 0}, {0x107, 18, 0}, {0, 18, 0},
+    };
+    for (size_t k = 0; k < sizeof bare / sizeof *bare; ++k) {
+        cok_character *a, *t;
+        uc_duel(&a, &t, 0x67, false, 300);
+        cok_combat_set_field_word(R, a->record, COK_FIELD_RACE, bare[k].race);
+        cok_field_set8(R->character, a->record, COK_FIELD_HIGHEST_LEVEL, bare[k].highest);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == bare[k].want && game.effects.rolls.amount == (uint8_t)bare[k].want);
+    }
+    /* The need from the row (0d8c's 3, as part 37's 0x3c will pass): bonus 2 fails, 3 passes; bare, level 8 fails, 9 passes. */
+    uc_rules = *R;
+    CHECK(R->effects.count <= 0x100);
+    memcpy(uc_handlers, R->effects.handlers, R->effects.count * sizeof *uc_handlers);
+    uc_handlers[0x67].value = 3;
+    uc_rules.effects.handlers = uc_handlers;
+    static const struct { int armed; uint8_t v; int16_t want; } three[] = {{1, 2, 0}, {1, 3, 9}, {0, 8, 0}, {0, 9, 9}};
+    for (size_t k = 0; k < sizeof three / sizeof *three; ++k) {
+        cok_character *a, *t;
+        uc_duel(&a, &t, 0x67, false, 9);
+        game.rules = game.effects.rules = &uc_rules;
+        if (three[k].armed) {
+            uc_weapon(a, 0x12, three[k].v);
+        } else {
+            cok_combat_set_field_word(R, a->record, COK_FIELD_RACE, 7);
+            cok_field_set8(R->character, a->record, COK_FIELD_HIGHEST_LEVEL, three[k].v);
+        }
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == three[k].want);
+        game.rules = game.effects.rules = R;
+    }
+    /* No selected member: a stop. */
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x67, false, 9);
+    game.vm.character = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && strstr(game.error, "ad67") != NULL &&
+          strstr(game.error, "0d35") != NULL);
+    /* A removal runs it (no flag test): bare and race 0, the damage goes. */
+    uc_duel(&a, &t, 0x67, true, 9);
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0x67), 0x67) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.amount == 0);
+    uc_end();
+}
+
+/* 0xa8 (78e4:35ca, MUMMY's; ev 5, 6): a damage type of both fire (1) and magic (8) adds the dice count (DS:b7f4) to the damage
+ * word: 9 and 0x19 do, 1, 8 and 0 do not; 100 + 200 is 300 (the byte 44); -5 + 3 is -2. No weapon read, no selected member
+ * needed. In the melee (cok_combat_damage_roll) event 5 sees the type left from before (52db:01dd clears it after the events):
+ * a stale 9 adds the roll's one die, 0 adds nothing. Mutants: `||` for `&&`, the dice as signed, the type cleared before event 5. */
+static void test_undead_c_fire_dice(void)
+{
+    static const struct { uint8_t type, event; int16_t amount; uint8_t dice; int16_t want; } cases[] = {
+        {9, 6, 7, 3, 10}, {0x19, 6, 7, 3, 10}, {1, 6, 7, 3, 7}, {8, 6, 7, 3, 7}, {0, 6, 7, 3, 7},
+        {9, 5, 7, 3, 10}, {9, 6, 100, 200, 300}, {9, 6, -5, 3, -2}, {9, 5, 7, 0, 7},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_character *a, *t;
+        uc_duel(&a, &t, 0xa8, false, cases[k].amount);
+        game.vm.character = NULL;
+        game.effects.rolls.damage_type = cases[k].type;
+        game.effects.rolls.dice = cases[k].dice;
+        CHECK(cok_effects_dispatch(&game.effects, t, cases[k].event) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+    }
+    /* The melee's damage roll: 1d4 of 3, the type left at 9 by an earlier spell: 3 + the one die; then the type is 0. */
+    for (int stale = 0; stale < 2; ++stale) {
+        cok_character *a, *t;
+        uc_duel(&a, &t, 0xa8, false, 0);
+        dice(a, 1, 4, 0);
+        game.effects.rolls.damage_type = stale ? 9 : 0;
+        game.vm.seed = seed_from(1, (const unsigned[]){4, 3, 3});
+        CHECK(cok_combat_damage_roll(&game, a, t, 1) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.dice == 1 && game.effects.rolls.amount16 == (stale ? 4 : 3) &&
+              game.effects.rolls.damage_type == 0);
+    }
+    /* A removal runs it (no flag test). */
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0xa8, true, 7);
+    game.effects.rolls.damage_type = 9;
+    game.effects.rolls.dice = 2;
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0xa8), 0xa8) && game.effects.rolls.amount16 == 9);
+    uc_end();
+}
+
+/* 0xa9 (78e4:35e8, MUMMY's; ev 5): the weapon whose bonus is above 0, signed (1 and 0x7f; not 0, 0x80 or a cursed 0xff), halves
+ * the damage word (-7 is -3, 301 is 150); no weapon does nothing. No selected member stops (35e8). A removal runs it. Mutants:
+ * the bonus unsigned, `>= 0`, the byte halved. */
+static void test_undead_c_bonus_half(void)
+{
+    static const struct { uint8_t bonus; int16_t amount, want; } cases[] = {
+        {1, 9, 4}, {0x7f, 9, 4}, {0, 9, 9}, {0x80, 9, 9}, {0xff, 9, 9}, {2, -7, -3}, {2, 301, 150},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_character *a, *t;
+        uc_duel(&a, &t, 0xa9, false, cases[k].amount);
+        uc_weapon(a, 0x12, cases[k].bonus);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+    }
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0xa9, false, 9);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.effects.rolls.amount16 == 9); /* no weapon */
+    game.vm.character = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && strstr(game.error, "ad67") != NULL &&
+          strstr(game.error, "35e8") != NULL);
+    uc_duel(&a, &t, 0xa9, true, 9);
+    uc_weapon(a, 0x12, 2);
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0xa9), 0xa9) && game.effects.rolls.amount16 == 4);
+    uc_end();
+}
+
 int main(void)
 {
     struct stat st;
@@ -9588,6 +9818,10 @@ int main(void)
     test_band_d6_summon_stops();
     test_band_d6_stone_refusal();
     test_band_d6_stone_body();
+    test_undead_c_type7();
+    test_undead_c_needs_bonus();
+    test_undead_c_fire_dice();
+    test_undead_c_bonus_half();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

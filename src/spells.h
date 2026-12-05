@@ -394,6 +394,11 @@ typedef enum {
     COK_FX_QUEEN_HAMMER,            /* 0x17 (78e4:0397): c5's */
     COK_FX_QUEEN_FIRE_ABSORB,       /* 0x77 (78e4:2039): fire absorbed at 12 a point of value (d2) */
     COK_FX_QUEEN_SLOW_POISON,       /* 0x16 (78e4:0337): a poisoned holder dies, its 0x0f cured (d2) */
+    /* part 35c: hits on the undead (dqk 78e4) */
+    COK_FX_QUEEN_TYPE7_HALF,        /* 0x42 (0e98): a weapon of type byte 7 at 1 or below does half */
+    COK_FX_QUEEN_NEEDS_BONUS,       /* 0x67 (1a95 -> 0d35, value 1): no damage below the weapon bonus */
+    COK_FX_QUEEN_FIRE_DICE,         /* 0xa8 (35ca): fire and magic damage, plus the dice count */
+    COK_FX_QUEEN_BONUS_HALF,        /* 0xa9 (35e8): a weapon of bonus above 0 does half */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
