@@ -242,7 +242,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "cast_auto", "cast_auto_area", "band_a1", "band_a2", "band_a3", "band_b1", "band_b2",
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
-                 "effects_4", "effects_3")
+                 "effects_4", "effects_3", "undead_a")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -7665,6 +7665,164 @@ def effects_4(v, work, opts):
     print(f"eclplay (effects 4) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
 
 
+# Undead a (step 4, part 35a): the undead against spells and saves (78e4:148c 0x62, 24c8 0x8d, 24dd 0x8e, 24ea 0x8f, 2e53 0x9e,
+# 2117 0x7e). Four cases, each the original's tail against eclplay's turn mark taken by number (RandSeed, records, blocks, turn
+# list, effect chains). The ZOMBIE fixture (MONCHA 37: 0x62 0x8d 0x9e 0x9f 0x8f, 9 hit points, race 7) is band d5's wild block
+# with that monster: ZOMBIE 2 takes SHARKMAN 2's record (7) and cell. cone: Cone of Cold at ZOMBIE 2 by band_b4's keys and
+# save (C, C, E, N, T): its save (event 0x0c: 0x8f at type 4, nothing) and the cold (event 6: 0x62 cancels it, so the 9d4 + 9
+# do not kill it). sleep: Sleep at ZOMBIE 2 by band_c2's (C, C, N, T): ZOMBIE 2 weighs 2, so event 9 runs with 0x35 pending
+# and 0x8d cancels it (0x9e and 0x8f run too); DS:c2eb is 0 at the menu and the tail (no save made), so 0x8f at event 9 leaves
+# DS:b2e7 0x64 (read in the original only: eclplay writes no save roll). The SPECTRAL MINION (MONCHA 21: 0x67 0x18 0x8f 0x5c 0x7e) cannot be the 0x7e
+# fixture yet: its magic resistance of 20 stops every spell's event 6 or 9 (dqk 02ed, unported), so 0x7e and 0x8e are put on
+# WALKER's node 0 (his 0x5c) with dqk_modify, and band_c1's Hold Person run on him (C, C, E, \>, T, E): hold_7e, his save of
+# type 4 runs 0x7e (no damage type 0x10: nothing) and he is held as in band_c1; hold_8e, event 9 cancels the hold's 0x34.
+UNDEAD_A_ZOMBIE_2 = CAST_AUTO_SHARKMAN  # ZOMBIE 2's record (the list's index), at SHARKMAN 2's cell
+UNDEAD_A_ZOMBIE_CHAIN = [[0x8F, 0, 0xFF, 0], [0x9F, 0, 0xFF, 0], [0x9E, 0, 0xFF, 0], [0x8D, 0, 0xFF, 0], [0x62, 0, 0xFF, 0]]  # MONCHA's
+                                        # five, last first (ZOMBIE 1, record 6, holds them in MONCHA's order)
+UNDEAD_A_ZOMBIE_HP = 9                  # ZOMBIE 2's hit points (+0x198), at the menu and at the tails
+UNDEAD_A_CONE_TAIL = (25, 0x28390BDF)   # the tail after T (Cone of Cold)
+UNDEAD_A_CONE_MARK = "03"               # eclplay's turn mark of the tail (01 BALTHIR's C, C, 02 WALKER's End)
+UNDEAD_A_SLEEP_TAIL = (18, 0xC7E18DC4)  # the tail after T (Sleep)
+UNDEAD_A_SLEEP_MARK = "01"              # eclplay's turn mark of the tail (the turn's first)
+UNDEAD_A_HOLD_KEYS = BAND_C1_HOLD_KEYS  # C, C, E, \>, T, E
+UNDEAD_A_HOLD_MARK = "03"               # eclplay's turn mark of the hold's tail (01 BALTHIR's C, C, 02 WALKER's End)
+UNDEAD_A_HOLD = {                       # WALKER's node 0, the tail, whether he is held
+    "hold_7e": ((0x7E, 0, 0xFF, 0), BAND_C1_HOLD_TAIL, True),
+    "hold_8e": ((0x8E, 0, 0xFF, 0), (8, 0x3CEE8796), False),   # "is Unaffected" in place of the flash
+}
+
+
+UNDEAD_A_SAVE_TYPE = 0xC2EB              # DS:c2eb, the save's type word (148f:1886 writes it before event 0x0c)
+UNDEAD_A_SAVE_ROLL = 0xB2E7              # DS:b2e7, the save roll
+
+
+def undead_a_sleep_run(box, menu, work, tag):
+    """sleep_run's keys (C, C, N, T) with DS:c2eb and DS:b2e7 read at the menu and while the tail's trap holds (cast_traps'
+    state of one trap, plus the two)."""
+    out = dict(start=(box.ds_word(UNDEAD_A_SAVE_TYPE), box.ds_byte(UNDEAD_A_SAVE_ROLL)))
+    out["aim"] = cast_key(box, work, f"{tag}-aim", "CC")
+    out["n"] = cast_key(box, work, f"{tag}-n", "N")
+    t = arm(box, menu["handle"], MOVE_TAIL)
+    box.keys("T")
+    wait_seed(box, t, "5045:066a")
+    tail = snapshot(box)
+    tail.update(tail_state(box), selected=selected(box), targets=box.ds_byte(CAST_TARGETS),
+                saves=(box.ds_word(UNDEAD_A_SAVE_TYPE), box.ds_byte(UNDEAD_A_SAVE_ROLL)))
+    L.untrap(box, t)
+    box.settled(quiet=1.0, tolerance=0)
+    out["tail"] = tail
+    return out
+
+
+def undead_a_mark(v, p, number, what, keys):
+    """eclplay's turn mark NUMBER (cast_mark) at WHAT, None (a difference) if it is missing."""
+    mark = dict(cast_mark(p, number), number=number)
+    if not mark["base"].with_suffix(".field").exists():
+        v.check(False, f"eclplay writes its turn mark {number} ({what}) after {keys}", p["last"])
+        return None
+    return mark
+
+
+def undead_a_zombie(v, o, tail, what):
+    """ZOMBIE 2 at the tail: its hit points as at the menu (9) and its chain MONCHA's five, unchanged."""
+    hp = (rec_byte(o["menu"]["records"][UNDEAD_A_ZOMBIE_2], HIT_POINTS), rec_byte(tail["records"][UNDEAD_A_ZOMBIE_2], HIT_POINTS))
+    v.check(hp == (UNDEAD_A_ZOMBIE_HP, UNDEAD_A_ZOMBIE_HP), f"ZOMBIE 2's hit points stay {UNDEAD_A_ZOMBIE_HP} ({what})",
+            f"{hp[0]} -> {hp[1]}")
+    chain = [list(n) for n in tail["chains"][UNDEAD_A_ZOMBIE_2]]
+    v.check(chain == UNDEAD_A_ZOMBIE_CHAIN, f"ZOMBIE 2's chain at the tail is MONCHA's five (last first), nothing added ({what})",
+            f"{chain}")
+
+
+def undead_a_cone(v, work, zombie, opts):
+    """Cone of Cold at ZOMBIE 2 (the flow undead_a, cone): band_b4's save and keys; ZOMBIE 2's cold cancelled by 0x62."""
+    save = cone_save()
+    o = cast_original(work, zombie, save, "undead-a-cone", opts.verbose, band_a1_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / "undead-a-cone-save", save)
+    tail = o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == UNDEAD_A_CONE_TAIL, f"the original's tail after T (Cone of Cold at ZOMBIE 2) is "
+            f"{UNDEAD_A_CONE_TAIL[0]} draws past BALTHIR's menu, at {UNDEAD_A_CONE_TAIL[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    v.check(tail["cell"] == BAND_B4_CELL, f"at the tail the cone's cell is {BAND_B4_CELL} (ZOMBIE 2's)", f"{tail['cell']}")
+    undead_a_zombie(v, o, tail, "the cone's cold cancelled by 0x62")
+    forgotten = rec_byte(tail["records"][CAST_BALTHIR], CAST_MEMO)
+    v.check(forgotten == BAND_B4_COLD | CAST_FORGOTTEN, "at the tail BALTHIR's Cone of Cold is forgotten (+0xce 0xdc)",
+            f"+0xce {forgotten:#x}")
+    p = turn_port(work, zombie, "undead-a-cone", "CCENT", entry=entry)
+    mark = undead_a_mark(v, p, UNDEAD_A_CONE_MARK, "Cone of Cold's tail", "CCENT")
+    if mark is None:
+        return
+    command_state(v, f"Cone of Cold at ZOMBIE 2 (turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Cone of Cold at ZOMBIE 2, turn mark {mark['number']})")
+    print(f"eclplay (undead a, cone) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def undead_a_sleep(v, work, zombie, opts):
+    """Sleep at ZOMBIE 2 (the flow undead_a, sleep): band_c2's save and keys; the sleep's 0x35 cancelled by 0x8d."""
+    save = sleep_save()
+    o = cast_original(work, zombie, save, "undead-a-sleep", opts.verbose, undead_a_sleep_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / "undead-a-sleep-save", save)
+    tail = o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == UNDEAD_A_SLEEP_TAIL, f"the original's tail after T (Sleep at ZOMBIE 2) is "
+            f"{UNDEAD_A_SLEEP_TAIL[0]} draws past BALTHIR's menu, at {UNDEAD_A_SLEEP_TAIL[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    undead_a_zombie(v, o, tail, "the sleep's 0x35 cancelled by 0x8d")
+    v.check(o["start"][0] == 0 and tail["saves"] == (0, 0x64), "DS:c2eb (the save's type) is 0 at BALTHIR's menu and at the "
+            "tail, and DS:b2e7 (the save roll) 0x64 at the tail: 0x8f at event 9 with no save made",
+            f"at the menu {o['start'][0]:#x} (roll {o['start'][1]:#x}), at the tail {tail['saves'][0]:#x} (roll "
+            f"{tail['saves'][1]:#x})")
+    asleep = [i for i, chain in enumerate(tail["chains"]) if any(n[0] == 0x35 for n in chain)]
+    v.check(not asleep, "no record holds the sleep (0x35) at the tail", f"records {asleep}")
+    forgotten = rec_byte(tail["records"][CAST_BALTHIR], CAST_MEMO)
+    v.check(forgotten == BAND_C2_SLEEP_MEMO, "at the tail BALTHIR's Sleep is forgotten (+0xce 0x95)", f"+0xce {forgotten:#x}")
+    p = turn_port(work, zombie, "undead-a-sleep", "CCNT", entry=entry)
+    mark = undead_a_mark(v, p, UNDEAD_A_SLEEP_MARK, "Sleep's tail", "CCNT")
+    if mark is None:
+        return
+    command_state(v, f"Sleep at ZOMBIE 2 (turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Sleep at ZOMBIE 2, turn mark {mark['number']})")
+    print(f"eclplay (undead a, sleep) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def undead_a_hold(v, work, wild, opts, name, node, want, held):
+    """Hold Person on WALKER with his node 0 rewritten to NODE (the flow undead_a, hold_7e and hold_8e): band_c1's keys."""
+    save = dqk_modify.modified({CAST_WALKER: {0: node}}, {CAST_BALTHIR: {CAST_MEMO: BAND_C1_HOLD}})
+    o = cast_original(work, wild, save, f"undead-a-{name}", opts.verbose, band_c1_hold_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / f"undead-a-{name}-save", save)
+    tail = o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == want, f"the original's tail after E (Hold Person on WALKER, node 0 {node[0]:#x}) is "
+            f"{want[0]} draws past BALTHIR's menu, at {want[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    walker = [list(n) for n in tail["chains"][CAST_WALKER]]
+    v.check((BAND_C1_HOLD_NODE in walker) == held and [node[0], 0, 0xFF, 0] in walker,
+            f"at the tail WALKER {'holds' if held else 'does not hold'} Hold Person's node and keeps his {node[0]:#x}",
+            f"nodes {walker}")
+    forgotten = rec_byte(tail["records"][CAST_BALTHIR], CAST_MEMO)
+    v.check(forgotten == BAND_C1_HOLD | CAST_FORGOTTEN, "at the tail BALTHIR's Hold Person is forgotten (+0xce 0x97)",
+            f"+0xce {forgotten:#x}")
+    p = turn_port(work, wild, f"undead-a-{name}", UNDEAD_A_HOLD_KEYS, entry=entry)
+    mark = undead_a_mark(v, p, UNDEAD_A_HOLD_MARK, "Hold Person's tail", UNDEAD_A_HOLD_KEYS)
+    if mark is None:
+        return
+    command_state(v, f"Hold Person on WALKER ({name}, turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Hold Person, {name}, turn mark {mark['number']})")
+    print(f"eclplay (undead a, {name}) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def undead_a(v, work, opts):
+    """Undead a (part 35a), the flow undead_a: Cone of Cold and Sleep at ZOMBIE 2, and Hold Person on WALKER holding 0x7e and
+    0x8e, each against eclplay's turn mark (by number)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    zombie = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=ZOMBIE)))
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    undead_a_cone(v, work, zombie, opts)
+    undead_a_sleep(v, work, zombie, opts)
+    for name, (node, want, held) in UNDEAD_A_HOLD.items():
+        undead_a_hold(v, work, wild, opts, name, node, want, held)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -7784,6 +7942,8 @@ def main():
         effects_4(v, work, opts)
     if "effects_3" in flows:
         effects_3(v, work, opts)
+    if "undead_a" in flows:
+        undead_a(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
