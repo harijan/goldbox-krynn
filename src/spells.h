@@ -367,7 +367,7 @@ typedef enum {
     COK_FX_PRESENCE,        /* 0x64: the low levels on the other side terrified (the entry's effect) */
     COK_FX_KIN,             /* 0xc3: the entry's effect added while one holds the id */
     COK_FX_QUEEN_RANGER,    /* 0x69: a ranger's damage on a target within a square (flag 0 bit 3) */
-    COK_FX_QUEEN_TYPE_CANCEL,       /* 0x06 (78e4:0184): the damage of the entry's type cancelled (00f7) */
+    COK_FX_QUEEN_TYPE_CANCEL,       /* 0x06 (78e4:0184), 0x62 (148c): the damage of the entry's type cancelled (00f7) */
     COK_FX_QUEEN_RESIST,            /* 0x0a, 0x14 (01f4, 0313): the type's damage halved, save 3 better */
     COK_FX_QUEEN_BARKSKIN,          /* 0x0d (021d): the save and the attack roll */
     COK_FX_QUEEN_SHIELD,            /* 0x11 (02b9): AC to 0x39, the save, Magic Missile cancelled */
@@ -394,6 +394,9 @@ typedef enum {
     COK_FX_QUEEN_HAMMER,            /* 0x17 (78e4:0397): c5's */
     COK_FX_QUEEN_FIRE_ABSORB,       /* 0x77 (78e4:2039): fire absorbed at 12 a point of value (d2) */
     COK_FX_QUEEN_SLOW_POISON,       /* 0x16 (78e4:0337): a poisoned holder dies, its 0x0f cured (d2) */
+    COK_FX_QUEEN_UNDEAD_MIND,       /* 0x8d (78e4:24c8): charm 0x0b and sleep 0x35 cancelled */
+    COK_FX_QUEEN_UNDEAD_POISON,     /* 0x8f (78e4:24ea): poison 0x37 and hold 0x34 cancelled, a type 0 save 100 */
+    COK_FX_QUEEN_SAVE_20,           /* 0x7e (78e4:2117): a save against damage of type 0x10 rolls 20 */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

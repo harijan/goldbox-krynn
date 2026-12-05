@@ -5809,6 +5809,218 @@ static void test_effects3_pool(void)
     battle_clear();
 }
 
+/* part 35a (dqk-undead-a): the undead against spells and saves, 78e4:148c (0x62), 24a1 (0x8a), 24c8 (0x8d), 24dd (0x8e),
+ * 2e53 (0x9e), 24ea (0x8f) and 2117 (0x7e). The rolls reset after each (set_rolls, the pending effect and the save's type). */
+static void undead_a_reset(void)
+{
+    set_rolls(0, 0, 0);
+    game.effects.rolls.pending = 0;
+    game.effects.rolls.save_type = 0;
+    game.effects.rolls.save_made = 0;
+}
+
+/* 0x62 (78e4:148c, the ZOMBIE's and WRAITH's cold; ev 6; applied_only): 00f7(2) inline: damage with the cold bit (type & 2)
+ * is cancelled (00a1(0): the word, its byte and the pending effect, whatever it is); fire, magic and type 0 alone keep it.
+ * The word is zeroed, not its byte alone (300 is 0x2c in the byte). Event 9 does not run it (event 6's list only), and a
+ * removed node of flag 1 changes nothing (the routine's [bp+0xe] test). */
+static void test_undead_a_cold(void)
+{
+    game.vm.mode = 5; /* the battle */
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(t, 0x62, 0, 0xff, false) != NULL);
+    static const struct { uint8_t type; bool cancelled; } cases[] = {
+        {0x02, true}, {0x03, true}, {0x0a, true}, {0x3e, true}, {0x01, false}, {0x08, false}, {0x3d, false}, {0x00, false},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        set_rolls(300, cases[i].type, 10);
+        game.effects.rolls.pending = 0x6f;
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+        if (cases[i].cancelled)
+            CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.amount == 0 && game.effects.rolls.pending == 0);
+        else
+            CHECK(game.effects.rolls.amount16 == 300 && game.effects.rolls.amount == (uint8_t)300 &&
+                  game.effects.rolls.pending == 0x6f);
+        CHECK(game.effects.rolls.save_roll == 10);
+    }
+    /* A negative word of cold is zeroed too (no sign test). */
+    set_rolls(-5, 2, 10);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.effects.rolls.amount16 == 0);
+    /* Not on event 9's list. */
+    set_rolls(300, 2, 10);
+    game.effects.rolls.pending = 0x6f;
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == 0x6f);
+    /* applied_only: a node of flag 1 removed in the cold changes nothing. */
+    cok_effect *e = cok_character_add_effect(t, 0x62, 0, 0xff, true);
+    CHECK(e != NULL);
+    set_rolls(300, 2, 10);
+    game.effects.rolls.pending = 0x6f;
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x62) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == 0x6f && cok_character_find_effect(t, 0x62) != NULL);
+    undead_a_reset();
+    battle_clear();
+}
+
+/* 0x8a (24a1: 00a1(0x23), the confusion), 0x8e (24dd) and 0x9e (2e53, the ZOMBIE's: both 00a1(0x34), the hold) and 0x8d (24c8,
+ * the ZOMBIE's: 00a1(0x0b), then 00a1(0x35): the charm and the sleep), all on event 9: a pending effect of the id is cancelled
+ * with the damage word, any other is kept, and none (pending 0) keeps the damage (00a1 of an id is not 00a1(0)). Not on
+ * event 6's list. None tests [bp+0xe]: a removed node of flag 1 runs it (not applied_only). */
+static void test_undead_a_cancels(void)
+{
+    static const struct { uint8_t id, cancels[2]; } rows[] = {
+        {0x8a, {0x23, 0}}, {0x8e, {0x34, 0}}, {0x9e, {0x34, 0}}, {0x8d, {0x0b, 0x35}},
+    };
+    static const uint8_t pendings[] = {0x0b, 0x23, 0x34, 0x35, 0x37, 0x6f, 0};
+    game.vm.mode = 5; /* the battle */
+    for (size_t k = 0; k < sizeof rows / sizeof *rows; ++k) {
+        cok_character *a, *t;
+        duel(&a, &t);
+        CHECK(cok_character_add_effect(t, rows[k].id, 0, 0xff, false) != NULL);
+        for (size_t i = 0; i < sizeof pendings / sizeof *pendings; ++i) {
+            uint8_t p = pendings[i];
+            bool cancelled = p != 0 && (p == rows[k].cancels[0] || p == rows[k].cancels[1]);
+            set_rolls(300, 0, 10);
+            game.effects.rolls.pending = p;
+            CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.vm.status == COK_ECL_OK);
+            CHECK(game.effects.rolls.amount16 == (cancelled ? 0 : 300) &&
+                  game.effects.rolls.amount == (cancelled ? 0 : (uint8_t)300) &&
+                  game.effects.rolls.pending == (cancelled ? 0 : p) && game.effects.rolls.save_roll == 10);
+        }
+        set_rolls(300, 0, 10);
+        game.effects.rolls.pending = rows[k].cancels[0];
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.effects.rolls.amount16 == 300 &&
+              game.effects.rolls.pending == rows[k].cancels[0]);
+        cok_effect *e = cok_character_add_effect(t, rows[k].id, 0, 0xff, true);
+        CHECK(e != NULL);
+        set_rolls(300, 0, 10);
+        game.effects.rolls.pending = rows[k].cancels[0];
+        CHECK(cok_effects_remove(&game.effects, t, e, rows[k].id) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.pending == 0);
+        battle_clear();
+    }
+    undead_a_reset();
+}
+
+/* 0x8f (24ea, the ZOMBIE's and SPECTRAL MINION's; ev 9 and 0x0c): 00a1(0x37) and 00a1(0x34), the poison and the hold; then
+ * while the save's type word (DS:c2eb, rolls.save_type) is 0 the save roll is 0x64, at either event: at event 9 the type is
+ * the last save's (148f:1886 writes it only past a natural 1 or 20). Through the save (148f:1886): a type 0 save against a
+ * throw of 21 is made on a d20 of 2 (roll 0x64, the bonus overwritten); a type 4 one is not; a natural 1 still fails and a
+ * natural 20 makes it without the event (roll 20, type left). A removed node of flag 1 runs it (not applied_only). */
+static void test_undead_a_poison(void)
+{
+    game.vm.mode = 5; /* the battle */
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(t, 0x8f, 0, 0xff, false) != NULL);
+    static const uint8_t pendings[] = {0x37, 0x34, 0x0b, 0x23, 0x35, 0x6f, 0};
+    for (size_t i = 0; i < sizeof pendings / sizeof *pendings; ++i) {
+        uint8_t p = pendings[i];
+        bool cancelled = p == 0x37 || p == 0x34;
+        set_rolls(300, 0, 10);
+        game.effects.rolls.pending = p;
+        game.effects.rolls.save_type = 4;
+        CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == (cancelled ? 0 : 300) && game.effects.rolls.pending == (cancelled ? 0 : p) &&
+              game.effects.rolls.save_roll == 10);
+    }
+    /* The stale type 0 at event 9: the roll is 0x64, the damage and pending effect kept. */
+    set_rolls(300, 0, 10);
+    game.effects.rolls.pending = 0x6f;
+    game.effects.rolls.save_type = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.effects.rolls.save_roll == 0x64 &&
+          game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == 0x6f);
+    /* Event 0x0c by type: 0 alone. */
+    for (uint8_t type = 0; type <= 4; ++type) {
+        set_rolls(0, 0, 7);
+        game.effects.rolls.save_type = type;
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.effects.rolls.save_roll == (type == 0 ? 0x64 : 7));
+    }
+    /* Not on event 6's list. */
+    set_rolls(300, 0, 10);
+    game.effects.rolls.pending = 0x34;
+    game.effects.rolls.save_type = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.effects.rolls.pending == 0x34 && game.effects.rolls.save_roll == 10);
+    /* The save: throws of 21, a save bonus of 3 (+0xcb). */
+    for (uint8_t type = 0; type <= 4; ++type) cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, type, 21);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 3);
+    bool made = false;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 2, 2});
+    CHECK(queen_save(&game, t, 0, 0, &made) && made && game.effects.rolls.save_roll == 0x64 && game.effects.rolls.save_type == 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 2, 2});
+    CHECK(queen_save(&game, t, 4, 0, &made) && !made && game.effects.rolls.save_roll == 5 && game.effects.rolls.save_type == 4);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    CHECK(queen_save(&game, t, 0, 0, &made) && !made && game.effects.rolls.save_roll == 1 && game.effects.rolls.save_type == 4);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 20, 20});
+    CHECK(queen_save(&game, t, 0, 0, &made) && made && game.effects.rolls.save_roll == 20 && game.effects.rolls.save_type == 4);
+    /* Removed with flag 1: it runs (the hold cancelled, the stale type 4 leaves the roll). */
+    cok_effect *e = cok_character_add_effect(t, 0x8f, 0, 0xff, true);
+    CHECK(e != NULL);
+    set_rolls(300, 0, 10);
+    game.effects.rolls.pending = 0x34;
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x8f) && game.effects.rolls.pending == 0 && game.effects.rolls.amount16 == 0 &&
+          game.effects.rolls.save_roll == 10);
+    undead_a_reset();
+    battle_clear();
+}
+
+/* 0x7e (2117, the SPECTRAL MINION's; ev 0x0c): damage with bit 0x10 of its type (the byte at DS:bebd) makes the save roll
+ * 0x14, whatever it was: through the save, a throw of 20 is made on a d20 of 2, and a d20 of 19 with a bonus of 3 (22) fails a
+ * throw of 21 that it makes without the bit (the roll can go down). Natural 1s and 20s run no event. Not on events 6 and 9.
+ * On event 0x0c's list 0x7e runs before 0x8f: a holder of both at a type 0 save rolls 0x64. A removed node of flag 1 runs it
+ * (not applied_only). 0x8b's stoning gaze (7fd8:4250) leaves a 0x7e holder that fails its save, the real row run. */
+static void test_undead_a_save_20(void)
+{
+    game.vm.mode = 5; /* the battle */
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(t, 0x7e, 0, 0xff, false) != NULL);
+    static const struct { uint8_t type; bool twenty; } cases[] = {
+        {0x10, true}, {0x18, true}, {0x1f, true}, {0xff, true}, {0x08, false}, {0xef, false}, {0x00, false}, {0x20, false},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        set_rolls(0, cases[i].type, 7);
+        game.effects.rolls.save_type = 4;
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.save_roll == (cases[i].twenty ? 0x14 : 7));
+    }
+    set_rolls(0, 0x10, 7);
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.effects.rolls.save_roll == 7);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.effects.rolls.save_roll == 7);
+    /* The save, type 4. */
+    bool made = false;
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 20);
+    set_rolls(0, 0x10, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 2, 2});
+    CHECK(queen_save(&game, t, 4, 0, &made) && made && game.effects.rolls.save_roll == 0x14);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 21);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 3);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 19, 19});
+    CHECK(queen_save(&game, t, 4, 0, &made) && !made && game.effects.rolls.save_roll == 0x14);
+    set_rolls(0, 0x08, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 19, 19});
+    CHECK(queen_save(&game, t, 4, 0, &made) && made && game.effects.rolls.save_roll == 22);
+    set_rolls(0, 0x10, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    CHECK(queen_save(&game, t, 4, 0, &made) && !made && game.effects.rolls.save_roll == 1);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 20, 20});
+    CHECK(queen_save(&game, t, 4, 0, &made) && made && game.effects.rolls.save_roll == 20);
+    /* With 0x8f too (the SPECTRAL MINION's pair): 0x7e's 0x14, then 0x8f's 0x64 at a type 0 save. */
+    CHECK(cok_character_add_effect(t, 0x8f, 0, 0xff, false) != NULL);
+    set_rolls(0, 0x10, 7);
+    game.effects.rolls.save_type = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.effects.rolls.save_roll == 0x64);
+    set_rolls(0, 0x10, 7);
+    game.effects.rolls.save_type = 2;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.effects.rolls.save_roll == 0x14);
+    /* Removed with flag 1: it runs. */
+    cok_effect *e = cok_character_add_effect(t, 0x7e, 0, 0xff, true);
+    CHECK(e != NULL);
+    set_rolls(0, 0x10, 7);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x7e) && game.effects.rolls.save_roll == 0x14);
+    undead_a_reset();
+    battle_clear();
+}
+
 /* c1: the holds and charms (queen_band_c.c: 849a:1e0d, and 7fd8's 06e9, 2fd4, 2396, 23c5, 022a, 2b3a, 0813). A hold
  * takes one roll of the d20 per target (the last listed first; a missile from the caster before each target but the
  * first handled, whose waits draw too), so a single target's roll is the first d20 of the seed, and a second target's
@@ -8356,27 +8568,6 @@ static void test_band_d3_pw_slot(void)
     battle_clear();
 }
 
-/* A copy of the rules whose effects 0x7e and 0x4f do nothing (their rows are unported): the immunity tests of 0x8b. */
-static cok_rules d3_rules;
-static cok_rules_effect d3_handlers[0x100];
-
-static void d3_nothing_rules(void)
-{
-    const cok_rules_effects *E = &R->effects;
-    CHECK(0x7e < E->count && 0x4f < E->count && E->count <= 0x100);
-    d3_rules = *R;
-    memcpy(d3_handlers, E->handlers, E->count * sizeof *d3_handlers);
-    d3_handlers[0x7e] = (cok_rules_effect){.handler = COK_FX_NOTHING};
-    d3_handlers[0x4f] = (cok_rules_effect){.handler = COK_FX_NOTHING};
-    d3_rules.effects.handlers = d3_handlers;
-    game.rules = game.effects.rules = &d3_rules;
-}
-
-static void d3_end(void)
-{
-    game.rules = game.effects.rules = R;
-}
-
 /* d3: the item power 0x8b (stone_gaze, 7fd8:4250). Repo tests only (an item's Use is part 50). A d20 of 10 (seed) against a throw
  * of 10 saves (total equal), 11 is turned; a natural 1 is not used here. Type 4 at 21 is the wrong save: a type 4 mutant fails. */
 static void test_band_d3_gaze(void)
@@ -8409,25 +8600,29 @@ static void test_band_d3_gaze(void)
     CHECK(c1_run(0x8b) && !LOGGED("is turned to stone") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
     battle_clear();
 
-    /* Holding 0x7e: the save's event 0x0c lists it, and its row (78e4:2117) is unported, so the run stops there. The immunity
-     * itself is tested on a copy of the rules where that row does nothing. */
+    /* Holding 0x7e: the save's event 0x0c runs its row (78e4:2117, part 35a). With no damage type 0x10 (the type 0 here) the
+     * roll stays the d20's 10 and the save fails (throw 11): the 0x7e test leaves the holder, no stone, no text. With type 0x10
+     * the roll is 0x14 and the save is made. */
     duel(&a, &t);
     CHECK(cok_character_add_effect(t, 0x7e, 0, 0, false) != NULL);
     cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 1, 11);
     set_targets(a, 0x8b, (cok_character *[]){t}, 1);
     game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
     c6_reset();
-    CHECK(!c1_run(0x8b) && strstr(game.error, "2117") != NULL && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
+    game.effects.rolls.damage_type = 0;
+    CHECK(c1_run(0x8b) && game.effects.rolls.save_made == 0 && game.effects.rolls.save_roll == 10);
+    CHECK(!LOGGED("is turned to stone") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
     battle_clear();
-
-    d3_nothing_rules();
     duel(&a, &t);
     CHECK(cok_character_add_effect(t, 0x7e, 0, 0, false) != NULL);
     cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 1, 11);
     set_targets(a, 0x8b, (cok_character *[]){t}, 1);
     game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
-    CHECK(c1_run(0x8b) && !LOGGED("is turned to stone") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
-    d3_end();
+    c6_reset();
+    game.effects.rolls.damage_type = 0x10;
+    CHECK(c1_run(0x8b) && game.effects.rolls.save_made == 1 && game.effects.rolls.save_roll == 0x14);
+    CHECK(!LOGGED("is turned to stone") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
+    game.effects.rolls.damage_type = 0;
     battle_clear();
 
     /* Holding 0x48 reflects it: "reflects it!" on the target, then the caster is the victim (its throw 21 fails the roll of 10),
@@ -9512,6 +9707,10 @@ int main(void)
     test_effects3_missiles();
     test_effects3_add_invisible();
     test_effects3_pool();
+    test_undead_a_cold();
+    test_undead_a_cancels();
+    test_undead_a_poison();
+    test_undead_a_save_20();
     test_band_c1_order();
     test_band_c1_bonus();
     test_band_c1_forced();

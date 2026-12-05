@@ -630,7 +630,8 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     switch (kind) {
     /* effects-2: damage and rolls */
     case COK_FX_QUEEN_TYPE_CANCEL:
-        /* 78e4:0184 -> 00f7(4): the damage of the entry's type (DS:bebd & the value) cancelled. */
+        /* 78e4:0184 -> 00f7(4): the damage of the entry's type (DS:bebd & the value) cancelled; 148c (0x62) is 00f7(2)
+         * inline. */
         if ((r->damage_type & h->value) != 0) cancel(game, 0);
         return true;
     case COK_FX_QUEEN_RESIST: {
@@ -727,6 +728,24 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return fire_absorb(game, c, effect);
     case COK_FX_QUEEN_SLOW_POISON:
         return slow_poison(game, c);
+    /* part 35a: the undead against spells and saves (0x8d, 0x8f, 0x7e; 0x62, 0x8a, 0x8e and 0x9e are rows of shared
+     * kinds). None tests its removing flag ([bp+0xe]), so none is applied_only. */
+    case COK_FX_QUEEN_UNDEAD_MIND:
+        /* 78e4:24c8 (0x8d; ev 9): 00a1(0x0b), then 00a1(0x35): a charm or a sleep being added is cancelled. */
+        cancel(game, 0x0b);
+        cancel(game, 0x35);
+        return true;
+    case COK_FX_QUEEN_UNDEAD_POISON:
+        /* 78e4:24ea (0x8f; ev 9, 0x0c): 00a1(0x37), 00a1(0x34), then while the save's type word (DS:c2eb, written by
+         * 148f:1886 before event 0x0c and stale at any other event) is 0, the save roll (DS:b2e7) is 0x64. */
+        cancel(game, 0x37);
+        cancel(game, 0x34);
+        if (r->save_type == 0) r->save_roll = 0x64;
+        return true;
+    case COK_FX_QUEEN_SAVE_20:
+        /* 78e4:2117 (0x7e; ev 0x0c): damage with bit 0x10 of its type (DS:bebd, the byte) makes the save roll 0x14. */
+        if ((r->damage_type & 0x10) != 0) r->save_roll = 0x14;
+        return true;
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
