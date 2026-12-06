@@ -338,3 +338,34 @@ From part 33 (spell band d, 2026-11-24):
 - **Flow lesson:** eclplay writes a mark for every turn, the original's tail
   trap only stops at the party's command turns, and End draws nothing, so
   several marks can share a RandSeed. Take marks by number, never by seed.
+
+From part 35 (the undead, 2026-12-05):
+
+- **35d: 0x7c (the VAMPIREs' gaze, `7e76:11d6`) is unreachable in the shipped
+  data.** No event list holds it and no code calls it by id: `78e4:58e5` reads
+  the handler table with a variable id only for 017d's removal of a flag-1
+  node, the event lists and an item's power (`86b8:17f1`; `78e4:4f34` adds the
+  item's +0x37 with flag 1 on ready). MONCHA 32-35's 0x7c nodes are flag 0 and
+  permanent, and no MONCHA item has +0x37 0x7c. Ported with repo tests only;
+  part 40 (treasure) or 50 (item powers) should flow it if an item with 0x7c
+  turns up.
+- **35d: the GHAST's stench puts 0x94 on the GHAST**, not on the one that
+  failed the save (`78e4:247f` pushes the holder), one node per failure; only
+  the first counts at event 0x0a. Reproduced.
+- **35d: the flows that wait for the pair merges:** a real GHAST (52: 0x84
+  0x8d 0x8f, 35a/35b), a VAMPIRE (32: 0x62 0x06 0x67 0x7e 0x66 0x5c, 35a-c)
+  and the MUMMY past its first turn (0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9 0xaa).
+  `undead_d`'s stench on BALTHIR reaches only the say and an empty list (no
+  enemy within 1 at his first turn); the saves, "Affected" and 0x94 are repo
+  tests until a GHAST fight reaches a member.
+- **35d: the stench's loop counter is the global DS:ae26** (the port's is a
+  local). A routine its body reaches that stores DS:ae26 would move the loop;
+  none on event 0x0c's list does today (the 78e4 writers are 0x84's `213a` and 0xa7's
+  `3441`, on other events). Recheck if one is added to event 0x0c.
+- **35d: `load_original`'s hold can come before the first turn** where the
+  set-up's texts wait (the MUMMY's saves): the spin and a timed wait both leave
+  the polls still. `undead_d` passes `ready` (the turn list made); a flow with
+  set-up texts should do the same.
+- **35d: effect.c's "loses" log line** reads the first name byte as a length,
+  as Champions' names are stored; Dark Queen's are C strings, so it logs
+  "UMMY loses 0xab". Cosmetic (the transcript's `effect:` lines only).
