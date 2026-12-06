@@ -428,6 +428,10 @@ typedef enum {
     /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
     COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
                                        removal (148f:017d) reaches it */
+    /* part 37f: the GAS SPORE's burst 0xb6, touch 0xb8 and disease 0xb9 (queen_effect.c) */
+    COK_FX_QUEEN_SPORE_BURST,       /* 0xb6 (78e4:3bda): the spore's death explodes on the combatants within 2 */
+    COK_FX_QUEEN_SPORE_TOUCH,       /* 0xb8 (78e4:3d76): the spore's blow disease 0xb9 on the target, the spore dies */
+    COK_FX_QUEEN_SPORE_DISEASE,     /* 0xb9 (78e4:3e15): a flag-1 removal (the timer's end, or a cure) kills the holder */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
