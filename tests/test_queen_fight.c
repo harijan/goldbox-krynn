@@ -8,6 +8,7 @@
 #include "cloud.h"
 #include "combat.h"
 #include "data.h"
+#include "dark_queen.h"
 #include "ecl.h"
 #include "party.h"
 #include "queen.h"
@@ -12028,6 +12029,129 @@ static void test_aurak_stops(void)
     battle_clear();
 }
 
+/* part 37e: the FIRESHADOW's skin (0xc5, event 5) and green touch (0xc9, event 4). The green fire's burn (0xc4) is held out of
+ * this branch (see rules_dark_queen_magic.c). */
+
+/* A duel with t at (tx, ty) holding id (flag on_remove), the selected member a, the damage word at amount. */
+static void gf_duel(cok_character **a, cok_character **t, int8_t tx, int8_t ty, uint8_t id, bool on_remove, int16_t amount)
+{
+    game.vm.mode = 5;
+    duel_at(a, t, tx, ty);
+    CHECK(cok_character_add_effect(*t, id, 0, 0, on_remove) != NULL);
+    game.vm.character = (*a)->record;
+    set_rolls(amount, 0, 0);
+}
+
+/* How many nodes of id c holds. */
+static unsigned gf_count(const cok_character *c, uint8_t id)
+{
+    unsigned n = 0;
+    for (const cok_effect *e = c->effects; e != NULL; e = e->next)
+        if (e->id == id) ++n;
+    return n;
+}
+
+/* The first node of id c holds. */
+static cok_effect *held_green(const cok_character *c)
+{
+    return cok_character_find_effect(c, 0xc4);
+}
+
+/* Unlinks and frees every node of id c without running its handler (the row of 0xc4 is not wired). */
+static void gf_drop(cok_character *c, uint8_t id)
+{
+    cok_effect **link = &c->effects;
+    while (*link != NULL) {
+        if ((*link)->id == id) {
+            cok_effect *e = *link;
+            *link = e->next;
+            free(e);
+        } else {
+            link = &(*link)->next;
+        }
+    }
+}
+
+/* 78e4:4596 (0xc5; ev 5; no flag test): the holder's damage word is 0 from beside (distance 1) with no weapon readied, or one of
+ * bonus 0; a bonus of 1 or 0xff (cursed) keeps it; two cells off keeps it whatever the weapon. Mutants: distance < 1 (the
+ * far case cleared), bonus > 0 for the cursed weapon (0xff cleared), bonus 0 kept. */
+static void test_greenfire_skin(void)
+{
+    enum { K = 3 }; /* an item type whose row is borrowed (restored at the end) */
+    uint8_t row[16];
+    memcpy(row, game.item_types.type[K], sizeof row);
+    static const struct { uint8_t bonus; int8_t tx; bool weapon; int16_t want; } cases[] = {
+        {0, 6, false, 0}, {0, 6, true, 0}, {1, 6, true, 9}, {0xff, 6, true, 9}, {0, 7, true, 9}, {1, 7, false, 9},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_character *a, *t;
+        gf_duel(&a, &t, cases[k].tx, 5, 0xc5, false, 9);
+        game.item_types.type[K][14] = 0; /* no ammunition */
+        if (cases[k].weapon) uc_weapon(a, K, cases[k].bonus);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+    }
+    memcpy(game.item_types.type[K], row, sizeof row);
+    uc_end();
+}
+
+/* 78e4:4873 (0xc9; ev 4; no flag test): a failed type 4 save (bonus 0, the throw 10: a roll of 9 fails, 12 is made) adds 0xc4 for
+ * one minute, value 0, flag 1, and "is turning to green fire!" with damage; with damage 0 nothing is said; a target at 0 hit
+ * points says "is engulfed in green fire!". A made save does nothing and draws once. A target holding 0xc4 gets no second node.
+ * A NULL target (the holder's combat target) is undefined. Mutants: the save type 0, flag 0, the say without damage (damage 0
+ * said), the say on the hit points' other side. */
+static void test_greenfire_touch(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(a, 0xc9, 0, 0, false) != NULL);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 10);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 0);
+    /* Made (12): nothing, one d20 drawn, nothing said, nothing added. */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 12, 12});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && held_green(t) == NULL && !LOGGED("green fire"));
+    /* Failed (9), damage 9: the node (one minute, value 0, flag 1), "is turning to green fire!". */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 9, 9});
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(held_green(t) != NULL && held_green(t)->duration == 1 && held_green(t)->value == 0 && held_green(t)->on_remove);
+    CHECK(LOGGED("is turning to green fire!") && gf_count(t, 0xc4) == 1);
+    /* Failed, damage 0: the node, nothing said. */
+    gf_drop(t, 0xc4);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 9, 9});
+    set_rolls(0, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(held_green(t) != NULL && !LOGGED("green fire"));
+    /* Already holding 0xc4: no second node (the save still fails). */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 9, 9});
+    set_rolls(9, 0, 0);
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && gf_count(t, 0xc4) == 1);
+    gf_drop(t, 0xc4);
+    /* A target at 0 hit points (already down): "is engulfed in green fire!". */
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 9, 9});
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is engulfed in green fire!") && !LOGGED("is turning"));
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 10);
+    /* The NULL target: the holder's target is read through NULL (a stop, cited). */
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "4879") != NULL);
+    a->combat->target = t->record;
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -12285,6 +12409,9 @@ int main(void)
     test_aurak_no_target();
     test_aurak_stops();
     test_aurak_size();
+    /* part 37e: the FIRESHADOW's skin and green touch */
+    test_greenfire_skin();
+    test_greenfire_touch();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

@@ -571,12 +571,15 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xc1] = {0x4223, COK_FX_MISSING, "dqk 78e4:4223"},
     [0xc2] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xc3] = {0x4949, COK_FX_KIN, NULL, 0xcb},
+    /* 0xc4 (the green fire, 78e4:445c) stays a stop: its burn is not in this branch until dark_queen.c's pass_time is
+     * checked for its re-add (the original saves the node's next before the removal, 1396:02b2, and goes on from that;
+     * the port goes on from the kept node's link). The burn's code is held out of the commit with its tests. */
     [0xc4] = {0x445c, COK_FX_MISSING, "dqk 78e4:445c"},
-    [0xc5] = {0x4596, COK_FX_MISSING, "dqk 78e4:4596"},
+    [0xc5] = {0x4596, COK_FX_QUEEN_SHADOW_SKIN}, /* 78e4:4596: the shadow's skin (queen_effect.c); no flag test */
     [0xc6] = {0x45e2, COK_FX_MISSING, "dqk 78e4:45e2"},
     [0xc7] = {0x4830, COK_FX_QUEEN_KAPAK_VENOM}, /* 78e4:4830: the KAPAK's venom (queen_effect.c); no flag test */
     [0xc8] = {0x0ded, COK_FX_MISSING, "dqk 7e76:0ded"},
-    [0xc9] = {0x4873, COK_FX_MISSING, "dqk 78e4:4873"},
+    [0xc9] = {0x4873, COK_FX_QUEEN_GREEN_TOUCH}, /* 78e4:4873: the green touch (queen_effect.c); no flag test */
     [0xca] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: BALDRIC, paralysis or cold cone (part 37's id, ported here) */
     [0xcb] = {0x425b, COK_FX_MISSING, "dqk 78e4:425b"},
     [0xcc] = {0x0ebf, COK_FX_QUEEN_BREATH_WIDE}, /* 7e76:0ebf: the steam cone (part 36b) */

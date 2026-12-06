@@ -428,6 +428,9 @@ typedef enum {
     /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
     COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
                                        removal (148f:017d) reaches it */
+    /* part 37e: the FIRESHADOW's skin and green touch (queen_effect.c) */
+    COK_FX_QUEEN_SHADOW_SKIN,       /* 0xc5 (78e4:4596): the shadow's skin, a blow from beside with no weapon bonus does 0 */
+    COK_FX_QUEEN_GREEN_TOUCH,       /* 0xc9 (78e4:4873): a failed type 4 save adds 0xc4 (one minute) and says "green fire" */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
