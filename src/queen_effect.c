@@ -629,8 +629,8 @@ static bool struck_item(cok_adventure *game, unsigned cite, cok_character **a, c
     *a = selected_member(game);
     *m = NULL;
     if (*a == NULL) {
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:%04x reads the selected character (DS:ad67) with none "
-                                                    "(78e4:07d4)", cite);
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:%04x reads the selected character's weapon (DS:ad67, "
+                                                    "78e4:07d4) with none selected", cite);
         return false;
     }
     return missile_item(game, *a, m);
@@ -638,8 +638,8 @@ static bool struck_item(cok_adventure *game, unsigned cite, cok_character **a, c
 
 /* 78e4:0e98 (0x42, SKEL WARRIOR's; ev 5; not applied_only). The item struck with (07d4) whose type's byte 7
  * (DS:ae3e + 16 * the item's type, unsigned) is 1 or below halves the damage word (idiv: signed). No item, nothing.
- * Type byte 7 is 0x80 for the third kind of weapon (0x43's, 78e4:0eeb). A type past ITEMS reads past the table:
- * the port stops, as queen_ai.c's type_of. */
+ * ITEMS' byte 7 is 0, 1 or 0x80; 0x43 (78e4:0eeb, part 38) halves for bit 0x80 instead. A type past ITEMS reads past
+ * the table: the port stops, as queen_ai.c's type_of. */
 static bool type7_half(cok_adventure *game)
 {
     cok_rolls *r = &game->effects.rolls;
