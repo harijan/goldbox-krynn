@@ -413,6 +413,8 @@ typedef enum {
     COK_FX_QUEEN_MUMMY_FEAR,        /* 0xab (78e4:36db): the MUMMY's fear at the battle's set-up */
     COK_FX_QUEEN_GAZE,              /* 0x7c (7e76:11d6): the VAMPIREs' gaze, Charm Person (0x0a) cast */
     COK_FX_QUEEN_NAUSEATED,         /* 0x94 (78e4:250b): 0x89's on the GHAST, the attack roll 2 worse */
+    /* part 36a: the dragons' cone breath */
+    COK_FX_QUEEN_BREATH_CONE,       /* 0x53 0x54 0x55 0x60 0xb4 0xca (7e76:12a1): the dragons' cone breath at the start of a fight turn */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

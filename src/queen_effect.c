@@ -12,6 +12,7 @@
 #include "queen_levels.h"
 #include "round.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /* The Dark Queen of Krynn's own effect routines (dqk 78e4 and 7e76), the handlers the descriptor's
@@ -1078,6 +1079,152 @@ static bool gaze(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 36a: the dragons' cone breath (dqk 7e76:12a1, on event 0x0e; the ids 0x53 0x54 0x55 0x60 0xb4 and 0xca, each
+ * row's own). The holder's node is the breath's count: its value is the breaths left. In round 0 (or above 3) it
+ * is set to 3 first, and each breath takes one. The aim is the computer's Hold Person (0x17, queen_targets) by the
+ * selected member, and the cone runs from the holder's cell to the spell's cell (queen_cone). Every target must be on
+ * the other side from the holder (51c2:08fd, 1 where the holder's side word is 0), else the breath is cancelled: no
+ * words, no damage, no turn end, and the value kept. */
+
+enum { BREATH_CONE_HOLD_PERSON = 0x17 };
+
+/* The breath's damage type (DS:bebd, not written by 0xca's paralysis, which leaves the stale type), its cone's width
+ * and length, and the word it says. Only the six ids point here (7e76:12a1's table); any other stops. */
+static bool breath_cone_shape(cok_adventure *game, uint8_t id, uint8_t *width, uint8_t *length, const char **word)
+{
+    cok_rolls *r = &game->effects.rolls;
+    switch (id) {
+    case 0x53:
+    case 0x54:
+        r->damage_type = 0x21;
+        *width = 3;
+        *length = 9;
+        *word = "Fire";
+        return true;
+    case 0x55:
+    case 0xca:
+        /* 0xca draws a d2 (1df9:044d); on a 1 it paralyses in a wider, shorter cone (the stale type kept). */
+        if (id == 0xca && cok_tp_random(&game->vm.seed, 2) == 1) {
+            *width = 4;
+            *length = 5;
+            *word = "paralysis";
+            return true;
+        }
+        r->damage_type = 0x22;
+        *width = 3;
+        *length = 7;
+        *word = "cold";
+        return true;
+    case 0x60:
+        r->damage_type = 0x20;
+        *width = 1;
+        *length = 6;
+        *word = "acid";
+        return true;
+    case 0xb4:
+        r->damage_type = 0x60;
+        *width = 1;
+        *length = 8;
+        *word = "death";
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The breath after its count is set (the rest of 7e76:12a1 from 12c8 on). */
+static bool breath_cone_fire(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    uint8_t width, length;
+    const char *word;
+    if (!breath_cone_shape(game, node->id, &width, &length, &word)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x%02x is not a dragon's breath (dqk 7e76:12a1)", node->id);
+        return false;
+    }
+    /* The damage is the holder's maximum hit points (+0x89), except 0x53's 24d10 + 12 (the dice count kept). */
+    uint16_t damage = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+    if (node->id == 0x53) damage = (uint16_t)(cok_dice_count(&game->vm.seed, 0x18, 10, &r->dice) + 12);
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    /* The aim: DS:c6ed (queen_targets) outside a battle is the camp's picker, a stop. */
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the dragons' cone breath outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(7e76:12a1)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, BREATH_CONE_HOLD_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, width, length)) return false;
+    /* The side test (1447): a target on the holder's own side cancels the breath. */
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    bool on_side = true;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "the breath's target is read through NULL (dqk 7e76:1447)");
+            return false;
+        }
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) on_side = false;
+    }
+    if (game->spell_target_count == 0 || !on_side) return true;
+    char text[32];
+    snprintf(text, sizeof text, "breathes %s", word);
+    if (!cok_arena_say(game, c, text, 10, true)) return false;
+    cok_character *t1 = queen_first_target(game);
+    if (t1 == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t1, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the breath's first target (dqk "
+                                                    "5837:16dd, 7e76:12a1), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    /* The missile goes to the first target's cell (not the spell's). */
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                           cok_combat_x(combat, t1->record), cok_combat_y(combat, t1->record), 1, 0x1e))
+        return false;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        bool made;
+        if (!queen_save(game, t, 3, 0, &made)) return false;
+        if (node->id == 0xca) {
+            /* 0xca's loop paralyses on either branch, the cold one too (the original's quirk, kept). */
+            if (!cok_cast_add_effect(game, t, 0x34, 10, 0x0c, false, 1, made, "paralyzed")) return false;
+        } else if (!queen_cast_damage(game, t, damage, 2, made)) {
+            return false;
+        }
+    }
+    node->value = (uint8_t)(node->value - 1);
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* 7e76:12a1 (0x53 0x54 0x55 0x60 0xb4 0xca; ev 0x0e). The images flag (DS:c280) is set for the run and cleared at its
+ * end (the aim clears it too). A value of 0 breathes nothing (no draw); 0 or above 3 in round 0 is set to 3. */
+static bool breath_cone_run(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (node == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a dragon's cone breath (dqk 7e76:12a1) is run with no effect");
+        return false;
+    }
+    r->images = 1;
+    if (r->round == 0 || node->value > 3) node->value = 3;
+    bool ok = node->value == 0 || breath_cone_fire(game, node, c);
+    r->images = 0;
+    return ok;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1234,6 +1381,9 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return mummy_fear(game, c);
     case COK_FX_QUEEN_GAZE:
         return gaze(game, c);
+    /* part 36a: the dragons' cone breath, 0x53 0x54 0x55 0x60 0xb4 0xca (7e76:12a1) */
+    case COK_FX_QUEEN_BREATH_CONE:
+        return breath_cone_run(game, effect, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
