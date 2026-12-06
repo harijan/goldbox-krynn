@@ -1078,6 +1078,140 @@ static bool gaze(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 36b: the dragons' steam, poison and lightning breath (dqk 7e76:0ebf and 10ab, the events 0x0e of 0xcc and 0x5a,
+ * and of 0x5b). Each keeps its node's value as the original does: 0ebf sets it to 3 only in round 0 (no cap: a value of
+ * 0xff stays 0xff, 0xfe after a breath), 10ab sets it to 3 in round 0 or above 3. */
+
+/* The breath's caster: the selected member (DS:ad67, the aim's caster). Outside a battle the camp's targets (2d99:0fd1)
+ * are a stop; with no one selected the caster is read through NULL (52db:1f78): a stop. cite is the routine's address. */
+static cok_character *breath_caster(cok_adventure *game, unsigned cite)
+{
+    if (game->vm.mode != 5) {
+        cok_adventure_not_yet(game, "a dragon's breath outside a battle (DS:c6ed, the camp's targets)",
+                              "dqk 2d99:0fd1");
+        return NULL;
+    }
+    cok_character *caster = selected_member(game);
+    if (caster == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(dqk 7e76:%04x)", cite);
+    return caster;
+}
+
+/* 7e76:0ebf, the steam (0xcc, "breathes steam", DS:871b) and the poison (0x5a, "breathes poison", DS:872a): the flag
+ * 1 (images) is set first, then at round 0 the value is 3, and at 0 nothing happens. The computer's aim (spell 0x82)
+ * and the cone of width 0xff and length 3 (849a:19ff) from the dragon's cell to the spell's, with no side test: no
+ * target, no words, no turn end. Else the breath is said (row 10, waited), the dragon turns to the first target and
+ * the missile (slot 0x13, 1 frame, delay 0x1e) flies to its cell; each target saves by type 3 and takes the dragon's
+ * maximum hit points (+0x89) or half (save kind 2). Then the value drops and the turn ends. Every exit clears the flag. */
+static bool breath_wide_body(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    enum { SPELL_CONE_AIM = 0x82 };
+    cok_combat *combat = &game->combat;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (effect == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x5a or 0xcc (dqk 7e76:0ebf) is run with no effect");
+        return false;
+    }
+    r->images = 1;
+    if (r->round == 0) effect->value = 3;
+    if (effect->value == 0) return true;
+    cok_character *caster = breath_caster(game, 0x0ebf);
+    if (caster == NULL) return false;
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    bool done;
+    if (!queen_targets(game, caster, SPELL_CONE_AIM, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, 0xff, 3)) return false;
+    if (game->spell_target_count == 0) return true;
+    r->damage_type = 0x20;
+    bool steam = effect->id == 0xcc;
+    if (!cok_arena_say(game, c, steam ? "breathes steam" : "breathes poison", 10, true)) return false;
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the breath's first target (5837:16dd, "
+                                                    "7e76:0ebf), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, x, y, cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 1, 0x1e))
+        return false;
+    uint8_t amount = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *u = game->spell_targets[i];
+        if (u == NULL) continue;
+        bool made;
+        if (!queen_save(game, u, 3, 0, &made)) return false;
+        if (!queen_cast_damage(game, u, amount, 2, made)) return false;
+    }
+    effect->value = (uint8_t)(effect->value - 1);
+    cok_combat_end_turn(c);
+    return true;
+}
+
+static bool breath_wide_run(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    bool ok = breath_wide_body(game, c, effect);
+    game->effects.rolls.images = 0; /* 0ebf's end: every exit clears the flag */
+    return ok;
+}
+
+/* 7e76:10ab, the lightning (0x5b, "breathes lightning", DS:873a; ev 0x0e). The value is 3 in round 0 or above 3; at 0
+ * nothing happens, and the flag is not touched. Else the damage type is 0x24 and Lightning Bolt's aim (spell 0x33, the
+ * computer's, an area kind picked "as empty too") runs: no target is no words and no turn end. Else the breath is said
+ * (row 10, waited) and the dragon turns to the first target (spell_targets[1], NULL a stop: 5837:16dd reads it), sound
+ * 9, the missile (slot 0x14, 4 frames, delay 0x32) flies from its cell to the spell's, then queen_bolt (9, the
+ * dragon's maximum hit points, the walk and each hit's save are queen_bolt's). The value drops, the turn ends. */
+static bool breath_bolt_run(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    enum { SPELL_LIGHTNING_BOLT = 0x33 };
+    cok_combat *combat = &game->combat;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (effect == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x5b (dqk 7e76:10ab) is run with no effect");
+        return false;
+    }
+    if (r->round == 0 || effect->value > 3) effect->value = 3;
+    if (effect->value == 0) return true;
+    cok_character *caster = breath_caster(game, 0x10ab);
+    if (caster == NULL) return false;
+    r->damage_type = 0x24;
+    bool done;
+    if (!queen_targets(game, caster, SPELL_LIGHTNING_BOLT, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    if (!cok_arena_say(game, c, "breathes lightning", 10, true)) return false;
+    cok_character *t = game->spell_targets[1];
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 5837:16dd reads the lightning's first target through NULL "
+                                                    "(7e76:10ab)");
+        return false;
+    }
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the lightning's first target (5837:16dd, "
+                                                    "7e76:10ab), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    cok_arena_sound(game, 9);
+    if (!cok_arena_missile_frames(game, 0x14)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), game->spell_x,
+                           game->spell_y, 4, 0x32))
+        return false;
+    uint8_t amount = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+    if (!queen_bolt(game, 9, amount, false)) return false;
+    effect->value = (uint8_t)(effect->value - 1);
+    cok_combat_end_turn(c);
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1234,6 +1368,11 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return mummy_fear(game, c);
     case COK_FX_QUEEN_GAZE:
         return gaze(game, c);
+    /* part 36b: the dragons' breath (7e76:0ebf, 10ab) */
+    case COK_FX_QUEEN_BREATH_WIDE:
+        return breath_wide_run(game, c, effect);
+    case COK_FX_QUEEN_BREATH_BOLT:
+        return breath_bolt_run(game, c, effect);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
