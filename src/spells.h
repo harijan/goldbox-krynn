@@ -428,6 +428,9 @@ typedef enum {
     /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
     COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
                                        removal (148f:017d) reaches it */
+    /* part 37d: the FIRESHADOW's immolation and ray */
+    COK_FX_QUEEN_IMMOLATE,          /* 0xa1 (78e4:2f61): the FIRESHADOW's immolation at the start of its turn: 1d6 of fire */
+    COK_FX_QUEEN_SHADOW_RAY,        /* 0xc6 (78e4:45e2): the FIRESHADOW's ray, a line 1 wide and 13 long, 4d4 per target */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

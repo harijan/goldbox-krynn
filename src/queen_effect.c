@@ -1601,6 +1601,154 @@ static bool aurak_run(cok_adventure *game, cok_character *c, cok_effect *effect)
     return aurak_bolts(game, c);
 }
 
+/* part 37d: the FIRESHADOW's immolation (0xa1, 78e4:2f61; ev 0x0f) and its ray (0xc6, 78e4:45e2; ev 0x0e). The
+ * statics are shadow_ named (sibling sub-parts). */
+
+/* The record of a combatant (DS:b2f8 + 4 * n, its character), NULL after a stop where n names none. */
+static cok_character *shadow_record(cok_adventure *game, uint8_t n)
+{
+    cok_character *t = n <= COK_COMBATANTS ? game->combat.combatant[n].character : NULL;
+    if (t == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a combatant copied into the FIRESHADOW's frame (dqk 78e4:2f61) "
+                                                    "has no record, read through NULL");
+    return t;
+}
+
+/* 78e4:2f61 (0xa1, the FIRESHADOW's immolation; ev 0x0f, the start of the holder's turn, no flag test). The list round
+ * the holder (5d71:07d7 at its cell, range 1, any direction, its size) is made first; "immolates" (row 10, waited) is
+ * said always, nobody near or not. Then its entries from the second are copied into an 8-word frame: more than 9 listed
+ * writes past it in the original, so it stops (undefined). Each copied record that can act (+0x18b) takes DS:bebd 1
+ * (fire) and, on the other side from the holder (51c2:08fd, the words +0x66), 1d6 of damage, kind 0 and no save
+ * (148f:2214). Magic resistance is the party's business at event 6 (36e), not this routine's. Outside a battle the
+ * say is the camp's and the list reads the freed tables: a stop. */
+static bool shadow_immolate(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    enum { SHADOW_FRAME = 8 };
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the FIRESHADOW's immolation outside a battle (the camp's text, then the "
+                                           "battle's list)", "dqk 78e4:2f61 outside combat (177e:156e, 5d71:07d7)");
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 1, 0xff,
+                         cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around the FIRESHADOW (dqk 78e4:2f61, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    if (!cok_arena_say(game, c, "immolates", 10, true)) return false;
+    if (combat->listed_count > SHADOW_FRAME + 1) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:2f61 copies more than 8 listed records into its frame");
+        return false;
+    }
+    uint8_t frame[SHADOW_FRAME];
+    for (unsigned k = 2; k <= combat->listed_count; ++k) frame[k - 2] = combat->listed[k].index;
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    for (unsigned k = 1; k < combat->listed_count; ++k) {
+        cok_character *t = shadow_record(game, frame[k - 1]);
+        if (t == NULL) return false;
+        if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0) continue;
+        r->damage_type = 1;
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) continue;
+        uint16_t amount = cok_dice_count(&game->vm.seed, 1, 6, &r->dice);
+        if (!queen_cast_damage(game, t, amount, 0, false)) return false;
+    }
+    return true;
+}
+
+/* The ray after its value is set (the rest of 78e4:45e2 from 4616 on). The aim is the computer's Hold Person (0x17,
+ * queen_targets) by the selected member (DS:ad67, as the dragons' breath does), and the line runs from the holder's
+ * cell to the spell's (queen_cone, width 1 and length 13: the locals at [bp-0x3] and [bp-0x2]). Every target must be
+ * on the other side from the holder (the words +0x66): one on the holder's side cancels the ray (no words, no damage,
+ * no turn end, the value kept). Else "flashes ray" (row 10, waited), the holder turns to the first target (5837:16dd),
+ * the panel, the pose (image 1), the missile (slot 0x13, 1 frame, delay 0x1e) from the holder's cell to the first
+ * target's. Each target (a NULL one skipped) makes a save of type 3 (bonus 0, 148f:1886), takes 4d4 (drawn per target)
+ * of damage, kind 0 (a made save does not halve, 148f:2214), and one at 0 hit points "is disintegrated" (status 8, no
+ * body). The value drops by one and the turn ends. */
+static bool shadow_ray_fire(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    enum { SHADOW_RAY_HOLD_PERSON = 0x17 };
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the FIRESHADOW's ray outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(78e4:45e2)");
+        return false;
+    }
+    r->damage_type = 0;
+    bool done;
+    if (!queen_targets(game, caster, SHADOW_RAY_HOLD_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, 1, 13)) return false;
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    bool on_side = true;
+    for (unsigned k = 1; k <= game->spell_target_count; ++k) {
+        cok_character *t = game->spell_targets[k];
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "the ray's target is read through NULL (dqk 78e4:4681)");
+            return false;
+        }
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) on_side = false;
+    }
+    if (game->spell_target_count == 0 || !on_side) return true;
+    if (!cok_arena_say(game, c, "flashes ray", 10, true)) return false;
+    cok_character *t1 = queen_first_target(game);
+    if (t1 == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t1, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the ray's first target (dqk 5837:16dd, "
+                                                    "78e4:45e2), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                           cok_combat_x(combat, t1->record), cok_combat_y(combat, t1->record), 1, 0x1e))
+        return false;
+    for (unsigned k = 1; k <= game->spell_target_count; ++k) {
+        cok_character *t = game->spell_targets[k];
+        if (t == NULL) continue;
+        bool made;
+        if (!queen_save(game, t, 3, 0, &made)) return false;
+        uint16_t amount = cok_dice_count(&game->vm.seed, 4, 4, &r->dice);
+        if (!queen_cast_damage(game, t, amount, 0, made)) return false;
+        if (cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 0 &&
+            !cok_combat_kill(game, t, 8, "is disintegrated"))
+            return false;
+    }
+    node->value = (uint8_t)(node->value - 1);
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* 78e4:45e2 (0xc6, the FIRESHADOW's ray; ev 0x0e, the computer's fight turn, no flag test). In a round that is a
+ * multiple of 6 (rolls.round % 6 == 0), or where the value is above 1, the value is set to 1. A value of 0 does
+ * nothing (no draw, no aim). Otherwise the images flag is set for the run and cleared at its end (the aim clears it
+ * too). */
+static bool shadow_ray_run(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (node == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the FIRESHADOW's ray (dqk 78e4:45e2) is run with no effect");
+        return false;
+    }
+    if (r->round % 6 == 0 || node->value > 1) node->value = 1;
+    if (node->value == 0) return true;
+    r->images = 1;
+    bool ok = shadow_ray_fire(game, node, c);
+    r->images = 0;
+    return ok;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1789,6 +1937,11 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 36f: the AURAKs' breath and energy bolt (0x97, a flag-1 removal only; no flag test) */
     case COK_FX_QUEEN_AURAK:
         return aurak_run(game, c, effect);
+    /* part 37d: the FIRESHADOW's immolation 0xa1 (78e4:2f61) and its ray 0xc6 (78e4:45e2) */
+    case COK_FX_QUEEN_IMMOLATE:
+        return shadow_immolate(game, c);
+    case COK_FX_QUEEN_SHADOW_RAY:
+        return shadow_ray_run(game, effect, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
