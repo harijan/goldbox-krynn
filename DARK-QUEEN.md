@@ -242,6 +242,35 @@ helpers in between. They are rough.
 - **Cited labels move with this split.** In the code: 0x40 (`78e4:0e7d`) is
   part 37, not 35; 0x70 (`78e4:1b39`) is part 37, not 36; 0x65 (`7e76:093b`)
   is part 35, not 38. 0x41 stays part 38.
+- **Part 36's sub-parts** (scoped 2026-12-06). The part's 16 ids run 12
+  routines of about 3.2 KB, not 2.3: 736 bytes of that is 0x97, which nothing
+  reaches. All five sub-parts run in parallel and are merged in pairs (a with
+  b, c with d), then the two pairs, then e on top. e touches only shared code
+  (`effect.c`, `effect.h`, `rules.h`, `rules_dark_queen.c`, `adventure.c`).
+  Real fixtures are `wild_block(..., monster=N)`. Where the real monster
+  cannot be the fixture, the id goes on a party member's node with
+  `dqk_modify`.
+
+  | Sub-part | Ids (event lists) | Routines, bytes | Flow's monster |
+  | --- | --- | --- | --- |
+  | 36a `dqk-36a-breath`: the cone breath | 0x54 0x55 0x60 0xb4, with 0x53 0xca (0x0e); 0x49 (6); 0xa5 (5, 6, 9) | `7e76:12a1`, `78e4:10c5`, `316c`: 3, ~940 | RED DRAGON; 0xa5 on ROARK |
+  | 36b `dqk-36b-breath2`: steam, poison, lightning | 0x5a 0xcc 0x5b (0x0e) | `7e76:0ebf`, `10ab`: 2, ~790 | BLUE DRAGON (GREEN DRAGON if it breathes in a short run) |
+  | 36c `dqk-36c-mages`: the mages and BAKALI | 0x79 (2, 3), with 0x6c (3); 0x7a (0x0b); 0x7b (9); 0xc0 (6) | `7e76:0ad9`, `78e4:20c9`, `20dd`, `4207`: 4, ~190 | BAKALI FIGHTER; 0x79 on BALTHIR, 0x7b on WALKER; THENOL WIZARD |
+  | 36d `dqk-36d-draconians`: BAAZ and KAPAK | 0xbb (5); 0xc7 (2, 3) | `78e4:3f58`, `4830`: 2, ~560 | 0xbb on ROARK, 0xc7 on BALTHIR |
+  | 36e `dqk-36e-resist`: magic resistance | none: the roll at events 6 and 9 | `148f:02ed`: 1, 124 | SPECTRAL MINION, SKEL WARRIOR |
+
+  0x53 (part 38's) and 0xca (part 37's) share `12a1`, so 36a ports their
+  rows. 0x6c (part 37's) shares `0ad9`, so 36c ports it. 0x97 (`78e4:259d`,
+  the AURAKs' breath and bolt) stays `COK_FX_MISSING`. No event list holds it,
+  and its only removals (in 0xa0's and 0xa3's routines) go through
+  `148f:017d`, which runs a handler only for a node with flag 1. The AURAKs'
+  nodes have flag 0. Item carriers are unverified.
+
+  Magic resistance's stop cites `dqk 02ed` and `177e:1900` as if they were one
+  routine. They are not: `02ed` is the roll, and `177e:1900` is the caster
+  level, which `queen_caster_level` already ports. 02ed has no amount test,
+  and its chance (MR + 5 * (11 - level)) is a signed 16-bit word, where COK's
+  is a byte.
 
 ## Size
 
@@ -286,9 +315,11 @@ From part 32 (spell band c, 2026-11-22):
 - **Dispel Magic's clouds** (part 39): besides the cited `7fd8:12cc`, `10d9`
   reads `DS:c7e5` stale (Enlarge `02e8` writes it); `queen_band_c.c` keeps it
   as an unused local `stale`.
-- **Event 9's list** lacks 0x3f 0x4c 0x4f 0x7b 0xa5 0x5d (parts 36-38; part
-  35a ported 0x8a 0x8d 0x8e 0x8f 0x9e): a Haste, Slow or other event-9 target
-  holding one stops.
+- **Event 9's list** holds 0x3f 0x4c 0x4f 0x7b 0xa5 0x5d, but their rows are
+  still `COK_FX_MISSING`, so a Haste, Slow or other event-9 target holding one
+  stops. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
+  35a ported 0x8a 0x8d 0x8e 0x8f 0x9e.) Part 36 ports 0x7b (36c) and 0xa5
+  (36a); 0x3f (38) and 0x4c 0x4f 0x5d (37) remain.
 - **Unreachable today, guard if that changes:** ROB with "all" on a readied
   hammer frees it twice in the original (`6c70:293c`); in the port it would
   remove the next item. The AI's weapon swap (`queen_ai.c`, `chosen`) could
