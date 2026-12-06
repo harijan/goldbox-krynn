@@ -243,7 +243,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d")
+                 "undead_b", "undead_c", "undead_d", "resist")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -7682,7 +7682,8 @@ def effects_4(v, work, opts):
 # do not kill it). sleep: Sleep at ZOMBIE 2 by band_c2's (C, C, N, T): ZOMBIE 2 weighs 2, so event 9 runs with 0x35 pending
 # and 0x8d cancels it (0x9e and 0x8f run too); DS:c2eb is 0 at the menu and the tail (no save made), so 0x8f at event 9 leaves
 # DS:b2e7 0x64 (read in the original only: eclplay writes no save roll). The SPECTRAL MINION (MONCHA 21: 0x67 0x18 0x8f 0x5c 0x7e) cannot be the 0x7e
-# fixture yet: its magic resistance of 20 stops every spell's event 6 or 9 (dqk 02ed, unported), so 0x7e and 0x8e are put on
+# fixture yet: its magic resistance of 20 stopped every spell's event 6 or 9 (dqk 02ed, unported until part 36e; the resist flow
+# runs it now, so the MINION is a possible fixture, not the one this flow uses), so 0x7e and 0x8e are put on
 # WALKER's node 0 (his 0x5c) with dqk_modify, and band_c1's Hold Person run on him (C, C, E, \>, T, E): hold_7e, his save of
 # type 4 runs 0x7e (no damage type 0x10: nothing) and he is held as in band_c1; hold_8e, event 9 cancels the hold's 0x34.
 UNDEAD_A_ZOMBIE_2 = CAST_AUTO_SHARKMAN  # ZOMBIE 2's record (the list's index), at SHARKMAN 2's cell
@@ -7830,6 +7831,64 @@ def undead_a(v, work, opts):
     undead_a_sleep(v, work, zombie, opts)
     for name, (node, want, held) in UNDEAD_A_HOLD.items():
         undead_a_hold(v, work, wild, opts, name, node, want, held)
+
+
+# Part 36e (magic resistance, dqk 02ed): the flow resist. Band_b4's Cone of Cold (cone_save, band_a1_run: C, C, E, N, T) at the
+# second monster of a magic-resistant kind, on the open ground, the tail after T against eclplay's turn mark 03 (undead_a's
+# cone). BALTHIR casts at mage level 9, so the chance is the resistance + 5 * (11 - 9): 30 for the SPECTRAL MINION (magic
+# resistance 20), whose d100 is above it (not resisted: the cold takes 17, 92 -> 75), and 100 for the SKEL WARRIOR (90), which
+# always resists (the cold 0, 60 stays). Both are the second monster, record 7 (the cone's cell, SHARKMAN 2's), and the first
+# (record 6) keeps its hit points. Each tail's RandSeed is the original's (measured in the scoping probes, 2026-12-06: 31 and 26
+# draws past BALTHIR's menu).
+RESIST_MONSTER_RECORD = 7               # the second monster (the list's index), at the cone's cell (SHARKMAN 2's)
+RESIST_MARK = "03"                      # eclplay's turn mark of the cone's tail (01 BALTHIR's C, C, 02 WALKER's End)
+RESIST_CASES = {                        # name: (MONCHA id, its name, tail draws, tail RandSeed, its hit points at the menu, at the tail)
+    "minion": (21, "SPECTRAL MINION", 31, 0x8AF21E39, 92, 75),
+    "skel": (24, "SKEL WARRIOR", 26, 0x1A4CAA3C, 60, 60),
+}
+
+
+def resist_cone(v, work, glb, opts, name, monster, what, draws, seed, hp_menu, hp_tail):
+    """Cone of Cold at the second MONSTER (the flow resist, NAME): band_b4's save and keys; the cold is resisted (the damage 0)
+    or not by the monster's magic resistance (02ed), the tail compared with eclplay's turn mark by number."""
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=monster)))
+    save = cone_save()
+    o = cast_original(work, patched, save, f"resist-{name}", opts.verbose, band_a1_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / f"resist-{name}-save", save)
+    tail = o["tail"]
+    got = L.draws(m0, tail["seed"])
+    v.check((got, tail["seed"]) == (draws, seed), f"the original's tail after T (Cone of Cold at {what}) is {draws} draws past "
+            f"BALTHIR's menu, at {seed:#x}", f"{got} draws, {tail['seed']:#x}")
+    names = [cstr(bytes.fromhex(r)[0x68:0x78]) for r in o["menu"]["records"]]
+    v.check(names[RESIST_MONSTER_RECORD].startswith(what), f"record {RESIST_MONSTER_RECORD} is {what} 2 at the menu",
+            f"{names[RESIST_MONSTER_RECORD]!r}")
+    hp = (rec_byte(o["menu"]["records"][RESIST_MONSTER_RECORD], HIT_POINTS), rec_byte(tail["records"][RESIST_MONSTER_RECORD], HIT_POINTS))
+    v.check(hp == (hp_menu, hp_tail), f"{what} 2's hit points go {hp_menu} -> {hp_tail} (the cold {'resisted' if hp_menu == hp_tail else 'not resisted'})",
+            f"{hp[0]} -> {hp[1]}")
+    v.check(rec_byte(tail["records"][RESIST_MONSTER_RECORD - 1], HIT_POINTS) == rec_byte(o["menu"]["records"][RESIST_MONSTER_RECORD - 1], HIT_POINTS),
+            f"{what} 1 (record {RESIST_MONSTER_RECORD - 1}) keeps its hit points at the tail")
+    menu_chain = [list(n) for n in o["menu"]["chains"][RESIST_MONSTER_RECORD]]
+    tail_chain = [list(n) for n in tail["chains"][RESIST_MONSTER_RECORD]]
+    v.check(menu_chain == tail_chain, f"{what} 2's chain is unchanged at the tail ({name})", f"{menu_chain} -> {tail_chain}")
+    forgotten = rec_byte(tail["records"][CAST_BALTHIR], CAST_MEMO)
+    v.check(forgotten == BAND_B4_COLD | CAST_FORGOTTEN, "at the tail BALTHIR's Cone of Cold is forgotten (+0xce 0xdc)",
+            f"+0xce {forgotten:#x}")
+    p = turn_port(work, patched, f"resist-{name}", "CCENT", entry=entry)
+    mark = undead_a_mark(v, p, RESIST_MARK, f"Cone of Cold at {what} 2's tail", "CCENT")
+    if mark is None:
+        return
+    command_state(v, f"Cone of Cold at {what} 2 ({name}, turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Cone of Cold at {what} 2, turn mark {mark['number']})")
+    print(f"eclplay (resist, {name}) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def resist(v, work, opts):
+    """Part 36e's flow resist: Cone of Cold at the SPECTRAL MINION (resisted or not by magic resistance 20) and at the SKEL
+    WARRIOR (resisted by 90), each on the original's tail and eclplay's turn mark 03."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    for name, (monster, what, draws, seed, hp_menu, hp_tail) in RESIST_CASES.items():
+        resist_cone(v, work, glb, opts, name, monster, what, draws, seed, hp_menu, hp_tail)
 
 
 # Part 35b (the undead's hits): the real WRAITH (MONCHA 36: 0x67 0x65 0x62 0x5c), SPECTRE (25: 0x67 0x66 0x62 0x5c) and LICH
@@ -8298,6 +8357,8 @@ def main():
         undead_c(v, work, opts)
     if "undead_d" in flows:
         undead_d(v, work, opts)
+    if "resist" in flows:
+        resist(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
