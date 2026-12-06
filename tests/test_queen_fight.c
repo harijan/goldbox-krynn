@@ -12071,6 +12071,8 @@ static void test_spiders_bite(void)
     CHECK(game.effects.rolls.target == t->record && LOGGED("is POISONED") && !LOGGED("is Unaffected"));
     CHECK(cok_field_u8(L, t->record, COK_FIELD_STATUS) == 6 && cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0);
     CHECK(seed != game.vm.seed && LOGGED("is killed"));
+    cok_effect *poisoned = cok_character_find_effect(t, 0x37); /* kept by the kill: 0 minutes, value 0xff, flag 0 */
+    CHECK(poisoned != NULL && poisoned->duration == 0 && poisoned->value == 0xff && !poisoned->on_remove);
     battle_clear();
 
     /* The same d20 for 0x40 (bonus 0): 12 against 11 is made. "is Unaffected", no 0x37, no kill. */
@@ -12080,6 +12082,19 @@ static void test_spiders_bite(void)
     CHECK(game.effects.rolls.save_roll == (uint8_t)(sb + 12) && LOGGED("is Unaffected") && !LOGGED("is POISONED"));
     CHECK(cok_character_find_effect(t, 0x37) == NULL && cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 1);
     battle_clear();
+
+    /* The same made save at speed 0 and 4: the save's d20 and the "is Unaffected" wait, and at speed 4 the pause (1a62:0949,
+     * one draw unless var 0x12 is 0) after the add. Mutant: no pause. */
+    for (int speed = 0; speed < 5; speed += 4) {
+        spiders_bite_duel(&a, &t, 0x40);
+        cok_ecl_set_var(&game.vm, COK_VAR_SPEED, (uint16_t)speed);
+        game.vm.seed = seed_from(1, (const unsigned[]){20, 12, 12});
+        seed = game.vm.seed;
+        CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK && LOGGED("is Unaffected"));
+        CHECK(game.vm.seed == after_draws(seed, speed != 0 ? 3 : 2, 20));
+        cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+        battle_clear();
+    }
 
     /* 0x40 failed (a d20 of 1): poisoned and killed (the kill is on the 0x37 just added). */
     spiders_bite_duel(&a, &t, 0x40);
