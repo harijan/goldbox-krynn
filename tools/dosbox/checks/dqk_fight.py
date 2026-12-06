@@ -243,7 +243,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d", "mages", "draconians", "breath_cone", "breath_bolt", "resist")
+                 "undead_b", "undead_c", "undead_d", "mages", "golem_fire", "draconians", "breath_cone", "breath_bolt",
+                 "resist")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8566,6 +8567,132 @@ def breath_bolt(v, work, opts):
         print(f"eclplay (breath bolt, {k} E) ends {p['last']!r}", flush=True)
 
 
+# Part 37a (the IRON GOLEM and the fire monsters: 78e4:0d8c 210a 1347 10f3 1115 2214 2228 1b39 2152), the flow golem_fire. Five
+# cases, each the original's stop against eclplay's stop after the same keys, or its turn mark taken by number:
+# - cold: BALTHIR's Cone of Cold (cone_save, band_a1_run's keys C, C, E, N, T) at IRON GOLEM 2 (record 7, MONCHA 23, the real
+#   fixture): 0x4f cancels the cone's damage and gives no heal or slow (type 0x0a): both golems keep 80.
+# - minion cold: the same cone at FIRE MINION 2 (MONCHA 70): 0x86 doubles the cold, so FIRE MINION 2 goes 27 -> 0 (status 6,
+#   inactive) and FIRE MINION 1 keeps 27.
+# - golem strike: BALTHIR's strike at IRON GOLEM 2 by Aim's Target (AIM_TARGET_KEYS, undead_b_strike_run): 0x3c's need 3 is
+#   not met by BALTHIR's weapon, so no damage; the next menu (WALKER's) is 4 draws past BALTHIR's first (RandSeed 1ad549da).
+# - wizard strike: BALTHIR's strike at DARK WIZARD 2 (MONCHA 50) by Aim's Target: the wizards' set-up draws, then both wizards
+#   take their turns (the wizards keep 37); the fire shield 0x70 zaps BALTHIR; the next menu is 175 draws past his first.
+# - minion fire: Fireball (undead_c's fire keys C, C, E, T) at FIRE MINION 2 (MONCHA 70): 0x87 heals the minions by a byte
+#   (the fire's low byte) or cancels the fire; measured first (the values are printed, then fixed here).
+GOLEM_IRON = 23                         # MONCHA 23, IRON GOLEM (LOAD MONSTER x3)
+GOLEM_MINION = 70                       # MONCHA 70, FIRE MINION (LOAD MONSTER x5)
+GOLEM_WIZARD = 50                       # MONCHA 50, DARK WIZARD (LOAD MONSTER x18)
+GOLEM_CONE_TAIL = {                     # the tail after T (Cone of Cold): draws past BALTHIR's menu, and RandSeed
+    "iron": (25, 0x28390BDF),
+    "minion": (40, 0xFF9D6E76),
+}
+GOLEM_CONE_HP = {                       # record: (before, after) at the tail; record 7 is the second monster
+    "iron": {6: (80, 80), CAST_SHARKMAN_2: (80, 80)},
+    "minion": {6: (27, 27), CAST_SHARKMAN_2: (27, 0)},
+}
+GOLEM_STRIKE_DRAWS = (4, 0x1AD549DA)    # IRON GOLEM 2: WALKER's menu 4 draws past BALTHIR's first (the strike's draws)
+GOLEM_STRIKE_HP = (80, 80)              # IRON GOLEM 2 keeps 80: BALTHIR's weapon bonus is below 3 (0x3c, no damage)
+GOLEM_WIZARD_FIRST = 0x1A4CAA3C         # RandSeed at BALTHIR's first menu (the wizards' set-up draws)
+GOLEM_WIZARD_DRAWS = (175, 0xAF3B9CEF)  # WALKER's menu: 175 draws past BALTHIR's first, RandSeed af3b9cef
+GOLEM_WIZARD_HP = {6: 37, CAST_SHARKMAN_2: 37, CAST_BALTHIR: 61}   # both wizards keep 37 (0x70 zaps BALTHIR: 61 after)
+GOLEM_WIZARD_NODE = (0x74, 0x54)        # DARK WIZARD 2's 0x1c node value: 32 absorbed by the strike's damage after 0x70's doubling
+GOLEM_FIRE_KEYS = "CCET"                # undead_c's fire keys: Fireball memorised, C, C, E, T (cast_run_clw)
+GOLEM_FIRE_MARK = "03"                  # eclplay's turn mark of the fire's tail (undead_c's fire)
+
+
+def golem_cone(v, work, block, opts, name):
+    """Cone of Cold at the second monster (record 7) of block: the original's tail after T (GOLEM_CONE_TAIL), the records'
+    hit points (GOLEM_CONE_HP), the status and activity of a fallen minion, then eclplay's turn mark 03 by number (RandSeed,
+    records, blocks, turn list, effect chains)."""
+    save = cone_save()
+    o = cast_original(work, block, save, f"golem-{name}-cold", opts.verbose, band_a1_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / f"golem-{name}-cold-save", save)
+    tail = o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    want = GOLEM_CONE_TAIL[name]
+    v.check((draws, tail["seed"]) == want, f"the original's tail after T (Cone of Cold at {name} 2) is {want[0]} draws past "
+            f"BALTHIR's menu, at {want[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    v.check(tail["cell"] == BAND_B4_CELL, f"at the tail the cone's cell is {BAND_B4_CELL} (the second monster's)", f"{tail['cell']}")
+    hp = {r: (rec_byte(o["menu"]["records"][r], HIT_POINTS), rec_byte(tail["records"][r], HIT_POINTS)) for r in GOLEM_CONE_HP[name]}
+    v.check(hp == GOLEM_CONE_HP[name], f"the {name} golems' hit points at the tail are {GOLEM_CONE_HP[name]} (record 6 and 7)",
+            f"{hp}")
+    if name == "minion":
+        status = rec_byte(tail["records"][CAST_SHARKMAN_2], STATUS_AT)
+        active = rec_byte(tail["records"][CAST_SHARKMAN_2], ACTIVE_AT)
+        v.check((status, active) == (6, 0), "FIRE MINION 2 falls with status 6 and inactive (the cone doubled)",
+                f"status {status}, active {active}")
+    p = turn_port(work, block, f"golem-{name}-cold", MAGES_CONE_KEYS, entry=entry)
+    mark = undead_a_mark(v, p, MAGES_COLD_MARK, f"Cone of Cold at {name} 2's tail", MAGES_CONE_KEYS)
+    if mark is None:
+        return
+    command_state(v, f"Cone of Cold at {name} 2 (turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Cone of Cold, {name}, turn mark {mark['number']})")
+    print(f"eclplay (golem_fire, {name} cold) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def golem_strike(v, work, iron, opts):
+    """BALTHIR's strike at IRON GOLEM 2 (record 7) by Aim's Target: the next menu (WALKER's) is 4 draws past BALTHIR's first, and
+    the golem keeps 80 (the need of 0x3c: BALTHIR's bonus is below 3, so no damage)."""
+    first, s = mages_strike(v, work, iron, opts, "golem", {}, "BALTHIR's strike at IRON GOLEM 2 (the need 0x3c)")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == GOLEM_STRIKE_DRAWS, f"the original's RandSeed at WALKER's menu is {GOLEM_STRIKE_DRAWS[0]} draws "
+            f"past BALTHIR's, at {GOLEM_STRIKE_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp == GOLEM_STRIKE_HP, f"IRON GOLEM 2's hit points stay {GOLEM_STRIKE_HP[0]} (no damage: the need)", f"{hp}")
+
+
+def golem_wizard(v, work, wizard, opts):
+    """BALTHIR's strike at DARK WIZARD 2 (record 7) by Aim's Target: the next menu is 175 draws past his first, after both
+    wizards' turns; the wizards keep 37 and BALTHIR is at 61 (the zap is inside his 61); DARK WIZARD 2's 0x1c node goes 0x74
+    -> 0x54 (the strike's damage after the fire shield's doubling)."""
+    first, s = mages_strike(v, work, wizard, opts, "wizard", {}, "BALTHIR's strike at DARK WIZARD 2 (the fire shield 0x70)")
+    v.check(first["seed"] == GOLEM_WIZARD_FIRST, f"the original's RandSeed at BALTHIR's first menu is {GOLEM_WIZARD_FIRST:#x}",
+            f"{first['seed']:#x}")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == GOLEM_WIZARD_DRAWS, f"the original's RandSeed at WALKER's menu is {GOLEM_WIZARD_DRAWS[0]} draws "
+            f"past BALTHIR's, at {GOLEM_WIZARD_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = {r: rec_byte(s["records"][r], HIT_POINTS) for r in GOLEM_WIZARD_HP}
+    v.check(hp == GOLEM_WIZARD_HP, f"at WALKER's menu the wizards keep 37 and BALTHIR is at 61 (record 6, 7, 3)", f"{hp}")
+    node = [n[2] for n in s["chains"][CAST_SHARKMAN_2] if n[0] == 0x1C]
+    v.check(node == [GOLEM_WIZARD_NODE[1]], f"DARK WIZARD 2's Mirror Image node is value {GOLEM_WIZARD_NODE[1]:#x} (was "
+            f"{GOLEM_WIZARD_NODE[0]:#x})", f"{node}")
+
+
+def golem_minion_fire(v, work, minion, opts):
+    """Fireball (undead_c's fire keys) at FIRE MINION 2 (record 7): the fire's 0x87 heals by a byte or cancels, measured first.
+    The values are printed (v.ok) until they are fixed here; eclplay's turn mark 03 is compared by number."""
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: UNDEAD_C_FIREBALL}})
+    o = cast_original(work, minion, save, "golem-minion-fire", opts.verbose, undead_c_run(GOLEM_FIRE_KEYS))
+    m0, stop = o["menu"]["seed"], o["stop"]
+    draws = L.draws(m0, stop["seed"])
+    hp = {r: (rec_byte(o["menu"]["records"][r], HIT_POINTS), rec_byte(stop["records"][r], HIT_POINTS)) for r in (6, CAST_SHARKMAN_2)}
+    v.ok("golem_fire (minion fire): the original's stop", f"{draws} draws, RandSeed {stop['seed']:#x}, hit points {hp}, "
+         f"DS:b7f4 {o['b7f4']}")
+    entry = saved_entry(work / "golem-minion-fire-save", save)
+    p = turn_port(work, minion, "golem-minion-fire", GOLEM_FIRE_KEYS, entry=entry)
+    mark = undead_a_mark(v, p, GOLEM_FIRE_MARK, "Fireball's tail at FIRE MINION 2", GOLEM_FIRE_KEYS)
+    if mark is None:
+        return
+    command_state(v, f"Fireball at FIRE MINION 2 (turn mark {mark['number']})", stop, mark, m0)
+    chains_agree(v, stop["chains"], mark["base"].with_suffix(".effects"), f" (Fireball, FIRE MINION, turn mark {mark['number']})")
+    print(f"eclplay (golem_fire, minion fire) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def golem_fire(v, work, opts):
+    """Part 37a's flow golem_fire: the IRON GOLEM's cold, the FIRE MINION's cold, the IRON GOLEM's strike, the DARK WIZARD's
+    strike (the fire shield) and Fireball at the FIRE MINION, each against eclplay."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    iron = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GOLEM_IRON)))
+    minion = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GOLEM_MINION)))
+    wizard = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GOLEM_WIZARD)))
+    golem_cone(v, work, iron, opts, "iron")
+    golem_cone(v, work, minion, opts, "minion")
+    golem_strike(v, work, iron, opts)
+    golem_wizard(v, work, wizard, opts)
+    golem_minion_fire(v, work, minion, opts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -8695,6 +8822,8 @@ def main():
         undead_d(v, work, opts)
     if "mages" in flows:
         mages(v, work, opts)
+    if "golem_fire" in flows:
+        golem_fire(v, work, opts)
     if "draconians" in flows:
         draconians(v, work, opts)
     if "breath_cone" in flows:
