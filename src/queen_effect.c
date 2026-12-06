@@ -1078,6 +1078,128 @@ static bool gaze(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 36f: the AURAKs' breath and energy bolt (0x97). 78e4:259d is on no event list and no code pushes 0x97 as an id
+ * (the scan of every segment finds the constant only in 0xa0's and 0xa3's removals, 148f:017d(c, 0x97, NULL)), and 017d
+ * runs a handler only for a node of flag 1 (the AURAKs' MONCHA nodes are flag 0). So only a flag-1 removal reaches it,
+ * and no ported path makes one: ported for completeness, with repo tests (as 0x7c). The breath and the bolts are read
+ * from the disassembly. */
+
+/* The combatants around c (5d71:07d7 at its cell, range 1, any direction, size 1): the last listed (from 2) on another
+ * side (the words +0x66 unequal) is *found, NULL for none. Outside a battle the list reads the battle's freed tables:
+ * a stop. */
+static bool aurak_find(cok_adventure *game, cok_character *c, cok_character **found)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    *found = NULL;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the AURAKs' breath outside a battle (the battle's list)",
+                                     "dqk 78e4:259d outside combat (5d71:07d7)");
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 1, 0xff, 1)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around the AURAKs (dqk 78e4:259d, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    for (uint8_t k = 2; k <= combat->listed_count; ++k) {
+        cok_character *t = listed_record(game, k, "dqk 78e4:2635");
+        if (t == NULL) return false;
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) !=
+            cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE))
+            *found = t;
+    }
+    return true;
+}
+
+/* The breath on found (26a1..273c): "Breathes!" (row 10, waited), a type-3 save (148f:1886, bonus 0). Made: 10 damage
+ * (queen_cast_damage's save kind 0 changes nothing when saved). Failed: 20 damage, then 0x21 "is blinded" (0 minutes,
+ * value 0, flag 0, save kind 0 and not saved), then the holder's turn ends (51c2:0c11: only a failed save ends it
+ * here). */
+static bool aurak_breathe(cok_adventure *game, cok_character *c, cok_character *found)
+{
+    bool made;
+    if (!cok_arena_say(game, c, "Breathes!", 10, true)) return false;
+    if (!queen_save(game, found, 3, 0, &made)) return false;
+    if (made) return queen_cast_damage(game, found, 10, 0, true);
+    if (!queen_cast_damage(game, found, 20, 0, false)) return false;
+    if (!cok_cast_add_effect(game, found, 0x21, 0, 0, false, 0, false, "is blinded")) return false;
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* One energy bolt at t (2802..280d, and 2827..284a for the second): 1d8 + 2 of damage (148f:199e's dice count stored in
+ * rolls.dice; the byte of cok_dice_count is zero-extended, and 1d8 + 2 never passes 10), kind 0, not saved. */
+static bool aurak_bolt(cok_adventure *game, cok_character *t)
+{
+    uint16_t amount = (uint16_t)(cok_dice_count(&game->vm.seed, 1, 8, &game->effects.rolls.dice) + 2);
+    return queen_cast_damage(game, t, amount, 0, false);
+}
+
+/* The energy bolts (2754..285a): the computer's aim (queen_targets, spell 0x82, the selected member casting) until two
+ * bolts are fired or no target is picked (targets[1] NULL, or not done: no read of it). Each fires "Fires An Energy
+ * Bolt!" (row 10, waited), the missile (slot 0x13, one frame, delay 0x1e) from the holder's cell to the target's, and a
+ * bolt. A target still active after the first gets a second bolt at once, without a new missile, and the loop ends.
+ * The holder's turn ends once any bolt is fired. Outside a battle the aim is the camp's picker (2d99:0fd1): a stop. */
+static bool aurak_bolts(cok_adventure *game, cok_character *c)
+{
+    cok_combat *combat = &game->combat;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    enum { AURAK_AIM = 0x82 }; /* the spell the computer aims (DS:c6ed's 0x82) */
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the AURAKs' energy bolts outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(78e4:259d)");
+        return false;
+    }
+    bool ended = false;
+    unsigned n = 0;
+    while (n < 2) {
+        bool done;
+        if (!queen_targets(game, caster, AURAK_AIM, true, &done)) return false;
+        if (game->vm.abort) return true;
+        if (game->spell_targets[1] == NULL || !done) break;
+        cok_character *t = queen_first_target(game);
+        if (t == NULL) return false;
+        ++n;
+        if (!cok_arena_say(game, c, "Fires An Energy Bolt!", 10, true)) return false;
+        if (!cok_arena_missile_frames(game, 0x13)) return false;
+        if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                               cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 1, 0x1e))
+            return false;
+        if (!aurak_bolt(game, t)) return false;
+        if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) != 0 && n == 1) {
+            if (!aurak_bolt(game, t)) return false;
+            ++n;
+        }
+        ended = true;
+    }
+    if (ended) cok_combat_end_turn(c);
+    return true;
+}
+
+/* 78e4:259d (0x97; no flag test). The node's value is 3 in round 0 (no cap). A first d100 above 75 does nothing. Else,
+ * with a value, a second d100 at or under 25 breathes on the last combatant around c on another side, if one is
+ * listed: the value counts down. Otherwise (value 0, the second draw above 25, or none listed) the bolts. */
+static bool aurak_run(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (effect == NULL) return no_node(game, 0x97, 0x259d);
+    if (r->round == 0) effect->value = 3;
+    if (cok_dice(&game->vm.seed, 1, 100) > 75) return true;
+    if (effect->value != 0 && cok_dice(&game->vm.seed, 1, 100) <= 25) {
+        cok_character *found;
+        if (!aurak_find(game, c, &found)) return false;
+        if (found != NULL) {
+            if (!aurak_breathe(game, c, found)) return false;
+            effect->value = (uint8_t)(effect->value - 1);
+            return true;
+        }
+    }
+    return aurak_bolts(game, c);
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1234,6 +1356,9 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return mummy_fear(game, c);
     case COK_FX_QUEEN_GAZE:
         return gaze(game, c);
+    /* part 36f: the AURAKs' breath and energy bolt (0x97, a flag-1 removal only; no flag test) */
+    case COK_FX_QUEEN_AURAK:
+        return aurak_run(game, c, effect);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

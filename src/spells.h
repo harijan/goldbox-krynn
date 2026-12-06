@@ -413,6 +413,9 @@ typedef enum {
     COK_FX_QUEEN_MUMMY_FEAR,        /* 0xab (78e4:36db): the MUMMY's fear at the battle's set-up */
     COK_FX_QUEEN_GAZE,              /* 0x7c (7e76:11d6): the VAMPIREs' gaze, Charm Person (0x0a) cast */
     COK_FX_QUEEN_NAUSEATED,         /* 0x94 (78e4:250b): 0x89's on the GHAST, the attack roll 2 worse */
+    /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
+    COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
+                                       removal (148f:017d) reaches it */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
