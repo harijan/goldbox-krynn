@@ -11816,6 +11816,8 @@ static void test_shadow_immolate(void)
     CHECK(game.vm.seed != 5);
     CHECK(hp_of(b) >= 34 && hp_of(b) < 40 && hp_of(c) >= 34 && hp_of(c) < 40);
     CHECK(hp_of(a) == 40 && hp_of(e) == 40 && hp_of(f) == 40);
+    /* Pinned (seed 5): b loses 1 and c 4, each from its own 1d6 (mutants: the dice drawn once for both, another die). */
+    CHECK(game.vm.seed == 0xe619bbc8 && hp_of(b) == 39 && hp_of(c) == 36);
     battle_clear();
     /* Alone, or with an ally beside it: the draws are the say's alone (the same seed after cok_arena_say by itself),
      * the damage type is 1 with the ally there (set before the side test), and the ally is not hurt. */

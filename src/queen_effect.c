@@ -1638,14 +1638,18 @@ static bool shadow_immolate(cok_adventure *game, cok_character *c)
         return false;
     }
     if (!cok_arena_say(game, c, "immolates", 10, true)) return false;
-    if (combat->listed_count > SHADOW_FRAME + 1) {
+    /* The count is read once, after the say (2fba: SI = DS:c2dd - 1 bounds the second loop). The damage's events (event
+     * 6, a death's 0x0d) may list again and change DS:c2dd: the original's loop does not see that, and a larger count
+     * here would read past the frame. */
+    unsigned count = combat->listed_count;
+    if (count > SHADOW_FRAME + 1) {
         cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:2f61 copies more than 8 listed records into its frame");
         return false;
     }
     uint8_t frame[SHADOW_FRAME];
-    for (unsigned k = 2; k <= combat->listed_count; ++k) frame[k - 2] = combat->listed[k].index;
+    for (unsigned k = 2; k <= count; ++k) frame[k - 2] = combat->listed[k].index;
     unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
-    for (unsigned k = 1; k < combat->listed_count; ++k) {
+    for (unsigned k = 1; k < count; ++k) {
         cok_character *t = shadow_record(game, frame[k - 1]);
         if (t == NULL) return false;
         if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0) continue;
