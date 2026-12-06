@@ -1981,11 +1981,13 @@ static void test_dark_queen_constitution(void)
 static uint8_t resist_level_value;
 static bool resist_level_fail;
 static unsigned resist_level_calls;
+static uint8_t resist_level_spell;
 
 static bool resist_level_hook(cok_effects *e, uint8_t spell, uint8_t *level, void *context)
 {
-    (void)spell, (void)context;
+    (void)context;
     ++resist_level_calls;
+    resist_level_spell = spell;
     if (resist_level_fail) {
         snprintf(e->error, sizeof e->error, "stub caster level stop");
         e->failed = true;
@@ -2059,6 +2061,19 @@ static void test_dark_queen_resist(void)
     s = seed_d100(56);
     CHECK(resist_run(&dfx, c, 5, 0x33, 0, s) && dvm.seed == seed_after(s) && resist_level_calls == 2);
     CHECK(dfx.rolls.amount == 7 && dfx.rolls.amount16 == 7 && dfx.rolls.pending == 0x33);
+    /* The level asked is the spell's (DS:b2ea pushed to 177e:1900), and event 9 rolls as event 6 does. */
+    dfx.rolls.spell = 0x2a;
+    resist_level_spell = 0;
+    s = seed_d100(55);
+    c->record[0xcc] = 5;
+    dfx.rolls.pending = 0x33;
+    dfx.rolls.damage_type = 0;
+    dfx.rolls.amount = 7;
+    dfx.rolls.amount16 = 7;
+    dvm.seed = s;
+    CHECK(cok_effects_dispatch(&dfx, c, 9) && dvm.seed == seed_after(s) && resist_level_spell == 0x2a);
+    CHECK(dfx.rolls.amount == 0 && dfx.rolls.amount16 == 0 && dfx.rolls.pending == 0);
+    dfx.rolls.spell = 0;
     /* Magic damage with no effect pending rolls too (the damage is 0; the pending stays 0). */
     CHECK(resist_run(&dfx, c, 5, 0, 8, seed_d100(55)) && dfx.rolls.amount == 0 &&
           dfx.rolls.amount16 == 0 && dfx.rolls.pending == 0);
