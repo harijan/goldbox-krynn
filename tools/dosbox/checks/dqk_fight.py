@@ -1762,26 +1762,37 @@ COMPUTER = (0x5045, 0x0891)     # the computer's dispatch: push [bp+8] before it
 TAIL_SECONDS = 120
 
 
-def to_menu(box):
+def to_menu(box, computer_first=False):
     """The first turn's command menu (step 4, part 10b) in an entered box, RandSeed set: the
     turn's trap (5045:078b, held) is given back, and 5045:08cf, the party's dispatch, is spun in
     the same copies (EB FE over its two bytes at +0x144, the routine's entry). The state is read
     at the turn (078b) and at the menu (08cf), and DS:ad67, the selected record, at the menu. Then
     08cf is given back, the menu drawn and waiting (the emulation paused). The returned keys are
     snapshot's, at the menu (placement's), with the turn's state as `turn`, the menu spin's
-    `menu_held`, `menu_polls`, `menu_traps`, `handle` (078b's copies) and `purges`."""
+    `menu_held`, `menu_polls`, `menu_traps`, `handle` (078b's copies) and `purges`. COMPUTER_FIRST: menu_from_turn's."""
     purges_at_seed = purges(box)
     box.keys("\\r")                 # the 'monsters' PRESS KEY (field_original's keys)
     box.settled(tolerance=64)
     box.keys("\\r")                 # the 'loaded' PRESS KEY
     box.settled(tolerance=64)
     box.keys("\\r")                 # SETUP MONSTERS, APPROACH, COMBAT: the battle begins
-    return menu_from_turn(box, purges_at_seed)
+    return menu_from_turn(box, purges_at_seed, computer_first)
 
 
-def menu_from_turn(box, purges_at_seed):
+def party_turn(box):
+    """DS:ad67, the selected record, is a party member's (its +0x18c, the computer's byte, 0: undead_b_original's test)."""
+    seg, off = (int(x, 16) for x in selected(box).split(":"))
+    return box.read(seg * 16 + off + 0x18C, 1)[0] == 0
+
+
+def menu_from_turn(box, purges_at_seed, computer_first=False):
     """to_menu's stop once the key that begins the battle is typed: 5045:078b trapped (at_placement),
-    then 08cf in its copies, as to_menu says. Shared with the walk flow."""
+    then 08cf in its copies, as to_menu says. Shared with the walk flow. COMPUTER_FIRST: the first
+    turn is a computer's (a DARK WIZARD's fireball before BALTHIR's menu). Its texts' timed waits
+    (1df9:052a) stop the polls as the spin does, so 08cf's 1.5 s hold alone reads "held" in the
+    middle of that turn, with draws still to come (the golem_fire wizard case read 2553-2556 draws
+    from the seed where the menu is at 2724). Then the hold is taken again until DS:ad67 is a party
+    member's (party_turn) and RandSeed stays put over it."""
     handle = at_placement(box)      # the placement made (placed), the turn's spin held
     box.settled(tolerance=64)
     held, polls, polls_held = L.held(box, handle)
@@ -1792,6 +1803,12 @@ def menu_from_turn(box, purges_at_seed):
         box.write(addr, b"\xeb\xfe")
     L.untrap(box, handle)           # 078b given back: the turn runs on to 08cf
     menu_held, menu_polls, menu_polls_held = L.held(box, menu, seconds=1.5)
+    end, seed = time.monotonic() + COMBAT_SECONDS, None
+    while computer_first and not (menu_held and party_turn(box) and box.ds_dword(L.DS_SEED) == seed):
+        if time.monotonic() > end:
+            raise cokbox.BoxError(f"the party's first menu (5045:08cf) is not held in {COMBAT_SECONDS} s")
+        seed = box.ds_dword(L.DS_SEED)
+        menu_held, menu_polls, menu_polls_held = L.held(box, menu, seconds=1.5)
     at_menu = snapshot(box)
     selected = "%04x:%04x" % (box.ds_word(0xAD69), box.ds_word(0xAD67))
     box.write_paused(menu)
@@ -4901,13 +4918,14 @@ def cast_run_abort(box, menu, work, tag):
     return out
 
 
-def cast_original(work, patched, data, tag, verbose, run):
-    """The original's run of the fixture DATA (the saved game) from BALTHIR's first menu (to_menu), then RUN's steps."""
+def cast_original(work, patched, data, tag, verbose, run, computer_first=False):
+    """The original's run of the fixture DATA (the saved game) from BALTHIR's first menu (to_menu, COMPUTER_FIRST as its),
+    then RUN's steps."""
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=900,
                     files={**L.files(patched), "SAVE/SAVGAMA.QSV": data}) as box:
         enter(box)
         box.set_seed(SEED)
-        menu = to_menu(box)
+        menu = to_menu(box, computer_first)
         out = run(box, menu, work, tag)
     out["menu"] = menu
     return out
@@ -8259,12 +8277,12 @@ MAGES_AC = 0x18E                        # a record's armour class (+0x18e); AC b
 MAGES_ARMOUR_AC = 11                    # the struck wizard's AC gain: 50 -> 61 (0x11 raises it to 0x39, then 0x7a's 4)
 
 
-def mages_strike(v, work, block, opts, name, changes, what):
+def mages_strike(v, work, block, opts, name, changes, what, computer_first=False):
     """BALTHIR's node 1 (changes), his strike at the monster by Aim's Target (AIM_TARGET_KEYS), the next menu (WALKER's)
     compared with eclplay's stop after the same keys (RandSeed, records, combat blocks, turn list, effect chains, screen).
-    Returns the original's first menu and the stop."""
+    Returns the original's first menu and the stop. COMPUTER_FIRST: to_menu's (a monster acts before BALTHIR)."""
     save = dqk_modify.modified(changes, {})
-    o = cast_original(work, block, save, f"mages-{name}", opts.verbose, undead_b_strike_run)
+    o = cast_original(work, block, save, f"mages-{name}", opts.verbose, undead_b_strike_run, computer_first)
     entry = saved_entry(work / f"mages-{name}-save", save)
     s = o["next"]
     tag = f"{what} (WALKER's menu)"
@@ -8575,8 +8593,10 @@ def breath_bolt(v, work, opts):
 #   inactive) and FIRE MINION 1 keeps 27.
 # - golem strike: BALTHIR's strike at IRON GOLEM 2 by Aim's Target (AIM_TARGET_KEYS, undead_b_strike_run): 0x3c's need 3 is
 #   not met by BALTHIR's weapon, so no damage; the next menu (WALKER's) is 4 draws past BALTHIR's first (RandSeed 1ad549da).
-# - wizard strike: BALTHIR's strike at DARK WIZARD 2 (MONCHA 50) by Aim's Target: the 175 draws to WALKER's menu hold DARK
-#   WIZARD 1's fireball at the party (BALTHIR 106 -> 61, 'CINDER' killed) and the strike, which takes one of DARK WIZARD 2's
+# - wizard strike: BALTHIR's strike at DARK WIZARD 2 (MONCHA 50) by Aim's Target. A DARK WIZARD (initiative 9) acts first:
+#   its fireball at the party (BALTHIR 106 -> 61, 'CINDER' killed) comes before BALTHIR's first menu, which is waited for by
+#   to_menu's computer_first (the fireball's timed texts stop the polls, so the plain 1.5 s hold read the seed mid-fireball:
+#   2553-2556 draws, a flake). The 6 draws from BALTHIR's menu to WALKER's are the strike, which takes one of DARK WIZARD 2's
 #   images (0x1c 0x74 -> 0x54, "lost an image": the damage cancelled before 0x70 in the chain), so 0x70 runs on 0 damage and
 #   zaps no one (no stop: the row runs). The zap itself is repo-tested (test_golem_fire_shield).
 # - minion fire: Fireball (undead_c's fire keys C, C, E, T): T takes the aim's first target, BALTHIR's own cell, so the burst
@@ -8595,9 +8615,9 @@ GOLEM_CONE_HP = {                       # record: (before, after) at the tail; r
 }
 GOLEM_STRIKE_DRAWS = (4, 0x1AD549DA)    # IRON GOLEM 2: WALKER's menu 4 draws past BALTHIR's first (the strike's draws)
 GOLEM_STRIKE_HP = (80, 80)              # IRON GOLEM 2 keeps 80: BALTHIR's weapon bonus is below 3 (0x3c, no damage)
-GOLEM_WIZARD_FIRST = 0x1A4CAA3C         # RandSeed at BALTHIR's first menu (the wizards' set-up draws)
-GOLEM_WIZARD_DRAWS = (175, 0xAF3B9CEF)  # WALKER's menu: 175 draws past BALTHIR's first, RandSeed af3b9cef
-GOLEM_WIZARD_HP = {6: 37, CAST_SHARKMAN_2: 37, CAST_BALTHIR: 61}   # both wizards keep 37; BALTHIR 61 (DARK WIZARD 1's fireball)
+GOLEM_WIZARD_FIRST = 0xF48EB1E5         # RandSeed at BALTHIR's first menu: 2724 draws from SEED (after the first wizard's fireball)
+GOLEM_WIZARD_DRAWS = (6, 0xAF3B9CEF)    # WALKER's menu: 6 draws past BALTHIR's first (the strike), RandSeed af3b9cef
+GOLEM_WIZARD_HP = {6: 37, CAST_SHARKMAN_2: 37, CAST_BALTHIR: 61}   # at both menus: the wizards 37; BALTHIR 61 (the fireball)
 GOLEM_WIZARD_NODE = (0x74, 0x54)        # DARK WIZARD 2's 0x1c (Mirror Image) value: one image lost to the strike (its damage cancelled)
 GOLEM_FIRE_KEYS = "CCET"                # undead_c's fire keys: Fireball memorised, C, C, E, T (cast_run_clw)
 GOLEM_FIRE_MARK = "03"                  # eclplay's turn mark of the fire's tail (undead_c's fire)
@@ -8646,20 +8666,23 @@ def golem_strike(v, work, iron, opts):
 
 
 def golem_wizard(v, work, wizard, opts):
-    """BALTHIR's strike at DARK WIZARD 2 (record 7) by Aim's Target: the next menu is 175 draws past his first (DARK WIZARD 1's
-    fireball at the party and the strike); the wizards keep 37 and BALTHIR is at 61 (the fireball's 45); DARK WIZARD 2's 0x1c
-    node goes 0x74 -> 0x54 (one image lost: the strike's damage cancelled before 0x70, which then zaps no one)."""
-    first, s = mages_strike(v, work, wizard, opts, "wizard", {}, "BALTHIR's strike at DARK WIZARD 2 (the fire shield 0x70)")
-    v.check(first["seed"] == GOLEM_WIZARD_FIRST, f"the original's RandSeed at BALTHIR's first menu is {GOLEM_WIZARD_FIRST:#x}",
-            f"{first['seed']:#x}")
+    """BALTHIR's strike at DARK WIZARD 2 (record 7) by Aim's Target. A DARK WIZARD acts first (its fireball: BALTHIR 106 -> 61),
+    so BALTHIR's first menu is waited for past that turn (to_menu's computer_first). The next menu is 6 draws past his first
+    (the strike); at both menus the wizards are at 37 and BALTHIR at 61; DARK WIZARD 2's 0x1c node goes 0x74 -> 0x54 between
+    them (one image lost: the strike's damage cancelled before 0x70, which then zaps no one)."""
+    first, s = mages_strike(v, work, wizard, opts, "wizard", {}, "BALTHIR's strike at DARK WIZARD 2 (the fire shield 0x70)",
+                            computer_first=True)
+    v.check(first["seed"] == GOLEM_WIZARD_FIRST, f"the original's RandSeed at BALTHIR's first menu is {GOLEM_WIZARD_FIRST:#x} "
+            "(after the first DARK WIZARD's fireball)", f"{first['seed']:#x}")
     draws = L.draws(first["seed"], s["seed"])
     v.check((draws, s["seed"]) == GOLEM_WIZARD_DRAWS, f"the original's RandSeed at WALKER's menu is {GOLEM_WIZARD_DRAWS[0]} draws "
             f"past BALTHIR's, at {GOLEM_WIZARD_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
-    hp = {r: rec_byte(s["records"][r], HIT_POINTS) for r in GOLEM_WIZARD_HP}
-    v.check(hp == GOLEM_WIZARD_HP, f"at WALKER's menu the wizards keep 37 and BALTHIR is at 61 (record 6, 7, 3)", f"{hp}")
-    node = [n[2] for n in s["chains"][CAST_SHARKMAN_2] if n[0] == 0x1C]
-    v.check(node == [GOLEM_WIZARD_NODE[1]], f"DARK WIZARD 2's Mirror Image node is value {GOLEM_WIZARD_NODE[1]:#x} (was "
-            f"{GOLEM_WIZARD_NODE[0]:#x})", f"{node}")
+    hp = [{r: rec_byte(m["records"][r], HIT_POINTS) for r in GOLEM_WIZARD_HP} for m in (first, s)]
+    v.check(hp == [GOLEM_WIZARD_HP] * 2, f"at BALTHIR's and WALKER's menus the wizards are at 37 and BALTHIR at 61 (record 6, "
+            "7, 3)", f"{hp}")
+    node = [[n[2] for n in m["chains"][CAST_SHARKMAN_2] if n[0] == 0x1C] for m in (first, s)]
+    v.check(node == [[GOLEM_WIZARD_NODE[0]], [GOLEM_WIZARD_NODE[1]]], f"DARK WIZARD 2's Mirror Image node goes from value "
+            f"{GOLEM_WIZARD_NODE[0]:#x} at BALTHIR's menu to {GOLEM_WIZARD_NODE[1]:#x} at WALKER's", f"{node}")
 
 
 def golem_minion_fire(v, work, minion, opts):
