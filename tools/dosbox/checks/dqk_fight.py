@@ -8574,7 +8574,8 @@ def breath_cone(v, work, opts):
 # (44 draws), 0x858111c2 at 6 E (92 draws; still that at 10 E). At 2 E one ray goes through TIMASALIN and BALTHIR (61 -> 51,
 # 106 -> 96) and FIRESHADOW 2 (record 7)'s 0xc6 value 0xff -> 0 (fired). At 6 E FIRESHADOW 1 (record 6)'s value is 1: set, not
 # fired (its aim did not pass, or an ally was in the line). Not in this flow: the immolation 0xa1 (78e4:2f61; no measured damage,
-# the say is the only thing seen before the melee), and the melee ids 0xc9 0xc5 0xc4 (part 37e's). Each menu is compared with
+# the say is the only thing seen before the melee). The melee ids 0xc9 0xc5 0xc4 (part 37e's) are ported too, and flow
+# greenfire measures 0xc5; the scoping found no FIRESHADOW melee in the first 10 E here. Each menu is compared with
 # eclplay's stop after as many E (RandSeed, records, blocks, turn list, effect chains, the whole screen).
 SHADOW_FIRESHADOW = 40                  # the FIRESHADOW (LOAD MONSTER 40, x9), two on the open ground: records 6 and 7
 SHADOW_FIRESHADOWS = (6, 7)
