@@ -243,7 +243,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d")
+                 "undead_b", "undead_c", "undead_d", "breath_cone")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8171,6 +8171,104 @@ def undead_d(v, work, opts):
     undead_d_stench(v, work, opts)
 
 
+# Part 36a (the dragons' cone breath, dqk 7e76:12a1 on event 0x0e), the flow breath_cone. Two cases:
+# - breath: the real RED DRAGON x2 (MONCHA 45: 0x54 on records 6 and 7) on the open ground, E typed at every party menu
+#   (undead_b_original). At the menu after 3 E RED DRAGON 2 casts a spell (25/12/12/12/25/12 off the party, no breath: the
+#   dragons' nodes stay 0xff). The menu after 6 E is after RED DRAGON 1's breath in round 0 (its node 0xff -> 2, the
+#   round sets 3 and one breath takes one): TIMASALIN 0 (failed, 49 -> 0), BALTHIR 50 (made, 94 -> 50), WALKER 13 (made,
+#   57 -> 13).
+#   Each menu is compared with eclplay's stop after as many E (RandSeed, records, blocks, turn list, effect chains, the
+#   screen).
+# - chromatic: ROARK's node 2 = 0xa5 (78e4:316c: cancels all) in the dungeon (fight_block), TIMASALIN's Move into ROARK,
+#   Yes (ALLY_YES_KEYS): the tail's 4 draws, RandSeed 0x6e21bac8 (as undead_c's bonus case), ROARK keeps 98 hit points.
+#   eclplay's turn mark 01, taken by number.
+# Unmeasured (checks.md): the WHITE, BLACK and DEATH dragons, 0xca, the side test's cancel, 0x49 on a target.
+BREATH_CONE_RED = 45                    # RED DRAGON (MONCHA 45), two on the open ground: records 6 and 7
+BREATH_CONE_COUNTS = (3, 6)             # E typed before the menus compared: the spell turn, the breath
+BREATH_CONE_DRAGONS = (6, 7)            # the dragons' records in the list
+BREATH_CONE_SEEDS = {3: 0x4129C848, 6: 0x9220AD5C}      # RandSeed at the menus (measured 2026-12-06)
+BREATH_CONE_DRAWS = {3: 174, 6: 250}    # RandSeed draws past the first menu at those menus
+BREATH_CONE_NODES = {3: (0xFF, 0xFF), 6: (2, 0xFF)}     # the dragons' 0x54 values (records 6, 7) at each menu
+BREATH_CONE_HP = {6: (109, 0, 66, 50, 73, 13)}          # the party's hit points at the menu after 6 E (records 0-5)
+BREATH_CONE_SPELL_DROP = (25, 12, 12, 12, 25, 12)       # the party's hit points lost at the menu after 3 E (a spell)
+BREATH_CONE_BREATH = 0x54               # RED DRAGON's node
+BREATH_CONE_ROARK_CHROMATIC = 0xA5      # ROARK's node 2 for the chromatic case (CHROMATIC DRAGN's id)
+BREATH_CONE_CHROMATIC = (4, 0x6E21BAC8) # the tail's draws past the menu and RandSeed at the stop (as undead_c's bonus)
+BREATH_CONE_ROARK_HP = 98               # ROARK keeps his hit points (the cancel): at the menu and at the stop
+
+
+def breath_cone_breath(v, work, wild, opts):
+    """The breath: the original's menus after 3 and 6 E (undead_b_original) against eclplay's stops after as many E."""
+    patched = wild[BREATH_CONE_RED]
+    o = undead_b_original(work, patched, "breath-cone", BREATH_CONE_COUNTS, opts.verbose)
+    base = o["menu"]["seed"]
+    prev = base
+    for k in BREATH_CONE_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the RED DRAGON's fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        draws = L.draws(base, s["seed"])
+        v.check(s["seed"] == BREATH_CONE_SEEDS[k] and draws == BREATH_CONE_DRAWS[k],
+                f"the original's RandSeed at {tag} is {BREATH_CONE_SEEDS[k]:#x}, {BREATH_CONE_DRAWS[k]} draws past the "
+                "first menu", f"{draws} draws, {s['seed']:#x}")
+        nodes = tuple(n[2] for i in BREATH_CONE_DRAGONS for n in s["chains"][i] if n[0] == BREATH_CONE_BREATH)
+        v.check(nodes == BREATH_CONE_NODES[k], f"the dragons' 0x54 values at {tag} are {BREATH_CONE_NODES[k]} (records "
+                f"{BREATH_CONE_DRAGONS})", f"{nodes}")
+        hp = tuple(rec_byte(s["records"][i], HIT_POINTS) for i in range(PARTY))
+        if k == BREATH_CONE_COUNTS[0]:
+            first = tuple(rec_byte(o["menu"]["records"][i], HIT_POINTS) for i in range(PARTY))
+            drops = tuple(a - b for a, b in zip(first, hp))
+            v.check(drops == BREATH_CONE_SPELL_DROP, f"at {tag} nothing breathes: RED DRAGON 2's spell takes "
+                    f"{BREATH_CONE_SPELL_DROP} off the party (ROLAND to WALKER), no breath", f"{first} -> {hp}")
+        if k in BREATH_CONE_HP:
+            v.check(hp[:6] == BREATH_CONE_HP[k], f"the party's hit points at {tag} are {BREATH_CONE_HP[k]} (ROLAND, "
+                    "TIMASALIN, CINDER, BALTHIR, ROARK, WALKER)", f"{hp}")
+        p = melee_port(work, patched, f"breath-cone-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, prev)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        print(f"eclplay (breath_cone, {k} E) ends {p['last']!r}", flush=True)
+        prev = s["seed"]
+
+
+def breath_cone_chromatic(v, work, opts):
+    """The chromatic case: ROARK's node 2 = 0xa5 in the dungeon, TIMASALIN's Move into ROARK, Yes; the tail's draws and
+    RandSeed, ROARK's hit points, and eclplay's turn mark 01 (command_state, chains_agree)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    dungeon = hlib.replace(glb, JUMP, dqkecl.assemble(fight_block()))
+    save = dqk_modify.modified({UNDEAD_C_ROARK: {2: (BREATH_CONE_ROARK_CHROMATIC, 0, 0xFF, 0)}}, {})
+    o = cast_original(work, dungeon, save, "breath-cone-chromatic", opts.verbose, undead_c_run(ALLY_YES_KEYS))
+    m0, stop = o["menu"]["seed"], o["stop"]
+    draws = L.draws(m0, stop["seed"])
+    want_draws, want_seed = BREATH_CONE_CHROMATIC
+    v.check(stop["seed"] == want_seed and draws == want_draws, f"the original's RandSeed at the stop (chromatic) is "
+            f"{want_seed:#x}, {want_draws} draws past the menu", f"{draws} draws, {stop['seed']:#x}")
+    hp = (rec_byte(o["menu"]["records"][UNDEAD_C_ROARK], HIT_POINTS), rec_byte(stop["records"][UNDEAD_C_ROARK], HIT_POINTS))
+    v.check(hp == (BREATH_CONE_ROARK_HP, BREATH_CONE_ROARK_HP), f"ROARK keeps {BREATH_CONE_ROARK_HP} hit points (chromatic)",
+            f"{hp[0]} -> {hp[1]}")
+    entry = saved_entry(work / "breath-cone-chromatic-save", save)
+    p = turn_port(work, dungeon, "breath-cone-chromatic", ALLY_YES_KEYS, entry=entry)
+    mark = cast_mark(p, "01")
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, "eclplay writes turn mark 01 after the chromatic case's keys", p["last"])
+        return
+    command_state(v, "part 36a's chromatic (turn mark 01)", stop, mark, m0)
+    chains_agree(v, stop["chains"], mark["base"].with_suffix(".effects"), " (chromatic, turn mark 01)")
+    print(f"eclplay (breath_cone, chromatic) ends {p['last']!r}; turn mark 01", flush=True)
+
+
+def breath_cone(v, work, opts):
+    """Part 36a's flow breath_cone: the RED DRAGON x2's cone breath (the menus after 3 and 6 E against eclplay's stops) and
+    the chromatic dragon's 0xa5 cancel on ROARK (the turn mark)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = {BREATH_CONE_RED: hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=BREATH_CONE_RED)))}
+    breath_cone_breath(v, work, wild, opts)
+    breath_cone_chromatic(v, work, opts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -8298,6 +8396,8 @@ def main():
         undead_c(v, work, opts)
     if "undead_d" in flows:
         undead_d(v, work, opts)
+    if "breath_cone" in flows:
+        breath_cone(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
