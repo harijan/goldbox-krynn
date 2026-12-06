@@ -428,6 +428,15 @@ typedef enum {
     /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
     COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
                                        removal (148f:017d) reaches it */
+    /* part 37c: the SHAMBLING MOUND's and the GIANT SQUID's engulf, the mound's damage, the smother, held
+     * fast and the squeeze (dqk 78e4:3842, 386c, 38c4, 38d5, 4a8d, 3a1f, 3a4d, 7e76:0dc6) */
+    COK_FX_QUEEN_MOUND_SHOCK,       /* 0xad (78e4:3842): lightning cancelled, a d8 unused, +8 hit points (ev 6) */
+    COK_FX_QUEEN_MOUND_SAVE,        /* 0xae (78e4:386c): fire or cold halved, a made save of a spell kind 0 (ev 5, 6) */
+    COK_FX_QUEEN_HALF,              /* 0xaf (78e4:38c4): the damage halved, signed (ev 5) */
+    COK_FX_QUEEN_ENGULF,            /* 0xb0 (value 0, 78e4:38d5), 0xd0 (value 1, 78e4:4a8d): the engulf (ev 2, 3) */
+    COK_FX_QUEEN_SMOTHER,           /* 0xb1 (78e4:3a1f): suffocates when its value runs out (ev 0x0f) */
+    COK_FX_QUEEN_HELD_FAST,         /* 0xb2 (7e76:0dc6): the held's movement 0 at the round's start (ev 0x12) */
+    COK_FX_QUEEN_SQUEEZE,           /* 0xb3 (78e4:3a4d): the squeeze on the fight turn and at a death (ev 0x0d, 0x0e) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
