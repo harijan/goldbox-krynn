@@ -726,8 +726,8 @@ static void test_strike(void)
 }
 
 /* A hit for no damage (1d4 with bonus -5) by a holder of effect 0xb8 runs the next slot's event
- * (dqk 52db:1417's 0xb8 test): the effect has no handler yet (dqk 78e4:3d76), so the strike stops
- * there, cited; without the effect the same hit is no event. */
+ * (dqk 52db:1417's 0xb8 test): the touch (dqk 78e4:3d76) runs, the target takes the disease 0xb9 and the
+ * holder, the spore, dies (part 37f); without the effect the same hit is no event. */
 static void test_hit_event(void)
 {
     for (int holds = 0; holds < 2; ++holds) {
@@ -736,11 +736,13 @@ static void test_hit_event(void)
         dice(a, 1, 4, -5);
         cok_field_set8_at(R->character, a->record, COK_FIELD_ATTACKS_LEFT, 1, 1);
         if (holds) CHECK(cok_character_add_effect(a, 0xb8, 0, 0, false) != NULL);
+        a->combat->target = t->record; /* the attack's aim (attack.c's ca->target, before the strike) */
         game.vm.seed = seed_from(2, (const unsigned[]){20, 20, 20, 4, 1, 4});
         bool over = false;
         bool ok = cok_combat_strike(&game, a, t, false, false, &over);
         if (holds)
-            CHECK(!ok && strstr(game.error, "78e4:3d76") != NULL);
+            CHECK(ok && LOGGED("is Diseased") && cok_character_find_effect(t, 0xb9) != NULL &&
+                  cok_field_u8(R->character, a->record, COK_FIELD_STATUS) == 6);
         else
             CHECK(ok && over && LOGGED("sound: 8;"));
     }
@@ -12619,6 +12621,638 @@ static void test_spiders_gaze(void)
     battle_clear();
 }
 
+/* part 37c: the SHAMBLING MOUND's and the GIANT SQUID's engulf (0xb0, 0xd0), the mound's damage (0xad, 0xae, 0xaf), the
+ * smother (0xb1), held fast (0xb2) and the squeeze (0xb3). duel's a holds the effects and t (the second combatant, index 2)
+ * is the target. */
+
+/* The first spell id whose save kind word (+0x0a) is 0 (kind false) or not 0 (kind true); 0 if none. */
+static uint8_t engulf_spell(bool kind)
+{
+    for (unsigned id = 1; id < 0x8d; ++id)
+        if ((queen_spell_word(&game, id, 0x0a) != 0) == kind) return (uint8_t)id;
+    return 0;
+}
+
+/* a's saving throw of type 4: made on any roll above 1 (0), failed on any roll (0xff). */
+static void engulf_saves(cok_character *a, bool made)
+{
+    cok_field_set8_at(R->character, a->record, COK_FIELD_SAVING_THROW, 4, made ? 0 : 0xff);
+}
+
+/* a holds id only, t nothing, t active and its movement 9, the blow's hits[0] hits, the seed 1234, the log clear. */
+static void engulf_reset(cok_character *a, cok_character *t, uint8_t id, uint8_t hits)
+{
+    b_strip(a);
+    b_strip(t);
+    CHECK(cok_character_add_effect(a, id, 0, 0, false) != NULL);
+    cok_field_set8(R->character, t->record, COK_FIELD_ACTIVE, 1);
+    t->combat->movement = 9;
+    game.effects.rolls.hits[0] = hits;
+    game.vm.seed = 1234;
+    b_reset();
+}
+
+/* 78e4:3842, 386c and 38c4 (the mound's damage): lightning cancels the damage and its pending effect, a d8 unused and +8
+ * hit points past the maximum; fire or cold (events 5 and 6) halve the damage, or take it to 0 on a made save of a spell
+ * with a save kind (0xae's); signed (0xaf, idiv); type 0 does nothing. */
+static void test_engulf_mound_damage(void)
+{
+    cok_character *a, *t;
+    const cok_character_layout *L = R->character;
+    uint32_t seed;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(a, 0xad, 0, 0, false) != NULL);
+    cok_field_set8(L, a->record, COK_FIELD_MAX_HIT_POINTS, 12);
+    cok_field_set8(L, a->record, COK_FIELD_HIT_POINTS, 10);
+    set_rolls(20, 4, 0);
+    game.effects.rolls.pending = 0x23;
+    seed = game.vm.seed = 77;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.amount == 0 && game.effects.rolls.pending == 0);
+    CHECK(cok_field_u8(L, a->record, COK_FIELD_HIT_POINTS) == 18);
+    CHECK(game.vm.seed == after_draws(seed, 1, 8));
+    /* Fire (type 1) on the same node: nothing, no draw. */
+    set_rolls(20, 1, 0);
+    game.effects.rolls.pending = 0x23;
+    seed = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 20 && game.effects.rolls.pending == 0x23);
+    CHECK(cok_field_u8(L, a->record, COK_FIELD_HIT_POINTS) == 18 && game.vm.seed == seed);
+
+    /* 0xae: a made save (type 4, a roll above 1) of a spell with a save kind takes fire or cold to 0 (one draw). */
+    uint8_t kind = engulf_spell(true), plain = engulf_spell(false);
+    CHECK(kind != 0 && plain != 0);
+    duel(&a, &t);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(a, 0xae, 0, 0, false) != NULL);
+    game.effects.rolls.spell = kind;
+    engulf_saves(a, true);
+    set_rolls(21, 2, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 2, 20});
+    seed = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0 && game.vm.seed == after_draws(seed, 1, 20));
+    /* A made save of a spell with no save kind halves it (21 to 10, signed). */
+    game.effects.rolls.spell = plain;
+    set_rolls(21, 2, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 2, 20});
+    seed = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 10 && game.vm.seed == after_draws(seed, 1, 20));
+    /* A failed save halves it, whatever the spell. */
+    game.effects.rolls.spell = kind;
+    engulf_saves(a, false);
+    set_rolls(-21, 2, 0);
+    seed = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == -10 && game.vm.seed == after_draws(seed, 1, 20));
+    /* Type 0 (neither fire nor cold) and 4 (electricity): nothing, no draw. */
+    for (uint8_t type = 0; type <= 4; type += 4) {
+        set_rolls(21, type, 0);
+        seed = game.vm.seed;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 6) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == 21 && game.vm.seed == seed);
+    }
+
+    /* 0xaf (event 5): the damage halved as a signed word: -7 to -3, 9 to 4. */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(a, 0xaf, 0, 0, false) != NULL);
+    set_rolls(-7, 1, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 5) && game.vm.status == COK_ECL_OK && game.effects.rolls.amount16 == -3);
+    set_rolls(9, 1, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 5) && game.vm.status == COK_ECL_OK && game.effects.rolls.amount16 == 4);
+    battle_clear();
+}
+
+/* 78e4:38d5 (0xb0, the SHAMBLING MOUND): with the blow that hit in slot 1 at 2 (rolls.hits[0]), the target t active and
+ * holding neither 0xb2, 0xb1 nor 0x96, t is said "engulfs M" (row 12, waited; one draw), gets 0xb2 with value 2 (its
+ * combatant index, flag 0) run at once (its movement 0), 0xb1 with 2d4 (flag 0), and the holder 0xb3 with value 2 (flag 1).
+ * Any other hits, a t held or inactive: nothing, no draw. A NULL block or target is read through NULL: undefined. */
+static void test_engulf_mound(void)
+{
+    cok_character *a, *t;
+    const cok_character_layout *L = R->character;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_combat_index(&game.combat, t->record) == 2);
+    engulf_reset(a, t, 0xb0, 2);
+    uint32_t want = 1234;
+    cok_tp_random(&want, 1000); /* the say's wait, before the effects */
+    want = after_draws(want, 2, 4);
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    cok_effect *x = cok_character_find_effect(t, 0xb2), *y = cok_character_find_effect(t, 0xb1);
+    cok_effect *z = cok_character_find_effect(a, 0xb3);
+    CHECK(LOGGED("engulfs M"));
+    CHECK(x != NULL && x->value == 2 && !x->on_remove && x->duration == 0);
+    CHECK(y != NULL && y->value >= 2 && y->value <= 8 && !y->on_remove);
+    CHECK(z != NULL && z->value == 2 && z->on_remove);
+    CHECK(t->combat->movement == 0);
+    CHECK(game.vm.seed == want);
+
+    /* Any other hits (1, 3): nothing. */
+    uint32_t seed;
+    for (uint8_t hits = 1; hits <= 3; hits += 2) {
+        engulf_reset(a, t, 0xb0, hits);
+        seed = game.vm.seed;
+        CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+        CHECK(effects_of(t, 0xb2) == 0 && effects_of(t, 0xb1) == 0 && effects_of(a, 0xb3) == 0);
+        CHECK(!LOGGED("engulfs") && game.vm.seed == seed && t->combat->movement == 9);
+    }
+
+    /* t holds 0xb2, 0xb1 or 0x96: nothing, no draw. */
+    static const uint8_t held[] = {0xb2, 0xb1, 0x96};
+    for (unsigned k = 0; k < 3; ++k) {
+        engulf_reset(a, t, 0xb0, 2);
+        CHECK(cok_character_add_effect(t, held[k], 0, 0, false) != NULL);
+        seed = game.vm.seed;
+        CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+        CHECK(effects_of(a, 0xb3) == 0 && !LOGGED("engulfs") && game.vm.seed == seed);
+    }
+
+    /* t inactive: nothing, no draw. */
+    engulf_reset(a, t, 0xb0, 2);
+    cok_field_set8(L, t->record, COK_FIELD_ACTIVE, 0);
+    seed = game.vm.seed;
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(effects_of(a, 0xb3) == 0 && !LOGGED("engulfs") && game.vm.seed == seed);
+    cok_field_set8(L, t->record, COK_FIELD_ACTIVE, 1);
+
+    /* No combat block, or no target: read through NULL, undefined (cited). */
+    engulf_reset(a, t, 0xb0, 2);
+    cok_combat_record *saved = a->combat;
+    a->combat = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:38d5") != NULL);
+    a->combat = saved;
+    engulf_reset(a, t, 0xb0, 2);
+    a->combat->target = NULL;
+    game.vm.status = COK_ECL_OK;
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:38d5") != NULL);
+    a->combat->target = t->record;
+    b_strip(a);
+    b_strip(t);
+    battle_clear();
+}
+
+/* 78e4:4a8d (0xd0, the GIANT SQUID): a d10 first, and 5 or more is nothing (one draw, no more); 4 or less goes on as the
+ * mound's engulf, "constricts M" (value 1). */
+static void test_engulf_squid(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    engulf_reset(a, t, 0xd0, 2);
+    game.vm.seed = seed_for_dice(1, 10, 5);
+    uint32_t seed = game.vm.seed;
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("constricts") && game.vm.seed == after_draws(seed, 1, 10));
+    CHECK(effects_of(t, 0xb2) == 0 && effects_of(a, 0xb3) == 0 && t->combat->movement == 9);
+    engulf_reset(a, t, 0xd0, 2);
+    game.vm.seed = seed_for_dice(1, 10, 4);
+    uint32_t want = game.vm.seed;
+    want = after_draws(want, 1, 10);
+    cok_tp_random(&want, 1000);
+    want = after_draws(want, 2, 4);
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("constricts M") && !LOGGED("engulfs"));
+    CHECK(effects_of(t, 0xb2) == 1 && effects_of(t, 0xb1) == 1 && effects_of(a, 0xb3) == 1);
+    CHECK(t->combat->movement == 0 && game.vm.seed == want);
+    b_strip(a);
+    b_strip(t);
+    battle_clear();
+}
+
+/* 78e4:3a1f (0xb1, the smother; event 0x0f): its value counts down, 2 to 1 to 0, and at 0 the holder "Suffocates"
+ * (status 6, 148f:00d4). */
+static void test_engulf_smother(void)
+{
+    cok_character *a, *t;
+    const cok_character_layout *L = R->character;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(t, 0xb1, 0, 2, false) != NULL);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(t, 0xb1)->value == 1 && !LOGGED("Suffocates"));
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(t, 0xb1)->value == 0 && !LOGGED("Suffocates"));
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("Suffocates") && cok_field_u8(L, t->record, COK_FIELD_STATUS) == 6);
+    battle_clear();
+}
+
+/* 7e76:0dc6 (0xb2, held fast; event 0x12): the holder's block's movement left is 0 and rolls.rate stays (its clear is never
+ * run: DS:b7f5 is never set). With no block nothing. */
+static void test_engulf_held(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->movement = 6;
+    CHECK(cok_character_add_effect(a, 0xb2, 0, 0, false) != NULL);
+    game.effects.rolls.rate = 7;
+    b_reset();
+    uint32_t seed = game.vm.seed;
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x12) && game.vm.status == COK_ECL_OK);
+    CHECK(a->combat->movement == 0 && game.effects.rolls.rate == 7 && game.vm.seed == seed);
+    cok_combat_record *saved = a->combat;
+    a->combat = NULL;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x12) && game.vm.status == COK_ECL_OK);
+    a->combat = saved;
+    b_strip(a);
+    battle_clear();
+}
+
+/* Set up the squeeze: a holds 0xb3 with value (t's combatant index, 2) and flag 1, t holds 0xb2 and 0xb1, the activity
+ * given, the holder's turn under way (initiative 5, spell 0x55, movement 3) and the seed 4321. */
+static void engulf_squeeze_reset(cok_character *a, cok_character *t, bool holder, bool target)
+{
+    const cok_character_layout *L = R->character;
+    b_strip(a);
+    b_strip(t);
+    CHECK(cok_character_add_effect(a, 0xb3, 0, cok_combat_index(&game.combat, t->record), true) != NULL);
+    CHECK(cok_character_add_effect(t, 0xb2, 0, 0, false) != NULL);
+    CHECK(cok_character_add_effect(t, 0xb1, 0, 3, false) != NULL);
+    cok_field_set8(L, a->record, COK_FIELD_ACTIVE, holder);
+    cok_field_set8(L, t->record, COK_FIELD_ACTIVE, target);
+    a->combat->initiative = 5;
+    a->combat->spell = 0x55;
+    a->combat->movement = 3;
+    t->combat->movement = 0;
+    game.vm.character = a->record;
+    game.effects.rolls.target = NULL;
+    game.vm.seed = 4321;
+    b_reset();
+}
+
+/* 78e4:3a4d (0xb3, the squeeze; events 0x0e and 0x0d, and its flag-1 removal): both active on the holder's turn: one attack
+ * on the target (the turn ended, the target kept with 0xb2 and 0xb1); a target down: 0xb3 removed (its release run first),
+ * t's 0xb2 and 0xb1 off, its movement again (base 12, hostile: 24); a target down before, or the holder down, the release:
+ * 0xb2 and 0xb1 off t, its movement again and 0xb3 removed; a removal with the holder active: the release, and 0xb3 left to
+ * the removal; no combatant at its index: removed with flag 0, undefined with flag 1 (the removal runs it again). */
+
+
+
+
+
+
+static void test_engulf_squeeze(void)
+{
+    cok_character *a, *t;
+    const cok_character_layout *L = R->character;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 40);
+    cok_field_set8(L, t->record, COK_FIELD_BASE_MOVEMENT, 12);
+    a->combat->target = t->record;
+    /* Both active: the attack, the turn ended, nothing removed. */
+    engulf_squeeze_reset(a, t, true, true);
+    uint32_t seed = game.vm.seed;
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.target == t->record && game.vm.seed != seed);
+    CHECK(LOGGED("M (from behind)")); /* the attack is from behind (the squeeze's 1) */
+    CHECK(breath_turn_ended(a));
+    CHECK(effects_of(a, 0xb3) == 1 && effects_of(t, 0xb2) == 1 && effects_of(t, 0xb1) == 1);
+    /* The target dropped by the squeeze's first blow (13 hit points; the thac0 0xff hits from behind; seed 17's first blow
+     * is 16, past 1d4, 1d8 and 2d6: slot 1's dice are 2d8): the second blow is not swung, so the strike leaves the turn going
+     * (slot 1's attacks left 1, slot 2's 0 though it held 1) and only the squeeze's own 51c2:0c11 ends it; then 0xb3 off the
+     * holder (its release first), 0xb2 and 0xb1 off t (3b5c-3ba6). */
+    engulf_squeeze_reset(a, t, true, true);
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 13);
+    cok_field_set8(L, a->record, COK_FIELD_THAC0, 0xff);
+    cok_field_set8_at(L, a->record, COK_FIELD_ATTACKS_LEFT, 2, 1);
+    game.vm.seed = 17;
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("M (from behind) Hitting for 16 points") && cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(cok_field_u8_at(L, a->record, COK_FIELD_ATTACKS_LEFT, 1) == 1 &&
+          cok_field_u8_at(L, a->record, COK_FIELD_ATTACKS_LEFT, 2) == 0);
+    CHECK(breath_turn_ended(a));
+    CHECK(effects_of(a, 0xb3) == 0 && effects_of(t, 0xb2) == 0 && effects_of(t, 0xb1) == 0);
+    cok_field_set8(L, a->record, COK_FIELD_THAC0, 10);
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 40);
+    cok_field_set8(L, t->record, COK_FIELD_STATUS, 0);
+    /* The target down before: released, the movement 24, and 0xb3 removed. */
+    engulf_squeeze_reset(a, t, true, false);
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(effects_of(a, 0xb3) == 0 && effects_of(t, 0xb2) == 0 && effects_of(t, 0xb1) == 0);
+    CHECK(t->combat->movement == 24 && game.vm.seed == 4321);
+    /* The holder down (both events): released, 0xb3 removed. */
+    engulf_squeeze_reset(a, t, false, true);
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(effects_of(a, 0xb3) == 0 && effects_of(t, 0xb2) == 0 && effects_of(t, 0xb1) == 0 && t->combat->movement == 24);
+    /* A removal with the holder active: released, 0xb3 left to the removal (the outer one unlinks it). */
+    engulf_squeeze_reset(a, t, true, false);
+    cok_effect *e = cok_character_find_effect(a, 0xb3);
+    CHECK(cok_effects_remove(&game.effects, a, e, 0xb3) && game.vm.status == COK_ECL_OK);
+    CHECK(effects_of(a, 0xb3) == 0 && effects_of(t, 0xb2) == 0 && effects_of(t, 0xb1) == 0 && t->combat->movement == 24);
+    /* No combatant at the index, flag 0: removed. */
+    engulf_squeeze_reset(a, t, true, true);
+    e = cok_character_find_effect(a, 0xb3);
+    e->value = 0;
+    e->on_remove = false;
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x0e) && game.vm.status == COK_ECL_OK && effects_of(a, 0xb3) == 0);
+    /* No combatant at the index, flag 1: the removal runs it again with the node linked: undefined (cited). */
+    engulf_squeeze_reset(a, t, true, true);
+    e = cok_character_find_effect(a, 0xb3);
+    e->value = 0;
+    CHECK(!cok_effects_dispatch(&game.effects, a, 0x0e) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "3af9") != NULL);
+    b_strip(a);
+    b_strip(t);
+    game.vm.character = NULL;
+    battle_clear();
+}
+
+/* part 37f: the GAS SPORE (dqk 78e4:3bda the burst 0xb6, 3d76 the touch 0xb8, 3e15 the disease 0xb9). The spore's holder is
+ * s; its members and the other spores are records of the party, placed with the save of type 2 at 10. */
+static cok_character *spore_member(char name, int8_t x, int8_t y, uint8_t hostile)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *c = record(name, hostile, 0);
+    place(c, x, y);
+    cok_field_set8(L, c->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, c->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8_at(L, c->record, COK_FIELD_SAVING_THROW, 2, 10);
+    cok_field_set8(L, c->record, COK_FIELD_MAX_HIT_POINTS, 60);
+    cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, 60);
+    return c;
+}
+
+/* The spore s at 5, 5 (its 0xb6), a member m at 6, 5, a member n at 5, 3 and another spore t (0xb7) at 3, 5: the battle the
+ * burst is run in. */
+static void spore_fight(cok_character **s, cok_character **m, cok_character **n, cok_character **t)
+{
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    *s = spore_member('S', 5, 5, 1);
+    *m = spore_member('M', 6, 5, 0);
+    *n = spore_member('N', 5, 3, 0);
+    *t = spore_member('T', 3, 5, 1);
+    CHECK(cok_character_add_effect(*s, 0xb6, 0, 0xff, false) != NULL);
+    CHECK(cok_character_add_effect(*t, 0xb7, 0, 0xff, false) != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+}
+
+enum { SPORE_BURST_DRAWS = 33 };
+
+/* The burst's draws. For each listed from the second, a d20 (15 made, 5 failed for n: the seed is searched for those alone), then
+ * 6d6 unless the listed holds 0xb7 (the free draws, any value). The totals are replayed from the seed for the expectations
+ * (spore_total, spore_made, spore_who by listed order). */
+static unsigned spore_total[12];
+static bool spore_made[12], spore_hit[12];
+static cok_character *spore_who[12];
+static unsigned spore_count;
+
+static void spore_draws(cok_character *n, uint32_t *seed, uint32_t *after)
+{
+    /* The draws in the burst's order: the waited "explodes." (one draw, before the list's saves), then each listed's d20, its 6d6
+     * when it is not a spore's, and the waited damage text after its damage (four draws, measured). Only the d20s are constrained. */
+    unsigned tr[3 * 60];
+    unsigned draws = 0;
+    spore_count = 0;
+    cok_combat_list(&game.combat, R, 5, 5, 2, 0xff, 1);
+    tr[3 * draws] = 6, tr[3 * draws + 1] = 1, tr[3 * draws + 2] = 6;
+    ++draws;
+    for (unsigned k = 2; k <= game.combat.listed_count; ++k) {
+        cok_character *w = game.combat.combatant[game.combat.listed[k].index].character;
+        unsigned roll = w == n ? 5 : 15;
+        tr[3 * draws] = 20, tr[3 * draws + 1] = roll, tr[3 * draws + 2] = roll;
+        ++draws;
+        spore_who[spore_count] = w;
+        spore_hit[spore_count] = cok_character_find_effect(w, 0xb7) == NULL;
+        if (spore_hit[spore_count])
+            for (unsigned d = 0; d < 10; ++d) { /* the 6d6, then the damage's text (four draws, measured) */
+                tr[3 * draws] = 6, tr[3 * draws + 1] = 1, tr[3 * draws + 2] = 6;
+                ++draws;
+            }
+        ++spore_count;
+    }
+    *seed = seed_from(draws, tr);
+    /* The replay for the expectations, in the same order. */
+    *after = *seed;
+    unsigned done = 1;
+    cok_dice(after, 1, 6);
+    for (unsigned i = 0; i < spore_count; ++i) {
+        spore_made[i] = cok_dice(after, 1, 20) == 15;
+        spore_total[i] = 0;
+        ++done;
+        if (!spore_hit[i]) continue;
+        for (unsigned d = 0; d < 6; ++d) spore_total[i] += cok_dice(after, 1, 6), ++done;
+        for (unsigned d = 0; d < 4; ++d) cok_dice(after, 1, 6), ++done; /* the damage's waited text: four draws */
+    }
+    /* The rest is the kill's: the body's flashes and the pause. 33 draws in all from the seed (measured). */
+    for (; done < SPORE_BURST_DRAWS; ++done) cok_dice(after, 1, 6);
+}
+
+/* The seed after n draws from seed (the burst's measured steps). */
+static uint32_t spore_steps(uint32_t seed, unsigned n)
+{
+    for (unsigned i = 0; i < n; ++i) cok_dice(&seed, 1, 6);
+    return seed;
+}
+
+/* The hit points a listed member keeps after the burst: 60 less its damage (a made save halves the 6d6). */
+static uint8_t spore_expect(const cok_character *w)
+{
+    for (unsigned i = 0; i < spore_count; ++i)
+        if (spore_who[i] == w)
+            return (uint8_t)(60 - (spore_made[i] ? spore_total[i] / 2 : spore_total[i]));
+    return 60;
+}
+
+/* 78e4:3bda (0xb6; ev 0x0d, the holder's death). The spore s explodes: "explodes.", the list within 2 (s first), a save of type 2
+ * for each of the others (n fails: its full 6d6, m and n's saves made: half; the other spore t has no damage, and its save is
+ * drawn all the same), then s is inactive with status 6 and its body is drawn, and the pending lists run. A holder with 0xc2
+ * (it has touched) does nothing: no say, no draw. Nobody near: the say only. Nine listed (eight others) fill the frame of
+ * eight words; ten listed: undefined (the ninth word is 177e:1734's node pointer). Outside a battle: a stop. */
+static void test_spore_burst(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *s, *m, *n, *t;
+    /* The explosion: the draws, the damage (6d6 halved by a made save, 18 whole on a failed one), t at full hit points. */
+    spore_fight(&s, &m, &n, &t);
+    uint32_t seed, after;
+    spore_draws(n, &seed, &after);
+    CHECK(game.combat.listed_count == 4 && game.combat.combatant[game.combat.listed[1].index].character == s);
+    game.vm.seed = seed;
+    CHECK(cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes.") && game.vm.seed == after && game.effects.rolls.dice == 6);
+    CHECK(spore_count == 3);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == spore_expect(m));   /* made: half of the 6d6 */
+    CHECK(cok_field_u8(L, n->record, COK_FIELD_HIT_POINTS) == spore_expect(n));   /* failed: the whole */
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 60);                /* another spore: no damage */
+    CHECK(cok_field_u8(L, s->record, COK_FIELD_ACTIVE) == 0 && cok_field_u8(L, s->record, COK_FIELD_STATUS) == 6);
+    CHECK(game.combat.bodies == 1 && game.combat.body[0].character == s);
+    CHECK(game.combat.pending[1] == 0);
+    /* A holder with 0xc2 (it touched): nothing, no draw. */
+    spore_fight(&s, &m, &n, &t);
+    CHECK(cok_character_add_effect(s, 0xc2, 0, 0xff, true) != NULL);
+    game.vm.seed = 7;
+    CHECK(cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("explodes.") && game.vm.seed == 7 && cok_field_u8(L, s->record, COK_FIELD_ACTIVE) == 1);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 60 && game.combat.bodies == 0);
+    /* Nobody near (the list is the holder alone): the say only, then the death. */
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    s = spore_member('S', 5, 5, 1);
+    CHECK(cok_character_add_effect(s, 0xb6, 0, 0xff, false) != NULL);
+    m = spore_member('M', 15, 15, 0);
+    game.vm.seed = 9;
+    log_text[0] = '\0';
+    CHECK(cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes.") && game.vm.seed == spore_steps(9, 10) && cok_field_u8(L, s->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 60);
+    /* Nine listed: the frame of eight words is full, the burst runs (each of the eight takes its 6d6, under its 60). Ten
+     * listed: the ninth word is 177e:1734's node pointer, overwritten before it is read: undefined, stopped (cited). */
+    static const int8_t cells[9][2] = {{4, 4}, {5, 4}, {6, 4}, {4, 5}, {6, 5}, {4, 6}, {5, 6}, {6, 6}, {3, 5}};
+    for (unsigned others = 8; others <= 9; ++others) {
+        battle_clear();
+        game.vm.mode = 5;
+        cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+        s = spore_member('S', 5, 5, 1);
+        CHECK(cok_character_add_effect(s, 0xb6, 0, 0xff, false) != NULL);
+        cok_character *first = NULL;
+        for (unsigned i = 0; i < others; ++i) {
+            cok_character *w = spore_member((char)('A' + i), cells[i][0], cells[i][1], 0);
+            if (i == 0) first = w;
+        }
+        game.vm.seed = 9;
+        log_text[0] = '\0';
+        bool ok = cok_effects_dispatch(&game.effects, s, 0x0d);
+        if (others == 8) {
+            CHECK(ok && game.vm.status == COK_ECL_OK && cok_field_u8(L, s->record, COK_FIELD_STATUS) == 6);
+            CHECK(cok_field_u8(L, first->record, COK_FIELD_HIT_POINTS) < 60);
+        } else {
+            CHECK(!ok && game.vm.status == COK_ECL_UNDEFINED && game.combat.listed_count == 10);
+            CHECK(strstr(game.effects.error, "copies more than 8 listed records") != NULL &&
+                  game.vm.seed == spore_steps(9, 1));
+        }
+    }
+    game.vm.status = COK_ECL_OK;
+    game.effects.error[0] = '\0';
+    /* Outside a battle: the list is the battle's, a stop (cited). */
+    battle_clear();
+    s = spore_member('S', 5, 5, 1);
+    CHECK(cok_character_add_effect(s, 0xb6, 0, 0xff, false) != NULL);
+    game.vm.mode = 0;
+    CHECK(!cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.effects.error, "5d71:07d7") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.effects.error[0] = '\0';
+    battle_clear();
+}
+
+/* 78e4:3d76 (0xb8; ev 2 and 3: the attacker after its blow). The target (the holder's combat record's, +0x40 then +0x0b) gets
+ * disease 0xb9 (0x5a0 minutes, value 0xff, flag 1) and "is Diseased"; the holder gets 0xc2 (flag 1) and dies with no burst (its
+ * 0xb6 says nothing). A target holding 0x4c (the OTYUGH's immunity): no 0xb9, no text, the spore still dies. No target: a stop. */
+static void test_spore_touch(void)
+{
+    const cok_character_layout *L = R->character;
+    for (int immune = 0; immune < 2; ++immune) {
+        cok_character *a, *t;
+        duel_at(&a, &t, 6, 5);
+        game.vm.mode = 5;
+        a->combat->target = t->record;
+        CHECK(cok_character_add_effect(a, 0xb8, 0, 0, false) != NULL);
+        CHECK(cok_character_add_effect(a, 0xb6, 0, 0xff, false) != NULL);
+        if (immune) CHECK(cok_character_add_effect(t, 0x4c, 0, 0, false) != NULL);
+        game.vm.seed = 9;
+        log_text[0] = '\0';
+        CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+        /* The death's nine flashes (the body) and, unless immune, the waited "is Diseased" (one draw) before them. */
+        CHECK(game.vm.seed == spore_steps(9, immune ? 9 : 10) && !LOGGED("explodes."));
+        cok_effect *d = cok_character_find_effect(t, 0xb9);
+        if (immune) {
+            CHECK(d == NULL && !LOGGED("is Diseased"));
+        } else {
+            CHECK(d != NULL && d->duration == 0x5a0 && d->value == 0xff && d->on_remove);
+            CHECK(effects_of(t, 0xb9) == 1 && LOGGED("is Diseased"));
+        }
+        cok_effect *m = cok_character_find_effect(a, 0xc2);
+        CHECK(m != NULL && m->duration == 0 && m->value == 0xff && m->on_remove);
+        CHECK(cok_field_u8(L, a->record, COK_FIELD_STATUS) == 6 && cok_field_u8(L, a->record, COK_FIELD_ACTIVE) == 0);
+        CHECK(cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 1);
+        battle_clear();
+    }
+    /* No target: read through NULL, a stop. */
+    cok_character *a, *t;
+    duel_at(&a, &t, 6, 5);
+    game.vm.mode = 5;
+    a->combat->target = NULL;
+    CHECK(cok_character_add_effect(a, 0xb8, 0, 0, false) != NULL);
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:3d76") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.effects.error[0] = '\0';
+    battle_clear();
+}
+
+/* 78e4:3e15 (0xb9; on no event list: a flag-1 removal runs it). Removed with flag 1, the holder dies ("dies from disease"); with
+ * flag 0, nothing; run not removing, nothing; Cure Disease (queen_cure, curing set): "is Cured", then the death (the measured
+ * case). */
+static void test_spore_disease(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *t;
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    /* flag 1, removed: the death. */
+    battle_clear();
+    game.vm.mode = 5;
+    t = spore_member('D', 5, 5, 0);
+    cok_effect *n = cok_character_add_effect(t, 0xb9, 0x5a0, 0xff, true);
+    CHECK(n != NULL);
+    log_text[0] = '\0';
+    CHECK(cok_effects_remove(&game.effects, t, n, 0xb9) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("dies from disease") && cok_field_u8(L, t->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0 && cok_character_find_effect(t, 0xb9) == NULL);
+    /* flag 0, removed: nothing. */
+    battle_clear();
+    game.vm.mode = 5;
+    t = spore_member('D', 5, 5, 0);
+    n = cok_character_add_effect(t, 0xb9, 0x5a0, 0xff, false);
+    CHECK(n != NULL);
+    log_text[0] = '\0';
+    CHECK(cok_effects_remove(&game.effects, t, n, 0xb9) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("dies from disease") && cok_field_u8(L, t->record, COK_FIELD_STATUS) == 0);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 1);
+    /* flag 1, run not removing (the handler's entry with removing false): nothing. */
+    battle_clear();
+    game.vm.mode = 5;
+    t = spore_member('D', 5, 5, 0);
+    n = cok_character_add_effect(t, 0xb9, 0x5a0, 0xff, true);
+    CHECK(n != NULL && cok_effects_run(&game.effects, t, 0xb9, n) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("dies from disease") && cok_field_u8(L, t->record, COK_FIELD_STATUS) == 0);
+    /* Cure Disease on its holder (curing set, as cure_disease sets it): "is Cured", then the death. */
+    game.effects.rolls.curing = 1;
+    bool cured = false;
+    CHECK(queen_cure(&game, t, 0xb9, &cured) && cured && game.vm.status == COK_ECL_OK);
+    game.effects.rolls.curing = 0;
+    CHECK(LOGGED("is Cured") && LOGGED("dies from disease"));
+    CHECK(strstr(log_text, "is Cured") < strstr(log_text, "dies from disease"));
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_STATUS) == 6 && cok_character_find_effect(t, 0xb9) == NULL);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -12888,6 +13522,16 @@ int main(void)
     test_golem_fire_fed();
     test_golem_fire_shield();
     test_golem_minion_burst();
+    /* part 37c: the mound's and the squid's engulf, the mound's damage, the smother, held fast and the squeeze */
+    test_engulf_mound_damage();
+    test_engulf_mound();
+    test_engulf_squid();
+    test_engulf_smother();
+    test_engulf_held();
+    test_engulf_squeeze();
+    test_spore_burst();
+    test_spore_touch();
+    test_spore_disease();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

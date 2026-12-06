@@ -262,10 +262,12 @@ static void test_round_start_queen(void)
     cok_ecl_set_var(vm, COK_VAR_RECORD_EFFECT, 1);
     CHECK(cok_combat_ammunition(&game, c, &ammo, &has) && !has && ammo == 0);
     cok_ecl_set_var(vm, COK_VAR_RECORD_EFFECT, 0);
-    /* Effect 0xb2 (event 0x12's list) runs its handler at the round's start, not ported (dqk
-     * 7e76:0dc6): the round's start stops there. */
+    /* Effect 0xb2 (event 0x12's list) runs its handler at the round's start (dqk 7e76:0dc6, queen_effect.c's held
+     * fast, part 37c): the block's movement left is 0, and the round's start goes on. */
     CHECK(cok_character_add_effect(c, 0xb2, 0, 0x10, false) != NULL);
-    CHECK(!cok_combat_round_start(&game, c) && strstr(game.error, "0dc6") != NULL);
+    c->combat->movement = 5;
+    CHECK(cok_combat_round_start(&game, c) && game.vm.status == COK_ECL_OK);
+    CHECK(c->combat->movement == 0);
     cok_adventure_close(&game);
 }
 
@@ -1136,7 +1138,9 @@ static void test_magic_ids(void)
      * queen_effect.c); 36b's 0x5a, 0x5b and 0xcc (the dragons' breath, queen_effect.c); 36f's 0x97 (the AURAKs' breath and
      * bolt, a flag-1 removal only); part 37a's 0x3c and 0x7d (the need, queen_effect.c's 0d35), 0x5d (the fire cancel), 0x4c
      * (a row of COK_FX_CANCEL), 0x4f (the IRON GOLEM), 0x70 (the fire shield), 0x85, 0x86 and 0x87 (the FIRE MINION's burst,
-     * cold and fire). The list is in id order. */
+     * cold and fire); part 37c's 0xad, 0xae, 0xaf, 0xb0, 0xb1, 0xb2, 0xb3 and 0xd0 (the mound's and the squid's engulf,
+     * queen_effect.c); part 37f's 0xb6, 0xb8 and 0xb9 (the GAS SPORE's burst, touch and disease, queen_effect.c).
+     * The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
         {0x06, 0x78e4, 0x0184},
@@ -1180,13 +1184,18 @@ static void test_magic_ids(void)
         {0xa5, 0x78e4, 0x316c},
         {0xa8, 0x78e4, 0x35ca}, {0xa9, 0x78e4, 0x35e8},
         {0xaa, 0x78e4, 0x3620}, {0xab, 0x78e4, 0x36db},
+        /* part 37c: the mound's damage (0xad, 0xae, 0xaf), the engulf (0xb0), the smother (0xb1), held fast (0xb2) and the squeeze (0xb3) */
+        {0xad, 0x78e4, 0x3842}, {0xae, 0x78e4, 0x386c}, {0xaf, 0x78e4, 0x38c4}, {0xb0, 0x78e4, 0x38d5},
+        {0xb1, 0x78e4, 0x3a1f}, {0xb2, 0x7e76, 0x0dc6}, {0xb3, 0x78e4, 0x3a4d},
         {0xb4, 0x7e76, 0x12a1},
+        {0xb6, 0x78e4, 0x3bda}, {0xb8, 0x78e4, 0x3d76}, {0xb9, 0x78e4, 0x3e15},
         {0xbb, 0x78e4, 0x3f58},
         {0xc0, 0x78e4, 0x4207},
         {0xc3, 0x78e4, 0x4949},
         {0xc7, 0x78e4, 0x4830},
         {0xca, 0x7e76, 0x12a1},
         {0xcc, 0x7e76, 0x0ebf},
+        {0xd0, 0x78e4, 0x4a8d},
     };
     for (unsigned id = 0; id < R->effects.count; ++id) {
         const struct fill_cell *off = &effect_cells[4 * id], *seg = &effect_cells[4 * id + 2];

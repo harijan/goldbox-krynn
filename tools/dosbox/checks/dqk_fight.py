@@ -243,8 +243,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d", "mages", "golem_fire", "draconians", "breath_cone", "breath_bolt",
-                 "resist", "spiders")
+                 "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "breath_cone",
+                 "breath_bolt", "resist", "spiders", "spore")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8362,6 +8362,179 @@ def mages(v, work, opts):
     mages_armour(v, work, thenol, opts)
 
 
+# Part 37c (the SHAMBLING MOUND's damage and engulf, dqk 78e4:3842, 386c, 38c4, 38d5, and the GIANT SQUID's, 4a8d), the flow
+# engulf. Cases, each the original against eclplay (command_state, chains_agree) taken by number:
+# - mound cold: band b4's Cone of Cold (cone_save, mage level 9) at SHAMBLING MOUND 2 (record 7, the real fixture, MONCHA 39),
+#   band_a1_run's keys (C, C, E, N, T, as band_b4's): the mound's 0xae halves the cone on a failed save, 49 -> 41; MOUND 1 keeps 49.
+#   The tail is 31 draws past BALTHIR's menu (RandSeed 8af21e39). Turn mark 03.
+# - mound strike: BALTHIR's strike at MOUND 2 by Aim's Target (AIM_TARGET_KEYS, saved game A unchanged): the mound's 0xaf
+#   halves the 7 to 3, 49 -> 46; WALKER's menu is 4 draws past BALTHIR's (RandSeed 1ad549da).
+# - mound engulf: SHAMBLING MOUND x2, E at every menu: MOUND 1 engulfs WALKER between 21 and 22 E (0xb0 on its two blows
+#   in slot 1): WALKER holds 0xb2 and 0xb1, MOUND 1 0xb3, at 22 E and 24 E (engulf_mound); at 25 E (WALKER's turn begun) his
+#   0xb1 has counted down to 1; by 29 E MOUND 1's squeeze (0xb3 on its fight turn) has dropped him with its first blow: his
+#   0xb2 and 0xb1 and the mound's 0xb3 are gone and the mound's turn ended there (the squeeze's own 51c2:0c11).
+# - squid: GIANT SQUID x2 (MONCHA 17), E at every menu (undead_b_original with the counts 10 and 12), eclplay's stops by number.
+#   At 10 E WALKER KEYS (record 5) holds 0xb2 (held fast) and 0xb1 (smothering) and SQUID 2 (record 7) 0xb3 (the squeeze).
+#   At 12 E WALKER is dead (0 hit points, inactive) with no 0xb2 (the kill's battle-only removal) and 0xb1 and 0xb3 still
+#   there: the squeeze did not kill him (its release would have removed 0xb1 and 0xb3). docs/checks.md has the reading.
+ENGULF_MOUND = 39                       # MONCHA 39, SHAMBLING MOUND (LOAD MONSTER x2)
+ENGULF_SQUID = 17                       # MONCHA 17, GIANT SQUID
+ENGULF_MOUND_HP = 0x31                  # the SHAMBLING MOUND's hit points at the menu (49)
+ENGULF_COLD_TAIL = (31, 0x8AF21E39)     # the tail after T (Cone of Cold at MOUND 2): 31 draws past BALTHIR's menu
+ENGULF_COLD_MARK = "03"                 # eclplay's turn mark of the tail (as band_b4's and mages_cold's)
+ENGULF_COLD_HP = (ENGULF_MOUND_HP, 41)  # MOUND 2 (record 7) 49 -> 41: the cone halved on a failed save (0xae)
+ENGULF_STRIKE = (4, 0x1AD549DA)         # WALKER's menu after BALTHIR's strike at MOUND 2: 4 draws past BALTHIR's menu
+ENGULF_STRIKE_HP = (ENGULF_MOUND_HP, 46)  # MOUND 2 after the strike: 49 -> 46 (the 7 halved by 0xaf)
+ENGULF_SQUID_COUNTS = (10, 12)          # the menus compared: after 10 E and after 12 E
+ENGULF_0X5D_STOP = "effect 0x5d (dqk 78e4:1347)"   # the not-yet-ported stop at the mound's tail (37a)
+ENGULF_ACTIVE = 0x18B                   # a record's ACTIVE byte (+0x18b)
+ENGULF_SQUID_WALKER = CAST_WALKER       # record 5, WALKER KEYS: the one the squid's engulf and smother hold
+ENGULF_MOUND_COUNTS = (22, 24, 25, 29)  # the engulf by 22 E (21 E has none), 24 E, 25 E (0xb1 2 -> 1), 29 E (the squeeze)
+ENGULF_MOUND_SMOTHER = {22: 2, 24: 2, 25: 1}  # WALKER's 0xb1 value: 2d4 = 2, less 1 at his turn's start (event 0x0f)
+ENGULF_MOUND_SQUEEZE = 29               # the menu after MOUND 1's squeeze (ROLAND's): RandSeed e1816a5b, 16 draws past 25 E
+ENGULF_MOUND_HOLDER = 6                 # record 6, MOUND 1: the holder (0xb3)
+ENGULF_MOUND_HOLDER_SLOT = 6            # WALKER's combatant index (5837:0b79): the value of 0xb2 and 0xb3
+ENGULF_MOUND_WALKER_HP = 5              # WALKER at 22 E (the mound's two blows)
+
+
+def engulf_cold(v, work, mound, opts):
+    """Cone of Cold at MOUND 2 (record 7): band_a1's keys and the cone's save (cone_save) with the mound fixture. The tail is 31
+    draws past BALTHIR's menu; the 0xae halves the cone on a failed save, MOUND 2 49 -> 41, MOUND 1 (record 6) keeps 49."""
+    save = cone_save()
+    o = cast_original(work, mound, save, "engulf-cold", opts.verbose, band_a1_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / "engulf-cold-save", save)
+    tail = o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == ENGULF_COLD_TAIL, f"the original's tail after T (Cone of Cold at MOUND 2) is "
+            f"{ENGULF_COLD_TAIL[0]} draws past BALTHIR's menu, at {ENGULF_COLD_TAIL[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    v.check(tail["cell"] == BAND_B4_CELL, f"at the tail the cone's cell is {BAND_B4_CELL} (MOUND 2's)", f"{tail['cell']}")
+    hp = {r: (rec_byte(o["menu"]["records"][r], HIT_POINTS), rec_byte(tail["records"][r], HIT_POINTS))
+          for r in (6, CAST_SHARKMAN_2)}
+    v.check(hp == {6: (ENGULF_MOUND_HP, ENGULF_MOUND_HP), CAST_SHARKMAN_2: (ENGULF_MOUND_HP, ENGULF_COLD_HP[1])},
+            f"MOUND 2's hit points go from {ENGULF_MOUND_HP} to {ENGULF_COLD_HP[1]} and MOUND 1's stay {ENGULF_MOUND_HP} "
+            "(the 0xae's half on a failed save)", f"{hp}")
+    p = turn_port(work, mound, "engulf-cold", MAGES_CONE_KEYS, entry=entry)
+    if ENGULF_0X5D_STOP in (p["last"] or ""):
+        # The MOUND's effect 0x5d (its fire row, dqk 78e4:1347) is part 37a's and not on this base: the tail's turn mark is
+        # never written, so only the original's side is compared here. Once 37a is merged this case compares the mark too.
+        v.ok("eclplay stops at the MOUND's effect 0x5d (dqk 78e4:1347, part 37a's row, not on this base) before the tail's "
+             "turn mark, which is not compared", p["last"])
+        return
+    mark = undead_a_mark(v, p, ENGULF_COLD_MARK, "Cone of Cold's tail", MAGES_CONE_KEYS)
+    if mark is None:
+        return
+    command_state(v, f"Cone of Cold at MOUND 2 (turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Cone of Cold, MOUND, turn mark {mark['number']})")
+    print(f"eclplay (engulf, cold) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def engulf_strike(v, work, mound, opts):
+    """BALTHIR's strike at MOUND 2 (saved game A unchanged, AIM_TARGET_KEYS): the next menu (WALKER's) 4 draws past BALTHIR's,
+    and MOUND 2 from 49 to 46 (the 7 halved by 0xaf); eclplay's stop after the same keys (mages_strike)."""
+    first, s = mages_strike(v, work, mound, opts, "mound", {}, "BALTHIR's strike at MOUND 2 (the half 0xaf)")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == ENGULF_STRIKE, f"the original's RandSeed at WALKER's menu is {ENGULF_STRIKE[0]} draws past "
+            f"BALTHIR's, at {ENGULF_STRIKE[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp == ENGULF_STRIKE_HP, f"MOUND 2's hit points go from {ENGULF_STRIKE_HP[0]:#x} to {ENGULF_STRIKE_HP[1]:#x} "
+            "(the strike's 7 halved) in the original", f"{hp[0]:#x} -> {hp[1]:#x}")
+
+
+def engulf_chain_ids(chain):
+    """The effect ids of a record's chain."""
+    return [n[0] for n in chain]
+
+
+def engulf_stops(v, work, patched, name, counts, label, opts):
+    """The original's menus after each count of E (undead_b_original), each against eclplay's stop after the same keys by
+    number (RandSeed, records, combat blocks, turn list, effect chains, screen). Returns the original's run."""
+    o = undead_b_original(work, patched, name, counts, opts.verbose)
+    prev = o["menu"]["seed"]
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {label}'s fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"{name}-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        prev = s["seed"]
+        print(f"eclplay ({name}, {k} E) ends {p['last']!r}", flush=True)
+    return o
+
+
+def engulf_squid(v, work, squid, opts):
+    """GIANT SQUID x2, E at every menu, compared at 10 E and 12 E (engulf_stops). The original's squeeze state is checked at
+    each: SQUID 2 holds 0xb3; at 10 E WALKER holds 0xb2 and 0xb1; at 12 E WALKER is dead, 0xb2 gone, 0xb1 and 0xb3 stay."""
+    o = engulf_stops(v, work, squid, "engulf-squid", ENGULF_SQUID_COUNTS, "GIANT SQUID", opts)
+    for k in ENGULF_SQUID_COUNTS:
+        s = o["stops"].get(k)
+        if s is None:
+            continue
+        tag = f"the GIANT SQUID's fight, the menu after {k} E"
+        walker = engulf_chain_ids(s["chains"][ENGULF_SQUID_WALKER])
+        squeezed = engulf_chain_ids(s["chains"][CAST_SHARKMAN_2])
+        v.check(0xB3 in squeezed, f"SQUID 2 holds 0xb3 (the squeeze) at {tag} in the original", f"{squeezed}")
+        if k == 10:
+            v.check(0xB2 in walker and 0xB1 in walker, f"WALKER holds 0xb2 and 0xb1 at {tag} in the original", f"{walker}")
+        else:
+            hp = rec_byte(s["records"][ENGULF_SQUID_WALKER], HIT_POINTS)
+            active = rec_byte(s["records"][ENGULF_SQUID_WALKER], ENGULF_ACTIVE)
+            v.check(hp == 0 and active == 0 and 0xB2 not in walker and 0xB1 in walker,
+                    f"WALKER is dead at {tag}, with no 0xb2 and 0xb1 still there (the kill's battle-only removal)",
+                    f"hp {hp}, active {active}, {walker}")
+
+
+def engulf_mound(v, work, mound, opts):
+    """SHAMBLING MOUND x2, E at every menu, compared at 22, 24, 25 and 29 E (engulf_stops). In the original MOUND 1 (record 6)
+    engulfs WALKER (record 5) with its two blows in slot 1 between 21 and 22 E: WALKER holds 0xb2 (held fast, value 6: his own
+    combatant index) and 0xb1 (smothering, value 2), at 5 hit points from 22, and MOUND 1 holds 0xb3 (the squeeze, value 6,
+    flag 1). At 25 E (WALKER's turn begun, event 0x0f) his 0xb1 is 1. Between 25 and 29 E MOUND 1's squeeze (event 0x0e) drops
+    him with its first blow: 0xb2 and 0xb1 off him, 0xb3 off the mound, and the mound's turn ended (ROLAND's menu next)."""
+    o = engulf_stops(v, work, mound, "engulf-mound", ENGULF_MOUND_COUNTS, "SHAMBLING MOUND", opts)
+    for k in ENGULF_MOUND_COUNTS:
+        s = o["stops"].get(k)
+        if s is None:
+            continue
+        tag = f"the SHAMBLING MOUND's fight, the menu after {k} E"
+        walker = s["chains"][ENGULF_SQUID_WALKER]
+        held = [n for n in walker if n[0] == 0xB2]
+        smother = [n for n in walker if n[0] == 0xB1]
+        squeeze = [n for n in s["chains"][ENGULF_MOUND_HOLDER] if n[0] == 0xB3]
+        hp = rec_byte(s["records"][ENGULF_SQUID_WALKER], HIT_POINTS)
+        if k == ENGULF_MOUND_SQUEEZE:
+            active = rec_byte(s["records"][ENGULF_SQUID_WALKER], ENGULF_ACTIVE)
+            v.check(hp == 0 and active == 0 and not held and not smother and not squeeze,
+                    f"MOUND 1's squeeze dropped WALKER by {tag} in the original: no 0xb2 or 0xb1 on him, no 0xb3 on the mound",
+                    f"hp {hp}, active {active}, walker {walker}, holder {s['chains'][ENGULF_MOUND_HOLDER]}")
+            continue
+        v.check(len(held) == 1 and held[0][2] == ENGULF_MOUND_HOLDER_SLOT and len(smother) == 1 and
+                smother[0][2] == ENGULF_MOUND_SMOTHER[k] and squeeze == [[0xB3, 0, ENGULF_MOUND_HOLDER_SLOT, 1]],
+                f"WALKER holds 0xb2 (value {ENGULF_MOUND_HOLDER_SLOT}) and 0xb1 (value {ENGULF_MOUND_SMOTHER[k]}), and MOUND 1 "
+                f"holds 0xb3 (value {ENGULF_MOUND_HOLDER_SLOT}, flag 1) at {tag} in the original",
+                f"walker {walker}, holder {s['chains'][ENGULF_MOUND_HOLDER]}")
+        if k == ENGULF_MOUND_COUNTS[0]:
+            v.check(hp == ENGULF_MOUND_WALKER_HP, f"WALKER's hit points are {ENGULF_MOUND_WALKER_HP} at {tag} in the original",
+                    f"{hp}")
+
+
+def engulf(v, work, opts):
+    """Part 37c, the flow engulf: the mound's Cone of Cold (0xae), its strike (0xaf), the SHAMBLING MOUND's engulf (0xb0, 0xb1,
+    0xb2, 0xb3) and the GIANT SQUID's (0xd0), against eclplay's stops by number."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    mound = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=ENGULF_MOUND)))
+    squid = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=ENGULF_SQUID)))
+    engulf_cold(v, work, mound, opts)
+    engulf_strike(v, work, mound, opts)
+    engulf_mound(v, work, mound, opts)
+    engulf_squid(v, work, squid, opts)
+
+
 # Part 36d (the draconians' living powers, dqk 78e4:3f58 and 4830): the BAAZ's grip 0xbb (event 5: a strike that hits the holder
 # for a multiple of 3 may lose the attacker's weapon, after a d20 against the attacker's dexterity less 3) and the KAPAK's venom
 # 0xc7 (events 2 and 3: the holder's hit paralyses its target unless the target saves, type 4). Two cases, each the original's
@@ -8786,6 +8959,94 @@ def spiders(v, work, opts):
         spiders_real(v, work, wild, opts, name)
 
 
+# Part 37f, the GAS SPORE (dqk 78e4:3bda the burst 0xb6 on its death, 3e15 the disease 0xb9 on a flag-1 removal). The touch 0xb8
+# (3d76) is the repo tests' only: no short run reaches a spore's blow. Two cases, each the original's state against eclplay's
+# by number (never RandSeed alone):
+# - burst: BALTHIR's strike at GAS SPORE 2 (record 7, 1 hit point) by Aim's Target (AIM_TARGET_KEYS) on the open ground, saved game A
+#   unchanged. The spore dies, its 0xb6 explodes on the combatants within 2: WALKER's menu is 37 draws past BALTHIR's (RandSeed
+#   bbe9a2e3); GAS SPORE 2 goes 1 -> 0, inactive, status 6; BALTHIR 106 -> 95 (the burst's 6d6, halved by his save); no one else
+#   changes (GAS SPORE 1 holds 0xb7, or is out of range).
+# - cure: 0xb9 (0x5a0 minutes, value 0xff, flag 1) on BALTHIR's node 1, Heal memorised and his hit points 0x50 (band c6's save),
+#   C, C, T on the open ground (band_c4_enlarge_run). Cure Disease's and Heal's "is Cured" removes it and the removal kills him:
+#   the tail is 14 draws past the menu (RandSeed 5a5d8ae8), BALTHIR 0 hit points, status 6, inactive, no 0xb9.
+SPORE_MONSTER = 6                       # MONCHA 6, GAS SPORE (one in the fight)
+SPORE_2 = 7                             # GAS SPORE 2's record (the party's six, then the monsters in order)
+SPORE_BURST_NEXT = (37, 0xBBE9A2E3)     # WALKER's menu after BALTHIR's strike: 37 draws past his, at this RandSeed
+SPORE_BURST_BALTHIR = (106, 95)         # BALTHIR's hit points before and after the burst
+SPORE_BURST_SPORE = (1, 0)              # GAS SPORE 2's hit points before and after its strike
+SPORE_BURST_STATUS = 6                  # its status word after the death
+SPORE_DISEASE = (0xB9, 0x5A0, 0xFF, 1)  # the disease node on BALTHIR's node 1 (a day, flag 1)
+SPORE_CURE_TAIL = (14, 0x5A5D8AE8)      # the tail after C, C, T: 14 draws past the menu, at this RandSeed
+SPORE_CURE_MARK = "01"                  # eclplay's turn mark of the tail (it is the turn's first, as band c6's Heal)
+
+
+def spore_burst(v, work, opts):
+    """The burst (0xb6) on BALTHIR's strike at GAS SPORE 2: WALKER's menu against eclplay's stop after the same keys (RandSeed,
+    records, blocks, turn list, effect chains, screen), the hit points of the strike and the burst."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SPORE_MONSTER)))
+    save = dqk_modify.modified({}, {})
+    o = cast_original(work, wild, save, "spore-burst", opts.verbose, undead_b_strike_run)
+    m0, s = o["menu"]["seed"], o["next"]
+    tag = "BALTHIR's strike at GAS SPORE 2 (WALKER's menu)"
+    draws = L.draws(m0, s["seed"])
+    v.check((draws, s["seed"]) == SPORE_BURST_NEXT, f"the original's RandSeed at WALKER's menu after the burst is "
+            f"{SPORE_BURST_NEXT[0]} draws past BALTHIR's menu, at {SPORE_BURST_NEXT[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    before, after = o["menu"]["records"], s["records"]
+    hp = {r: (rec_byte(before[r], HIT_POINTS), rec_byte(after[r], HIT_POINTS)) for r in range(len(before))}
+    changed = {r: pair for r, pair in hp.items() if pair[0] != pair[1]}
+    v.check(changed == {CAST_BALTHIR: SPORE_BURST_BALTHIR, SPORE_2: SPORE_BURST_SPORE},
+            f"only BALTHIR ({SPORE_BURST_BALTHIR[0]} -> {SPORE_BURST_BALTHIR[1]}) and GAS SPORE 2 "
+            f"({SPORE_BURST_SPORE[0]} -> {SPORE_BURST_SPORE[1]}) change hit points at the burst in the original",
+            f"{ {r: (f'{a:#x}', f'{b:#x}') for r, (a, b) in changed.items()} }")
+    v.check(rec_byte(after[SPORE_2], STATUS_AT) == SPORE_BURST_STATUS and rec_byte(after[SPORE_2], ACTIVE_AT) == 0,
+            "GAS SPORE 2 is status 6 and inactive after the burst in the original",
+            f"status {rec_byte(after[SPORE_2], STATUS_AT)}, active {rec_byte(after[SPORE_2], ACTIVE_AT)}")
+    entry = saved_entry(work / "spore-burst-save", save)
+    p = command_port(work, wild, "spore-burst", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, m0)
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (spore, burst) ends {p['last']!r}", flush=True)
+
+
+def spore_cure(v, work, opts):
+    """0xb9 on BALTHIR's node 1 with Heal memorised (band c6's save): C, C, T on the open ground. Its tail against eclplay's turn
+    mark 01 (Heal's cure removes the disease, and the removal kills him)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    save = dqk_modify.modified({CAST_BALTHIR: {1: SPORE_DISEASE}},
+                               {CAST_BALTHIR: {CAST_MEMO: BAND_C6_HEAL, HIT_POINTS: BAND_C6_HEAL_HP}})
+    o = cast_original(work, wild, save, "spore-cure", opts.verbose, band_c4_enlarge_run)
+    m0, tail = o["menu"]["seed"], o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == SPORE_CURE_TAIL, f"the original's tail after T (Heal, cured of the spore's disease) is "
+            f"{SPORE_CURE_TAIL[0]} draws past BALTHIR's menu, at {SPORE_CURE_TAIL[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    recs = tail["records"]
+    v.check(rec_byte(recs[CAST_BALTHIR], HIT_POINTS) == 0 and rec_byte(recs[CAST_BALTHIR], STATUS_AT) == 6 and
+            rec_byte(recs[CAST_BALTHIR], ACTIVE_AT) == 0 and all(n[0] != SPORE_DISEASE[0] for n in tail["chains"][CAST_BALTHIR]),
+            "BALTHIR is at 0 hit points, status 6, inactive, and holds no 0xb9 at the tail in the original",
+            f"hp {rec_byte(recs[CAST_BALTHIR], HIT_POINTS):#x}, {tail['chains'][CAST_BALTHIR]}")
+    entry = saved_entry(work / "spore-cure-save", save)
+    p = turn_port(work, wild, "spore-cure", "CCT", entry=entry)
+    mark = cast_mark(p, SPORE_CURE_MARK)
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, f"eclplay writes BALTHIR's turn mark ({SPORE_CURE_MARK}) after C, C and T", p["last"])
+        return
+    command_state(v, f"Heal's cure of the spore's disease (turn mark {SPORE_CURE_MARK})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (spore cure, turn mark {SPORE_CURE_MARK})")
+    print(f"eclplay (spore, cure) ends {p['last']!r} at turn mark {SPORE_CURE_MARK}", flush=True)
+
+
+def spore(v, work, opts):
+    """Part 37f, the flow spore: the burst 0xb6 on GAS SPORE 2's death (BALTHIR's strike), and the disease 0xb9's death on its cure
+    (Heal). The touch 0xb8 is the repo tests' (see the comment above)."""
+    spore_burst(v, work, opts)
+    spore_cure(v, work, opts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -8915,6 +9176,8 @@ def main():
         undead_d(v, work, opts)
     if "mages" in flows:
         mages(v, work, opts)
+    if "engulf" in flows:
+        engulf(v, work, opts)
     if "golem_fire" in flows:
         golem_fire(v, work, opts)
     if "draconians" in flows:
@@ -8927,6 +9190,8 @@ def main():
         resist(v, work, opts)
     if "spiders" in flows:
         spiders(v, work, opts)
+    if "spore" in flows:
+        spore(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()

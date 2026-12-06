@@ -1810,6 +1810,282 @@ static bool spider_gaze(cok_adventure *game, cok_character *c)
     return cok_cast_add_effect(game, t, 0x23, minutes, value, true, 1, false, "stares blankly");
 }
 
+/* part 37c: the SHAMBLING MOUND's and the GIANT SQUID's engulf (0xb0, 0xd0), the mound's damage (0xad, 0xae, 0xaf), the
+ * smother (0xb1), held fast (0xb2) and the squeeze (0xb3). The engulf's three added effects are the target's 0xb2 (run at
+ * once), 0xb1 and the holder's 0xb3; the squeeze releases the target through 0xb2's and 0xb1's removals. */
+
+/* 148f:017d (id, no node): the first effect of id on c removed, its handler run first when the node asks for it. A failure
+ * ends the run, as the effects' own do (cok_adventure_effect_failed). */
+static bool engulf_remove(cok_adventure *game, cok_character *c, uint8_t id, cok_effect *node)
+{
+    return cok_effects_remove(&game->effects, c, node, id) || cok_adventure_effect_failed(game);
+}
+
+/* 78e4:58e5 (id, c, no node): the handler of id run for c with flag 0 (cok_effects_run). */
+static bool engulf_run_id(cok_adventure *game, cok_character *c, uint8_t id)
+{
+    return cok_effects_run(&game->effects, c, id, NULL) || cok_adventure_effect_failed(game);
+}
+
+/* Whether c can act (+0x18b, COK_FIELD_ACTIVE). */
+static bool engulf_active(cok_adventure *game, const cok_character *c)
+{
+    return cok_field_u8(cok_game_rules(game)->character, c->record, COK_FIELD_ACTIVE) != 0;
+}
+
+/* 78e4:3842 (0xad, the mound fed by lightning; ev 6; no flag test): with bit 2 of the damage type (DS:bebd: lightning) the
+ * damage and the pending effect are cancelled (00a1(0)), a d8 is drawn and not used (148f:1968(1, 8)), and the holder's hit
+ * points gain 8 (a byte add, no cap against its maximum). */
+static bool engulf_shock(cok_adventure *game, cok_character *c)
+{
+    if ((game->effects.rolls.damage_type & 4) == 0) return true;
+    cancel(game, 0);
+    (void)cok_dice(&game->vm.seed, 1, 8);
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, (uint8_t)(cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) + 8));
+    return true;
+}
+
+/* 78e4:386c (0xae, the mound's save; ev 5, 6; no flag test): with fire or cold (bits 0 and 1 of the damage type) the holder
+ * makes a save of type 4, bonus 0 (148f:1886). A made save takes the damage to 0 where the spell's save kind (its word at
+ * +0x0a, queen_spell_word) is not 0, as read: a kind of 1 and of 2 alike. Else the damage word is halved, signed (idiv). At
+ * event 5 the spell is whatever the last cast left. */
+static bool engulf_save(cok_adventure *game, cok_character *c)
+{
+    enum { SPELL_SAVE_KIND = 0x0a };
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 3) == 0) return true;
+    bool made;
+    if (!queen_save(game, c, 4, 0, &made)) return false;
+    if (made && queen_spell_word(game, r->spell, SPELL_SAVE_KIND) != 0) {
+        set_damage(game, 0);
+        return true;
+    }
+    set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
+/* 78e4:3842's neighbour 78e4:38c4 (0xaf, the mound's slam; ev 5; no flag test): the damage word halved, signed (idiv). */
+static bool engulf_half(cok_adventure *game)
+{
+    set_damage(game, (int16_t)(game->effects.rolls.amount16 / 2));
+    return true;
+}
+
+/* 78e4:38d5 (0xb0, the SHAMBLING MOUND; value 0) and 78e4:4a8d (0xd0, the GIANT SQUID; value 1, which first draws a d10 and
+ * goes on at 5 or more, 40% of the time: 148f:1968(1, 10) > 4 returns). Events 2 and 3; no flag test. The blow that hit in
+ * slot 1 this attack (rolls.hits[0]) must be 2; then the holder's combat target t must be active and hold neither 0xb2,
+ * 0xb1 nor 0x96 (the do-nothing effect). Then the holder says "engulfs NAME" (squid: "constricts NAME", row 12, waited), 0xb2
+ * is added to t with value t's combatant index (5837:0b79, flag 0) and its handler run at once (78e4:58e5), 0xb1 is added to
+ * t with 2d4 (flag 0) and 0xb3 to the holder with t's index (flag 1). The target and the block are read through NULL by the
+ * original when the test passes: a stop, cited. The hits test comes before any read of them, as the original's reads of
+ * the pointers do not matter until it passes. */
+static bool engulf_run(cok_adventure *game, cok_character *c, bool squid)
+{
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    const char *cite = squid ? "dqk 78e4:4a8d (effect 0xd0)" : "dqk 78e4:38d5 (effect 0xb0)";
+    if (squid && cok_dice(&game->vm.seed, 1, 10) > 4) return true;
+    if (r->hits[0] != 2) return true;
+    cok_combat_record *cr = hit_block(game, c, cite);
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, cite, &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s reads the target's record through NULL", cite);
+        return false;
+    }
+    if (!engulf_active(game, t)) return true;
+    if (cok_character_find_effect(t, 0xb2) != NULL) return true;
+    if (cok_character_find_effect(t, 0xb1) != NULL) return true;
+    if (cok_character_find_effect(t, 0x96) != NULL) return true;
+    char name[16], text[64];
+    cok_field_name(L, t->record, name);
+    snprintf(text, sizeof text, squid ? "constricts %s" : "engulfs %s", name);
+    if (!cok_arena_say(game, c, text, 12, true)) return false;
+    uint8_t slot = cok_combat_index(&game->combat, t->record);
+    if (!add_raw(game, t, 0xb2, 0, slot, false)) return false;
+    if (!engulf_run_id(game, t, 0xb2)) return false;
+    if (!add_raw(game, t, 0xb1, 0, cok_dice(&game->vm.seed, 2, 4), false)) return false;
+    return add_raw(game, c, 0xb3, 0, slot, true);
+}
+
+/* 78e4:3a1f (0xb1, the smother; ev 0x0f; no flag test; the holder is the victim): its value is the turns left; at 0 the
+ * holder "Suffocates" (status 6, 148f:00d4), else the value counts down. */
+static bool engulf_smother(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    if (effect == NULL) return no_node(game, 0xb1, 0x3a1f);
+    if (effect->value == 0) return cok_combat_kill(game, c, 6, "Suffocates");
+    --effect->value;
+    return true;
+}
+
+/* 7e76:0dc6 (0xb2, held fast; ev 0x12, the round's start, per record; no flag test): the holder's combat block's movement
+ * left is 0 (the block's byte 7; with no block, nothing). The original's DS:b7f5 test (the rate's clear, 0dd9-0de6) never
+ * runs: b7f5 is only written 0 (52db:0edf, 5045:2a5e, 38c3), so rolls.rate is left as it is. */
+static void engulf_held(cok_character *c)
+{
+    if (c->combat != NULL) c->combat->movement = 0;
+}
+
+/* 78e4:3a4d (0xb3, the squeeze; value: the target's combatant index; events 0x0d (a death, anyone's) and 0x0e (the holder's
+ * fight turn), and its flag-1 removal). The target t is the combatant at the index (DS:b2f8, 1-based); with none, the
+ * removal (148f:017d, the node still linked) runs this again: undefined where the node's flag is 1 (stopped, cited), else
+ * the node is removed. The squeeze (not removing, both active): the holder's two attack slots (attacks left 2 and 0, slot 1's
+ * dice 2d8: 2 dice of 8 sides), one attack on t from behind (52db:18d6, no item) and the turn ended (51c2:0c11); then if t
+ * is down: 0xb3 off the holder (the release below runs first), 0xb2 and 0xb1 off t. The release: 0xb2 off t, t's movement
+ * again (177e:0a5f, the battle's variables), 0xb1 off t; then, while the holder is active and this is a removal, nothing
+ * more; else the node's flag is cleared and 0xb3 removed. A removal with the holder down, or a removal of a node held
+ * by its own handler, is the original's list walk past the node (0000:0005): the port's remove fails there, as usual. */
+static bool engulf_squeeze(cok_adventure *game, cok_character *c, bool removing, cok_effect *effect)
+{
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (effect == NULL) return no_node(game, 0xb3, 0x3a4d);
+    cok_character *t = effect->value <= COK_COMBATANTS ? game->combat.combatant[effect->value].character : NULL;
+    r->target = t != NULL ? t->record : NULL;
+    if (t == NULL) {
+        if (!effect->on_remove) return engulf_remove(game, c, 0xb3, effect);
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3af9: the squeeze's target is no combatant, so the removal "
+                                                    "(148f:017d) runs this again with its node still linked: undefined");
+        return false;
+    }
+    if (!removing && engulf_active(game, c) && engulf_active(game, t)) {
+        cok_field_set8_at(L, c->record, COK_FIELD_ATTACKS_LEFT, 1, 2);
+        cok_field_set8_at(L, c->record, COK_FIELD_ATTACKS_LEFT, 2, 0);
+        cok_field_set8_at(L, c->record, COK_FIELD_DICE, 1, 2);
+        cok_field_set8_at(L, c->record, COK_FIELD_DICE_SIDES, 1, 8);
+        bool over = false;
+        if (!cok_combat_attack(game, c, t, true, 0, &over)) return false;
+        cok_combat_end_turn(c);
+        if (engulf_active(game, t)) return true;
+        return engulf_remove(game, c, 0xb3, NULL) && engulf_remove(game, t, 0xb2, NULL) &&
+               engulf_remove(game, t, 0xb1, NULL);
+    }
+    /* The release: 0xb2 off t, t's movement again (3ab4: its block through NULL is undefined), 0xb1 off t. */
+    if (!engulf_remove(game, t, 0xb2, NULL)) return false;
+    if (t->combat == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3ab4 writes the movement through the target's NULL block");
+        return false;
+    }
+    uint8_t movement = 0;
+    if (!cok_combat_movement(game, t, &movement)) return false;
+    t->combat->movement = movement;
+    if (!engulf_remove(game, t, 0xb1, NULL)) return false;
+    if (removing && engulf_active(game, c)) return true;
+    effect->on_remove = false;
+    return engulf_remove(game, c, 0xb3, effect);
+}
+
+/* part 37f: the GAS SPORE's burst 0xb6, touch 0xb8 and disease 0xb9 (dqk 78e4:3bda, 3d76, 3e15). The statics are spore_ named
+ * (sibling sub-parts). */
+
+/* The combatant of index n (the combat's table, DS:b2f8 + 4 * n): NULL with a stop for an index past the table or a
+ * combatant with no record, read through NULL by the original. */
+static cok_character *spore_combatant(cok_adventure *game, uint8_t n, const char *routine)
+{
+    cok_character *t = n <= COK_COMBATANTS ? game->combat.combatant[n].character : NULL;
+    if (t == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a combatant (index %u) is past the combatants or has no record, read "
+                                                    "through NULL (%s)", n, routine);
+    return t;
+}
+
+/* 78e4:3bda, the explosion (the holder is not marked by a touch: no 0xc2). "explodes." (row 10, waited), then the combatants
+ * within 2 of the holder's cell (5d71:07d7, any direction, its size) are listed. Their indices from the second on are copied
+ * to a frame of eight words first (the saves below may list again; [bp-0x16], with 177e:1734's node pointer at [bp-6] right
+ * after it), so more than 9 listed is undefined: the ninth and tenth words copied are the node pointer, which each 0xb7 test
+ * overwrites before they are read. Each of them makes a save of type 2 (148f:1886, bonus 0; the other spores' too), and one
+ * without 0xb7 (the spore's mark) takes 6d6 (148f:199e, 148f:2214's kind 2: a made save halves it). The holder is then inactive
+ * with status 6 (00d4 has set both before the event; the same values) and its body is drawn (5837:0d55, the port's
+ * cok_arena_kill). The kill draws it again after the event (148f:00d4 at 0141-0154, attack.c's report): with kill_finds_body
+ * that second draw is a no-op only where a body was laid (a party member's); a monster's (combat +0x14 set) is drawn twice, in
+ * the original as here. The holder's list is not saved (the list starts at the second). Outside a battle the list reads the
+ * battle's freed tables: a stop. */
+static bool spore_explode(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the GAS SPORE's burst outside a battle (the battle's list)",
+                                     "dqk 78e4:3bda outside combat (5d71:07d7)");
+    if (!cok_arena_say(game, c, "explodes.", 10, true)) return false;
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 2, 0xff,
+                         cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around the GAS SPORE (dqk 78e4:3bda, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    unsigned count = combat->listed_count;
+    if (count > 9) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3bda copies more than 8 listed records into its frame (the "
+                                                    "rest overlay 177e:1734's node pointer)");
+        return false;
+    }
+    if (count > 1) {
+        uint8_t frame[8];
+        for (unsigned k = 2; k <= count; ++k) frame[k - 2] = combat->listed[k].index;
+        for (unsigned k = 1; k < count; ++k) {
+            cok_character *t = spore_combatant(game, frame[k - 1], "dqk 78e4:3bda");
+            if (t == NULL) return false;
+            bool made;
+            if (!queen_save(game, t, 2, 0, &made)) return false;
+            if (cok_character_find_effect(t, 0xb7) != NULL) continue;
+            uint8_t total = cok_dice_count(&game->vm.seed, 6, 6, &r->dice);
+            if (!queen_cast_damage(game, t, total, 2, made)) return false;
+        }
+    }
+    cok_field_set8(rules->character, c->record, COK_FIELD_ACTIVE, 0);
+    cok_combat_set_field_word(rules, c->record, COK_FIELD_STATUS, 6);
+    cok_arena_reachable also = cok_cast_reachable(game);
+    return cok_arena_kill(game, c, COK_ARENA_STALE_UNKNOWN, &also);
+}
+
+/* 78e4:3bda (0xb6; ev 0x0d, the holder's death inside cok_combat_kill). A holder with 0xc2 (it has touched: 0xb8) does
+ * nothing here; the pending lists run either way (849a:000c). */
+static bool spore_burst(cok_adventure *game, cok_character *c)
+{
+    if (cok_character_find_effect(c, 0xc2) == NULL && !spore_explode(game, c)) return false;
+    return cok_combat_pending_lists(game, "dqk 78e4:3bda");
+}
+
+/* 78e4:3d76 (0xb8; ev 2 and 3: the attacker after its blow, from attack.c's event_hit). The target t is the holder's combat
+ * record's target (+0x40, then +0x0b), kept in DS:bce3 (rolls.target); a NULL combat record or target is read through NULL
+ * (undefined, cited). Unless t holds 0x4c (the OTYUGH, immune), t gets disease 0xb9 (0x5a0 minutes, value 0xff, flag 1: a
+ * day, added raw) and "is Diseased" (row 10, waited). Then the holder gets 0xc2 (no minutes, value 0xff, flag 1: the spore
+ * marked, so its death makes no burst) and dies (148f:00d4 with the empty text, status 6). */
+static bool spore_touch(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (c->combat == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3d76 reads the holder's combat block (+0x40) through NULL");
+        return false;
+    }
+    cok_character *t;
+    if (!hit_target(game, c->combat->target, "dqk 78e4:3d76", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3d76 reads the blow's target (+0x0b) through NULL");
+        return false;
+    }
+    r->target = t->record;
+    if (cok_character_find_effect(t, 0x4c) == NULL) {
+        if (!add_raw(game, t, 0xb9, 0x5a0, 0xff, true)) return false;
+        if (!cok_arena_say(game, t, "is Diseased", 10, true)) return false;
+    }
+    if (!add_raw(game, c, 0xc2, 0, 0xff, true)) return false;
+    return cok_combat_kill(game, c, 6, "");
+}
+
+/* 78e4:3e15 (0xb9; on no event list: the flag-1 removal only, by the timer's end or Cure Disease and Heal, which remove it
+ * with 148f:017d after "is Cured", and the removal runs this). Removing, the holder dies: 148f:00d4 with "dies from disease"
+ * (status 6). Not removing, nothing. A cure kills the holder too, as the original does (measured). */
+static bool spore_disease(cok_adventure *game, cok_character *c, bool removing)
+{
+    if (!removing) return true;
+    return cok_combat_kill(game, c, 6, "dies from disease");
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -2015,6 +2291,30 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return spider_poison(game, c, (int8_t)h->value);
     case COK_FX_QUEEN_HULK_GAZE:
         return spider_gaze(game, c);
+    /* part 37c: the SHAMBLING MOUND's and the GIANT SQUID's engulf, the mound's damage, the smother, held fast and the
+     * squeeze (0xad, 0xae, 0xaf, 0xb0, 0xd0, 0xb1, 0xb2, 0xb3) */
+    case COK_FX_QUEEN_MOUND_SHOCK:
+        return engulf_shock(game, c);
+    case COK_FX_QUEEN_MOUND_SAVE:
+        return engulf_save(game, c);
+    case COK_FX_QUEEN_HALF:
+        return engulf_half(game);
+    case COK_FX_QUEEN_ENGULF:
+        return engulf_run(game, c, h->value != 0);
+    case COK_FX_QUEEN_SMOTHER:
+        return engulf_smother(game, c, effect);
+    case COK_FX_QUEEN_HELD_FAST:
+        engulf_held(c);
+        return true;
+    case COK_FX_QUEEN_SQUEEZE:
+        return engulf_squeeze(game, c, removing, effect);
+    /* part 37f: the GAS SPORE's burst 0xb6, touch 0xb8, and disease 0xb9 (a flag-1 removal) */
+    case COK_FX_QUEEN_SPORE_BURST:
+        return spore_burst(game, c);
+    case COK_FX_QUEEN_SPORE_TOUCH:
+        return spore_touch(game, c);
+    case COK_FX_QUEEN_SPORE_DISEASE:
+        return spore_disease(game, c, removing);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

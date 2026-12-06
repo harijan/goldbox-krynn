@@ -550,19 +550,22 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xaa] = {0x3620, COK_FX_QUEEN_MUMMY_ROT}, /* 78e4:3620: the MUMMY's disease (0xd7, 0xac), no flag test */
     [0xab] = {0x36db, COK_FX_QUEEN_MUMMY_FEAR}, /* 78e4:36db: the MUMMY's fear, 0x34 for 1d4 (queen_effect.c); no flag test */
     [0xac] = {0x37aa, COK_FX_MISSING, "dqk 78e4:37aa"},
-    [0xad] = {0x3842, COK_FX_MISSING, "dqk 78e4:3842"},
-    [0xae] = {0x386c, COK_FX_MISSING, "dqk 78e4:386c"},
-    [0xaf] = {0x38c4, COK_FX_MISSING, "dqk 78e4:38c4"},
-    [0xb0] = {0x38d5, COK_FX_MISSING, "dqk 78e4:38d5"},
-    [0xb1] = {0x3a1f, COK_FX_MISSING, "dqk 78e4:3a1f"},
-    [0xb2] = {0x0dc6, COK_FX_MISSING, "dqk 7e76:0dc6"},
-    [0xb3] = {0x3a4d, COK_FX_MISSING, "dqk 78e4:3a4d"},
+    /* part 37c: the SHAMBLING MOUND's damage (0xad, 0xae, 0xaf), its engulf (0xb0) and the GIANT SQUID's (0xd0, the same
+     * routine with value 1); the smother (0xb1), held fast (0xb2) and squeeze (0xb3). None tests the removing flag: not
+     * applied_only (queen_effect.c). */
+    [0xad] = {0x3842, COK_FX_QUEEN_MOUND_SHOCK}, /* 78e4:3842: lightning cancelled, a d8 drawn and not used, +8 hit points */
+    [0xae] = {0x386c, COK_FX_QUEEN_MOUND_SAVE}, /* 78e4:386c: fire or cold halved on a made save of the spell's kind */
+    [0xaf] = {0x38c4, COK_FX_QUEEN_HALF}, /* 78e4:38c4: the damage halved (signed) */
+    [0xb0] = {0x38d5, COK_FX_QUEEN_ENGULF, .value = 0}, /* 78e4:38d5: the SHAMBLING MOUND engulfs its target */
+    [0xb1] = {0x3a1f, COK_FX_QUEEN_SMOTHER}, /* 78e4:3a1f: 2d4 turns, then "Suffocates" */
+    [0xb2] = {0x0dc6, COK_FX_QUEEN_HELD_FAST}, /* 7e76:0dc6: the block's movement 0 (rolls.rate's clear never runs) */
+    [0xb3] = {0x3a4d, COK_FX_QUEEN_SQUEEZE}, /* 78e4:3a4d: the squid's squeeze, its release and the target's death */
     [0xb4] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: DEATH DRAGON, death cone */
     [0xb5] = {0x3baa, COK_FX_MISSING, "dqk 78e4:3baa"},
-    [0xb6] = {0x3bda, COK_FX_MISSING, "dqk 78e4:3bda"},
+    [0xb6] = {0x3bda, COK_FX_QUEEN_SPORE_BURST}, /* 78e4:3bda: the spore's death explodes (queen_effect.c); no flag test */
     [0xb7] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
-    [0xb8] = {0x3d76, COK_FX_MISSING, "dqk 78e4:3d76"},
-    [0xb9] = {0x3e15, COK_FX_MISSING, "dqk 78e4:3e15"},
+    [0xb8] = {0x3d76, COK_FX_QUEEN_SPORE_TOUCH}, /* 78e4:3d76: disease 0xb9 on the target, the spore dies (queen_effect.c) */
+    [0xb9] = {0x3e15, COK_FX_QUEEN_SPORE_DISEASE}, /* 78e4:3e15: the holder dies when removed (flag 1) (queen_effect.c) */
     [0xba] = {0x3e36, COK_FX_MISSING, "dqk 78e4:3e36"},
     [0xbb] = {0x3f58, COK_FX_QUEEN_BAAZ_GRIP}, /* 78e4:3f58: the BAAZ's grip (queen_effect.c); no flag test */
     [0xbc] = {0x4147, COK_FX_MISSING, "dqk 78e4:4147"},
@@ -585,7 +588,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xcd] = {0x49c2, COK_FX_MISSING, "dqk 78e4:49c2"},
     [0xce] = {0x49e4, COK_FX_MISSING, "dqk 78e4:49e4"},
     [0xcf] = {0x4a68, COK_FX_MISSING, "dqk 78e4:4a68"},
-    [0xd0] = {0x4a8d, COK_FX_MISSING, "dqk 78e4:4a8d"},
+    [0xd0] = {0x4a8d, COK_FX_QUEEN_ENGULF, .value = 1}, /* 78e4:4a8d: the GIANT SQUID's engulf, the d10 first (part 37c) */
     [0xd1] = {0x4bec, COK_FX_MISSING, "dqk 78e4:4bec"},
     [0xd2] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xd3] = {0x4def, COK_FX_MISSING, "dqk 78e4:4def"},
