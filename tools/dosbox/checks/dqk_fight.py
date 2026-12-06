@@ -244,7 +244,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
-                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea")
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8531,6 +8531,66 @@ def engulf(v, work, opts):
     engulf_strike(v, work, mound, opts)
     engulf_mound(v, work, mound, opts)
     engulf_squid(v, work, squid, opts)
+# Part 37i (the BEHOLDER's rays and spells, dqk 52db:4fd1 on event 0x0e of 0x75), the flow beholder: the real BEHOLDER x2
+# (MONCHA 4, x11, magic resistance 255) on the open ground, E typed at every party menu (undead_b_original). Measured in the
+# original (the scoping probe probe37.py breath 4 10, 2026-12-06): RandSeed 0xce7f005e after 1 E (no draws), 0x4133259c after
+# 2 E (186 draws past the first menu), 0x0e7702bb after 6 E (237), unchanged at 10 E. At 2 E every party member holds 0x2a
+# (Slow: 9 minutes, value 6, flag 0) and WALKER (record 5) goes 69 -> 59 (the CSW's 2d8 + 1 = 10 is the likely reading); at 6 E
+# the six 0x2a nodes have 8 minutes. Nobody is disintegrated, stoned or killed by 6 E. The menus after 2 and 6 E are compared
+# with eclplay's stops after as many E (RandSeed, records, blocks, turn list, effect chains, the screen).
+# Unmeasured: the disintegrate, flesh to stone and death rays (no band reached them), the pick's sight, Fear and Sleep.
+BEHOLDER = 4                    # the BEHOLDER (MONCHA 4), two on the open ground: records 6 and 7
+BEHOLDER_COUNTS = (2, 6)        # E typed before the menus compared
+BEHOLDER_DRAGONS = (6, 7)       # the BEHOLDERs' records in the list
+BEHOLDER_SEEDS = {2: 0x4133259C, 6: 0x0E7702BB}     # RandSeed at the menus (measured 2026-12-06)
+BEHOLDER_DRAWS = {2: 186, 6: 237}                    # RandSeed draws past the first menu at those menus
+BEHOLDER_SLOW = 0x2A            # Slow's node (the party's chains after 2 E)
+BEHOLDER_WALKER = 5             # WALKER's record in the party list
+BEHOLDER_HP = {2: 59}           # WALKER's hit points at the menu after 2 E (69 at the first menu)
+
+
+def beholder_fight(v, work, patched, opts):
+    """The BEHOLDER's fight: the original's menus after 2 and 6 E (undead_b_original) against eclplay's stops after as many E,
+    RandSeed and draws, the party's 0x2a nodes, WALKER's hit points, and the state (records, blocks, chains, the screen)."""
+    o = undead_b_original(work, patched, "beholder", BEHOLDER_COUNTS, opts.verbose)
+    base = o["menu"]["seed"]
+    prev = base
+    for k in BEHOLDER_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the BEHOLDER's fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        draws = L.draws(base, s["seed"])
+        v.check(s["seed"] == BEHOLDER_SEEDS[k] and draws == BEHOLDER_DRAWS[k],
+                f"the original's RandSeed at {tag} is {BEHOLDER_SEEDS[k]:#x}, {BEHOLDER_DRAWS[k]} draws past the first "
+                "menu", f"{draws} draws, {s['seed']:#x}")
+        slow = [n for i in range(PARTY) for n in s["chains"][i] if n[0] == BEHOLDER_SLOW]
+        if k == 2:
+            v.check(len(slow) == PARTY and all(list(n[1:]) == [9, 6, 0] for n in slow),
+                    f"every party member holds 0x2a (Slow: 9 minutes, value 6, flag 0) at {tag}", f"{slow}")
+        else:
+            v.check(len(slow) == PARTY and all(n[1] == 8 for n in slow),
+                    f"the six 0x2a nodes have 8 minutes at {tag}", f"{slow}")
+        if k in BEHOLDER_HP:
+            hp = rec_byte(s["records"][BEHOLDER_WALKER], HIT_POINTS)
+            v.check(hp == BEHOLDER_HP[k], f"WALKER's hit points at {tag} are {BEHOLDER_HP[k]} (69 at the first menu)",
+                    f"{rec_byte(o['menu']['records'][BEHOLDER_WALKER], HIT_POINTS)} -> {hp}")
+        p = melee_port(work, patched, f"beholder-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, prev)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        print(f"eclplay (beholder, {k} E) ends {p['last']!r}", flush=True)
+        prev = s["seed"]
+
+
+def beholder(v, work, opts):
+    """Part 37i's flow beholder: the BEHOLDER x2's rays and spells (beholder_fight: the menus after 2 and 6 E against eclplay's
+    stops)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=BEHOLDER)))
+    beholder_fight(v, work, patched, opts)
 
 
 # Part 36d (the draconians' living powers, dqk 78e4:3f58 and 4830): the BAAZ's grip 0xbb (event 5: a strike that hits the holder
@@ -9624,6 +9684,8 @@ def main():
         pudding(v, work, opts)
     if "sea" in flows:
         sea(v, work, opts)
+    if "beholder" in flows:
+        beholder(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()

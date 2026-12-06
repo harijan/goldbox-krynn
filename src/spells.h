@@ -469,6 +469,9 @@ typedef enum {
     COK_FX_QUEEN_ANEMONE_STING,     /* 0xd3 (78e4:4def): the ANEMONE's sting after a blow: 1d6 more, 0x34 on a failed save */
     COK_FX_QUEEN_ANEMONE_ACID,      /* 0xd4 (78e4:4e63): the acid on one striking the ANEMONE, word type 0x100 */
     COK_FX_QUEEN_REGENERATE,        /* 0xb5 (78e4:3baa): the troll's regeneration at the round's end */
+    /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
+    COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
+                                       (event 0x0e); no flag test */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

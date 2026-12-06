@@ -491,7 +491,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x72] = {0x1c12, COK_FX_MISSING, "dqk 78e4:1c12"},
     [0x73] = {0x0b74, COK_FX_MISSING, "dqk 7e76:0b74"},
     [0x74] = {0x1df6, COK_FX_MISSING, "dqk 78e4:1df6"},
-    [0x75] = {0x10a3, COK_FX_MISSING, "dqk 52db:4fd1"},
+    [0x75] = {0x10a3, COK_FX_QUEEN_BEHOLDER}, /* 52db:4fd1 through 2d99:10a3: the BEHOLDER's rays (part 37i) */
     [0x76] = {0x2025, COK_FX_ARMOUR, .value = 0xfc}, /* 78e4:2025: AC and AC behind 4 worse, no flag test (not applied_only) */
     [0x77] = {0x2039, COK_FX_QUEEN_FIRE_ABSORB}, /* 78e4:2039: fire absorbed at 12 a point of value (queen_effect.c) */
     [0x78] = {0x20ab, COK_FX_MISSING, "dqk 78e4:20ab"},

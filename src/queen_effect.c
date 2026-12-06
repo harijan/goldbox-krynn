@@ -2640,6 +2640,143 @@ static bool sea_regenerate(cok_adventure *game, cok_character *c)
     return !healed || queen_healed(game, c);
 }
 
+/* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, the event 0x0e of 0x75; the handler table's stub 2d99:10a3
+ * jumps to it). The turn's prologue of its fight (queen_fight runs the event first, then goes on: the rays do not end the
+ * turn). Each of up to four acts (count 4) reads the target, its distance (51c2:0b26, the hook, a NULL target too), and
+ * does the first of: the disintegrate ray (2 or less), the flesh to stone (3), the death ray (4) and Cause Serious Wounds
+ * (5), each once a turn, each a missile and a save (a failed save kills, the words of 148f:00d4), then a repick; else the
+ * spells Fear, Slow and Sleep, each once, in that order, as the computer's casts (queen_cast, ai and announce); else
+ * nothing. The loop ends at count 0 or with no target. */
+
+/* 52db:4edb (the ray's missile, the slot 0x13): the holder's cell to the target's, one frame, delay 0x1e. */
+static bool beholder_missile(cok_adventure *game, cok_character *c, cok_character *t)
+{
+    enum { BEHOLDER_SLOT = 0x13, BEHOLDER_DELAY = 0x1e };
+    cok_combat *combat = &game->combat;
+    if (!cok_arena_missile_frames(game, BEHOLDER_SLOT)) return false;
+    return cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                             cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 1, BEHOLDER_DELAY);
+}
+
+/* 52db:4f32 (flag, range, holder, done): done is set (true), then the pick (3d9e pushed as (holder, 0xff, 0, flag, 0):
+ * cok_combat_pick_target with range 0xff, its flag 0, no allies, and 4f32's flag as 3d9e's force). A target found is
+ * sighted from the holder's cell (5d71:0328, the range its limit): seen clears done. The range is the act's distance at
+ * a repick; the first pick of the turn passes the original's [bp-8], not yet set there, which the port takes as 0. done
+ * only matters to queen_cast, which sets it again (queen_targets), so the value is never read by the turn. */
+static bool beholder_pick(cok_adventure *game, cok_character *c, bool flag, uint16_t range, bool *done)
+{
+    cok_combat *combat = &game->combat;
+    const cok_rules *rules = cok_game_rules(game);
+    *done = true;
+    bool found;
+    if (!cok_combat_pick_target(game, c, 0xff, false, flag, &found)) return false;
+    if (!found) return true;
+    cok_character *t = NULL;
+    if (!hit_target(game, block(c)->target, "dqk 52db:4f32 (effect 0x75)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:4f32 (effect 0x75) picks a target with none held");
+        return false;
+    }
+    int8_t x0 = cok_combat_x(combat, c->record), y0 = cok_combat_y(combat, c->record);
+    int8_t x1 = cok_combat_x(combat, t->record), y1 = cok_combat_y(combat, t->record);
+    bool seen = false;
+    if (!cok_combat_sight(combat, rules, x0, y0, &x1, &y1, &range, &seen)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "sight (5d71:0328) reads a cell past the terrain table "
+                                                    "(dqk 52db:4f32, effect 0x75)");
+        return false;
+    }
+    if (seen) *done = false;
+    return true;
+}
+
+/* One act (52db:504c..52c4) at t, the target the turn's loop read, at distance dist. used is the turn's bits of the rays
+ * and spells already done; a ray's act repicks (flag 0) after its kill; a spell's act does not. */
+static bool beholder_act(cok_adventure *game, cok_character *c, cok_character *t, uint8_t dist, uint8_t *used,
+                         bool *done)
+{
+    enum {
+        BEHOLDER_DISINTEGRATE = 1, BEHOLDER_STONE = 2, BEHOLDER_DEATH = 4, BEHOLDER_WOUNDS = 8,
+    };
+    cok_rolls *r = &game->effects.rolls;
+    bool made;
+    if (dist <= 2 && (*used & BEHOLDER_DISINTEGRATE) == 0) {
+        *used |= BEHOLDER_DISINTEGRATE;
+        if (!cok_arena_say(game, c, "fires a disintegrate ray", 10, true)) return false;
+        if (!beholder_missile(game, c, t)) return false;
+        if (!queen_save(game, t, 3, 0, &made)) return false;
+        if (!made && !cok_combat_kill(game, t, 8, "is disintegrated")) return false;
+        return beholder_pick(game, c, false, dist, done);
+    }
+    if (dist <= 3 && (*used & BEHOLDER_STONE) == 0) {
+        *used |= BEHOLDER_STONE;
+        if (!cok_arena_say(game, c, "fires a flesh to stone ray", 10, true)) return false;
+        if (!beholder_missile(game, c, t)) return false;
+        if (!queen_save(game, t, 1, 0, &made)) return false;
+        if (!made && !cok_combat_kill(game, t, 7, "is Stoned")) return false;
+        return beholder_pick(game, c, false, dist, done);
+    }
+    if (dist <= 4 && (*used & BEHOLDER_DEATH) == 0) {
+        r->damage_type = 0x48; /* DS:bebd = 0x48 (0x40 | 8): the death ray's type, set before its save */
+        *used |= BEHOLDER_DEATH;
+        if (!cok_arena_say(game, c, "fires a death ray", 10, true)) return false;
+        if (!beholder_missile(game, c, t)) return false;
+        if (!queen_save(game, t, 0, 0, &made)) return false;
+        if (!made && !cok_combat_kill(game, t, 6, "is killed")) return false;
+        return beholder_pick(game, c, false, dist, done);
+    }
+    if (dist <= 5 && (*used & BEHOLDER_WOUNDS) == 0) {
+        *used |= BEHOLDER_WOUNDS;
+        if (!cok_arena_say(game, c, "Causes Serious Wounds", 10, true)) return false;
+        if (!beholder_missile(game, c, t)) return false;
+        r->spell = 0x42; /* DS:b2ea: the spell whose caster level and text the damage takes */
+        uint16_t amount = (uint16_t)(cok_dice_count(&game->vm.seed, 2, 8, &r->dice) + 1);
+        if (!queen_cast_damage(game, t, amount, 0, false)) return false;
+        return beholder_pick(game, c, false, dist, done);
+    }
+    /* Fear (0x54), Slow (0x37), Sleep (0x15): each once, in this order, the bits 0x10, 0x20, 0x40. */
+    static const struct {
+        uint8_t bit, spell;
+    } spells[] = {{0x10, 0x54}, {0x20, 0x37}, {0x40, 0x15}};
+    for (unsigned k = 0; k < sizeof spells / sizeof spells[0]; ++k) {
+        if ((*used & spells[k].bit) != 0) continue;
+        r->spell = spells[k].spell; /* DS:b2ea before 849a:145b */
+        if (!queen_cast(game, spells[k].spell, true, true, done)) return false;
+        *used |= spells[k].bit;
+        return true;
+    }
+    return true;
+}
+
+/* 52db:4fd1 (0x75; no flag test): the turn's prologue on the holder c (its combat record: the block's target is
+ * cleared, then the pick with flag 1), and the acts of the loop (count 4, DS:bebd 8 at each act's top). */
+static bool beholder_run(cok_adventure *game, cok_character *c)
+{
+    enum { BEHOLDER_ACTS = 4 };
+    cok_rolls *r = &game->effects.rolls;
+    cok_combat_record *cr = hit_block(game, c, "dqk 52db:4fd1 (effect 0x75)");
+    if (cr == NULL) return false;
+    uint8_t used = 0, count = BEHOLDER_ACTS;
+    bool done = true;
+    cr->target = NULL;
+    if (!beholder_pick(game, c, true, 0, &done)) return false;
+    for (;;) {
+        r->damage_type = 8; /* DS:bebd = 8 */
+        cok_character *t = NULL;
+        if (!hit_target(game, cr->target, "dqk 52db:4fd1 (effect 0x75)", &t)) return false;
+        char why[200] = "";
+        uint8_t dist = 0;
+        if (!game->effects.distance(&game->effects, c->record, cr->target, &dist, why, sizeof why, game)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+            return false;
+        }
+        --count;
+        if (t == NULL) break;
+        if (!beholder_act(game, c, t, dist, &used, &done)) return false;
+        if (count == 0 || cr->target == NULL) break;
+    }
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -2904,6 +3041,9 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return sea_acid(game);
     case COK_FX_QUEEN_REGENERATE:
         return sea_regenerate(game, c);
+    /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
+    case COK_FX_QUEEN_BEHOLDER:
+        return beholder_run(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
