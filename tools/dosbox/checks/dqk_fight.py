@@ -243,7 +243,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d", "mages", "draconians", "breath_cone", "breath_bolt", "resist")
+                 "undead_b", "undead_c", "undead_d", "mages", "draconians", "breath_cone", "breath_bolt", "resist",
+                 "spore")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8566,6 +8567,94 @@ def breath_bolt(v, work, opts):
         print(f"eclplay (breath bolt, {k} E) ends {p['last']!r}", flush=True)
 
 
+# Part 37f, the GAS SPORE (dqk 78e4:3bda the burst 0xb6 on its death, 3e15 the disease 0xb9 on a flag-1 removal). The touch 0xb8
+# (3d76) is the repo tests' only: no short run reaches a spore's blow. Two cases, each the original's state against eclplay's
+# by number (never RandSeed alone):
+# - burst: BALTHIR's strike at GAS SPORE 2 (record 7, 1 hit point) by Aim's Target (AIM_TARGET_KEYS) on the open ground, saved game A
+#   unchanged. The spore dies, its 0xb6 explodes on the combatants within 2: WALKER's menu is 37 draws past BALTHIR's (RandSeed
+#   bbe9a2e3); GAS SPORE 2 goes 1 -> 0, inactive, status 6; BALTHIR 106 -> 95 (the burst's 6d6, halved by his save); no one else
+#   changes (GAS SPORE 1 holds 0xb7, or is out of range).
+# - cure: 0xb9 (0x5a0 minutes, value 0xff, flag 1) on BALTHIR's node 1, Heal memorised and his hit points 0x50 (band c6's save),
+#   C, C, T on the open ground (band_c4_enlarge_run). Cure Disease's and Heal's "is Cured" removes it and the removal kills him:
+#   the tail is 14 draws past the menu (RandSeed 5a5d8ae8), BALTHIR 0 hit points, status 6, inactive, no 0xb9.
+SPORE_MONSTER = 6                       # MONCHA 6, GAS SPORE (one in the fight)
+SPORE_2 = 7                             # GAS SPORE 2's record (the party's six, then the monsters in order)
+SPORE_BURST_NEXT = (37, 0xBBE9A2E3)     # WALKER's menu after BALTHIR's strike: 37 draws past his, at this RandSeed
+SPORE_BURST_BALTHIR = (106, 95)         # BALTHIR's hit points before and after the burst
+SPORE_BURST_SPORE = (1, 0)              # GAS SPORE 2's hit points before and after its strike
+SPORE_BURST_STATUS = 6                  # its status word after the death
+SPORE_DISEASE = (0xB9, 0x5A0, 0xFF, 1)  # the disease node on BALTHIR's node 1 (a day, flag 1)
+SPORE_CURE_TAIL = (14, 0x5A5D8AE8)      # the tail after C, C, T: 14 draws past the menu, at this RandSeed
+SPORE_CURE_MARK = "01"                  # eclplay's turn mark of the tail (it is the turn's first, as band c6's Heal)
+
+
+def spore_burst(v, work, opts):
+    """The burst (0xb6) on BALTHIR's strike at GAS SPORE 2: WALKER's menu against eclplay's stop after the same keys (RandSeed,
+    records, blocks, turn list, effect chains, screen), the hit points of the strike and the burst."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SPORE_MONSTER)))
+    save = dqk_modify.modified({}, {})
+    o = cast_original(work, wild, save, "spore-burst", opts.verbose, undead_b_strike_run)
+    m0, s = o["menu"]["seed"], o["next"]
+    tag = "BALTHIR's strike at GAS SPORE 2 (WALKER's menu)"
+    draws = L.draws(m0, s["seed"])
+    v.check((draws, s["seed"]) == SPORE_BURST_NEXT, f"the original's RandSeed at WALKER's menu after the burst is "
+            f"{SPORE_BURST_NEXT[0]} draws past BALTHIR's menu, at {SPORE_BURST_NEXT[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    before, after = o["menu"]["records"], s["records"]
+    hp = {r: (rec_byte(before[r], HIT_POINTS), rec_byte(after[r], HIT_POINTS)) for r in range(len(before))}
+    changed = {r: pair for r, pair in hp.items() if pair[0] != pair[1]}
+    v.check(changed == {CAST_BALTHIR: SPORE_BURST_BALTHIR, SPORE_2: SPORE_BURST_SPORE},
+            f"only BALTHIR ({SPORE_BURST_BALTHIR[0]} -> {SPORE_BURST_BALTHIR[1]}) and GAS SPORE 2 "
+            f"({SPORE_BURST_SPORE[0]} -> {SPORE_BURST_SPORE[1]}) change hit points at the burst in the original",
+            f"{ {r: (f'{a:#x}', f'{b:#x}') for r, (a, b) in changed.items()} }")
+    v.check(rec_byte(after[SPORE_2], STATUS_AT) == SPORE_BURST_STATUS and rec_byte(after[SPORE_2], ACTIVE_AT) == 0,
+            "GAS SPORE 2 is status 6 and inactive after the burst in the original",
+            f"status {rec_byte(after[SPORE_2], STATUS_AT)}, active {rec_byte(after[SPORE_2], ACTIVE_AT)}")
+    entry = saved_entry(work / "spore-burst-save", save)
+    p = command_port(work, wild, "spore-burst", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, m0)
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (spore, burst) ends {p['last']!r}", flush=True)
+
+
+def spore_cure(v, work, opts):
+    """0xb9 on BALTHIR's node 1 with Heal memorised (band c6's save): C, C, T on the open ground. Its tail against eclplay's turn
+    mark 01 (Heal's cure removes the disease, and the removal kills him)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    save = dqk_modify.modified({CAST_BALTHIR: {1: SPORE_DISEASE}},
+                               {CAST_BALTHIR: {CAST_MEMO: BAND_C6_HEAL, HIT_POINTS: BAND_C6_HEAL_HP}})
+    o = cast_original(work, wild, save, "spore-cure", opts.verbose, band_c4_enlarge_run)
+    m0, tail = o["menu"]["seed"], o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == SPORE_CURE_TAIL, f"the original's tail after T (Heal, cured of the spore's disease) is "
+            f"{SPORE_CURE_TAIL[0]} draws past BALTHIR's menu, at {SPORE_CURE_TAIL[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    recs = tail["records"]
+    v.check(rec_byte(recs[CAST_BALTHIR], HIT_POINTS) == 0 and rec_byte(recs[CAST_BALTHIR], STATUS_AT) == 6 and
+            rec_byte(recs[CAST_BALTHIR], ACTIVE_AT) == 0 and all(n[0] != SPORE_DISEASE[0] for n in tail["chains"][CAST_BALTHIR]),
+            "BALTHIR is at 0 hit points, status 6, inactive, and holds no 0xb9 at the tail in the original",
+            f"hp {rec_byte(recs[CAST_BALTHIR], HIT_POINTS):#x}, {tail['chains'][CAST_BALTHIR]}")
+    entry = saved_entry(work / "spore-cure-save", save)
+    p = turn_port(work, wild, "spore-cure", "CCT", entry=entry)
+    mark = cast_mark(p, SPORE_CURE_MARK)
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, f"eclplay writes BALTHIR's turn mark ({SPORE_CURE_MARK}) after C, C and T", p["last"])
+        return
+    command_state(v, f"Heal's cure of the spore's disease (turn mark {SPORE_CURE_MARK})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (spore cure, turn mark {SPORE_CURE_MARK})")
+    print(f"eclplay (spore, cure) ends {p['last']!r} at turn mark {SPORE_CURE_MARK}", flush=True)
+
+
+def spore(v, work, opts):
+    """Part 37f, the flow spore: the burst 0xb6 on GAS SPORE 2's death (BALTHIR's strike), and the disease 0xb9's death on its cure
+    (Heal). The touch 0xb8 is the repo tests' (see the comment above)."""
+    spore_burst(v, work, opts)
+    spore_cure(v, work, opts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -8703,6 +8792,8 @@ def main():
         breath_bolt(v, work, opts)
     if "resist" in flows:
         resist(v, work, opts)
+    if "spore" in flows:
+        spore(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
