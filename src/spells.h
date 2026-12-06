@@ -428,6 +428,11 @@ typedef enum {
     /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
     COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
                                        removal (148f:017d) reaches it */
+    /* part 37h: the EYE OF THE DEEP's ray, the GIANT ANEMONE's sting and acid, the troll's regeneration */
+    COK_FX_QUEEN_EYE_RAY,           /* 0xd1 (78e4:4bec): the EYE's blinding ray at each fight turn: a type 0 save, 0x34 */
+    COK_FX_QUEEN_ANEMONE_STING,     /* 0xd3 (78e4:4def): the ANEMONE's sting after a blow: 1d6 more, 0x34 on a failed save */
+    COK_FX_QUEEN_ANEMONE_ACID,      /* 0xd4 (78e4:4e63): the ANEMONE's acid on the selected member, word type 0x100 */
+    COK_FX_QUEEN_REGENERATE,        /* 0xb5 (78e4:3baa): the troll's regeneration at the round's end */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

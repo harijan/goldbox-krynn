@@ -1134,7 +1134,8 @@ static void test_magic_ids(void)
      * COK_FX_ARMOUR), 0x7b (the mind guard) and 0xc0 (the BAKALI's cold); 36d's 0xbb and 0xc7 (the draconians' grip and
      * venom); 36a's 0x49, 0x53, 0x54, 0x55, 0x60, 0xa5, 0xb4 and 0xca (the dragons' cone breath and its cancels,
      * queen_effect.c); 36b's 0x5a, 0x5b and 0xcc (the dragons' breath, queen_effect.c); 36f's 0x97 (the AURAKs' breath and
-     * bolt, a flag-1 removal only). The list is in id order. */
+     * bolt, a flag-1 removal only); part 37h's 0xb5 (the troll's regeneration), 0xd1 (the EYE OF THE DEEP's ray), 0xd3 and
+     * 0xd4 (the GIANT ANEMONE's sting and acid), queen_effect.c. The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
         {0x06, 0x78e4, 0x0184},
@@ -1170,12 +1171,14 @@ static void test_magic_ids(void)
         {0xa8, 0x78e4, 0x35ca}, {0xa9, 0x78e4, 0x35e8},
         {0xaa, 0x78e4, 0x3620}, {0xab, 0x78e4, 0x36db},
         {0xb4, 0x7e76, 0x12a1},
+        {0xb5, 0x78e4, 0x3baa},
         {0xbb, 0x78e4, 0x3f58},
         {0xc0, 0x78e4, 0x4207},
         {0xc3, 0x78e4, 0x4949},
         {0xc7, 0x78e4, 0x4830},
         {0xca, 0x7e76, 0x12a1},
         {0xcc, 0x7e76, 0x0ebf},
+        {0xd1, 0x78e4, 0x4bec}, {0xd3, 0x78e4, 0x4def}, {0xd4, 0x78e4, 0x4e63},
     };
     for (unsigned id = 0; id < R->effects.count; ++id) {
         const struct fill_cell *off = &effect_cells[4 * id], *seg = &effect_cells[4 * id + 2];

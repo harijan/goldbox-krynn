@@ -1601,6 +1601,161 @@ static bool aurak_run(cok_adventure *game, cok_character *c, cok_effect *effect)
     return aurak_bolts(game, c);
 }
 
+/* part 37h: the EYE OF THE DEEP's blinding ray (0xd1), the GIANT ANEMONE's sting (0xd3) and acid (0xd4), and the
+ * troll's regeneration (0xb5). The statics are sea_ named (sibling sub-parts). */
+
+/* 78e4:4bec (0xd1, the EYE OF THE DEEP's ray; ev 0x0e: the computer's fight turn, no flag test; the node is not used).
+ * The aim is the computer's Hold Person (0x17, queen_targets) by the selected member; not done, nothing. The cone of
+ * width 2 and length 3 (queen_cone) from the EYE's cell to the spell's. Each target must be on the other side (the
+ * breath's side test): one of the EYE's side, or no target, leaves the turn as it is, with no words. Else "gazes"
+ * (row 10, waited), the EYE turns to the first target, the panel, the pose, and the missile (slot 0x13, 1 frame, delay
+ * 0x1e) flies from the EYE's cell to the first target's. Each target saves by type 0 (no bonus); then 0x34 for 2d4
+ * minutes, value 0xff, flag 0, its save of kind 1 with the result: "is stunned by the Eye of the Deep's Blinding Ray"
+ * (a made save: "is Unaffected"). The turn ends. The images flag (DS:c280) is set for the run and cleared at its end,
+ * and the damage type is 0 (DS:bebd). A NULL target in the side test is read through NULL: a stop, cited. */
+static bool sea_eye_fire(cok_adventure *game, cok_character *c)
+{
+    enum { HOLD_PERSON = 0x17, STUN = 0x34 };
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the EYE OF THE DEEP's ray outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(dqk 78e4:4c30)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, HOLD_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, 2, 3)) return false;
+    /* The side test (78e4:4c96): every target on the other side from the EYE (51c2:08fd, 1 where its side word is 0). */
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "the ray's target is read through NULL (dqk 78e4:4c9b)");
+            return false;
+        }
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) done = false;
+    }
+    if (game->spell_target_count == 0 || !done) return true;
+    if (!cok_arena_say(game, c, "gazes", 10, true)) return false;
+    cok_character *t1 = queen_first_target(game);
+    if (t1 == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t1, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the ray's first target (dqk 5837:16dd, "
+                                                    "78e4:4bec), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, x, y, cok_combat_x(combat, t1->record), cok_combat_y(combat, t1->record), 1, 0x1e))
+        return false;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) continue;
+        bool made;
+        if (!queen_save(game, t, 0, 0, &made)) return false;
+        uint16_t minutes = cok_dice(&game->vm.seed, 2, 4);
+        if (!cok_cast_add_effect(game, t, STUN, minutes, 0xff, false, 1, made,
+                                 "is stunned by the Eye of the Deep's Blinding Ray"))
+            return false;
+    }
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* 78e4:4bec's flags around sea_eye_fire: the images flag (DS:c280) set, the damage type 0 (DS:bebd), and the images
+ * flag cleared at every exit. */
+static bool sea_eye_ray(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    r->images = 1;
+    r->damage_type = 0;
+    bool ok = sea_eye_fire(game, c);
+    r->images = 0;
+    return ok;
+}
+
+/* 78e4:4def (0xd3, the GIANT ANEMONE's sting; ev 2 and 3: the attacker after its blow, no flag test). The struck target
+ * (rolls.target, DS:bce3) saves by type 0 (no bonus): made, nothing, and no draw. Else 1d6 is drawn and added to the
+ * damage word (DS:ae55; the blow is dealt and reported before these events, so nothing reads the sum), then 0x34 for
+ * 3d6 minutes, value 0x0c, flag 0, its save of kind 1 not made: "paralyzed by poison". A NULL target is read by the
+ * save: a stop, cited. */
+static bool sea_sting(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *t;
+    if (!hit_target(game, r->target, "dqk 78e4:4def", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4e10 (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 0, 0, &made)) return false;
+    if (made) return true;
+    set_damage(game, (int16_t)(r->amount16 + (int16_t)cok_dice(&game->vm.seed, 1, 6)));
+    uint16_t minutes = cok_dice(&game->vm.seed, 3, 6);
+    return cok_cast_add_effect(game, t, 0x34, minutes, 0x0c, false, 1, false, "paralyzed by poison");
+}
+
+/* 78e4:4e63 (0xd4, the GIANT ANEMONE's acid; ev 2 and 3, no flag test). The selected member (DS:ad67, the turn's
+ * combatant: the ANEMONE as it attacks) is the target (DS:bce3). Its combat record's target (+0x0b, through +0x40) must
+ * be within 1 (51c2:0b26, the distance in squares: 2 a straight step, 3 a diagonal, halved by the hook), else nothing.
+ * A damage word above 15 (signed) is nothing. Else "is squirted by anemone's acid!" (row 10, waited) and 3d4 (counted)
+ * on the selected member with the damage type as the word 0x100 (acid; the byte is 0 here, DS:bebd restored after).
+ * Stops, cited: no selected member, its combat record or its target read through NULL. */
+static bool sea_acid(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *s = selected_member(game);
+    if (s == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4e67 reads the selected member (DS:ad67) with none");
+        return false;
+    }
+    r->target = s->record;
+    if (s->combat == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4e84 reads the selected's combat record (+0x40) through NULL");
+        return false;
+    }
+    if (s->combat->target == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4e84 reads the selected's target (+0x0b) through NULL");
+        return false;
+    }
+    char why[200] = "";
+    uint8_t d = 0;
+    if (!game->effects.distance(&game->effects, s->combat->target, s->record, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d > 1) return true;
+    if ((int16_t)r->amount16 > 15) return true;
+    if (!cok_arena_say(game, s, "is squirted by anemone's acid!", 10, true)) return false;
+    uint8_t old = r->damage_type;
+    r->damage_type = 0; /* the word 0x100's low byte: no handler tests a bit above 0xff, so 0 reads as 0x100 does */
+    uint16_t amount = cok_dice_count(&game->vm.seed, 3, 4, &r->dice);
+    bool ok = queen_cast_damage_typed(game, s, amount, 0, false, 0x100);
+    r->damage_type = old;
+    return ok;
+}
+
+/* 78e4:3baa (0xb5, the troll's regeneration; ev 0x13: the round's end, per record, no flag test). With enemies still up
+ * (combat.sides[1], DS:b7f3, above 0), the holder is healed by 1 if hurt (148f:25f7, only_hurt), and a healed holder
+ * says "is fully healed" or "is partially healed" (177e:187a). */
+static bool sea_regenerate(cok_adventure *game, cok_character *c)
+{
+    if (game->combat.sides[1] == 0) return true;
+    bool healed = false;
+    if (!cok_effects_heal(&game->effects, c, 1, true, &healed)) return cok_adventure_effect_failed(game);
+    return !healed || queen_healed(game, c);
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1789,6 +1944,15 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 36f: the AURAKs' breath and energy bolt (0x97, a flag-1 removal only; no flag test) */
     case COK_FX_QUEEN_AURAK:
         return aurak_run(game, c, effect);
+    /* part 37h: the EYE OF THE DEEP's ray 0xd1, the GIANT ANEMONE's sting 0xd3 and acid 0xd4, the troll's regeneration 0xb5 */
+    case COK_FX_QUEEN_EYE_RAY:
+        return sea_eye_ray(game, c);
+    case COK_FX_QUEEN_ANEMONE_STING:
+        return sea_sting(game);
+    case COK_FX_QUEEN_ANEMONE_ACID:
+        return sea_acid(game);
+    case COK_FX_QUEEN_REGENERATE:
+        return sea_regenerate(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
