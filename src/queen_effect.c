@@ -1619,18 +1619,18 @@ static bool beholder_missile(cok_adventure *game, cok_character *c, cok_characte
                              cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 1, BEHOLDER_DELAY);
 }
 
-/* 52db:4f32 (flag, range, holder, done): done is set (true), then the pick (3d9e: cok_combat_pick_target with range
- * 0xff, no allies, no force, flag as given). A target found is sighted from the holder's cell (5d71:0328, the range its
- * limit): seen clears done. The range is the act's distance at a repick; the first pick of the turn passes the
- * original's [bp-8], not yet set there, which the port takes as 0. done only matters to queen_cast, which sets it
- * again (queen_targets), so the value is never read by the turn. */
+/* 52db:4f32 (flag, range, holder, done): done is set (true), then the pick (3d9e pushed as (holder, 0xff, 0, flag, 0):
+ * cok_combat_pick_target with range 0xff, its flag 0, no allies, and 4f32's flag as 3d9e's force). A target found is
+ * sighted from the holder's cell (5d71:0328, the range its limit): seen clears done. The range is the act's distance at
+ * a repick; the first pick of the turn passes the original's [bp-8], not yet set there, which the port takes as 0. done
+ * only matters to queen_cast, which sets it again (queen_targets), so the value is never read by the turn. */
 static bool beholder_pick(cok_adventure *game, cok_character *c, bool flag, uint16_t range, bool *done)
 {
     cok_combat *combat = &game->combat;
     const cok_rules *rules = cok_game_rules(game);
     *done = true;
     bool found;
-    if (!cok_combat_pick_target(game, c, 0xff, flag, false, &found)) return false;
+    if (!cok_combat_pick_target(game, c, 0xff, false, flag, &found)) return false;
     if (!found) return true;
     cok_character *t = NULL;
     if (!hit_target(game, block(c)->target, "dqk 52db:4f32 (effect 0x75)", &t)) return false;
