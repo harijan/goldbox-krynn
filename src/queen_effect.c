@@ -1601,6 +1601,156 @@ static bool aurak_run(cok_adventure *game, cok_character *c, cok_effect *effect)
     return aurak_bolts(game, c);
 }
 
+/* part 37g (the BLACK PUDDING, the DISIR and the NPCs' save): the dissolving touch 0xba, the skin 0xc1, the DISIR's hide 0xcd
+ * and venom 0xce, the crippled 0xcf, and the hardy save 0x61 (TASSLEHOFF, DAWNSHINE). Helpers named pudding_. */
+
+/* The name a character's record holds (its stored length, up to 15), as the arena's messages print it. */
+static void pudding_name(cok_adventure *game, const cok_character *c, char name[16])
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t stored = cok_field_u8_at(L, c->record, COK_FIELD_NAME, 0);
+    snprintf(name, 16, "%.*s", stored > 15 ? 15 : stored,
+             (const char *)c->record + cok_field_offset_at(L, COK_FIELD_NAME, 1));
+}
+
+/* 78e4:3e36 (0xba, the BLACK PUDDING's dissolving touch; ev 4; no flag test). The holder's combat target t (+0x0b of its
+ * record, neither pointer tested in the original: a stop here). Its items are walked in order: each readied armour (an
+ * item whose type's first byte is 2) sets found. An item whose bonus (signed) is above the threshold (-1 for the types
+ * 0x23, 0x24 and 0x26, else 0) loses one bonus: "is Disolving" (row 10, waited). Else the item is "Dissolves" (said) and
+ * removed (177e:13d2). The original then reads the next item from the freed one (+0), which is undefined: the port stops
+ * there, after the say and the removal. Found with nothing removed: the damage is 0. */
+static bool pudding_dissolve(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const char *routine = "dqk 78e4:3e36 (effect 0xba)";
+    cok_combat_record *cr = hit_block(game, c, routine);
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, routine, &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3e36 reads a NULL target's item list (+0x08)");
+        return false;
+    }
+    bool found = false;
+    for (size_t i = 0; i < t->item_count; ++i) {
+        uint8_t *it = t->items[i];
+        if (it[rules->item_record.readied] == 0) continue;
+        uint8_t kind = it[rules->item_record.type];
+        if (kind >= COK_ITEM_TYPES) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (DS:ae3e, "
+                                                        "dqk 78e4:3e36)");
+            return false;
+        }
+        if (game->item_types.type[kind][0] != 2) continue;
+        found = true;
+        int threshold = (kind == 0x23 || kind == 0x24 || kind == 0x26) ? -1 : 0;
+        char name[16], text[80];
+        pudding_name(game, t, name);
+        if ((int8_t)it[rules->item_record.bonus] > threshold) {
+            it[rules->item_record.bonus] = (uint8_t)(it[rules->item_record.bonus] - 1);
+            snprintf(text, sizeof text, "is Disolving %s's armor!", name);
+            if (!cok_arena_say(game, c, text, 10, true)) return false;
+            continue;
+        }
+        snprintf(text, sizeof text, "Dissolves %s's armor!", name);
+        if (!cok_arena_say(game, c, text, 10, true)) return false;
+        cok_character_remove_item(t, i);
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3f30 reads the next item from the armour 177e:13d2 freed");
+        return false;
+    }
+    if (found) set_damage(game, 0);
+    return true;
+}
+
+/* 78e4:4223 (0xc1, the BLACK PUDDING's skin; ev 5; no flag test). needs_bonus (0d35) with need 0xff first: a weapon of
+ * bonus 0xff passes, else the damage is 0, and with no weapon the race and level clause passes (needs_bonus's). Then the
+ * struck item (07d4) is looked up again: none, and no magic (damage type bit 8), makes the damage 0. */
+static bool pudding_skin(cok_adventure *game)
+{
+    if (!needs_bonus(game, 0xff)) return false;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x4223, &a, &m)) return false;
+    if (m == NULL && (game->effects.rolls.damage_type & 8) == 0) set_damage(game, 0);
+    return true;
+}
+
+/* 78e4:49c2 (0xcd, the DISIR's hide; ev 6 and 0x0c; no flag test). Fire (damage type bit 1): the damage word is a fifth
+ * less (signed idiv by 5, then times 4, the shifts) and the save is 4 better. At 0x0c the damage may be stale: as read. */
+static void pudding_hide(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 1) == 0) return;
+    int16_t fifth = (int16_t)(r->amount16 / 5);
+    set_damage(game, (int16_t)(uint16_t)((uint16_t)fifth << 2));
+    r->save_roll = (uint8_t)(r->save_roll + 4);
+}
+
+/* 78e4:49e4 (0xce, the DISIR's venom; ev 2 and 3; no flag test). The holder's combat target t saves (type 0, bonus 0);
+ * made, nothing. Else "is crippled by venom." (said to t, row 10, waited), any 0xcf on t removed (the first, flag 0), and a
+ * new 0xcf on t for 1d4 minutes, value 0xff, flag 0. A NULL target is read by the save: a stop, cited. */
+static bool pudding_venom(cok_adventure *game, cok_character *c)
+{
+    const char *routine = "dqk 78e4:49e4 (effect 0xce)";
+    cok_combat_record *cr = hit_block(game, c, routine);
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, routine, &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4a05 (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 0, 0, &made)) return false;
+    if (made) return true;
+    if (!cok_arena_say(game, t, "is crippled by venom.", 10, true)) return false;
+    if (!(cok_effects_remove(&game->effects, t, NULL, 0xcf) || cok_adventure_effect_failed(game))) return false;
+    uint8_t minutes = cok_dice(&game->vm.seed, 1, 4);
+    return add_raw(game, t, 0xcf, minutes, 0xff, false);
+}
+
+/* 78e4:4a68 (0xcf, crippled; ev 0x10; the removing flag is tested inside, so not applied_only). Not removing: the holder's
+ * attack roll is one less (a byte, dec). Removing: the first 0xcf on the holder is removed (148f:017d, no handler run for a
+ * flag-0 node). */
+static bool pudding_crippled(cok_adventure *game, cok_character *c, bool removing)
+{
+    if (!removing) {
+        cok_rolls *r = &game->effects.rolls;
+        r->attack_roll = (uint8_t)(r->attack_roll - 1);
+        return true;
+    }
+    return cok_effects_remove(&game->effects, c, NULL, 0xcf) || cok_adventure_effect_failed(game);
+}
+
+/* 78e4:140c (0x61, TASSLEHOFF's and DAWNSHINE's hardy save; ev 0x0c; applied_only, so a removal does nothing). Types 4 and 2
+ * only. The holder's constitution gives the bonus the bands of effect.c's h_constitution_save (0x5e) give: 1 for 4-6, 2 for
+ * 7-10, 3 for 11-13, 4 for 14-17, 5 for 18-20. Outside those the original adds an uninitialized local: the port stops, as
+ * h_constitution_save does. */
+static bool pudding_hardy(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (r->save_type != 4 && r->save_type != 2) return true;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t con = cok_field_u8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION), bonus;
+    if (con >= 4 && con <= 6)
+        bonus = 1;
+    else if (con >= 7 && con <= 10)
+        bonus = 2;
+    else if (con >= 11 && con <= 13)
+        bonus = 3;
+    else if (con >= 14 && con <= 17)
+        bonus = 4;
+    else if (con >= 18 && con <= 20)
+        bonus = 5;
+    else {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:140c adds an uninitialized local for constitution %u "
+                                                    "(its [bp-1], read at 1485)", con);
+        return false;
+    }
+    r->save_roll = (uint8_t)(r->save_roll + bonus);
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1789,6 +1939,20 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 36f: the AURAKs' breath and energy bolt (0x97, a flag-1 removal only; no flag test) */
     case COK_FX_QUEEN_AURAK:
         return aurak_run(game, c, effect);
+    /* part 37g: the BLACK PUDDING's touch 0xba and skin 0xc1, the DISIR's hide 0xcd and venom 0xce, crippled 0xcf, the hardy save 0x61 */
+    case COK_FX_QUEEN_DISSOLVE:
+        return pudding_dissolve(game, c);
+    case COK_FX_QUEEN_PUDDING_SKIN:
+        return pudding_skin(game);
+    case COK_FX_QUEEN_DISIR_HIDE:
+        pudding_hide(game);
+        return true;
+    case COK_FX_QUEEN_DISIR_VENOM:
+        return pudding_venom(game, c);
+    case COK_FX_QUEEN_CRIPPLED:
+        return pudding_crippled(game, c, removing);
+    case COK_FX_QUEEN_HARDY_SAVE:
+        return pudding_hardy(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

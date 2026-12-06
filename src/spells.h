@@ -428,6 +428,13 @@ typedef enum {
     /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
     COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
                                        removal (148f:017d) reaches it */
+    /* part 37g: the BLACK PUDDING, the DISIR and the NPCs' save */
+    COK_FX_QUEEN_DISSOLVE,          /* 0xba (78e4:3e36): the PUDDING's touch dissolves readied armour (event 4) */
+    COK_FX_QUEEN_PUDDING_SKIN,      /* 0xc1 (78e4:4223): the PUDDING's skin, no damage but from a weapon of bonus 0xff */
+    COK_FX_QUEEN_DISIR_HIDE,        /* 0xcd (78e4:49c2): fire damage a fifth less, the save 4 better (events 6, 0x0c) */
+    COK_FX_QUEEN_DISIR_VENOM,       /* 0xce (78e4:49e4): a failed save cripples the target with 0xcf (events 2, 3) */
+    COK_FX_QUEEN_CRIPPLED,          /* 0xcf (78e4:4a68): the attack roll 1 worse; removing removes a 0xcf (event 0x10) */
+    COK_FX_QUEEN_HARDY_SAVE,        /* 0x61 (78e4:140c): the constitution's bonus to a type 4 or 2 save (event 0x0c) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
