@@ -437,6 +437,10 @@ typedef enum {
     COK_FX_QUEEN_SMOTHER,           /* 0xb1 (78e4:3a1f): suffocates when its value runs out (ev 0x0f) */
     COK_FX_QUEEN_HELD_FAST,         /* 0xb2 (7e76:0dc6): the held's movement 0 at the round's start (ev 0x12) */
     COK_FX_QUEEN_SQUEEZE,           /* 0xb3 (78e4:3a4d): the squeeze on the fight turn and at a death (ev 0x0d, 0x0e) */
+    /* part 37f: the GAS SPORE's burst 0xb6, touch 0xb8 and disease 0xb9 (queen_effect.c) */
+    COK_FX_QUEEN_SPORE_BURST,       /* 0xb6 (78e4:3bda): the spore's death explodes on the combatants within 2 */
+    COK_FX_QUEEN_SPORE_TOUCH,       /* 0xb8 (78e4:3d76): the spore's blow disease 0xb9 on the target, the spore dies */
+    COK_FX_QUEEN_SPORE_DISEASE,     /* 0xb9 (78e4:3e15): a flag-1 removal (the timer's end, or a cure) kills the holder */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

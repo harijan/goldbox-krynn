@@ -726,8 +726,8 @@ static void test_strike(void)
 }
 
 /* A hit for no damage (1d4 with bonus -5) by a holder of effect 0xb8 runs the next slot's event
- * (dqk 52db:1417's 0xb8 test): the effect has no handler yet (dqk 78e4:3d76), so the strike stops
- * there, cited; without the effect the same hit is no event. */
+ * (dqk 52db:1417's 0xb8 test): the touch (dqk 78e4:3d76) runs, the target takes the disease 0xb9 and the
+ * holder, the spore, dies (part 37f); without the effect the same hit is no event. */
 static void test_hit_event(void)
 {
     for (int holds = 0; holds < 2; ++holds) {
@@ -736,11 +736,13 @@ static void test_hit_event(void)
         dice(a, 1, 4, -5);
         cok_field_set8_at(R->character, a->record, COK_FIELD_ATTACKS_LEFT, 1, 1);
         if (holds) CHECK(cok_character_add_effect(a, 0xb8, 0, 0, false) != NULL);
+        a->combat->target = t->record; /* the attack's aim (attack.c's ca->target, before the strike) */
         game.vm.seed = seed_from(2, (const unsigned[]){20, 20, 20, 4, 1, 4});
         bool over = false;
         bool ok = cok_combat_strike(&game, a, t, false, false, &over);
         if (holds)
-            CHECK(!ok && strstr(game.error, "78e4:3d76") != NULL);
+            CHECK(ok && LOGGED("is Diseased") && cok_character_find_effect(t, 0xb9) != NULL &&
+                  cok_field_u8(R->character, a->record, COK_FIELD_STATUS) == 6);
         else
             CHECK(ok && over && LOGGED("sound: 8;"));
     }
@@ -12385,6 +12387,281 @@ static void test_engulf_squeeze(void)
     battle_clear();
 }
 
+/* part 37f: the GAS SPORE (dqk 78e4:3bda the burst 0xb6, 3d76 the touch 0xb8, 3e15 the disease 0xb9). The spore's holder is
+ * s; its members and the other spores are records of the party, placed with the save of type 2 at 10. */
+static cok_character *spore_member(char name, int8_t x, int8_t y, uint8_t hostile)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *c = record(name, hostile, 0);
+    place(c, x, y);
+    cok_field_set8(L, c->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, c->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8_at(L, c->record, COK_FIELD_SAVING_THROW, 2, 10);
+    cok_field_set8(L, c->record, COK_FIELD_MAX_HIT_POINTS, 60);
+    cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, 60);
+    return c;
+}
+
+/* The spore s at 5, 5 (its 0xb6), a member m at 6, 5, a member n at 5, 3 and another spore t (0xb7) at 3, 5: the battle the
+ * burst is run in. */
+static void spore_fight(cok_character **s, cok_character **m, cok_character **n, cok_character **t)
+{
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    *s = spore_member('S', 5, 5, 1);
+    *m = spore_member('M', 6, 5, 0);
+    *n = spore_member('N', 5, 3, 0);
+    *t = spore_member('T', 3, 5, 1);
+    CHECK(cok_character_add_effect(*s, 0xb6, 0, 0xff, false) != NULL);
+    CHECK(cok_character_add_effect(*t, 0xb7, 0, 0xff, false) != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+}
+
+enum { SPORE_BURST_DRAWS = 33 };
+
+/* The burst's draws. For each listed from the second, a d20 (15 made, 5 failed for n: the seed is searched for those alone), then
+ * 6d6 unless the listed holds 0xb7 (the free draws, any value). The totals are replayed from the seed for the expectations
+ * (spore_total, spore_made, spore_who by listed order). */
+static unsigned spore_total[12];
+static bool spore_made[12], spore_hit[12];
+static cok_character *spore_who[12];
+static unsigned spore_count;
+
+static void spore_draws(cok_character *n, uint32_t *seed, uint32_t *after)
+{
+    /* The draws in the burst's order: the waited "explodes." (one draw, before the list's saves), then each listed's d20, its 6d6
+     * when it is not a spore's, and the waited damage text after its damage (four draws, measured). Only the d20s are constrained. */
+    unsigned tr[3 * 60];
+    unsigned draws = 0;
+    spore_count = 0;
+    cok_combat_list(&game.combat, R, 5, 5, 2, 0xff, 1);
+    tr[3 * draws] = 6, tr[3 * draws + 1] = 1, tr[3 * draws + 2] = 6;
+    ++draws;
+    for (unsigned k = 2; k <= game.combat.listed_count; ++k) {
+        cok_character *w = game.combat.combatant[game.combat.listed[k].index].character;
+        unsigned roll = w == n ? 5 : 15;
+        tr[3 * draws] = 20, tr[3 * draws + 1] = roll, tr[3 * draws + 2] = roll;
+        ++draws;
+        spore_who[spore_count] = w;
+        spore_hit[spore_count] = cok_character_find_effect(w, 0xb7) == NULL;
+        if (spore_hit[spore_count])
+            for (unsigned d = 0; d < 10; ++d) { /* the 6d6, then the damage's text (four draws, measured) */
+                tr[3 * draws] = 6, tr[3 * draws + 1] = 1, tr[3 * draws + 2] = 6;
+                ++draws;
+            }
+        ++spore_count;
+    }
+    *seed = seed_from(draws, tr);
+    /* The replay for the expectations, in the same order. */
+    *after = *seed;
+    unsigned done = 1;
+    cok_dice(after, 1, 6);
+    for (unsigned i = 0; i < spore_count; ++i) {
+        spore_made[i] = cok_dice(after, 1, 20) == 15;
+        spore_total[i] = 0;
+        ++done;
+        if (!spore_hit[i]) continue;
+        for (unsigned d = 0; d < 6; ++d) spore_total[i] += cok_dice(after, 1, 6), ++done;
+        for (unsigned d = 0; d < 4; ++d) cok_dice(after, 1, 6), ++done; /* the damage's waited text: four draws */
+    }
+    /* The rest is the kill's: the body's flashes and the pause. 33 draws in all from the seed (measured). */
+    for (; done < SPORE_BURST_DRAWS; ++done) cok_dice(after, 1, 6);
+}
+
+/* The seed after n draws from seed (the burst's measured steps). */
+static uint32_t spore_steps(uint32_t seed, unsigned n)
+{
+    for (unsigned i = 0; i < n; ++i) cok_dice(&seed, 1, 6);
+    return seed;
+}
+
+/* The hit points a listed member keeps after the burst: 60 less its damage (a made save halves the 6d6). */
+static uint8_t spore_expect(const cok_character *w)
+{
+    for (unsigned i = 0; i < spore_count; ++i)
+        if (spore_who[i] == w)
+            return (uint8_t)(60 - (spore_made[i] ? spore_total[i] / 2 : spore_total[i]));
+    return 60;
+}
+
+/* 78e4:3bda (0xb6; ev 0x0d, the holder's death). The spore s explodes: "explodes.", the list within 2 (s first), a save of type 2
+ * for each of the others (n fails: its full 6d6, m and n's saves made: half; the other spore t has no damage, and its save is
+ * drawn all the same), then s is inactive with status 6 and its body is drawn, and the pending lists run. A holder with 0xc2
+ * (it has touched) does nothing: no say, no draw. Nobody near: the say only. Nine listed (eight others) fill the frame of
+ * eight words; ten listed: undefined (the ninth word is 177e:1734's node pointer). Outside a battle: a stop. */
+static void test_spore_burst(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *s, *m, *n, *t;
+    /* The explosion: the draws, the damage (6d6 halved by a made save, 18 whole on a failed one), t at full hit points. */
+    spore_fight(&s, &m, &n, &t);
+    uint32_t seed, after;
+    spore_draws(n, &seed, &after);
+    CHECK(game.combat.listed_count == 4 && game.combat.combatant[game.combat.listed[1].index].character == s);
+    game.vm.seed = seed;
+    CHECK(cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes.") && game.vm.seed == after && game.effects.rolls.dice == 6);
+    CHECK(spore_count == 3);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == spore_expect(m));   /* made: half of the 6d6 */
+    CHECK(cok_field_u8(L, n->record, COK_FIELD_HIT_POINTS) == spore_expect(n));   /* failed: the whole */
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 60);                /* another spore: no damage */
+    CHECK(cok_field_u8(L, s->record, COK_FIELD_ACTIVE) == 0 && cok_field_u8(L, s->record, COK_FIELD_STATUS) == 6);
+    CHECK(game.combat.bodies == 1 && game.combat.body[0].character == s);
+    CHECK(game.combat.pending[1] == 0);
+    /* A holder with 0xc2 (it touched): nothing, no draw. */
+    spore_fight(&s, &m, &n, &t);
+    CHECK(cok_character_add_effect(s, 0xc2, 0, 0xff, true) != NULL);
+    game.vm.seed = 7;
+    CHECK(cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("explodes.") && game.vm.seed == 7 && cok_field_u8(L, s->record, COK_FIELD_ACTIVE) == 1);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 60 && game.combat.bodies == 0);
+    /* Nobody near (the list is the holder alone): the say only, then the death. */
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    s = spore_member('S', 5, 5, 1);
+    CHECK(cok_character_add_effect(s, 0xb6, 0, 0xff, false) != NULL);
+    m = spore_member('M', 15, 15, 0);
+    game.vm.seed = 9;
+    log_text[0] = '\0';
+    CHECK(cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes.") && game.vm.seed == spore_steps(9, 10) && cok_field_u8(L, s->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 60);
+    /* Nine listed: the frame of eight words is full, the burst runs (each of the eight takes its 6d6, under its 60). Ten
+     * listed: the ninth word is 177e:1734's node pointer, overwritten before it is read: undefined, stopped (cited). */
+    static const int8_t cells[9][2] = {{4, 4}, {5, 4}, {6, 4}, {4, 5}, {6, 5}, {4, 6}, {5, 6}, {6, 6}, {3, 5}};
+    for (unsigned others = 8; others <= 9; ++others) {
+        battle_clear();
+        game.vm.mode = 5;
+        cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+        s = spore_member('S', 5, 5, 1);
+        CHECK(cok_character_add_effect(s, 0xb6, 0, 0xff, false) != NULL);
+        cok_character *first = NULL;
+        for (unsigned i = 0; i < others; ++i) {
+            cok_character *w = spore_member((char)('A' + i), cells[i][0], cells[i][1], 0);
+            if (i == 0) first = w;
+        }
+        game.vm.seed = 9;
+        log_text[0] = '\0';
+        bool ok = cok_effects_dispatch(&game.effects, s, 0x0d);
+        if (others == 8) {
+            CHECK(ok && game.vm.status == COK_ECL_OK && cok_field_u8(L, s->record, COK_FIELD_STATUS) == 6);
+            CHECK(cok_field_u8(L, first->record, COK_FIELD_HIT_POINTS) < 60);
+        } else {
+            CHECK(!ok && game.vm.status == COK_ECL_UNDEFINED && game.combat.listed_count == 10);
+            CHECK(strstr(game.effects.error, "copies more than 8 listed records") != NULL &&
+                  game.vm.seed == spore_steps(9, 1));
+        }
+    }
+    game.vm.status = COK_ECL_OK;
+    game.effects.error[0] = '\0';
+    /* Outside a battle: the list is the battle's, a stop (cited). */
+    battle_clear();
+    s = spore_member('S', 5, 5, 1);
+    CHECK(cok_character_add_effect(s, 0xb6, 0, 0xff, false) != NULL);
+    game.vm.mode = 0;
+    CHECK(!cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.effects.error, "5d71:07d7") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.effects.error[0] = '\0';
+    battle_clear();
+}
+
+/* 78e4:3d76 (0xb8; ev 2 and 3: the attacker after its blow). The target (the holder's combat record's, +0x40 then +0x0b) gets
+ * disease 0xb9 (0x5a0 minutes, value 0xff, flag 1) and "is Diseased"; the holder gets 0xc2 (flag 1) and dies with no burst (its
+ * 0xb6 says nothing). A target holding 0x4c (the OTYUGH's immunity): no 0xb9, no text, the spore still dies. No target: a stop. */
+static void test_spore_touch(void)
+{
+    const cok_character_layout *L = R->character;
+    for (int immune = 0; immune < 2; ++immune) {
+        cok_character *a, *t;
+        duel_at(&a, &t, 6, 5);
+        game.vm.mode = 5;
+        a->combat->target = t->record;
+        CHECK(cok_character_add_effect(a, 0xb8, 0, 0, false) != NULL);
+        CHECK(cok_character_add_effect(a, 0xb6, 0, 0xff, false) != NULL);
+        if (immune) CHECK(cok_character_add_effect(t, 0x4c, 0, 0, false) != NULL);
+        game.vm.seed = 9;
+        log_text[0] = '\0';
+        CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+        /* The death's nine flashes (the body) and, unless immune, the waited "is Diseased" (one draw) before them. */
+        CHECK(game.vm.seed == spore_steps(9, immune ? 9 : 10) && !LOGGED("explodes."));
+        cok_effect *d = cok_character_find_effect(t, 0xb9);
+        if (immune) {
+            CHECK(d == NULL && !LOGGED("is Diseased"));
+        } else {
+            CHECK(d != NULL && d->duration == 0x5a0 && d->value == 0xff && d->on_remove);
+            CHECK(effects_of(t, 0xb9) == 1 && LOGGED("is Diseased"));
+        }
+        cok_effect *m = cok_character_find_effect(a, 0xc2);
+        CHECK(m != NULL && m->duration == 0 && m->value == 0xff && m->on_remove);
+        CHECK(cok_field_u8(L, a->record, COK_FIELD_STATUS) == 6 && cok_field_u8(L, a->record, COK_FIELD_ACTIVE) == 0);
+        CHECK(cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 1);
+        battle_clear();
+    }
+    /* No target: read through NULL, a stop. */
+    cok_character *a, *t;
+    duel_at(&a, &t, 6, 5);
+    game.vm.mode = 5;
+    a->combat->target = NULL;
+    CHECK(cok_character_add_effect(a, 0xb8, 0, 0, false) != NULL);
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:3d76") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.effects.error[0] = '\0';
+    battle_clear();
+}
+
+/* 78e4:3e15 (0xb9; on no event list: a flag-1 removal runs it). Removed with flag 1, the holder dies ("dies from disease"); with
+ * flag 0, nothing; run not removing, nothing; Cure Disease (queen_cure, curing set): "is Cured", then the death (the measured
+ * case). */
+static void test_spore_disease(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *t;
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    /* flag 1, removed: the death. */
+    battle_clear();
+    game.vm.mode = 5;
+    t = spore_member('D', 5, 5, 0);
+    cok_effect *n = cok_character_add_effect(t, 0xb9, 0x5a0, 0xff, true);
+    CHECK(n != NULL);
+    log_text[0] = '\0';
+    CHECK(cok_effects_remove(&game.effects, t, n, 0xb9) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("dies from disease") && cok_field_u8(L, t->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0 && cok_character_find_effect(t, 0xb9) == NULL);
+    /* flag 0, removed: nothing. */
+    battle_clear();
+    game.vm.mode = 5;
+    t = spore_member('D', 5, 5, 0);
+    n = cok_character_add_effect(t, 0xb9, 0x5a0, 0xff, false);
+    CHECK(n != NULL);
+    log_text[0] = '\0';
+    CHECK(cok_effects_remove(&game.effects, t, n, 0xb9) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("dies from disease") && cok_field_u8(L, t->record, COK_FIELD_STATUS) == 0);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 1);
+    /* flag 1, run not removing (the handler's entry with removing false): nothing. */
+    battle_clear();
+    game.vm.mode = 5;
+    t = spore_member('D', 5, 5, 0);
+    n = cok_character_add_effect(t, 0xb9, 0x5a0, 0xff, true);
+    CHECK(n != NULL && cok_effects_run(&game.effects, t, 0xb9, n) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("dies from disease") && cok_field_u8(L, t->record, COK_FIELD_STATUS) == 0);
+    /* Cure Disease on its holder (curing set, as cure_disease sets it): "is Cured", then the death. */
+    game.effects.rolls.curing = 1;
+    bool cured = false;
+    CHECK(queen_cure(&game, t, 0xb9, &cured) && cured && game.vm.status == COK_ECL_OK);
+    game.effects.rolls.curing = 0;
+    CHECK(LOGGED("is Cured") && LOGGED("dies from disease"));
+    CHECK(strstr(log_text, "is Cured") < strstr(log_text, "dies from disease"));
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_STATUS) == 6 && cok_character_find_effect(t, 0xb9) == NULL);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -12649,6 +12926,9 @@ int main(void)
     test_engulf_smother();
     test_engulf_held();
     test_engulf_squeeze();
+    test_spore_burst();
+    test_spore_touch();
+    test_spore_disease();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

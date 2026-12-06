@@ -1768,6 +1768,115 @@ static bool engulf_squeeze(cok_adventure *game, cok_character *c, bool removing,
     return engulf_remove(game, c, 0xb3, effect);
 }
 
+/* part 37f: the GAS SPORE's burst 0xb6, touch 0xb8 and disease 0xb9 (dqk 78e4:3bda, 3d76, 3e15). The statics are spore_ named
+ * (sibling sub-parts). */
+
+/* The combatant of index n (the combat's table, DS:b2f8 + 4 * n): NULL with a stop for an index past the table or a
+ * combatant with no record, read through NULL by the original. */
+static cok_character *spore_combatant(cok_adventure *game, uint8_t n, const char *routine)
+{
+    cok_character *t = n <= COK_COMBATANTS ? game->combat.combatant[n].character : NULL;
+    if (t == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a combatant (index %u) is past the combatants or has no record, read "
+                                                    "through NULL (%s)", n, routine);
+    return t;
+}
+
+/* 78e4:3bda, the explosion (the holder is not marked by a touch: no 0xc2). "explodes." (row 10, waited), then the combatants
+ * within 2 of the holder's cell (5d71:07d7, any direction, its size) are listed. Their indices from the second on are copied
+ * to a frame of eight words first (the saves below may list again; [bp-0x16], with 177e:1734's node pointer at [bp-6] right
+ * after it), so more than 9 listed is undefined: the ninth and tenth words copied are the node pointer, which each 0xb7 test
+ * overwrites before they are read. Each of them makes a save of type 2 (148f:1886, bonus 0; the other spores' too), and one
+ * without 0xb7 (the spore's mark) takes 6d6 (148f:199e, 148f:2214's kind 2: a made save halves it). The holder is then inactive
+ * with status 6 (00d4 has set both before the event; the same values) and its body is drawn (5837:0d55, the port's
+ * cok_arena_kill). The kill draws it again after the event (148f:00d4 at 0141-0154, attack.c's report): with kill_finds_body
+ * that second draw is a no-op only where a body was laid (a party member's); a monster's (combat +0x14 set) is drawn twice, in
+ * the original as here. The holder's list is not saved (the list starts at the second). Outside a battle the list reads the
+ * battle's freed tables: a stop. */
+static bool spore_explode(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the GAS SPORE's burst outside a battle (the battle's list)",
+                                     "dqk 78e4:3bda outside combat (5d71:07d7)");
+    if (!cok_arena_say(game, c, "explodes.", 10, true)) return false;
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 2, 0xff,
+                         cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around the GAS SPORE (dqk 78e4:3bda, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    unsigned count = combat->listed_count;
+    if (count > 9) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3bda copies more than 8 listed records into its frame (the "
+                                                    "rest overlay 177e:1734's node pointer)");
+        return false;
+    }
+    if (count > 1) {
+        uint8_t frame[8];
+        for (unsigned k = 2; k <= count; ++k) frame[k - 2] = combat->listed[k].index;
+        for (unsigned k = 1; k < count; ++k) {
+            cok_character *t = spore_combatant(game, frame[k - 1], "dqk 78e4:3bda");
+            if (t == NULL) return false;
+            bool made;
+            if (!queen_save(game, t, 2, 0, &made)) return false;
+            if (cok_character_find_effect(t, 0xb7) != NULL) continue;
+            uint8_t total = cok_dice_count(&game->vm.seed, 6, 6, &r->dice);
+            if (!queen_cast_damage(game, t, total, 2, made)) return false;
+        }
+    }
+    cok_field_set8(rules->character, c->record, COK_FIELD_ACTIVE, 0);
+    cok_combat_set_field_word(rules, c->record, COK_FIELD_STATUS, 6);
+    cok_arena_reachable also = cok_cast_reachable(game);
+    return cok_arena_kill(game, c, COK_ARENA_STALE_UNKNOWN, &also);
+}
+
+/* 78e4:3bda (0xb6; ev 0x0d, the holder's death inside cok_combat_kill). A holder with 0xc2 (it has touched: 0xb8) does
+ * nothing here; the pending lists run either way (849a:000c). */
+static bool spore_burst(cok_adventure *game, cok_character *c)
+{
+    if (cok_character_find_effect(c, 0xc2) == NULL && !spore_explode(game, c)) return false;
+    return cok_combat_pending_lists(game, "dqk 78e4:3bda");
+}
+
+/* 78e4:3d76 (0xb8; ev 2 and 3: the attacker after its blow, from attack.c's event_hit). The target t is the holder's combat
+ * record's target (+0x40, then +0x0b), kept in DS:bce3 (rolls.target); a NULL combat record or target is read through NULL
+ * (undefined, cited). Unless t holds 0x4c (the OTYUGH, immune), t gets disease 0xb9 (0x5a0 minutes, value 0xff, flag 1: a
+ * day, added raw) and "is Diseased" (row 10, waited). Then the holder gets 0xc2 (no minutes, value 0xff, flag 1: the spore
+ * marked, so its death makes no burst) and dies (148f:00d4 with the empty text, status 6). */
+static bool spore_touch(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (c->combat == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3d76 reads the holder's combat block (+0x40) through NULL");
+        return false;
+    }
+    cok_character *t;
+    if (!hit_target(game, c->combat->target, "dqk 78e4:3d76", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3d76 reads the blow's target (+0x0b) through NULL");
+        return false;
+    }
+    r->target = t->record;
+    if (cok_character_find_effect(t, 0x4c) == NULL) {
+        if (!add_raw(game, t, 0xb9, 0x5a0, 0xff, true)) return false;
+        if (!cok_arena_say(game, t, "is Diseased", 10, true)) return false;
+    }
+    if (!add_raw(game, c, 0xc2, 0, 0xff, true)) return false;
+    return cok_combat_kill(game, c, 6, "");
+}
+
+/* 78e4:3e15 (0xb9; on no event list: the flag-1 removal only, by the timer's end or Cure Disease and Heal, which remove it
+ * with 148f:017d after "is Cured", and the removal runs this). Removing, the holder dies: 148f:00d4 with "dies from disease"
+ * (status 6). Not removing, nothing. A cure kills the holder too, as the original does (measured). */
+static bool spore_disease(cok_adventure *game, cok_character *c, bool removing)
+{
+    if (!removing) return true;
+    return cok_combat_kill(game, c, 6, "dies from disease");
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1973,6 +2082,13 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return true;
     case COK_FX_QUEEN_SQUEEZE:
         return engulf_squeeze(game, c, removing, effect);
+    /* part 37f: the GAS SPORE's burst 0xb6, touch 0xb8, and disease 0xb9 (a flag-1 removal) */
+    case COK_FX_QUEEN_SPORE_BURST:
+        return spore_burst(game, c);
+    case COK_FX_QUEEN_SPORE_TOUCH:
+        return spore_touch(game, c);
+    case COK_FX_QUEEN_SPORE_DISEASE:
+        return spore_disease(game, c, removing);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
