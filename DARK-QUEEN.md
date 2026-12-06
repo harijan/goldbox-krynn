@@ -447,3 +447,25 @@ From part 35 (the undead, 2026-12-05):
 - **35d: effect.c's "loses" log line** reads the first name byte as a length,
   as Champions' names are stored; Dark Queen's are C strings, so it logs
   "UMMY loses 0xab". Cosmetic (the transcript's `effect:` lines only).
+
+From part 36a (the dragons' cone breath, 2026-12-06):
+
+- **36a: the missile's endpoint is unobserved.** The breath's missile flies to
+  the first target's cell (`cok_arena_missile`, one frame, delay 0x1e); the port
+  mutant that aims it at the spell's cell survives. The drawing table is a
+  static const, the flight restores the screen, and the view recentres the same
+  for both cells, so nothing in the run tells them apart. A hook would need
+  the flight's cell coordinates from the original (a breakpoint at `7e76:12a1`'s
+  missile call, not measured).
+- **36a: the side test's cancel is repo-tested only.** A breath whose target
+  shares the holder's side is cancelled (no words, no damage, no turn end,
+  value kept); no fixture of the original puts a dragon among its own side.
+- **36a: WHITE, BLACK and DEATH dragons, and 0xca's paralysis, are unmeasured.**
+  Their ids run the same routine (`12a1`) with other widths, words and types;
+  the breath flow covers the RED DRAGON only, and the 0xca case is repo tests.
+- **36a: 0x49 on a target is repo tests only.** The protect case (WALKER's node
+  0 as 0x49 with `dqk_modify`) was not run; the cancel's type mask (type & 0x20)
+  is pinned by `test_breath_cone_protect` alone.
+- **36a: the 0x53 breath's dice amount is 16-bit (24d10 + 12, at most 252).** The brief said it can pass 255;
+  `cok_dice_count` returns a byte, so the maximum is 252. The port keeps a
+  16-bit amount, which is unreachable for 24d10 and so not measured either way.
