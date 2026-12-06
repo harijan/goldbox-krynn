@@ -9511,7 +9511,8 @@ static void test_undead_d_flags(void)
 /* 78e4:36db (0xab, the MUMMY's fear; ev 8). The MUMMY m (side 1); a (side 0, able to act) saves (type 0) at 13 with
  * a d20 of 10: with the sides [5, ..] and race 0 the bonus is 0 and it fails: 1d4 minutes of 0x34 (value 0x0c, flag
  * 0) and "is paralyzed with fear"; the 0xab is gone from every record (m's, a second MUMMY's, which then does
- * nothing at its event 8, and an inactive member's, who is not saved for); one on m's side is not saved for.
+ * nothing at its event 8, and an inactive member's, who is not saved for); one on m's side is not saved for; the seed
+ * is after the d20, the d4 and the flash's four draws.
  * With the sides [6, ..] the bonus is 1, and race 6 adds 2: 13, a made save, "is Unaffected" and no 0x34. */
 static void test_undead_d_mummy(void)
 {
@@ -9540,9 +9541,11 @@ static void test_undead_d_mummy(void)
     game.combat.sides[1] = 3;
     game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
     uint8_t minutes = draw_number(game.vm.seed, 2, 4);
+    uint32_t after = after_draws(game.vm.seed, 2, 4); /* the d20 and the d4, one draw each */
+    for (unsigned k = 0; k < 4; ++k) cok_tp_random(&after, 1000); /* the flash's four frames */
     log_text[0] = '\0';
     CHECK(cok_effects_dispatch(&game.effects, m, 8) && game.vm.status == COK_ECL_OK);
-    CHECK(game.effects.rolls.save_roll == 10);
+    CHECK(game.effects.rolls.save_roll == 10 && game.vm.seed == after);
     cok_effect *held_a = cok_character_find_effect(a, 0x34);
     CHECK(held_a != NULL && held_a->duration == minutes && held_a->value == 0x0c && !held_a->on_remove);
     CHECK(LOGGED("is paralyzed with fear") && count_of("is paralyzed with fear") == 1);
