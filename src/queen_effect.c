@@ -1617,12 +1617,15 @@ static cok_character *spore_combatant(cok_adventure *game, uint8_t n, const char
 
 /* 78e4:3bda, the explosion (the holder is not marked by a touch: no 0xc2). "explodes." (row 10, waited), then the combatants
  * within 2 of the holder's cell (5d71:07d7, any direction, its size) are listed. Their indices from the second on are copied
- * to a frame of ten words first (the saves below may list again), so more than 11 listed is undefined. Each of them makes a
- * save of type 2 (148f:1886, bonus 0; the other spores' too), and one without 0xb7 (the spore's mark) takes 6d6 (148f:199e,
- * 148f:2214's kind 2: a made save halves it). The holder is then inactive with status 6 (00d4 has set both before the event;
- * the same values) and its body is drawn (5837:0d55, the port's cok_arena_kill: kill_finds_body makes the kill's draw after the
- * event a no-op, so the body is drawn once, here, as the original does). The holder's list is not saved (the list starts at
- * the second). Outside a battle the list reads the battle's freed tables: a stop. */
+ * to a frame of eight words first (the saves below may list again; [bp-0x16], with 177e:1734's node pointer at [bp-6] right
+ * after it), so more than 9 listed is undefined: the ninth and tenth words copied are the node pointer, which each 0xb7 test
+ * overwrites before they are read. Each of them makes a save of type 2 (148f:1886, bonus 0; the other spores' too), and one
+ * without 0xb7 (the spore's mark) takes 6d6 (148f:199e, 148f:2214's kind 2: a made save halves it). The holder is then inactive
+ * with status 6 (00d4 has set both before the event; the same values) and its body is drawn (5837:0d55, the port's
+ * cok_arena_kill). The kill draws it again after the event (148f:00d4 at 0141-0154, attack.c's report): with kill_finds_body
+ * that second draw is a no-op only where a body was laid (a party member's); a monster's (combat +0x14 set) is drawn twice, in
+ * the original as here. The holder's list is not saved (the list starts at the second). Outside a battle the list reads the
+ * battle's freed tables: a stop. */
 static bool spore_explode(cok_adventure *game, cok_character *c)
 {
     const cok_rules *rules = cok_game_rules(game);
@@ -1639,12 +1642,13 @@ static bool spore_explode(cok_adventure *game, cok_character *c)
         return false;
     }
     unsigned count = combat->listed_count;
-    if (count > 11) {
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3bda copies more than 10 listed records into its frame");
+    if (count > 9) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3bda copies more than 8 listed records into its frame (the "
+                                                    "rest overlay 177e:1734's node pointer)");
         return false;
     }
     if (count > 1) {
-        uint8_t frame[10];
+        uint8_t frame[8];
         for (unsigned k = 2; k <= count; ++k) frame[k - 2] = combat->listed[k].index;
         for (unsigned k = 1; k < count; ++k) {
             cok_character *t = spore_combatant(game, frame[k - 1], "dqk 78e4:3bda");

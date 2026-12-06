@@ -12132,9 +12132,9 @@ static uint8_t spore_expect(const cok_character *w)
 
 /* 78e4:3bda (0xb6; ev 0x0d, the holder's death). The spore s explodes: "explodes.", the list within 2 (s first), a save of type 2
  * for each of the others (n fails: its full 6d6, m and n's saves made: half; the other spore t has no damage, and its save is
- * drawn all the same), then s is inactive with status 6 and its body is drawn once (the kill's draw after the event is a
- * no-op), and the pending lists run. A holder with 0xc2 (it has touched) does nothing: no say, no draw. Nobody near: the
- * say only. Twelve listed (eleven others): undefined. Outside a battle: a stop. */
+ * drawn all the same), then s is inactive with status 6 and its body is drawn, and the pending lists run. A holder with 0xc2
+ * (it has touched) does nothing: no say, no draw. Nobody near: the say only. Nine listed (eight others) fill the frame of
+ * eight words; ten listed: undefined (the ninth word is 177e:1734's node pointer). Outside a battle: a stop. */
 static void test_spore_burst(void)
 {
     const cok_character_layout *L = R->character;
@@ -12173,18 +12173,32 @@ static void test_spore_burst(void)
     CHECK(cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("explodes.") && game.vm.seed == spore_steps(9, 10) && cok_field_u8(L, s->record, COK_FIELD_STATUS) == 6);
     CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 60);
-    /* Twelve listed: the frame of ten words is written past: undefined, stopped (cited). */
-    battle_clear();
-    game.vm.mode = 5;
-    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
-    s = spore_member('S', 5, 5, 1);
-    CHECK(cok_character_add_effect(s, 0xb6, 0, 0xff, false) != NULL);
-    static const int8_t cells[11][2] = {{4, 4}, {5, 4}, {6, 4}, {4, 5}, {6, 5}, {4, 6}, {5, 6}, {6, 6}, {3, 5}, {7, 5}, {5, 3}};
-    for (unsigned i = 0; i < 11; ++i) spore_member((char)('A' + i), cells[i][0], cells[i][1], 0);
-    game.vm.seed = 9;
-    CHECK(!cok_effects_dispatch(&game.effects, s, 0x0d) && game.vm.status == COK_ECL_UNDEFINED);
-    CHECK(game.combat.listed_count == 12);
-    CHECK(strstr(game.effects.error, "copies more than 10 listed records") != NULL && game.vm.seed == spore_steps(9, 1));
+    /* Nine listed: the frame of eight words is full, the burst runs (each of the eight takes its 6d6, under its 60). Ten
+     * listed: the ninth word is 177e:1734's node pointer, overwritten before it is read: undefined, stopped (cited). */
+    static const int8_t cells[9][2] = {{4, 4}, {5, 4}, {6, 4}, {4, 5}, {6, 5}, {4, 6}, {5, 6}, {6, 6}, {3, 5}};
+    for (unsigned others = 8; others <= 9; ++others) {
+        battle_clear();
+        game.vm.mode = 5;
+        cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+        s = spore_member('S', 5, 5, 1);
+        CHECK(cok_character_add_effect(s, 0xb6, 0, 0xff, false) != NULL);
+        cok_character *first = NULL;
+        for (unsigned i = 0; i < others; ++i) {
+            cok_character *w = spore_member((char)('A' + i), cells[i][0], cells[i][1], 0);
+            if (i == 0) first = w;
+        }
+        game.vm.seed = 9;
+        log_text[0] = '\0';
+        bool ok = cok_effects_dispatch(&game.effects, s, 0x0d);
+        if (others == 8) {
+            CHECK(ok && game.vm.status == COK_ECL_OK && cok_field_u8(L, s->record, COK_FIELD_STATUS) == 6);
+            CHECK(cok_field_u8(L, first->record, COK_FIELD_HIT_POINTS) < 60);
+        } else {
+            CHECK(!ok && game.vm.status == COK_ECL_UNDEFINED && game.combat.listed_count == 10);
+            CHECK(strstr(game.effects.error, "copies more than 8 listed records") != NULL &&
+                  game.vm.seed == spore_steps(9, 1));
+        }
+    }
     game.vm.status = COK_ECL_OK;
     game.effects.error[0] = '\0';
     /* Outside a battle: the list is the battle's, a stop (cited). */
