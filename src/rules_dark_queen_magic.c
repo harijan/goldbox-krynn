@@ -436,7 +436,8 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x46] = {0x0f6b, COK_FX_MISSING, "dqk 78e4:0f6b"},
     [0x47] = {0x10a6, COK_FX_ARMOUR, .value = 0xfe, .applied_only = true}, /* 78e4:10a6: AC and AC behind 2 worse */
     [0x48] = {0x10c0, COK_FX_NOTHING}, /* does nothing: retf */
-    [0x49] = {0x10c5, COK_FX_MISSING, "dqk 78e4:10c5"},
+    /* part 36a: 0x49 cancels the breath damage (type 0x20) on event 6, applied_only (78e4:10c5) */
+    [0x49] = {0x10c5, COK_FX_QUEEN_TYPE_CANCEL, .value = 0x20, .applied_only = true},
     [0x4a] = {0x10e0, COK_FX_MISSING, "dqk 78e4:10e0"},
     [0x4b] = {0x07c8, COK_FX_MISSING, "dqk 7e76:07c8"},
     [0x4c] = {0x10f3, COK_FX_MISSING, "dqk 78e4:10f3"},
@@ -446,15 +447,18 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x50] = {0x11d1, COK_FX_MISSING, "dqk 78e4:11d1"},
     [0x51] = {0x1214, COK_FX_MISSING, "dqk 78e4:1214"},
     [0x52] = {0x1257, COK_FX_MISSING, "dqk 78e4:1257"},
-    [0x53] = {0x12a1, COK_FX_MISSING, "dqk 7e76:12a1"},
-    [0x54] = {0x12a1, COK_FX_MISSING, "dqk 7e76:12a1"},
-    [0x55] = {0x12a1, COK_FX_MISSING, "dqk 7e76:12a1"},
+    /* part 36a: the dragons' cone breath (7e76:12a1, queen_effect.c). 0x53 is part 38's and 0xca part 37's: their rows are
+     * ported here with the routine they share. Not applied_only: no flag test. */
+    [0x53] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: Fire cone, 24d10 + 12 (queen_effect.c) */
+    [0x54] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: RED DRAGON, Fire cone */
+    [0x55] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: WHITE DRAGON, cold cone */
     [0x56] = {0x129a, COK_FX_MISSING, "dqk 78e4:129a"},
     [0x57] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0x58] = {0x12b5, COK_FX_QUEEN_TOUCH_PARALYZE, .applied_only = true}, /* 78e4:12b5: the LICH's paralysis within a square (queen_effect.c) */
     [0x59] = {0x12f3, COK_FX_MISSING, "dqk 78e4:12f3"},
-    [0x5a] = {0x0ebf, COK_FX_MISSING, "dqk 7e76:0ebf"},
-    [0x5b] = {0x10ab, COK_FX_MISSING, "dqk 7e76:10ab"},
+    /* part 36b: the dragons' steam, poison and lightning (queen_effect.c; no flag test, not applied_only) */
+    [0x5a] = {0x0ebf, COK_FX_QUEEN_BREATH_WIDE}, /* 7e76:0ebf: the poison cone */
+    [0x5b] = {0x10ab, COK_FX_QUEEN_BREATH_BOLT}, /* 7e76:10ab: the lightning bolt */
     /* The racial effects 0x5c, 0x5e and 0x5f (cancel, constitution save, resist charm 90;
      * Death Knights' 504d:2162, 21bd and 223d, with the same constants). DQK's three test the
      * removing flag first (applied_only). The racial nodes are made with the flag 0 (queen_create.c
@@ -464,7 +468,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x5d] = {0x1347, COK_FX_MISSING, "dqk 78e4:1347"},
     [0x5e] = {0x1355, COK_FX_CONSTITUTION_SAVE, .applied_only = true}, /* 78e4:1355: saves of types 0, 2, 4 */
     [0x5f] = {0x13df, COK_FX_RESIST_CHARM_90, .applied_only = true}, /* 78e4:13df: a d100 of 90 or less, 0x0b, 0x35 */
-    [0x60] = {0x12a1, COK_FX_MISSING, "dqk 7e76:12a1"},
+    [0x60] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: BLACK DRAGON, acid line */
     [0x61] = {0x140c, COK_FX_MISSING, "dqk 78e4:140c"},
     [0x62] = {0x148c, COK_FX_QUEEN_TYPE_CANCEL, .value = 2, .applied_only = true}, /* 78e4:148c: the cold cancelled (00f7(2) inline) */
     [0x63] = {0x14a6, COK_FX_MISSING, "dqk 78e4:14a6"},
@@ -533,7 +537,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xa2] = {0x30a9, COK_FX_MISSING, "dqk 78e4:30a9"},
     [0xa3] = {0x30c2, COK_FX_MISSING, "dqk 78e4:30c2"},
     [0xa4] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
-    [0xa5] = {0x316c, COK_FX_MISSING, "dqk 78e4:316c"},
+    [0xa5] = {0x316c, COK_FX_CANCEL, NULL, 0}, /* 78e4:316c: cancels all (00a1(0)), no flag test; CHROMATIC DRAGN */
     [0xa6] = {0x317f, COK_FX_MISSING, "dqk 78e4:317f"},
     [0xa7] = {0x3441, COK_FX_MISSING, "dqk 78e4:3441"},
     [0xa8] = {0x35ca, COK_FX_QUEEN_FIRE_DICE}, /* 78e4:35ca: fire and magic damage plus the dice count (queen_effect.c) */
@@ -548,7 +552,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xb1] = {0x3a1f, COK_FX_MISSING, "dqk 78e4:3a1f"},
     [0xb2] = {0x0dc6, COK_FX_MISSING, "dqk 7e76:0dc6"},
     [0xb3] = {0x3a4d, COK_FX_MISSING, "dqk 78e4:3a4d"},
-    [0xb4] = {0x12a1, COK_FX_MISSING, "dqk 7e76:12a1"},
+    [0xb4] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: DEATH DRAGON, death cone */
     [0xb5] = {0x3baa, COK_FX_MISSING, "dqk 78e4:3baa"},
     [0xb6] = {0x3bda, COK_FX_MISSING, "dqk 78e4:3bda"},
     [0xb7] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
@@ -570,9 +574,9 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xc7] = {0x4830, COK_FX_QUEEN_KAPAK_VENOM}, /* 78e4:4830: the KAPAK's venom (queen_effect.c); no flag test */
     [0xc8] = {0x0ded, COK_FX_MISSING, "dqk 7e76:0ded"},
     [0xc9] = {0x4873, COK_FX_MISSING, "dqk 78e4:4873"},
-    [0xca] = {0x12a1, COK_FX_MISSING, "dqk 7e76:12a1"},
+    [0xca] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: BALDRIC, paralysis or cold cone (part 37's id, ported here) */
     [0xcb] = {0x425b, COK_FX_MISSING, "dqk 78e4:425b"},
-    [0xcc] = {0x0ebf, COK_FX_MISSING, "dqk 7e76:0ebf"},
+    [0xcc] = {0x0ebf, COK_FX_QUEEN_BREATH_WIDE}, /* 7e76:0ebf: the steam cone (part 36b) */
     [0xcd] = {0x49c2, COK_FX_MISSING, "dqk 78e4:49c2"},
     [0xce] = {0x49e4, COK_FX_MISSING, "dqk 78e4:49e4"},
     [0xcf] = {0x4a68, COK_FX_MISSING, "dqk 78e4:4a68"},

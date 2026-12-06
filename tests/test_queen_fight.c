@@ -10981,6 +10981,720 @@ static void test_draconians_stops(void)
     dr_end();
 }
 
+/* part 36a: the dragons' cone breath (dqk 7e76:12a1, on event 0x0e: 0x53 0x54 0x55 0x60 0xb4 and 0xca) and its two
+ * protections (0x49's cancel of breath damage, 0xa5's cancel of all). The holder d (side 1, maximum hit points 6, the
+ * selected member, so the computer's Hold Person aims at the party) stands at 6, 5; party members b at 4, 5 and c at 3,
+ * 5 (side 0, creature flags 2, a saving throw of type 3 at 10). The aim draws, so the tests search for the seeds at
+ * which it finds the cone's targets, and pin the RandSeed after the breath. */
+
+/* The set-up: the battle cleared, d, b and c placed as above with their icons, d's node of id at value (flag 0), and
+ * d's turn marked (initiative 5: a breath ends it). Mode 5. */
+static cok_character *breath_set(cok_character **b, cok_character **c, uint8_t id, uint8_t value, cok_effect **node)
+{
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    cok_character *d = record('D', 1, 0);
+    *b = record('B', 0, 0);
+    *c = record('C', 0, 0);
+    place(d, 6, 5);
+    place(*b, 4, 5);
+    place(*c, 3, 5);
+    cok_character *all[3] = {d, *b, *c};
+    for (unsigned i = 0; i < 3; ++i) {
+        cok_field_set8(L, all[i]->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(L, all[i]->record, COK_FIELD_ICON, ICON_SLOT);
+    }
+    cok_field_set8(L, d->record, COK_FIELD_MAX_HIT_POINTS, 6);
+    for (unsigned i = 1; i < 3; ++i) {
+        cok_field_set8_at(L, all[i]->record, COK_FIELD_CREATURE_FLAGS, 1, 2);
+        cok_field_set8_at(L, all[i]->record, COK_FIELD_SAVING_THROW, 3, 10);
+        cok_field_set8(L, all[i]->record, COK_FIELD_HIT_POINTS, 10);
+    }
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    game.vm.mode = 5;
+    game.vm.character = d->record;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    game.effects.rolls.round = 0;
+    game.effects.rolls.images = 0;
+    game.effects.rolls.damage_type = 0;
+    game.effects.rolls.amount16 = 0;
+    game.effects.rolls.pending = 0;
+    d->combat->initiative = 5;
+    *node = cok_character_add_effect(d, id, 0, value, false);
+    CHECK(*node != NULL);
+    return d;
+}
+
+static uint8_t hp_of(const cok_character *x)
+{
+    return cok_field_u8(R->character, x->record, COK_FIELD_HIT_POINTS);
+}
+
+/* The first seed (from 1) at which d's breath of id (value 0xff, round 0) says word, finds both b and c, and whose saves
+ * leave b on want_b and c on want_c hit points (b made: half of d's 6, c failed: all 6, for 10 each). */
+static uint32_t breath_seed(uint8_t id, const char *word, unsigned want_b, unsigned want_c)
+{
+    for (uint32_t s = 1; s <= 2000; ++s) {
+        cok_character *b, *c;
+        cok_effect *n;
+        cok_character *d = breath_set(&b, &c, id, 0xff, &n);
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED(word) && game.spell_target_count == 2 && hp_of(b) == want_b && hp_of(c) == want_c) return s;
+    }
+    CHECK(!"no seed in 1..2000 finds the cone's targets with that outcome");
+    return 0;
+}
+
+/* Round 0, the RED DRAGON (0x54) at value 0xff: round 0 sets the count to 3 and the breath takes one (2 left). b's save
+ * made takes half of d's 6 (3 hit points), c's failed takes all 6, both saves of type 3. The turn ends (initiative 0),
+ * the images flag is clear, and the seed is the aim's draws then the two saves'. */
+#define BREATH_FIRE_SEED_AFTER 0xaf5f75e8u /* seed 1 of breath_seed: the aim, then the two saves */
+static void test_breath_cone_fire(void)
+{
+    uint32_t s = breath_seed(0x54, "breathes Fire", 7, 4);
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0x54, 0xff, &n);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("breathes Fire") && game.spell_target_count == 2);
+    CHECK(game.effects.rolls.damage_type == 0x21 && game.effects.rolls.save_type == 3);
+    CHECK(hp_of(b) == 7 && hp_of(c) == 4);
+    CHECK(n->value == 2 && d->combat->initiative == 0 && game.effects.rolls.images == 0);
+    CHECK(game.vm.seed == BREATH_FIRE_SEED_AFTER);
+}
+
+/* The value: round 1 with 2 breathes and leaves 1; value 0 breathes nothing (no draw, no words, the turn kept); round 3
+ * with 0xff counts 3 and leaves 2 (the same as round 0, not 0xff - 1). */
+static void test_breath_cone_value(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    uint32_t s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        cok_character *d = breath_set(&b, &c, 0x54, 2, &n);
+        game.effects.rolls.round = 1;
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("breathes Fire")) s = t;
+    }
+    CHECK(s != 0);
+    cok_character *d = breath_set(&b, &c, 0x54, 2, &n);
+    game.effects.rolls.round = 1;
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("breathes Fire") && n->value == 1 && d->combat->initiative == 0);
+    /* Value 0 in round 1: nothing said, no draw, the turn kept. */
+    d = breath_set(&b, &c, 0x54, 0, &n);
+    game.effects.rolls.round = 1;
+    game.vm.seed = 77;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("breathes") && game.vm.seed == 77 && n->value == 0 && d->combat->initiative == 5);
+    CHECK(game.effects.rolls.images == 0);
+    /* Round 0 sets any value to 3: value 1 breathes and leaves 2 (not 0). */
+    s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        d = breath_set(&b, &c, 0x54, 1, &n);
+        game.effects.rolls.round = 0;
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("breathes Fire")) s = t;
+    }
+    CHECK(s != 0 && n->value == 2);
+    /* 0xff in round 3 is set to 3, and the breath leaves 2. */
+    s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        d = breath_set(&b, &c, 0x54, 0xff, &n);
+        game.effects.rolls.round = 3;
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("breathes Fire")) s = t;
+    }
+    CHECK(s != 0 && n->value == 2);
+}
+
+/* The side test: a combatant of d's own side in the cone (c, side 1, on the line) cancels the breath: no words, no
+ * damage, the turn kept, the value kept at 3 (round 0). */
+static void test_breath_cone_side(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    uint32_t s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        cok_character *d = breath_set(&b, &c, 0x54, 0xff, &n);
+        set_side(c, 1);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (game.spell_target_count == 2) s = t;
+    }
+    CHECK(s != 0);
+    cok_character *d = breath_set(&b, &c, 0x54, 0xff, &n);
+    set_side(c, 1);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("breathes") && hp_of(b) == 10 && hp_of(c) == 10);
+    CHECK(n->value == 3 && d->combat->initiative == 5 && game.effects.rolls.images == 0);
+}
+
+/* The kinds: cold (0x55, type 0x22), acid (0x60, 0x20), death (0xb4, 0x60), each with b made and c failed (the damage
+ * the whole of 6, half for the made). 0x53: 24d10 + 12 (rolls.dice 0x18, the count), made and failed on 255-point
+ * targets: the failed one takes the whole, the made half of it. */
+static void test_breath_cone_kinds(void)
+{
+    static const struct { uint8_t id; const char *word; uint8_t type; } kinds[] = {
+        {0x55, "breathes cold", 0x22}, {0x60, "breathes acid", 0x20}, {0xb4, "breathes death", 0x60}};
+    for (unsigned k = 0; k < sizeof kinds / sizeof *kinds; ++k) {
+        uint32_t s = breath_seed(kinds[k].id, kinds[k].word, 7, 4);
+        cok_character *b, *c;
+        cok_effect *n;
+        cok_character *d = breath_set(&b, &c, kinds[k].id, 0xff, &n);
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        CHECK(LOGGED(kinds[k].word) && game.effects.rolls.damage_type == kinds[k].type && n->value == 2);
+        CHECK(hp_of(b) == 7 && hp_of(c) == 4);
+    }
+    /* 0x53: the Fire cone with 24d10 + 12. */
+    uint32_t s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        cok_character *b, *c;
+        cok_effect *n;
+        cok_character *d = breath_set(&b, &c, 0x53, 0xff, &n);
+        cok_field_set8(R->character, b->record, COK_FIELD_HIT_POINTS, 255);
+        cok_field_set8(R->character, c->record, COK_FIELD_HIT_POINTS, 255);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        unsigned lost_b = 255 - hp_of(b), lost_c = 255 - hp_of(c);
+        if (LOGGED("breathes Fire") && game.spell_target_count == 2 && lost_c >= 36 && lost_b * 2 == lost_c)
+            s = t;
+    }
+    CHECK(s != 0);
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0x53, 0xff, &n);
+    cok_field_set8(R->character, b->record, COK_FIELD_HIT_POINTS, 255);
+    cok_field_set8(R->character, c->record, COK_FIELD_HIT_POINTS, 255);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.dice == 0x18 && game.effects.rolls.damage_type == 0x21);
+    CHECK(n->value == 2 && 255 - hp_of(c) >= 36 && 255 - hp_of(c) <= 252);
+}
+
+/* 0xca (BALDRIC, unloaded): its first draw (d2) picks the paralysis (1: a 4-wide, 5-long cone, the damage type left as it
+ * was) or the cold (0: a 3 by 7 cone, type 0x22). Either way its loop paralyses the failed saves ("paralyzed", 0x34 for
+ * 10 minutes, value 0x0c, flag 0) and does no damage. */
+static void test_breath_cone_baldric(void)
+{
+    for (unsigned branch = 0; branch < 2; ++branch) {
+        uint32_t s = 0;
+        /* The generator's first draws are 0 for small seeds, so the seeds are spread out (k times a golden step). */
+        for (uint32_t k = 0; k < 4000 && s == 0; ++k) {
+            uint32_t t = 1 + k * 0x9e3779b9u;
+            cok_character *b, *c;
+            cok_effect *n;
+            cok_character *d = breath_set(&b, &c, 0xca, 0xff, &n);
+            uint32_t first = t;
+            if (cok_tp_random(&first, 2) != (branch ? 1 : 0)) continue;
+            game.effects.rolls.damage_type = 0x7;
+            game.vm.seed = t;
+            CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+            bool bh = cok_character_find_effect(b, 0x34) != NULL, ch = cok_character_find_effect(c, 0x34) != NULL;
+            if (game.spell_target_count == 2 && bh != ch) s = t;
+        }
+        CHECK(s != 0);
+        cok_character *b, *c;
+        cok_effect *n;
+        cok_character *d = breath_set(&b, &c, 0xca, 0xff, &n);
+        game.effects.rolls.damage_type = 0x7;
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        CHECK(LOGGED(branch ? "breathes paralysis" : "breathes cold") && n->value == 2);
+        CHECK(hp_of(b) == 10 && hp_of(c) == 10);
+        CHECK(game.effects.rolls.damage_type == (branch ? 0x7 : 0x22));
+        cok_effect *held = cok_character_find_effect(b, 0x34) ? cok_character_find_effect(b, 0x34)
+                                                             : cok_character_find_effect(c, 0x34);
+        CHECK(held != NULL && held->duration == 10 && held->value == 0x0c && !held->on_remove);
+        CHECK(LOGGED("paralyzed") && d->combat->initiative == 0);
+    }
+}
+
+/* 0x49 (the fear's row, applied_only): breath damage (type & 0x20) is cancelled on event 6 with the damage word and its
+ * byte and the pending effect; other types are kept; a removal of the node does nothing (applied_only). 0xa5 (CHROMATIC
+ * DRAGN's, not applied_only): cancels all on events 5, 6 and 9, and on its own removal too. */
+static void test_breath_cone_protect(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    breath_set(&b, &c, 0x54, 0xff, &n);
+    cok_effect *fear = cok_character_add_effect(b, 0x49, 0, 0xff, true);
+    CHECK(fear != NULL);
+    game.effects.rolls.damage_type = 0x21;
+    game.effects.rolls.amount16 = 10;
+    game.effects.rolls.amount = 10;
+    game.effects.rolls.pending = 0x23;
+    CHECK(cok_effects_dispatch(&game.effects, b, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.amount == 0 && game.effects.rolls.pending == 0);
+    game.effects.rolls.damage_type = 0x01; /* not breath: kept */
+    game.effects.rolls.amount16 = 10;
+    game.effects.rolls.amount = 10;
+    CHECK(cok_effects_dispatch(&game.effects, b, 6) && game.effects.rolls.amount16 == 10);
+    /* Removing the node (flag 1) runs nothing: applied_only. */
+    game.effects.rolls.damage_type = 0x21;
+    CHECK(cok_effects_remove(&game.effects, b, fear, 0x49) && game.effects.rolls.amount16 == 10);
+    CHECK(cok_character_find_effect(b, 0x49) == NULL);
+    /* 0xa5: events 5, 6 and 9 clear the damage and the pending effect. */
+    cok_effect *all = cok_character_add_effect(c, 0xa5, 0, 0, false);
+    CHECK(all != NULL);
+    static const uint8_t events[] = {5, 6, 9};
+    for (unsigned i = 0; i < 3; ++i) {
+        game.effects.rolls.amount16 = 10;
+        game.effects.rolls.amount = 10;
+        game.effects.rolls.pending = 0x23;
+        CHECK(cok_effects_dispatch(&game.effects, c, events[i]) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.pending == 0);
+    }
+    /* Its removal with flag 1 cancels too (not applied_only). */
+    cok_effect *removal = cok_character_add_effect(c, 0xa5, 0, 0, true);
+    CHECK(removal != NULL);
+    game.effects.rolls.amount16 = 10;
+    CHECK(cok_effects_remove(&game.effects, c, removal, 0xa5) && game.effects.rolls.amount16 == 0);
+}
+
+/* The stops: outside a battle the aim is the camp's picker (dqk 2d99:0fd1); with no one selected the aim's caster is
+ * read through NULL (dqk 52db:1f78). A value of 0 (round 1) outside a battle breathes nothing, so it does not stop. */
+static void test_breath_cone_stops(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0x54, 0xff, &n);
+    game.vm.mode = 0;
+    game.vm.seed = 5;
+    CHECK(!cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.error, "2d99:0fd1") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    d = breath_set(&b, &c, 0x54, 0xff, &n);
+    game.vm.character = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "52db:1f78") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    d = breath_set(&b, &c, 0x54, 0, &n);
+    game.effects.rolls.round = 1; /* round 0 would set the count to 3 */
+    game.vm.mode = 0;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK && n->value == 0);
+    battle_clear();
+}
+
+/* Review of part 36a: each id's cone (7e76:12a1's width and length) pinned. d (side 1, maximum hit points 1) at 10, 12
+ * and seventeen of the party (255 hit points, above 0x53's 24d10 + 12, so no one falls) east of it, on its row (2 and 5
+ * to 10 away) and off it. At each seed tried the breath's targets must be queen_cone's for the id's width and length
+ * from d's cell to the aim's (spell_x, spell_y), and the geometry must tell that cone from the ones a width or a length
+ * off (else the next seed). 0xca draws first: a 1 is the paralysis (4 by 5; width 4 is width 3 in queen_cone, so not
+ * told apart), a 0 the cold (3 by 7). */
+static cok_character *breath_cone_spread(uint8_t id, cok_effect **node)
+{
+    static const int8_t cells[][2] = {{12, 12}, {15, 12}, {16, 12}, {17, 12}, {18, 12}, {19, 12}, {20, 12},
+                                      {14, 10}, {14, 14}, {16, 10}, {16, 14}, {18, 10}, {18, 14},
+                                      {17, 11}, {17, 13}, {15, 11}, {15, 13}};
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    cok_character *d = record('D', 1, 0);
+    place(d, 10, 12);
+    cok_field_set8(L, d->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, d->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(L, d->record, COK_FIELD_MAX_HIT_POINTS, 1);
+    for (size_t i = 0; i < sizeof cells / sizeof *cells; ++i) {
+        cok_character *m = record((char)('a' + i), 0, 0);
+        place(m, cells[i][0], cells[i][1]);
+        cok_field_set8(L, m->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(L, m->record, COK_FIELD_ICON, ICON_SLOT);
+        cok_field_set8_at(L, m->record, COK_FIELD_CREATURE_FLAGS, 1, 2);
+        cok_field_set8_at(L, m->record, COK_FIELD_SAVING_THROW, 3, 10);
+        cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, 255);
+    }
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    game.vm.mode = 5;
+    game.vm.character = d->record;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    game.effects.rolls.round = 0;
+    game.effects.rolls.images = 0;
+    d->combat->initiative = 5;
+    *node = cok_character_add_effect(d, id, 0, 0xff, false);
+    CHECK(*node != NULL);
+    return d;
+}
+
+/* queen_cone's targets from d's cell to the aim's cell for width w and length l, into list (count returned). */
+static unsigned breath_cone_list(cok_character *d, unsigned w, unsigned l, cok_character **list)
+{
+    int8_t x = cok_combat_x(&game.combat, d->record), y = cok_combat_y(&game.combat, d->record);
+    CHECK(queen_cone(&game, x, y, game.spell_x, game.spell_y, (uint8_t)w, (uint8_t)l));
+    memcpy(list, game.spell_targets, sizeof game.spell_targets);
+    return game.spell_target_count;
+}
+
+static void test_breath_cone_shapes(void)
+{
+    static const struct { uint8_t id; unsigned w, l; int branch; } kinds[] = {
+        {0x54, 3, 9, -1}, {0x53, 3, 9, -1}, {0x55, 3, 7, -1}, {0x60, 1, 6, -1}, {0xb4, 1, 8, -1},
+        {0xca, 4, 5, 1}, {0xca, 3, 7, 0}};
+    for (size_t k = 0; k < sizeof kinds / sizeof *kinds; ++k) {
+        const unsigned w = kinds[k].w, l = kinds[k].l, ws = w > 3 ? 3 : w;
+        const unsigned alt[][2] = {{ws == 1 ? 2 : ws - 1, l}, {ws, l - 1}, {ws, l + 1}};
+        bool found = false;
+        for (uint32_t i = 0; i < 4000 && !found; ++i) {
+            uint32_t t = 1 + i * 0x9e3779b9u, first = t;
+            if (kinds[k].branch >= 0 && cok_tp_random(&first, 2) != (uint32_t)kinds[k].branch) continue;
+            cok_effect *n;
+            cok_character *d = breath_cone_spread(kinds[k].id, &n);
+            game.vm.seed = t;
+            CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+            if (!LOGGED("breathes") || n->value != 2) continue;
+            cok_character *got[COK_PARTY_RECORDS + 1], *want[COK_PARTY_RECORDS + 1], *other[COK_PARTY_RECORDS + 1];
+            unsigned ng = game.spell_target_count;
+            memcpy(got, game.spell_targets, sizeof got);
+            unsigned nw = breath_cone_list(d, ws, l, want);
+            if (ng != nw || memcmp(got + 1, want + 1, ng * sizeof *got) != 0) continue;
+            bool told = true;
+            for (size_t a = 0; a < 3 && told; ++a) {
+                unsigned no = breath_cone_list(d, alt[a][0], alt[a][1], other);
+                told = no != nw || memcmp(other + 1, want + 1, nw * sizeof *want) != 0;
+            }
+            found = told;
+        }
+        CHECK(found);
+    }
+    battle_clear();
+}
+
+/* Review of part 36a: 0x53's damage is 24d10 + 12 drawn first (before the aim), exactly: the failed save takes it all,
+ * the made one half. */
+static void test_breath_cone_dice(void)
+{
+    for (uint32_t i = 0, hits = 0; i < 4000 && hits < 3; ++i) {
+        uint32_t t = 1 + i * 0x9e3779b9u, first = t;
+        unsigned want = (unsigned)cok_dice(&first, 0x18, 10) + 12;
+        cok_character *b, *c;
+        cok_effect *n;
+        cok_character *d = breath_set(&b, &c, 0x53, 0xff, &n);
+        cok_field_set8(R->character, b->record, COK_FIELD_HIT_POINTS, 255);
+        cok_field_set8(R->character, c->record, COK_FIELD_HIT_POINTS, 255);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (!LOGGED("breathes Fire") || game.spell_target_count != 2) continue;
+        unsigned lost_b = 255u - hp_of(b), lost_c = 255u - hp_of(c);
+        CHECK((lost_b == want || lost_b == want / 2) && (lost_c == want || lost_c == want / 2));
+        ++hits;
+    }
+    battle_clear();
+}
+
+/* part 36b: the dragons' breath (7e76:0ebf, the steam and poison cone; 7e76:10ab, the lightning bolt). The dragon v
+ * (hostile, side 1, maximum hit points 12) at 6, 5 is the selected member; a (side 0) at 5, 5 is the aim's target and
+ * b (side 0) at 4, 6 is in the cone of its end. Both have 40 hit points. The node of id with value is added to v. */
+static cok_effect *breath_fight(cok_character **v, cok_character **a, cok_character **b, uint8_t id, uint8_t value)
+{
+    const cok_character_layout *L = R->character;
+    duel(a, v);
+    *b = record('B', 0, 0);
+    place(*b, 4, 6);
+    cok_field_set8(L, (*b)->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, (*b)->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(L, (*b)->record, COK_FIELD_HIT_POINTS, 40);
+    cok_field_set8(L, (*a)->record, COK_FIELD_HIT_POINTS, 40);
+    cok_field_set8(L, (*v)->record, COK_FIELD_MAX_HIT_POINTS, 12);
+    game.vm.mode = 5;
+    game.vm.character = (*v)->record;
+    game.effects.rolls.round = 0;
+    game.effects.rolls.images = 0;
+    (*v)->combat->initiative = 5;
+    (*v)->combat->spell = 0x55;
+    (*v)->combat->movement = 3;
+    log_text[0] = '\0';
+    game.error[0] = '\0';
+    game.vm.status = COK_ECL_OK;
+    cok_effect *n = cok_character_add_effect(*v, id, 0, value, false);
+    CHECK(n != NULL);
+    return n;
+}
+
+/* a saves by type 3 only (0 there, 0xff for the others: made unless its roll is 1); b holds 0x76, which rolls 1. */
+static void breath_saves(cok_character *a, cok_character *b)
+{
+    for (unsigned k = 0; k < 5; ++k) cok_field_set8_at(R->character, a->record, COK_FIELD_SAVING_THROW, k, 0xff);
+    cok_field_set8_at(R->character, a->record, COK_FIELD_SAVING_THROW, 3, 0);
+    CHECK(cok_character_add_effect(b, 0x76, 0, 0, false) != NULL);
+}
+
+/* The turn ended (51c2:0c11): the initiative, the spell and the movement are 0. */
+static bool breath_turn_ended(const cok_character *v)
+{
+    return v->combat->initiative == 0 && v->combat->spell == 0 && v->combat->movement == 0;
+}
+
+/* 7e76:0ebf, poison (0x5a) at round 0: the value 3 -> 2, "breathes poison", the damage type 0x20, the aim's two targets
+ * (the cone of 0xff from the dragon's cell to a) each saving by type 3: b (0x76) takes 12, a takes 12 or half (6) as its
+ * save goes, over the seeds both are seen; the turn ends, the flag is cleared. */
+static void test_breath_wide_poison(void)
+{
+    cok_character *v, *a, *b;
+    unsigned halves = 0;
+    for (uint32_t seed = 1; seed <= 200; ++seed) {
+        cok_effect *n = breath_fight(&v, &a, &b, 0x5a, 0xff);
+        breath_saves(a, b);
+        game.vm.seed = seed;
+        CHECK(cok_effects_run(&game.effects, v, 0x5a, n) && game.vm.status == COK_ECL_OK);
+        CHECK(n->value == 2 && LOGGED("breathes poison") && !LOGGED("breathes steam"));
+        CHECK(game.effects.rolls.damage_type == 0x20);
+        CHECK(game.spell_target_count == 2 && game.spell_targets[1] != NULL && game.spell_targets[2] != NULL);
+        CHECK((game.spell_targets[1] == a && game.spell_targets[2] == b) ||
+              (game.spell_targets[1] == b && game.spell_targets[2] == a));
+        CHECK(cok_field_u8(R->character, b->record, COK_FIELD_HIT_POINTS) == 28);
+        uint8_t ha = cok_field_u8(R->character, a->record, COK_FIELD_HIT_POINTS);
+        CHECK(ha == 28 || ha == 34);
+        halves += ha == 34;
+        CHECK(breath_turn_ended(v) && game.effects.rolls.images == 0);
+    }
+    /* a is made unless its roll is 1 (about 190 of 200); a type other than 3 is made only on a 20 (about 10) */
+    CHECK(halves >= 150 && halves < 200);
+    battle_clear();
+}
+
+/* 7e76:0ebf, the steam (0xcc: "breathes steam", DS:871b) and the value rule: round 2 with 0xff is not capped (0xfe after
+ * the breath); value 0 does nothing at all (no draw, no words, no turn end, the value kept). */
+static void test_breath_wide_value(void)
+{
+    cok_character *v, *a, *b;
+    cok_effect *n = breath_fight(&v, &a, &b, 0xcc, 0xff);
+    breath_saves(a, b);
+    game.effects.rolls.round = 2;
+    game.vm.seed = 1;
+    CHECK(cok_effects_run(&game.effects, v, 0xcc, n) && game.vm.status == COK_ECL_OK);
+    CHECK(n->value == 0xfe && LOGGED("breathes steam") && !LOGGED("breathes poison"));
+    CHECK(breath_turn_ended(v));
+
+    /* round 1 is no round 0: the 0xff breathes and leaves 0xfe as well */
+    n = breath_fight(&v, &a, &b, 0x5a, 0xff);
+    breath_saves(a, b);
+    game.effects.rolls.round = 1;
+    CHECK(cok_effects_run(&game.effects, v, 0x5a, n) && game.vm.status == COK_ECL_OK);
+    CHECK(n->value == 0xfe && LOGGED("breathes poison"));
+
+    n = breath_fight(&v, &a, &b, 0xcc, 0);
+    breath_saves(a, b);
+    game.effects.rolls.round = 2;
+    uint32_t seed = 7;
+    game.vm.seed = seed;
+    CHECK(cok_effects_run(&game.effects, v, 0xcc, n) && game.vm.status == COK_ECL_OK);
+    CHECK(n->value == 0 && game.vm.seed == seed && !LOGGED("breathes") && !LOGGED("sound"));
+    CHECK(v->combat->initiative == 5 && v->combat->spell == 0x55 && v->combat->movement == 3);
+    CHECK(cok_field_u8(R->character, b->record, COK_FIELD_HIT_POINTS) == 40);
+    CHECK(game.effects.rolls.images == 0);
+    battle_clear();
+}
+
+/* The dragon alone on the field (no one to aim at), selected, with the breath's node added (the value and round 0). */
+static cok_effect *breath_alone(cok_character **v, uint8_t id, uint8_t value)
+{
+    battle_clear();
+    game.vm.mode = 5;
+    *v = record('M', 1, 0);
+    place(*v, 6, 5);
+    cok_field_set8(R->character, (*v)->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, (*v)->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(R->character, (*v)->record, COK_FIELD_MAX_HIT_POINTS, 12);
+    game.vm.character = (*v)->record;
+    game.effects.rolls.round = 0;
+    game.effects.rolls.images = 0;
+    (*v)->combat->initiative = 5;
+    (*v)->combat->spell = 0x55;
+    (*v)->combat->movement = 3;
+    log_text[0] = '\0';
+    game.error[0] = '\0';
+    game.vm.status = COK_ECL_OK;
+    cok_effect *n = cok_character_add_effect(*v, id, 0, value, false);
+    CHECK(n != NULL);
+    return n;
+}
+
+/* A combatant placed at x, y, active, with its hit points hp (the breath tests' actors). */
+static cok_character *breath_actor(char name, uint8_t hostile, int8_t x, int8_t y, uint8_t hp)
+{
+    cok_character *c = record(name, hostile, 0);
+    place(c, x, y);
+    cok_field_set8(R->character, c->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, c->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(R->character, c->record, COK_FIELD_HIT_POINTS, hp);
+    return c;
+}
+
+/* 7e76:0ebf's cone of 0xff and length 3 (849a:19ff): the walk of the centre line from the dragon's cell (12, 5) through
+ * the aim's cell (a at 11, 5) ends at 9, 5, so c at 5, 5 is out of the cone. A length of 4 would reach it (the walk ends
+ * at 8, 5, within 3 of it): c is not hit, and the count is 1. */
+static void test_breath_wide_reach(void)
+{
+    battle_clear();
+    game.vm.mode = 5;
+    cok_character *v = breath_actor('M', 1, 12, 5, 12);
+    cok_character *a = breath_actor('A', 0, 11, 5, 40);
+    cok_character *c = breath_actor('C', 0, 5, 5, 40);
+    cok_field_set8(R->character, v->record, COK_FIELD_MAX_HIT_POINTS, 12);
+    game.vm.character = v->record;
+    game.effects.rolls.round = 0;
+    v->combat->initiative = 5;
+    cok_effect *n = cok_character_add_effect(v, 0x5a, 0, 0xff, false);
+    CHECK(n != NULL);
+    game.vm.seed = 9;
+    CHECK(cok_effects_run(&game.effects, v, 0x5a, n) && game.vm.status == COK_ECL_OK);
+    CHECK(game.spell_target_count == 1 && game.spell_targets[1] == a);
+    CHECK(cok_field_u8(R->character, c->record, COK_FIELD_HIT_POINTS) == 40);
+    battle_clear();
+}
+
+/* 7e76:10ab's bolt of 9 (7fd8:1772's len: 18 half-cells of walk) from the aim's cell (a at 23, 5, the only enemy) away
+ * from the dragon (24, 5). c and d are on the dragon's side (never aimed at, but the bolt hits anyone): c at 14, 5 is 9
+ * cells on (the walk's last step reaches it), d at 13, 5 is 10 on (out of reach). Both hold 0x76 (the save fails: the
+ * full 12). A walk of 8 misses c; a walk of 10 hits d. */
+static void test_breath_bolt_reach(void)
+{
+    for (uint32_t seed = 1; seed <= 20; ++seed) {
+        battle_clear();
+        game.vm.mode = 5;
+        cok_character *v = breath_actor('M', 1, 24, 5, 12);
+        cok_character *a = breath_actor('A', 0, 23, 5, 40);
+        cok_character *c = breath_actor('C', 1, 14, 5, 40);
+        cok_character *d = breath_actor('D', 1, 13, 5, 40);
+        cok_field_set8(R->character, v->record, COK_FIELD_MAX_HIT_POINTS, 12);
+        CHECK(cok_character_add_effect(c, 0x76, 0, 0, false) != NULL);
+        CHECK(cok_character_add_effect(d, 0x76, 0, 0, false) != NULL);
+        game.vm.character = v->record;
+        game.effects.rolls.round = 0;
+        v->combat->initiative = 5;
+        cok_effect *n = cok_character_add_effect(v, 0x5b, 0, 0xff, false);
+        CHECK(n != NULL);
+        game.vm.seed = seed;
+        log_text[0] = '\0';
+        CHECK(cok_effects_run(&game.effects, v, 0x5b, n) && game.vm.status == COK_ECL_OK);
+        CHECK(game.spell_x == 23 && game.spell_y == 5 && game.spell_targets[1] == a);
+        uint8_t ha = cok_field_u8(R->character, a->record, COK_FIELD_HIT_POINTS);
+        CHECK(ha == 28 || ha == 34);
+        CHECK(cok_field_u8(R->character, c->record, COK_FIELD_HIT_POINTS) == 28);
+        CHECK(cok_field_u8(R->character, d->record, COK_FIELD_HIT_POINTS) == 40);
+    }
+    battle_clear();
+}
+
+/* 7e76:0ebf, steam with no one in the cone: no words, no turn ends, the value kept (3, set by round 0). The dragon is
+ * alone: the aim's cell has no one in it, so the cone's count is 0. */
+static void test_breath_wide_steam(void)
+{
+    cok_character *v;
+    cok_effect *n = breath_alone(&v, 0xcc, 0xff);
+    game.vm.seed = 3;
+    game.effects.rolls.damage_type = 0;
+    CHECK(cok_effects_run(&game.effects, v, 0xcc, n) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.damage_type == 0); /* 0f47: 0x20 only once the cone holds someone */
+    /* round 0 sets the value to 3, and no breath takes it down: 3 is kept */
+    CHECK(!LOGGED("breathes") && v->combat->initiative == 5 && n->value == 3);
+    CHECK(game.effects.rolls.images == 0 && game.spell_target_count == 0);
+    battle_clear();
+}
+
+/* 7e76:10ab, the lightning (0x5b, "breathes lightning", DS:873a) at round 0: the value 3 -> 2, the damage type 0x24,
+ * the sound 9, the bolt (queen_bolt, the dragon's 12 or the save's half, or a miss) along the line from a to the wall
+ * (b is off it, untouched); the turn ends. */
+static void test_breath_bolt_lightning(void)
+{
+    cok_character *v, *a, *b;
+    unsigned hits = 0;
+    for (uint32_t seed = 1; seed <= 60; ++seed) {
+        cok_effect *n = breath_fight(&v, &a, &b, 0x5b, 0xff);
+        breath_saves(a, b);
+        game.vm.seed = seed;
+        CHECK(cok_effects_run(&game.effects, v, 0x5b, n) && game.vm.status == COK_ECL_OK);
+        CHECK(n->value == 2 && LOGGED("breathes lightning") && LOGGED("sound: 9;"));
+        CHECK(game.effects.rolls.damage_type == 0x24);
+        CHECK(breath_turn_ended(v) && game.effects.rolls.images == 0);
+        /* the aim picks a or b (its cell is the bolt's start): whoever the line meets takes 12, half, or nothing */
+        uint8_t ha = cok_field_u8(R->character, a->record, COK_FIELD_HIT_POINTS);
+        uint8_t hb = cok_field_u8(R->character, b->record, COK_FIELD_HIT_POINTS);
+        CHECK((ha == 40 || ha == 34 || ha == 28) && (hb == 40 || hb == 34 || hb == 28));
+        hits += (unsigned)(ha != 40) + (unsigned)(hb != 40);
+    }
+    CHECK(hits > 0);
+    battle_clear();
+}
+
+/* 7e76:10ab's value: round 1 with 0xff is 3 then 2; round 1 with 2 is 1; with 0 nothing at all (no draw, no words,
+ * no turn end). A value above 3 is 3 in round 1 too. */
+static void test_breath_bolt_value(void)
+{
+    cok_character *v, *a, *b;
+    cok_effect *n = breath_fight(&v, &a, &b, 0x5b, 0xff);
+    breath_saves(a, b);
+    game.effects.rolls.round = 1;
+    CHECK(cok_effects_run(&game.effects, v, 0x5b, n) && game.vm.status == COK_ECL_OK && n->value == 2);
+
+    n = breath_fight(&v, &a, &b, 0x5b, 2);
+    breath_saves(a, b);
+    game.effects.rolls.round = 1;
+    CHECK(cok_effects_run(&game.effects, v, 0x5b, n) && n->value == 1 && LOGGED("breathes lightning"));
+
+    n = breath_fight(&v, &a, &b, 0x5b, 0);
+    breath_saves(a, b);
+    game.effects.rolls.round = 1;
+    game.vm.seed = 11;
+    CHECK(cok_effects_run(&game.effects, v, 0x5b, n) && n->value == 0 && game.vm.seed == 11);
+    CHECK(!LOGGED("breathes") && !LOGGED("sound") && v->combat->initiative == 5);
+    battle_clear();
+}
+
+/* 7e76:10ab with no one to aim at (the dragon alone): the computer's aim finds nothing (done clear), so no words, no
+ * turn end, and the value is kept (3, set by round 0). The first target read through NULL (5837:16dd's stop, cited
+ * 7e76:10ab) needs the aim to find a cell the area does not list, which this layout does not reach: not pinned. */
+static void test_breath_bolt_empty(void)
+{
+    cok_character *v;
+    cok_effect *n = breath_alone(&v, 0x5b, 0xff);
+    game.effects.rolls.damage_type = 0;
+    CHECK(cok_effects_run(&game.effects, v, 0x5b, n) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("breathes") && !LOGGED("sound") && n->value == 3);
+    CHECK(game.effects.rolls.damage_type == 0x24); /* 10d7: set before the aim, kept when it finds no one */
+    CHECK(v->combat->initiative == 5 && game.spell_target_count == 0);
+    battle_clear();
+}
+
+/* The stops, for both kinds: outside a battle (the camp's targets, 2d99:0fd1); with no one selected (52db:1f78's
+ * caster, read through NULL). */
+static void test_breath_stops(void)
+{
+    cok_character *v, *a, *b;
+    const uint8_t ids[] = {0x5a, 0x5b};
+    const char *cites[] = {"7e76:0ebf", "7e76:10ab"};
+    for (unsigned k = 0; k < 2; ++k) {
+        cok_effect *n = breath_fight(&v, &a, &b, ids[k], 0xff);
+        game.vm.mode = 0;
+        CHECK(!cok_effects_run(&game.effects, v, ids[k], n) && game.vm.status == COK_ECL_UNPORTED);
+        CHECK(strstr(game.error, "2d99:0fd1") != NULL);
+        game.vm.status = COK_ECL_OK;
+        game.error[0] = '\0';
+        game.vm.mode = 5;
+        game.vm.character = NULL;
+        CHECK(!cok_effects_run(&game.effects, v, ids[k], n) && game.vm.status == COK_ECL_UNDEFINED);
+        CHECK(strstr(game.error, "52db:1f78") != NULL && strstr(game.error, cites[k]) != NULL);
+        game.vm.status = COK_ECL_OK;
+        game.error[0] = '\0';
+        battle_clear();
+    }
+}
+
 int main(void)
 {
     struct stat st;
@@ -11207,6 +11921,25 @@ int main(void)
     test_draconians_grip_negative();
     test_draconians_venom();
     test_draconians_stops();
+    test_breath_cone_fire();
+    test_breath_cone_value();
+    test_breath_cone_side();
+    test_breath_cone_kinds();
+    test_breath_cone_baldric();
+    test_breath_cone_protect();
+    test_breath_cone_stops();
+    test_breath_cone_shapes();
+    test_breath_cone_dice();
+    /* part 36b: the dragons' breath */
+    test_breath_wide_poison();
+    test_breath_wide_value();
+    test_breath_wide_steam();
+    test_breath_bolt_lightning();
+    test_breath_bolt_value();
+    test_breath_bolt_empty();
+    test_breath_wide_reach();
+    test_breath_bolt_reach();
+    test_breath_stops();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

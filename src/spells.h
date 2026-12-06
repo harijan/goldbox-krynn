@@ -420,6 +420,11 @@ typedef enum {
     /* part 36d: the draconians' living powers (dqk 78e4) */
     COK_FX_QUEEN_BAAZ_GRIP,         /* 0xbb (78e4:3f58): the BAAZ's grip, a struck weapon lost (event 5) */
     COK_FX_QUEEN_KAPAK_VENOM,       /* 0xc7 (78e4:4830): the KAPAK's venom, a failed save paralyses (events 2, 3) */
+    /* part 36a: the dragons' cone breath */
+    COK_FX_QUEEN_BREATH_CONE,       /* 0x53 0x54 0x55 0x60 0xb4 0xca (7e76:12a1): the dragons' cone breath at the start of a fight turn */
+    /* part 36b: the dragons' breath (dqk 7e76) */
+    COK_FX_QUEEN_BREATH_WIDE,       /* 0x5a, 0xcc (7e76:0ebf): the poison or steam cone, value 3 in round 0, no cap */
+    COK_FX_QUEEN_BREATH_BOLT,       /* 0x5b (7e76:10ab): the lightning bolt, value 3 in round 0 or above 3 */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
