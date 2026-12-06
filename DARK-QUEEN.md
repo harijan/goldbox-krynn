@@ -375,11 +375,13 @@ From part 37e (the FIRESHADOW's skin, green touch and green fire, 2026-12-06):
   original reads the freed node, whose bytes `1df9:03c1` leaves, and goes on to
   its next: the same place unless that freed node's own handler would run
   again).
-- **The FIRESHADOW's own melee** (its turn, 0xa1 and 0xc6, part 37d's) is not
-  reached by a flow on this branch: 0xc9 (the touch) and the burn need the
-  monster to strike a member. The 37d+37e merge should add that case (FIRESHADOW
-  x2, E at every menu until one hits: 0xc4 on the victim, the burn at the next
-  round's end).
+- **The FIRESHADOW's melee** (0xc9 the touch, 0xc4 on the victim): flow
+  `greenfire`'s melee case, after the 37d+37e merge, measures it: FIRESHADOW x2,
+  E at every menu, the first member struck at 12 E (record 5 gets 0xc4, one
+  minute, flag 1; 69 to 33). It agrees with eclplay at that menu (RandSeed
+  0xdc324493, records, blocks, turn list, chains, screen). Still unmeasured: the
+  burn at the next round's end (the case stops at that menu), and 0xa1's
+  immolation of a member beside a FIRESHADOW on its own turn (BALTHIR next to one).
 - **The bare skin case** (0xc5's 0 with no weapon or a bonus-0 weapon) is
   repo-tested only: no striker with no readied weapon was found in saved game A.
 
