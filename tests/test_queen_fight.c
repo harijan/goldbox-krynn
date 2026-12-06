@@ -10761,6 +10761,16 @@ static void test_aurak_breath_failed(void)
     CHECK(game.effects.rolls.amount16 == 20 && game.effects.rolls.amount == 20);
     CHECK(aurak_v->combat->initiative == 0 && aurak_v->combat->movement == 0);
     CHECK(n->value == 2);
+    /* The draws in order: d100, d100, the say's wait (one draw), then the save's d20 (2214 comes after the save). And
+     * the damage is said before the add (26ff, then 2724). Mutants: the say not waited, the save before the say, the
+     * add before the damage. */
+    uint32_t at = after_draws(s, 2, 100);
+    cok_tp_random(&at, 1000);
+    uint8_t d20 = cok_dice(&at, 1, 20);
+    int8_t bonus = cok_field_s8(R->character, victim->record, COK_FIELD_SAVE_BONUS);
+    CHECK(game.effects.rolls.save_roll == (uint8_t)(bonus + d20));
+    const char *hurt = strstr(log_text, "takes 20 points of damage"), *blinded = strstr(log_text, "is blinded");
+    CHECK(hurt != NULL && blinded != NULL && hurt < blinded);
     battle_clear();
 }
 
@@ -10832,7 +10842,18 @@ static void test_aurak_felled(void)
     CHECK(count_of("Fires An Energy Bolt!") == 2 && LOGGED("Goes Down"));
     CHECK(cok_field_u8(R->character, aurak_a->record, COK_FIELD_ACTIVE) == 0);
     CHECK(cok_field_u8(R->character, aurak_b->record, COK_FIELD_HIT_POINTS) < 100);
+    /* One bolt each: b, still active after the second aim's bolt, gets no other (n is 2, 2821). Mutant: the n == 1 test
+     * dropped. */
+    CHECK(count_of("points of damage") == 2);
     CHECK(aurak_v->combat->initiative == 0);
+    /* a felled with no one else to aim at: the second aim picks none (not done; DS:c5e3 still names a), so no other
+     * bolt, and the turn ends for the first. Mutant: the done test dropped (a second "Fires" at a). */
+    n = aurak_battle(false, 0, false);
+    cok_field_set8(R->character, aurak_a->record, COK_FIELD_HIT_POINTS, 1);
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 1, 75});
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(count_of("Fires An Energy Bolt!") == 1 && count_of("points of damage") == 1 && LOGGED("Goes Down"));
+    CHECK(game.spell_targets[1] == aurak_a && aurak_v->combat->initiative == 0);
     battle_clear();
 }
 
