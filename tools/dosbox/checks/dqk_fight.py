@@ -243,7 +243,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d", "mages", "draconians", "breath_cone", "breath_bolt", "resist")
+                 "undead_b", "undead_c", "undead_d", "mages", "draconians", "greenfire", "breath_cone", "breath_bolt",
+                 "resist")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8417,6 +8418,58 @@ def draconians(v, work, opts):
     draconians_venom(v, work, opts, blocks)
 
 
+# Part 37e (the FIRESHADOW's melee: the skin 0xc5, flow greenfire). The skin is measured: BALTHIR's strike at FIRESHADOW 2
+# (record 7, MONCHA 40) by AIM_TARGET_KEYS; the next menu (WALKER's) is 4 draws past BALTHIR's first (probe realstrike 40,
+# RandSeed 0x1ad549da), and FIRESHADOW 2 goes from 62 to 55 (BALTHIR's weapon has a bonus, so the skin keeps the blow).
+# Not in this flow: the bare case (a bonus-0 or unreadied weapon: 0 damage; unmeasured), and the touch 0xc9 and the burn
+# 0xc4, which need the FIRESHADOW's own melee (its turn stops at 0xa1 and 0xc6 until 37d is merged): the repo tests
+# (test_queen_fight.c's test_greenfire_*) cover them, and the pair's merge should add their DOSBox-X case.
+GREENFIRE_FIRESHADOW = 40               # MONCHA 40, FIRESHADOW (x9, magic resistance 50)
+GREENFIRE_FIRESHADOW_2 = 7              # the second FIRESHADOW's record in the list (the struck one)
+GREENFIRE_SKIN_DRAWS = (4, 0x1AD549DA)  # WALKER's menu after BALTHIR's strike: 4 draws past his first, at this RandSeed
+GREENFIRE_SKIN_HP = (62, 55)            # FIRESHADOW 2's hit points before and after the strike (the skin keeps the damage)
+
+
+def greenfire_strike(v, work, block, opts):
+    """BALTHIR's strike at FIRESHADOW 2 by AIM_TARGET_KEYS (no change to saved game A): the original's next menu (WALKER's)
+    against eclplay's stop after the same keys (RandSeed, records, combat blocks, turn list, effect chains, screen)."""
+    save = dqk_modify.modified({}, {})
+    o = cast_original(work, block, save, "greenfire-skin", opts.verbose, undead_b_strike_run)
+    entry = saved_entry(work / "greenfire-skin-save", save)
+    first, s = o["menu"], o["next"]
+    tag = "BALTHIR's strike at FIRESHADOW 2 (the skin 0xc5; WALKER's menu)"
+    p = command_port(work, block, "greenfire-skin", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, first["seed"])
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (greenfire, skin) ends {p['last']!r}", flush=True)
+    return first, s
+
+
+def greenfire_skin(v, work, fireshadow, opts):
+    """The skin 0xc5 on BALTHIR's strike at FIRESHADOW 2: the next menu's draws and FIRESHADOW 2's hit points (62 -> 55, kept),
+    and its chain holds 0xc5 (the skin's node, flag 0)."""
+    first, s = greenfire_strike(v, work, fireshadow, opts)
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == GREENFIRE_SKIN_DRAWS, "the original's RandSeed at WALKER's menu is "
+            f"{GREENFIRE_SKIN_DRAWS[0]} draws past BALTHIR's, at {GREENFIRE_SKIN_DRAWS[1]:#x}",
+            f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][GREENFIRE_FIRESHADOW_2], HIT_POINTS), rec_byte(s["records"][GREENFIRE_FIRESHADOW_2], HIT_POINTS))
+    v.check(hp == GREENFIRE_SKIN_HP, f"FIRESHADOW 2's hit points go from {GREENFIRE_SKIN_HP[0]} to {GREENFIRE_SKIN_HP[1]} in the "
+            "original (the skin keeps a blow from beside)", f"{hp[0]} -> {hp[1]}")
+    v.check(any(n[0] == 0xC5 for n in s["chains"][GREENFIRE_FIRESHADOW_2]),
+            "FIRESHADOW 2 holds 0xc5 in the original", f"{s['chains'][GREENFIRE_FIRESHADOW_2]}")
+
+
+def greenfire(v, work, opts):
+    """Part 37e's flow greenfire: the FIRESHADOW's skin 0xc5 on BALTHIR's strike, against eclplay (see the block above)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    fireshadow = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GREENFIRE_FIRESHADOW)))
+    greenfire_skin(v, work, fireshadow, opts)
+
+
 # Part 36a (the dragons' cone breath, dqk 7e76:12a1 on event 0x0e), the flow breath_cone. Two cases:
 # - breath: the real RED DRAGON x2 (MONCHA 45: 0x54 on records 6 and 7) on the open ground, E typed at every party menu
 #   (undead_b_original). At the menu after 3 E RED DRAGON 2 casts a spell (25/12/12/12/25/12 off the party, no breath: the
@@ -8697,6 +8750,8 @@ def main():
         mages(v, work, opts)
     if "draconians" in flows:
         draconians(v, work, opts)
+    if "greenfire" in flows:
+        greenfire(v, work, opts)
     if "breath_cone" in flows:
         breath_cone(v, work, opts)
     if "breath_bolt" in flows:
