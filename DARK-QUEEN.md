@@ -447,3 +447,15 @@ From part 35 (the undead, 2026-12-05):
 - **35d: effect.c's "loses" log line** reads the first name byte as a length,
   as Champions' names are stored; Dark Queen's are C strings, so it logs
   "UMMY loses 0xab". Cosmetic (the transcript's `effect:` lines only).
+- **36b: the GREEN DRAGON's poison (0x5a, `7e76:0ebf`) and the SEA DRAGON's steam (0xcc)
+  are unmeasured in the original.** A probe of the GREEN DRAGON (MONCHA 83, counts 11 and
+  12) was refused by the permission check, so there is no flow case for them; their routine
+  is repo-tested only. The BLUE DRAGON's lightning (0x5b, `7e76:10ab`) is in flow
+  `breath_bolt`.
+- **36b: the NULL first target of Lightning Bolt (`7e76:10ab`, `5837:16dd`) is cited, not
+  tested.** A done aim lists its cell's combatant in every layout tried, so the stop is
+  unreached; the count-0 branch of the cone (`7e76:0ebf`) is unreached for the same reason.
+- **36b: four mutants survive the repo tests:** the lightning's damage type set after the
+  aim (the aim does not read it), its missile to target 1's cell (missiles are not logged),
+  its walk of 8 instead of 9 (the layouts tried do not pin the walk's length), and the cone's
+  count-0 return. Each is an observation the tests do not make, not a wrong branch.
