@@ -244,7 +244,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "draconians", "greenfire", "breath_cone", "breath_bolt",
-                 "resist")
+                 "resist", "shadow")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8568,6 +8568,68 @@ def breath_cone(v, work, opts):
     breath_cone_chromatic(v, work, opts)
 
 
+# Part 37d (the FIRESHADOW's ray, 78e4:45e2 on event 0x0e), the flow shadow. The FIRESHADOW pair (MONCHA 40, magic resistance
+# 50; records 6 and 7) on the open ground, E typed at every party menu (undead_b_original, counts 2 and 6). Measured in the
+# original (the scoping probe probe37.py `breath 40 10`, 2026-12-06): RandSeed 0xce7f005e at the first menu, 0xe3aa8e72 at 2 E
+# (44 draws), 0x858111c2 at 6 E (92 draws; still that at 10 E). At 2 E one ray goes through TIMASALIN and BALTHIR (61 -> 51,
+# 106 -> 96) and FIRESHADOW 2 (record 7)'s 0xc6 value 0xff -> 0 (fired). At 6 E FIRESHADOW 1 (record 6)'s value is 1: set, not
+# fired (its aim did not pass, or an ally was in the line). Not in this flow: the immolation 0xa1 (78e4:2f61; no measured damage,
+# the say is the only thing seen before the melee), and the melee ids 0xc9 0xc5 0xc4 (part 37e's). Each menu is compared with
+# eclplay's stop after as many E (RandSeed, records, blocks, turn list, effect chains, the whole screen).
+SHADOW_FIRESHADOW = 40                  # the FIRESHADOW (LOAD MONSTER 40, x9), two on the open ground: records 6 and 7
+SHADOW_FIRESHADOWS = (6, 7)
+SHADOW_COUNTS = (2, 6)                  # E typed before the menus compared
+SHADOW_SEEDS = {2: 0xE3AA8E72, 6: 0x858111C2}           # RandSeed at the menus (measured 2026-12-06)
+SHADOW_DRAWS = {2: 44, 6: 92}           # RandSeed draws past the first menu at those menus
+SHADOW_RAY = 0xC6                       # the ray's node, kept by each FIRESHADOW's record
+SHADOW_NODES = {2: {7: [0]}, 6: {6: [1]}}                # the ray's values on the records named, at each menu
+SHADOW_HP_FIRST = {1: 61, 3: 106}       # TIMASALIN and BALTHIR at the first menu (the party's records 1 and 3)
+SHADOW_HP = {2: {1: 51, 3: 96}}         # the same two at the menu after 2 E (the one ray through both)
+
+
+def shadow_ray(v, work, wild, opts):
+    """The ray: the original's menus after 2 and 6 E (undead_b_original) against eclplay's stops after as many E."""
+    patched = wild[SHADOW_FIRESHADOW]
+    o = undead_b_original(work, patched, "shadow", SHADOW_COUNTS, opts.verbose)
+    base = o["menu"]["seed"]
+    prev = base
+    first = tuple(rec_byte(o["menu"]["records"][i], HIT_POINTS) for i in range(PARTY))
+    for k in SHADOW_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the FIRESHADOW's fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        draws = L.draws(base, s["seed"])
+        v.check(s["seed"] == SHADOW_SEEDS[k] and draws == SHADOW_DRAWS[k],
+                f"the original's RandSeed at {tag} is {SHADOW_SEEDS[k]:#x}, {SHADOW_DRAWS[k]} draws past the first menu",
+                f"{draws} draws, {s['seed']:#x}")
+        values = {i: [n[2] for n in s["chains"][i] if n[0] == SHADOW_RAY] for i in SHADOW_FIRESHADOWS}
+        want = SHADOW_NODES[k]
+        v.check(all(values[i] == want[i] for i in want), f"the ray's values at {tag} are {want} (records "
+                f"{SHADOW_FIRESHADOWS}, the others unmeasured)", f"{values}")
+        hp = tuple(rec_byte(s["records"][i], HIT_POINTS) for i in range(PARTY))
+        if k in SHADOW_HP:
+            v.check(all(first[i] == SHADOW_HP_FIRST[i] for i in SHADOW_HP_FIRST) and
+                    all(hp[i] == SHADOW_HP[k][i] for i in SHADOW_HP[k]),
+                    f"at {tag} TIMASALIN and BALTHIR are at {SHADOW_HP[k]} (from {SHADOW_HP_FIRST}), one ray through both",
+                    f"{first} -> {hp}")
+        p = melee_port(work, patched, f"shadow-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, prev)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        print(f"eclplay (shadow, {k} E) ends {p['last']!r}", flush=True)
+        prev = s["seed"]
+
+
+def shadow(v, work, opts):
+    """Part 37d's flow shadow: the FIRESHADOW pair's ray (the menus after 2 and 6 E against eclplay's stops)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = {SHADOW_FIRESHADOW: hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SHADOW_FIRESHADOW)))}
+    shadow_ray(v, work, wild, opts)
+
+
 # Part 36b, the flow breath_bolt: the dragons' lightning (7e76:10ab, 0x5b) on the open ground, with two BLUE DRAGONs (MONCHA
 # 82, records 6 and 7). Measured in the original (the scoping probe probe36.py breath 82, 2026-12-06): the first menu's RandSeed
 # 0xce7f005e; the dragons cast in the early rounds (spells 0x37 0x21 0x22 0x0f); BLUE DRAGON 2 (record 7) breathes first in
@@ -8756,6 +8818,8 @@ def main():
         breath_cone(v, work, opts)
     if "breath_bolt" in flows:
         breath_bolt(v, work, opts)
+    if "shadow" in flows:
+        shadow(v, work, opts)
     if "resist" in flows:
         resist(v, work, opts)
     if "auto" in flows:

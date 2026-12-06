@@ -345,6 +345,16 @@ Things the step 4 reviews found that no part has taken yet, each with the part
 that should pick it up. Planned stops (cited in the code) are not repeated
 here; search for their `dqk SEG:OFF`.
 
+From part 37d (`dqk-37d-shadow`, 2026-12-06):
+
+- **The FIRESHADOW's immolation 0xa1 (`78e4:2f61`)** is ported with repo tests only. Its 1d6 of fire at each enemy beside the
+  FIRESHADOW at the start of its turn is not measured in the original, and no flow holds a member there: BALTHIR's strike
+  reaches it, but his turn runs 0xc5 (part 37e's melee) first. Check it against the original when a flow can hold a member
+  beside a FIRESHADOW on its own turn. Its say ("immolates") runs on the flow's FIRESHADOW turns with nobody near; the RandSeed there agrees with the original.
+- **The ray's "is disintegrated" status 8** is set only from a dying target (status 5). A ready one (status 1) that the
+  ray takes to 0 is killed by the damage first (status 6), and the kill keeps 6 (`60f4:00eb` leaves a status of 6 to 8
+  alone). Both are from the disassembly; neither is measured in the original, and the repo tests pin the port's reading.
+
 From part 37e (the FIRESHADOW's skin, green touch and green fire, 2026-12-06):
 
 - **The timer walk after a removal** (`dark_queen.c`'s `pass_time`,
