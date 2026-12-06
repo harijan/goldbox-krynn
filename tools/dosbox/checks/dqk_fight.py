@@ -8575,10 +8575,13 @@ def breath_bolt(v, work, opts):
 #   inactive) and FIRE MINION 1 keeps 27.
 # - golem strike: BALTHIR's strike at IRON GOLEM 2 by Aim's Target (AIM_TARGET_KEYS, undead_b_strike_run): 0x3c's need 3 is
 #   not met by BALTHIR's weapon, so no damage; the next menu (WALKER's) is 4 draws past BALTHIR's first (RandSeed 1ad549da).
-# - wizard strike: BALTHIR's strike at DARK WIZARD 2 (MONCHA 50) by Aim's Target: the wizards' set-up draws, then both wizards
-#   take their turns (the wizards keep 37); the fire shield 0x70 zaps BALTHIR; the next menu is 175 draws past his first.
-# - minion fire: Fireball (undead_c's fire keys C, C, E, T) at FIRE MINION 2 (MONCHA 70): 0x87 heals the minions by a byte
-#   (the fire's low byte) or cancels the fire; measured first (the values are printed, then fixed here).
+# - wizard strike: BALTHIR's strike at DARK WIZARD 2 (MONCHA 50) by Aim's Target: the 175 draws to WALKER's menu hold DARK
+#   WIZARD 1's fireball at the party (BALTHIR 106 -> 61, 'CINDER' killed) and the strike, which takes one of DARK WIZARD 2's
+#   images (0x1c 0x74 -> 0x54, "lost an image": the damage cancelled before 0x70 in the chain), so 0x70 runs on 0 damage and
+#   zaps no one (no stop: the row runs). The zap itself is repo-tested (test_golem_fire_shield).
+# - minion fire: Fireball (undead_c's fire keys C, C, E, T): T takes the aim's first target, BALTHIR's own cell, so the burst
+#   hits the party (as undead_c's fire: the same 127 draws and RandSeed) and no FIRE MINION; 0x87 is not reached here (repo
+#   tests: test_golem_fire_fed). The case checks that the minions' chains and records stay the original's.
 GOLEM_IRON = 23                         # MONCHA 23, IRON GOLEM (LOAD MONSTER x3)
 GOLEM_MINION = 70                       # MONCHA 70, FIRE MINION (LOAD MONSTER x5)
 GOLEM_WIZARD = 50                       # MONCHA 50, DARK WIZARD (LOAD MONSTER x18)
@@ -8594,8 +8597,8 @@ GOLEM_STRIKE_DRAWS = (4, 0x1AD549DA)    # IRON GOLEM 2: WALKER's menu 4 draws pa
 GOLEM_STRIKE_HP = (80, 80)              # IRON GOLEM 2 keeps 80: BALTHIR's weapon bonus is below 3 (0x3c, no damage)
 GOLEM_WIZARD_FIRST = 0x1A4CAA3C         # RandSeed at BALTHIR's first menu (the wizards' set-up draws)
 GOLEM_WIZARD_DRAWS = (175, 0xAF3B9CEF)  # WALKER's menu: 175 draws past BALTHIR's first, RandSeed af3b9cef
-GOLEM_WIZARD_HP = {6: 37, CAST_SHARKMAN_2: 37, CAST_BALTHIR: 61}   # both wizards keep 37 (0x70 zaps BALTHIR: 61 after)
-GOLEM_WIZARD_NODE = (0x74, 0x54)        # DARK WIZARD 2's 0x1c node value: 32 absorbed by the strike's damage after 0x70's doubling
+GOLEM_WIZARD_HP = {6: 37, CAST_SHARKMAN_2: 37, CAST_BALTHIR: 61}   # both wizards keep 37; BALTHIR 61 (DARK WIZARD 1's fireball)
+GOLEM_WIZARD_NODE = (0x74, 0x54)        # DARK WIZARD 2's 0x1c (Mirror Image) value: one image lost to the strike (its damage cancelled)
 GOLEM_FIRE_KEYS = "CCET"                # undead_c's fire keys: Fireball memorised, C, C, E, T (cast_run_clw)
 GOLEM_FIRE_MARK = "03"                  # eclplay's turn mark of the fire's tail (undead_c's fire)
 
@@ -8643,9 +8646,9 @@ def golem_strike(v, work, iron, opts):
 
 
 def golem_wizard(v, work, wizard, opts):
-    """BALTHIR's strike at DARK WIZARD 2 (record 7) by Aim's Target: the next menu is 175 draws past his first, after both
-    wizards' turns; the wizards keep 37 and BALTHIR is at 61 (the zap is inside his 61); DARK WIZARD 2's 0x1c node goes 0x74
-    -> 0x54 (the strike's damage after the fire shield's doubling)."""
+    """BALTHIR's strike at DARK WIZARD 2 (record 7) by Aim's Target: the next menu is 175 draws past his first (DARK WIZARD 1's
+    fireball at the party and the strike); the wizards keep 37 and BALTHIR is at 61 (the fireball's 45); DARK WIZARD 2's 0x1c
+    node goes 0x74 -> 0x54 (one image lost: the strike's damage cancelled before 0x70, which then zaps no one)."""
     first, s = mages_strike(v, work, wizard, opts, "wizard", {}, "BALTHIR's strike at DARK WIZARD 2 (the fire shield 0x70)")
     v.check(first["seed"] == GOLEM_WIZARD_FIRST, f"the original's RandSeed at BALTHIR's first menu is {GOLEM_WIZARD_FIRST:#x}",
             f"{first['seed']:#x}")
@@ -8660,8 +8663,9 @@ def golem_wizard(v, work, wizard, opts):
 
 
 def golem_minion_fire(v, work, minion, opts):
-    """Fireball (undead_c's fire keys) at FIRE MINION 2 (record 7): the fire's 0x87 heals by a byte or cancels, measured first.
-    The values are printed (v.ok) until they are fixed here; eclplay's turn mark 03 is compared by number."""
+    """Fireball (undead_c's fire keys) with FIRE MINION x2 on the ground: T aims at BALTHIR's own cell, so the burst hits the
+    party, not the minions (0x87 is not reached: repo tests). The original's stop is printed (v.ok); eclplay's turn mark 03 is
+    compared by number."""
     save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: UNDEAD_C_FIREBALL}})
     o = cast_original(work, minion, save, "golem-minion-fire", opts.verbose, undead_c_run(GOLEM_FIRE_KEYS))
     m0, stop = o["menu"]["seed"], o["stop"]

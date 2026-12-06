@@ -12228,7 +12228,7 @@ static void test_golem_fire_shield(void)
     set_rolls(6, 1, 10);
     game.effects.rolls.spell = 0x12;
     CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
-    CHECK(LOGGED("gets zapped") && hit_points_of(a) == 88);
+    CHECK(LOGGED("gets zapped") && hit_points_of(a) == 88 && LOGGED("takes 12 points of damage from Magic"));
     CHECK(game.effects.rolls.amount16 == 6 && game.effects.rolls.amount == 6);
     CHECK(game.effects.rolls.damage_type == 1 && game.effects.rolls.spell == 0x12);
     uc_end();
@@ -12264,6 +12264,34 @@ static void test_golem_fire_shield(void)
     set_rolls(6, 1, 10);
     CHECK(cok_effects_remove(&game.effects, t, e, 0x70) && game.vm.status == COK_ECL_OK);
     CHECK(!LOGGED("gets zapped") && hit_points_of(a) == 100 && game.effects.rolls.amount16 == 6);
+    uc_end();
+    /* The zap is spell 0x55 (level 4) of type 8 while the attacker's event 6 runs: an attacker holding the minor globe 0x39 (a
+     * spell of level 4 or below with the magic bit, cancelled) takes nothing; the spell (0) and the type (1) are restored.
+     * Mutants: the zap's type or spell not set. */
+    duel(&a, &t);
+    golem_add(t, 0x70);
+    golem_add(a, 0x39);
+    set_hit_points(a, 100, 100);
+    game.vm.character = a->record;
+    set_rolls(6, 1, 10);
+    game.effects.rolls.spell = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gets zapped") && hit_points_of(a) == 100 && !LOGGED("of damage"));
+    CHECK(game.effects.rolls.amount16 == 6 && game.effects.rolls.damage_type == 1 && game.effects.rolls.spell == 0);
+    uc_end();
+    /* A monster attacker (the acting record not in the party: golem_attacker finds it among the combatants) is zapped too:
+     * the holder is a (the party's first), the attacker t, outside the party's count while the event runs. Mutant: the
+     * attacker by selected_member (the party only). */
+    duel(&a, &t);
+    golem_add(a, 0x70);
+    set_hit_points(t, 100, 100);
+    game.vm.character = t->record;
+    set_rolls(6, 1, 10);
+    game.party.count = 1;
+    bool ran = cok_effects_dispatch(&game.effects, a, 5);
+    game.party.count = 2;
+    CHECK(ran && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gets zapped") && hit_points_of(t) == 88 && game.effects.rolls.amount16 == 6);
     uc_end();
 }
 
