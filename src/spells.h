@@ -450,6 +450,13 @@ typedef enum {
     COK_FX_QUEEN_SPORE_BURST,       /* 0xb6 (78e4:3bda): the spore's death explodes on the combatants within 2 */
     COK_FX_QUEEN_SPORE_TOUCH,       /* 0xb8 (78e4:3d76): the spore's blow disease 0xb9 on the target, the spore dies */
     COK_FX_QUEEN_SPORE_DISEASE,     /* 0xb9 (78e4:3e15): a flag-1 removal (the timer's end, or a cure) kills the holder */
+    /* part 37d: the FIRESHADOW's immolation and ray */
+    COK_FX_QUEEN_IMMOLATE,          /* 0xa1 (78e4:2f61): the FIRESHADOW's immolation at the start of its turn: 1d6 of fire */
+    COK_FX_QUEEN_SHADOW_RAY,        /* 0xc6 (78e4:45e2): the FIRESHADOW's ray, a line 1 wide and 13 long, 4d4 per target */
+    /* part 37e: the FIRESHADOW's skin and green touch (queen_effect.c) */
+    COK_FX_QUEEN_SHADOW_SKIN,       /* 0xc5 (78e4:4596): the shadow's skin, a blow from beside with no weapon bonus does 0 */
+    COK_FX_QUEEN_GREEN_TOUCH,       /* 0xc9 (78e4:4873): a failed type 4 save adds 0xc4 (one minute) and says "green fire" */
+    COK_FX_QUEEN_GREEN_FIRE,        /* 0xc4 (78e4:445c): the green fire's burn on its timer's removal, and its re-add */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

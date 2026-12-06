@@ -8,6 +8,7 @@
 #include "cloud.h"
 #include "combat.h"
 #include "data.h"
+#include "dark_queen.h"
 #include "ecl.h"
 #include "party.h"
 #include "queen.h"
@@ -11728,6 +11729,350 @@ static void test_breath_stops(void)
     }
 }
 
+/* The ray's set-up: breath_set's d (the FIRESHADOW, value on 0xc6) with b and c at 100 hit points, the round set. */
+static cok_character *ray_set(cok_character **b, cok_character **c, uint8_t value, unsigned round)
+{
+    cok_effect *n;
+    cok_character *d = breath_set(b, c, 0xc6, value, &n);
+    game.effects.rolls.round = (uint8_t)round;
+    cok_field_set8(R->character, (*b)->record, COK_FIELD_HIT_POINTS, 100);
+    cok_field_set8(R->character, (*c)->record, COK_FIELD_HIT_POINTS, 100);
+    return d;
+}
+
+/* part 37d: the FIRESHADOW's immolation (0xa1, 78e4:2f61; ev 0x0f) and its ray (0xc6, 78e4:45e2; ev 0x0e). The ray uses
+ * 36a's fight-turn scaffolding (breath_set: d, the selected member, on side 1 at 6, 5; b and c on side 0 at 4, 5 and 3, 5).
+ * The immolation's list is 35d's stench list: the holder f with its neighbours. */
+
+/* The holder f (side 1, size 1) at 6, 5 with b (side 0) at 5, 5, c (side 0) at 6, 6, a (side 1, an ally) at 7, 5 and e (side 0,
+ * inactive) at 5, 4, all with 40 hit points; mode 5; f's turn is the event's (no node yet). */
+static cok_character *shadow_immolate_set(cok_character **b, cok_character **c, cok_character **a, cok_character **e)
+{
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    cok_character *f = record('F', 1, 0);
+    *b = record('B', 0, 0);
+    *c = record('C', 0, 0);
+    *a = record('A', 1, 0);
+    *e = record('E', 0, 0);
+    place(f, 6, 5);
+    place(*b, 5, 5);
+    place(*c, 6, 6);
+    place(*a, 7, 5);
+    place(*e, 5, 4);
+    cok_character *all[5] = {f, *b, *c, *a, *e};
+    for (unsigned i = 0; i < 5; ++i) {
+        cok_field_set8(L, all[i]->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(L, all[i]->record, COK_FIELD_ICON, ICON_SLOT);
+        cok_field_set8(L, all[i]->record, COK_FIELD_HIT_POINTS, 40);
+    }
+    cok_field_set8(L, (*e)->record, COK_FIELD_ACTIVE, 0);
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    game.vm.mode = 5;
+    game.vm.character = f->record;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    game.effects.rolls.round = 0;
+    game.effects.rolls.damage_type = 0;
+    f->combat->initiative = 5;
+    return f;
+}
+
+/* f with a (an ally) beside it, or alone (a NULL): the immolation's say, no enemy. */
+static cok_character *shadow_pair(cok_character **a)
+{
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    cok_character *f = record('F', 1, 0);
+    place(f, 6, 5);
+    cok_field_set8(L, f->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, f->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(L, f->record, COK_FIELD_HIT_POINTS, 40);
+    if (a != NULL) {
+        *a = record('A', 1, 0);
+        place(*a, 7, 5);
+        cok_field_set8(L, (*a)->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(L, (*a)->record, COK_FIELD_ICON, ICON_SLOT);
+        cok_field_set8(L, (*a)->record, COK_FIELD_HIT_POINTS, 40);
+    }
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    game.vm.mode = 5;
+    game.vm.character = f->record;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    game.effects.rolls.round = 0;
+    game.effects.rolls.damage_type = 0;
+    f->combat->initiative = 5;
+    return f;
+}
+
+/* 78e4:2f61 (0xa1; ev 0x0f, no flag test). The say "immolates" comes always. Each listed (from the second) that can act
+ * and is on the other side from f takes 1d6 (fire, kind 0 no save, so 40 is the most it loses); the ally a is skipped, the
+ * inactive e is skipped. Each copied record that can act sets the damage type to 1 first (the ally, alone beside f, too).
+ * Alone, the say only: no draw. Ten listed (9 beside f, and f) stops: more than 8 copied is undefined. Mutants: the say
+ * only with someone near; the ally not skipped; the damage type set only for enemies; the inactive not skipped; the
+ * frame's count; the stop missing. */
+static void test_shadow_immolate(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *b, *c, *a, *e;
+    cok_character *f = shadow_immolate_set(&b, &c, &a, &e);
+    CHECK(cok_character_add_effect(f, 0xa1, 0, 0, false) != NULL);
+    game.vm.seed = 5;
+    CHECK(cok_effects_dispatch(&game.effects, f, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("immolates") && game.effects.rolls.dice == 1 && game.effects.rolls.damage_type == 1);
+    CHECK(game.vm.seed != 5);
+    CHECK(hp_of(b) >= 34 && hp_of(b) < 40 && hp_of(c) >= 34 && hp_of(c) < 40);
+    CHECK(hp_of(a) == 40 && hp_of(e) == 40 && hp_of(f) == 40);
+    /* Pinned (seed 5): b loses 1 and c 4, each from its own 1d6 (mutants: the dice drawn once for both, another die). */
+    CHECK(game.vm.seed == 0xe619bbc8 && hp_of(b) == 39 && hp_of(c) == 36);
+    battle_clear();
+    /* Alone, or with an ally beside it: the draws are the say's alone (the same seed after cok_arena_say by itself),
+     * the damage type is 1 with the ally there (set before the side test), and the ally is not hurt. */
+    f = shadow_pair(NULL);
+    CHECK(cok_character_add_effect(f, 0xa1, 0, 0, false) != NULL);
+    game.vm.seed = 9;
+    CHECK(cok_arena_say(&game, f, "immolates", 10, true));
+    uint32_t said = game.vm.seed;
+    log_text[0] = '\0';
+    game.vm.seed = 9;
+    CHECK(cok_effects_dispatch(&game.effects, f, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("immolates") && game.vm.seed == said && game.effects.rolls.damage_type == 0);
+    f = shadow_pair(&a);
+    CHECK(cok_character_add_effect(f, 0xa1, 0, 0, false) != NULL);
+    game.vm.seed = 9;
+    CHECK(cok_effects_dispatch(&game.effects, f, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.damage_type == 1 && hp_of(a) == 40 && LOGGED("immolates"));
+    /* Only an inactive enemy beside it: it sets no damage type and draws nothing (the say's draws alone). */
+    f = shadow_pair(NULL);
+    cok_character *dead_one = record('E', 0, 0);
+    place(dead_one, 7, 5);
+    cok_field_set8(L, dead_one->record, COK_FIELD_HIT_POINTS, 40);
+    CHECK(cok_character_add_effect(f, 0xa1, 0, 0, false) != NULL);
+    game.vm.seed = 9;
+    CHECK(cok_arena_say(&game, f, "immolates", 10, true));
+    said = game.vm.seed;
+    log_text[0] = '\0';
+    game.vm.seed = 9;
+    CHECK(cok_effects_dispatch(&game.effects, f, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == said && game.effects.rolls.damage_type == 0 && hp_of(dead_one) == 40);
+    battle_clear();
+    /* Nine enemies beside a 3 x 3 holder (its footprint from the table, at 6, 5): with the holder, ten listed, undefined.
+     * The enemies take the first nine free cells beside the footprint (range 1) in scan order. */
+    f = record('F', 1, 0);
+    place_sized(f, 6, 5, 3);
+    int8_t fx[COK_COMBAT_FOOTPRINT_CELLS], fy[COK_COMBAT_FOOTPRINT_CELLS];
+    unsigned nf = 0;
+    for (unsigned k = 0; k < COK_COMBAT_FOOTPRINT_CELLS; ++k) {
+        int8_t dx, dy;
+        if (!cok_combat_footprint(R, 3, k, &dx, &dy)) continue;
+        fx[nf] = (int8_t)(dx + 6);
+        fy[nf] = (int8_t)(dy + 5);
+        ++nf;
+    }
+    unsigned placed = 0;
+    for (int y = 0; y < 12 && placed < 9; ++y)
+        for (int x = 0; x < 16 && placed < 9; ++x) {
+            bool inside = false, beside = false;
+            for (unsigned i = 0; i < nf; ++i) {
+                int dx = x - fx[i], dy = y - fy[i];
+                if (dx == 0 && dy == 0) inside = true;
+                if (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1) beside = true;
+            }
+            if (inside || !beside) continue;
+            cok_character *x_rec = record('X', 0, 0);
+            place(x_rec, (int8_t)x, (int8_t)y);
+            cok_field_set8(L, x_rec->record, COK_FIELD_ACTIVE, 1);
+            cok_field_set8(L, x_rec->record, COK_FIELD_HIT_POINTS, 40);
+            ++placed;
+        }
+    CHECK(placed == 9);
+    cok_field_set8(L, f->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, f->record, COK_FIELD_HIT_POINTS, 40);
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    game.vm.mode = 5;
+    game.vm.character = f->record;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    CHECK(cok_character_add_effect(f, 0xa1, 0, 0, false) != NULL);
+    game.vm.seed = 9;
+    CHECK(!cok_effects_dispatch(&game.effects, f, 0x0f) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(game.combat.listed_count == 10 && LOGGED("immolates"));
+    CHECK(strstr(game.error, "copies more than 8 listed records") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    battle_clear();
+}
+
+/* The ray's value: the first seed (from 1) at which the ray of value in round says "flashes ray", with targets of them
+ * (0: any). */
+static uint32_t ray_seed(uint8_t value, unsigned round, unsigned targets)
+{
+    for (uint32_t t = 1; t <= 2000; ++t) {
+        cok_character *b, *c;
+        cok_character *d = ray_set(&b, &c, value, round);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("flashes ray") && (targets == 0 || game.spell_target_count == targets)) return t;
+    }
+    CHECK(!"no seed in 1..2000 fires the ray");
+    return 0;
+}
+
+/* 78e4:45e2 (0xc6; ev 0x0e). In round 1 or any round not a multiple of 6 a value above 1 is set to 1 (2 fires and leaves 0),
+ * and a value of 0 does nothing (no draw, no words, the turn kept, the images flag clear). In round 6 (a multiple of 6) a
+ * value of 0 is back to 1 and fires; round 5 keeps 0. Where the aim finds nothing, the value stays 1 and the turn is kept.
+ * Mutants: the round test (6, or 0), value above 1 not capped, the value of 0 not doing nothing. */
+static void test_shadow_ray_value(void)
+{
+    cok_character *b, *c;
+    uint32_t s = ray_seed(2, 1, 2);
+    cok_character *d = ray_set(&b, &c, 2, 1);
+    cok_effect *n = cok_character_find_effect(d, 0xc6);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("flashes ray") && n->value == 0 && d->combat->initiative == 0 && game.effects.rolls.images == 0);
+    /* Value 0 in round 1: nothing at all. */
+    d = ray_set(&b, &c, 0, 1);
+    n = cok_character_find_effect(d, 0xc6);
+    game.vm.seed = 77;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("flashes") && game.vm.seed == 77 && n->value == 0 && d->combat->initiative == 5);
+    CHECK(game.effects.rolls.images == 0);
+    /* Round 5 keeps 0 (no draw). */
+    d = ray_set(&b, &c, 0, 5);
+    n = cok_character_find_effect(d, 0xc6);
+    game.vm.seed = 77;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("flashes") && game.vm.seed == 77 && n->value == 0);
+    /* Round 6: 0 is back to 1 and fires, leaving 0. */
+    s = ray_seed(0, 6, 0);
+    d = ray_set(&b, &c, 0, 6);
+    n = cok_character_find_effect(d, 0xc6);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("flashes ray") && n->value == 0 && d->combat->initiative == 0);
+    /* The aim finds nothing (no one else in the battle): value 1 kept, the turn kept, the images flag clear. */
+    battle_clear();
+    cok_character *lone = record('D', 1, 0);
+    place(lone, 6, 5);
+    cok_field_set8(R->character, lone->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, lone->record, COK_FIELD_ICON, ICON_SLOT);
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    game.vm.mode = 5;
+    game.vm.character = lone->record;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    game.effects.rolls.round = 1;
+    game.effects.rolls.images = 0;
+    lone->combat->initiative = 5;
+    cok_effect *ln = cok_character_add_effect(lone, 0xc6, 0, 1, false);
+    CHECK(ln != NULL);
+    game.vm.seed = 9;
+    CHECK(cok_effects_dispatch(&game.effects, lone, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("flashes ray") && ln->value == 1 && lone->combat->initiative == 5 && game.effects.rolls.images == 0);
+    battle_clear();
+}
+
+/* 78e4:45e2 (0xc6): the ray of two party members in its line (the aim's two) is fired (the words "flashes ray", the
+ * turn ended, the value 0, the images flag clear), each taking 4d4 after its type-3 save, and the one at 1 hit point
+ * "is disintegrated" (status 8, no body). The dice count is 4 for each target. */
+static void test_shadow_ray(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *b, *c;
+    /* A seed that fires at both targets and leaves them different (each draws its own 4d4). */
+    uint32_t s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        cok_character *d = ray_set(&b, &c, 0xff, 1);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("flashes ray") && game.spell_target_count == 2 && hp_of(b) != hp_of(c)) s = t;
+    }
+    CHECK(s != 0);
+    cok_character *d = ray_set(&b, &c, 0xff, 1);
+    cok_effect *n = cok_character_find_effect(d, 0xc6);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("flashes ray") && game.spell_target_count == 2);
+    CHECK(n->value == 0 && d->combat->initiative == 0 && game.effects.rolls.images == 0);
+    CHECK(game.effects.rolls.dice == 4 && game.effects.rolls.save_type == 3);
+    CHECK(hp_of(b) >= 84 && hp_of(b) <= 96 && hp_of(c) >= 84 && hp_of(c) <= 96);
+    /* A target at 1 hit point (status 0) that the ray takes down by 10 or less is left dying (5) by the damage, and
+     * "is disintegrated" (status 8, no body) makes it 8. The seed search finds such a one (the damage is 4d4). */
+    uint32_t dead = 0;
+    for (uint32_t t = 1; t <= 4000 && dead == 0; ++t) {
+        d = ray_set(&b, &c, 0xff, 1);
+        cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, 1);
+        cok_combat_set_field_word(R, c->record, COK_FIELD_STATUS, 0);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("is disintegrated") && cok_combat_field_word(R, c->record, COK_FIELD_STATUS) == 8) dead = t;
+    }
+    CHECK(dead != 0);
+    d = ray_set(&b, &c, 0xff, 1);
+    cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, 1);
+    cok_combat_set_field_word(R, c->record, COK_FIELD_STATUS, 0);
+    game.vm.seed = dead;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is disintegrated") && hp_of(c) == 0 && cok_combat_field_word(R, c->record, COK_FIELD_STATUS) == 8);
+    battle_clear();
+}
+
+/* 78e4:45e2 (0xc6): kind 0 (a made save does not halve the 4d4). The same seed draws the same dice whichever way b's
+ * save goes (the d20 is one draw either way), so b, saved with throw 1 and with throw 20 (one of them made, the other
+ * failed), takes the same damage. Mutant: a kind 2 halves the made one and this fails. */
+static void test_shadow_ray_made(void)
+{
+    const cok_character_layout *L = R->character;
+    uint32_t s = ray_seed(0xff, 1, 2);
+    uint8_t left[2];
+    for (unsigned k = 0; k < 2; ++k) {
+        cok_character *b, *c;
+        cok_character *d = ray_set(&b, &c, 0xff, 1);
+        cok_field_set8_at(L, b->record, COK_FIELD_SAVING_THROW, 3, k == 0 ? 1 : 20);
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        CHECK(LOGGED("flashes ray"));
+        left[k] = hp_of(b);
+    }
+    CHECK(left[0] == left[1] && left[0] < 100);
+    battle_clear();
+}
+
+/* 78e4:45e2 (0xc6): a party member of the FIRESHADOW's own side in the line cancels the ray: no words, no draw for the
+ * damage, the turn kept, the value kept (1 after round 1's cap of 0xff). Mutant: the side test not made (or made for
+ * the first target only). */
+static void test_shadow_ray_side(void)
+{
+    cok_character *b, *c;
+    uint32_t s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        cok_character *d = ray_set(&b, &c, 0xff, 1);
+        set_side(c, 1);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (game.spell_target_count == 2) s = t;
+    }
+    CHECK(s != 0);
+    cok_character *d = ray_set(&b, &c, 0xff, 1);
+    set_side(c, 1);
+    cok_effect *n = cok_character_find_effect(d, 0xc6);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("flashes") && hp_of(b) == 100 && hp_of(c) == 100);
+    CHECK(n->value == 1 && d->combat->initiative == 5 && game.effects.rolls.images == 0);
+    battle_clear();
+}
+
 /* part 36f: the AURAKs' breath and energy bolt (0x97; repo tests only, no flow: no record reaches it, docs/games.md).
  * The holder v is the AURAK (side 1, at 6, 5) with its node. a and b are the party's (side 0; a at 5, 5 and b at 5, 6
  * when near, else a at 2, 2 and no b), and h is on v's side at 7, 5. The victims' saving throw of type 3 is 0xff, so a
@@ -13253,6 +13598,244 @@ static void test_spore_disease(void)
     battle_clear();
 }
 
+/* part 37e: the FIRESHADOW's skin (0xc5, event 5), green touch (0xc9, event 4) and green fire (0xc4, its timer's removal). */
+
+/* A duel with t at (tx, ty) holding id (flag on_remove), the selected member a, the damage word at amount. */
+static void gf_duel(cok_character **a, cok_character **t, int8_t tx, int8_t ty, uint8_t id, bool on_remove, int16_t amount)
+{
+    game.vm.mode = 5;
+    duel_at(a, t, tx, ty);
+    CHECK(cok_character_add_effect(*t, id, 0, 0, on_remove) != NULL);
+    game.vm.character = (*a)->record;
+    set_rolls(amount, 0, 0);
+}
+
+/* How many nodes of id c holds. */
+static unsigned gf_count(const cok_character *c, uint8_t id)
+{
+    unsigned n = 0;
+    for (const cok_effect *e = c->effects; e != NULL; e = e->next)
+        if (e->id == id) ++n;
+    return n;
+}
+
+/* The first node of id c holds. */
+static cok_effect *held_green(const cok_character *c)
+{
+    return cok_character_find_effect(c, 0xc4);
+}
+
+/* Unlinks and frees every node of id c without running its handler (0xc4's would burn). */
+static void gf_drop(cok_character *c, uint8_t id)
+{
+    cok_effect **link = &c->effects;
+    while (*link != NULL) {
+        if ((*link)->id == id) {
+            cok_effect *e = *link;
+            *link = e->next;
+            free(e);
+        } else {
+            link = &(*link)->next;
+        }
+    }
+}
+
+/* 78e4:4596 (0xc5; ev 5; no flag test): the holder's damage word is 0 from beside (distance 1) with no weapon readied, or one of
+ * bonus 0; a bonus of 1 or 0xff (cursed) keeps it; two cells off keeps it whatever the weapon. Mutants: distance < 1 (the
+ * far case cleared), bonus > 0 for the cursed weapon (0xff cleared), bonus 0 kept. */
+static void test_greenfire_skin(void)
+{
+    enum { K = 3 }; /* an item type whose row is borrowed (restored at the end) */
+    uint8_t row[16];
+    memcpy(row, game.item_types.type[K], sizeof row);
+    static const struct { uint8_t bonus; int8_t tx; bool weapon; int16_t want; } cases[] = {
+        {0, 6, false, 0}, {0, 6, true, 0}, {1, 6, true, 9}, {0xff, 6, true, 9}, {0, 7, true, 9}, {1, 7, false, 9},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_character *a, *t;
+        gf_duel(&a, &t, cases[k].tx, 5, 0xc5, false, 9);
+        game.item_types.type[K][14] = 0; /* no ammunition */
+        if (cases[k].weapon) uc_weapon(a, K, cases[k].bonus);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+    }
+    memcpy(game.item_types.type[K], row, sizeof row);
+    uc_end();
+}
+
+/* 78e4:4873 (0xc9; ev 4; no flag test): a failed type 4 save (bonus 0, the throw 10: a roll of 9 fails, 12 is made) adds 0xc4 for
+ * one minute, value 0, flag 1, and "is turning to green fire!" with damage; with damage 0 nothing is said; a target at 0 hit
+ * points says "is engulfed in green fire!". A made save does nothing and draws once. A target holding 0xc4 gets no second node.
+ * A NULL target (the holder's combat target) is undefined. Mutants: the save type 0, flag 0, the say without damage (damage 0
+ * said), the say on the hit points' other side. */
+static void test_greenfire_touch(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(a, 0xc9, 0, 0, false) != NULL);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 10);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 0);
+    /* Made (12): nothing, one d20 drawn, nothing said, nothing added. */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 12, 12});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && held_green(t) == NULL && !LOGGED("green fire"));
+    /* Failed (9), damage 9: the node (one minute, value 0, flag 1), "is turning to green fire!". */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 9, 9});
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(held_green(t) != NULL && held_green(t)->duration == 1 && held_green(t)->value == 0 && held_green(t)->on_remove);
+    CHECK(LOGGED("is turning to green fire!") && gf_count(t, 0xc4) == 1);
+    /* Failed, damage 0: the node, nothing said. */
+    gf_drop(t, 0xc4);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 9, 9});
+    set_rolls(0, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(held_green(t) != NULL && !LOGGED("green fire"));
+    /* Already holding 0xc4: no second node (the save still fails). */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 9, 9});
+    set_rolls(9, 0, 0);
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && gf_count(t, 0xc4) == 1);
+    gf_drop(t, 0xc4);
+    /* A target at 0 hit points (already down): "is engulfed in green fire!". */
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 9, 9});
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is engulfed in green fire!") && !LOGGED("is turning"));
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 10);
+    /* The NULL target: the holder's target is read through NULL (a stop, cited). */
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "4879") != NULL);
+    a->combat->target = t->record;
+    battle_clear();
+}
+
+/* Runs 0xc4 (the green fire's burn and re-add) on holder c, as its removal would with a node of flag 1 (the node is not in the
+ * chain: the handler does not read it). */
+static bool gf_burn(cok_character *c)
+{
+    cok_effect node = {.id = 0xc4, .duration = 1, .value = 0xff, .on_remove = true};
+    game.effects.running = 0xc4;
+    return cok_dark_queen_effect(&game, COK_FX_QUEEN_GREEN_FIRE, true, &node, c);
+}
+
+/* How many times text is in the log. */
+static unsigned gf_said(const char *text)
+{
+    unsigned n = 0;
+    for (const char *at = strstr(log_text, text); at != NULL; at = strstr(at + 1, text)) ++n;
+    return n;
+}
+
+/* 78e4:445c (0xc4; flag 1, no flag test): in a battle a hurt holder takes 1d8 of fire, "is turning to green fire!", and is
+ * re-added for one minute (value 0xff, flag 1); at 0 it says "is engulfed by green fire!" (status 4 or 5 becomes 6), no
+ * re-add; at full hit points or curing nothing is drawn and nothing is re-added; at 0 hit points nothing. Outside a battle the
+ * damage is the camp's (148f:2214): a stop, cited. Mutants: hp > max for >= (the full holder burns), the re-add at 0, curing
+ * ignored, the damage type 0, 10 minutes in a battle, no re-add. */
+static void test_greenfire_burn(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    /* Hurt (5 of 10), 1d8 = 2: hit points 3, said, re-added for one minute. */
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 5);
+    cok_field_set8(R->character, t->record, COK_FIELD_MAX_HIT_POINTS, 10);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 2, 2});
+    b_reset();
+    CHECK(gf_burn(t) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) == 3 && game.effects.rolls.damage_type == 1);
+    CHECK(LOGGED("is turning to green fire!") && gf_count(t, 0xc4) == 1);
+    CHECK(held_green(t)->duration == 1 && held_green(t)->value == 0xff && held_green(t)->on_remove);
+    gf_drop(t, 0xc4);
+    /* 1d8 = 5 takes a party member (a) to 0 in a battle: "is engulfed by green fire!", status 6 where it was 4, no re-add, and
+     * no kill (a battle's kill lays a body of its own in combat.bodies, the damage's one only). */
+    unsigned bodies = game.combat.bodies;
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 5);
+    cok_field_set8(R->character, a->record, COK_FIELD_MAX_HIT_POINTS, 10);
+    cok_field_set8(R->character, a->record, COK_FIELD_STATUS, 4);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 5, 5});
+    b_reset();
+    CHECK(gf_burn(a) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_HIT_POINTS) == 0);
+    CHECK(LOGGED("is engulfed by green fire!") && gf_count(a, 0xc4) == 0);
+    /* The damage's own death lays one body (cok_combat_damage); the burn lays no other. */
+    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_STATUS) == 6 && game.combat.bodies == bodies + 1);
+    gf_drop(a, 0xc4);
+    /* At full hit points: nothing drawn, nothing re-added. */
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 10);
+    cok_field_set8(R->character, t->record, COK_FIELD_STATUS, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 2, 2});
+    uint32_t seed = game.vm.seed;
+    CHECK(gf_burn(t) && game.vm.seed == seed && gf_count(t, 0xc4) == 0);
+    /* At 0 hit points: nothing. */
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 0);
+    CHECK(gf_burn(t) && game.vm.seed == seed && gf_count(t, 0xc4) == 0);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 5);
+    /* Curing: nothing drawn, nothing re-added. */
+    game.effects.rolls.curing = 1;
+    CHECK(gf_burn(t) && game.vm.seed == seed && gf_count(t, 0xc4) == 0);
+    game.effects.rolls.curing = 0;
+    /* Outside a battle the damage is the camp's (148f:2214): a stop, cited (the member is up again: the kill above left
+     * it inactive, and an inactive one takes no damage). */
+    cok_field_set8(R->character, t->record, COK_FIELD_ACTIVE, 1);
+    game.vm.mode = 0;
+    CHECK(!gf_burn(t) && strstr(game.error, "2214") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    game.vm.mode = 5;
+    gf_drop(t, 0xc4);
+    battle_clear();
+}
+
+/* 0xc4 through the round's clock (5045:0f6c, 1396:019f's walk in dark_queen.c's pass_time, one minute in a battle): the walk
+ * goes on from the node after the removed one, read before the removal (02b2, 031c). 0xc4 the last node: one burn, the
+ * re-added node (appended, 148f:19c2) left for the next round. 0xc4 with a node after it: the walk reaches the re-added node
+ * in the same pass, so two burns (two d8), and the second re-add waits. Measured in the original (DOSBox-X, saved game A,
+ * 0xc4 on members' first nodes, SHARKMEN on the open ground, E at every menu): RandSeed and records agree with eclplay at
+ * round 1 and 2 only so. Mutant: the walk going on from the kept node's link after a last node (the re-added node burned
+ * again and again, to 0 hit points). */
+static void test_greenfire_timer(void)
+{
+    cok_character *a, *t;
+    /* The last node: one burn (2), re-added for a minute. */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 8);
+    cok_field_set8(R->character, t->record, COK_FIELD_MAX_HIT_POINTS, 20);
+    CHECK(cok_character_add_effect(t, 0xc4, 1, 0xff, true) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 2, 2});
+    b_reset();
+    CHECK(cok_dark_queen_round_clock(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) == 6 && gf_said("is turning to green fire!") == 1);
+    CHECK(t->effects != NULL && t->effects->id == 0xc4 && t->effects->duration == 1 && t->effects->value == 0xff &&
+          t->effects->on_remove && t->effects->next == NULL);
+    /* A node after it (0xc2, no minutes; its routine is a retf): two burns (the first 2; the say's wait draws between them),
+     * the chain 0xc2 then the re-added 0xc4. */
+    gf_drop(t, 0xc4);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 8);
+    CHECK(cok_character_add_effect(t, 0xc4, 1, 0xff, true) != NULL);
+    CHECK(cok_character_add_effect(t, 0xc2, 0, 0xff, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 2, 2});
+    b_reset();
+    CHECK(cok_dark_queen_round_clock(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) < 6 && gf_said("is turning to green fire!") == 2);
+    CHECK(t->effects != NULL && t->effects->id == 0xc2 && t->effects->next != NULL && t->effects->next->id == 0xc4 &&
+          t->effects->next->duration == 1 && t->effects->next->next == NULL);
+    gf_drop(t, 0xc4);
+    gf_drop(t, 0xc2);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -13502,6 +14085,11 @@ int main(void)
     test_breath_wide_reach();
     test_breath_bolt_reach();
     test_breath_stops();
+    test_shadow_immolate();
+    test_shadow_ray_value();
+    test_shadow_ray();
+    test_shadow_ray_made();
+    test_shadow_ray_side();
     test_aurak_reach();
     test_aurak_skip();
     test_aurak_breath_failed();
@@ -13532,6 +14120,11 @@ int main(void)
     test_spore_burst();
     test_spore_touch();
     test_spore_disease();
+    /* part 37e: the FIRESHADOW's skin and green touch */
+    test_greenfire_skin();
+    test_greenfire_touch();
+    test_greenfire_burn();
+    test_greenfire_timer();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

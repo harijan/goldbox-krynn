@@ -4821,16 +4821,26 @@ static bool pass_time(cok_adventure *game, unsigned count, unsigned unit)
                     continue;
                 }
                 uint8_t id = e->id;
+                /* 02b2: the next node, read before the removal; 031c goes on from it. */
+                bool last = e->next == NULL;
                 if (!cok_effects_remove(&game->effects, c, e, id))
                     return cok_adventure_effect_failed(game);
                 if (id == 0xc4 && vm->mode != 5 && vm->mode != 3 && vm->mode != 0 && vm->mode != 10)
                     return cok_adventure_not_yet(game, "the effect 0xc4's call (5e22:0065)",
                                                  "dqk 5e22:0065");
                 q->timed[i] = 1;
+                /* The removed node was the last: the walk of this record ends (031c's next is
+                 * NULL), and a node its handler appended (148f:19c2 appends: 0xc4's, 0x2b's and
+                 * 0x2c's re-adds, 78e4:00bf) waits for the next pass. Measured with 0xc4 in a
+                 * battle: one burn a round where 0xc4 is the last node, two (the re-added node
+                 * reached in the same pass) where a node follows it. */
+                if (last) break;
                 /* The removal may have run a handler that removed other nodes, the next one
                  * among them, and freed it (e is freed too), so the walk does not follow the
                  * next read before the removal. It goes on from the kept node's link as it
-                 * is now; a kept node the handler removed has no place to go on from, cited. */
+                 * is now, which is that next node unless the handler removed it (the original
+                 * then reads the freed node, 1df9:03c1 leaving its bytes, and goes on to its
+                 * next); a kept node the handler removed has no place to go on from, cited. */
                 if (!linked(c, kept))
                     return cok_adventure_not_yet(game, "an effect's removal that removes the "
                                                  "timers' kept node (1396:019f's walk)",

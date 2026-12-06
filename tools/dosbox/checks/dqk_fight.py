@@ -243,8 +243,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "breath_cone",
-                 "breath_bolt", "resist", "spiders", "spore")
+                 "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8602,6 +8602,97 @@ def draconians(v, work, opts):
     draconians_venom(v, work, opts, blocks)
 
 
+# Part 37e (the FIRESHADOW's melee: the skin 0xc5, flow greenfire). The skin is measured: BALTHIR's strike at FIRESHADOW 2
+# (record 7, MONCHA 40) by AIM_TARGET_KEYS; the next menu (WALKER's) is 4 draws past BALTHIR's first (probe realstrike 40,
+# RandSeed 0x1ad549da), and FIRESHADOW 2 goes from 62 to 55 (BALTHIR's weapon has a bonus, so the skin keeps the blow).
+# Not in this flow's skin case: the bare case (a bonus-0 or unreadied weapon: 0 damage; unmeasured). The FIRESHADOW's own melee
+# (the touch 0xc9 and 0xc4, after 37d's merge) is greenfire_melee below; the burn at the next round's end is not reached by it,
+# and the repo tests (test_queen_fight.c's test_greenfire_*) cover the burn's rules.
+GREENFIRE_FIRESHADOW = 40               # MONCHA 40, FIRESHADOW (x9, magic resistance 50)
+GREENFIRE_FIRESHADOW_2 = 7              # the second FIRESHADOW's record in the list (the struck one)
+GREENFIRE_SKIN_DRAWS = (4, 0x1AD549DA)  # WALKER's menu after BALTHIR's strike: 4 draws past his first, at this RandSeed
+GREENFIRE_SKIN_HP = (62, 55)            # FIRESHADOW 2's hit points before and after the strike (the skin keeps the damage)
+
+
+def greenfire_strike(v, work, block, opts):
+    """BALTHIR's strike at FIRESHADOW 2 by AIM_TARGET_KEYS (no change to saved game A): the original's next menu (WALKER's)
+    against eclplay's stop after the same keys (RandSeed, records, combat blocks, turn list, effect chains, screen)."""
+    save = dqk_modify.modified({}, {})
+    o = cast_original(work, block, save, "greenfire-skin", opts.verbose, undead_b_strike_run)
+    entry = saved_entry(work / "greenfire-skin-save", save)
+    first, s = o["menu"], o["next"]
+    tag = "BALTHIR's strike at FIRESHADOW 2 (the skin 0xc5; WALKER's menu)"
+    p = command_port(work, block, "greenfire-skin", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, first["seed"])
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (greenfire, skin) ends {p['last']!r}", flush=True)
+    return first, s
+
+
+def greenfire_skin(v, work, fireshadow, opts):
+    """The skin 0xc5 on BALTHIR's strike at FIRESHADOW 2: the next menu's draws and FIRESHADOW 2's hit points (62 -> 55, kept),
+    and its chain holds 0xc5 (the skin's node, flag 0)."""
+    first, s = greenfire_strike(v, work, fireshadow, opts)
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == GREENFIRE_SKIN_DRAWS, "the original's RandSeed at WALKER's menu is "
+            f"{GREENFIRE_SKIN_DRAWS[0]} draws past BALTHIR's, at {GREENFIRE_SKIN_DRAWS[1]:#x}",
+            f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][GREENFIRE_FIRESHADOW_2], HIT_POINTS), rec_byte(s["records"][GREENFIRE_FIRESHADOW_2], HIT_POINTS))
+    v.check(hp == GREENFIRE_SKIN_HP, f"FIRESHADOW 2's hit points go from {GREENFIRE_SKIN_HP[0]} to {GREENFIRE_SKIN_HP[1]} in the "
+            "original (the skin keeps a blow from beside)", f"{hp[0]} -> {hp[1]}")
+    v.check(any(n[0] == 0xC5 for n in s["chains"][GREENFIRE_FIRESHADOW_2]),
+            "FIRESHADOW 2 holds 0xc5 in the original", f"{s['chains'][GREENFIRE_FIRESHADOW_2]}")
+
+
+# The FIRESHADOW's melee (part 37e, the touch 0xc9 and the green fire 0xc4): the pair (MONCHA 40, records 6 and 7) on the
+# open ground, E typed at every party menu, no strike of ours. Measured in the original (the probe of 2026-12-06, undead_b_original
+# at 1 to 12 E): the menus up to 11 E have no 0xc4 node; at 12 E record 5 holds 0xc4 (one minute, value 255, flag 1: the
+# touch's node, not yet burned) and its hit points fall from 69 to 33 (record 3 from 96 to 82, the FIRESHADOW's strikes). The
+# first menu's RandSeed is 0xce7f005e; at 12 E it is GREENFIRE_MELEE_SEED. The burn at the next round's end is not reached here.
+GREENFIRE_MELEE_COUNT = 12              # E typed before the menu compared (the first with a member struck)
+GREENFIRE_MELEE_SEED = 0xDC324493       # RandSeed at that menu (measured in the original)
+GREENFIRE_MELEE_HP = {3: (96, 82), 5: (69, 33)}   # the records' hit points at 11 E and at 12 E (the strikes)
+GREENFIRE_MELEE_TOUCH = 5               # the member the touch went to (0xc4 on this record)
+
+
+def greenfire_melee(v, work, fireshadow, opts):
+    """The FIRESHADOW pair's melee (E at every menu to 12): the original's menu after 12 E (undead_b_original) against eclplay's
+    stop after the same keys (RandSeed, records, combat blocks, turn list, effect chains, screen). Also the touch's 0xc4 on
+    record 5 (1 minute, flag 1) and the hit points (GREENFIRE_MELEE_HP)."""
+    o = undead_b_original(work, fireshadow, "greenfire-melee", (GREENFIRE_MELEE_COUNT - 1, GREENFIRE_MELEE_COUNT), opts.verbose)
+    base = o["menu"]["seed"]
+    s = o["stops"][GREENFIRE_MELEE_COUNT]
+    tag = f"the FIRESHADOW pair's melee, the menu after {GREENFIRE_MELEE_COUNT} E"
+    draws = L.draws(base, s["seed"])
+    v.check(s["seed"] == GREENFIRE_MELEE_SEED, f"the original's RandSeed at {tag} is {GREENFIRE_MELEE_SEED:#x}, {draws} draws "
+            "past the first menu", f"{s['seed']:#x}, {draws} draws")
+    hp = {i: (rec_byte(o["stops"][GREENFIRE_MELEE_COUNT - 1]["records"][i], HIT_POINTS), rec_byte(s["records"][i], HIT_POINTS))
+          for i in GREENFIRE_MELEE_HP}
+    v.check(all(hp[i] == GREENFIRE_MELEE_HP[i] for i in GREENFIRE_MELEE_HP),
+            "the struck records' hit points at 11 E and at 12 E are " + str(GREENFIRE_MELEE_HP), f"{hp}")
+    touch = [n for n in s["chains"][GREENFIRE_MELEE_TOUCH] if n[0] == 0xC4]
+    v.check(touch == [[0xC4, 1, 255, 1]], f"record {GREENFIRE_MELEE_TOUCH} holds 0xc4 (one minute, value 255, flag 1) and "
+            "no other in the original", f"{touch}")
+    p = melee_port(work, fireshadow, "greenfire-melee", GREENFIRE_MELEE_COUNT)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    command_state(v, tag, s, p, base)
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (greenfire, melee) ends {p['last']!r}", flush=True)
+
+
+def greenfire(v, work, opts):
+    """Part 37e's flow greenfire: the FIRESHADOW's skin 0xc5 on BALTHIR's strike, and the FIRESHADOW pair's melee (the touch
+    0xc9 and 0xc4 at 12 E), each against eclplay (see the blocks above)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    fireshadow = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GREENFIRE_FIRESHADOW)))
+    greenfire_skin(v, work, fireshadow, opts)
+    greenfire_melee(v, work, fireshadow, opts)
+
+
 # Part 36a (the dragons' cone breath, dqk 7e76:12a1 on event 0x0e), the flow breath_cone. Two cases:
 # - breath: the real RED DRAGON x2 (MONCHA 45: 0x54 on records 6 and 7) on the open ground, E typed at every party menu
 #   (undead_b_original). At the menu after 3 E RED DRAGON 2 casts a spell (25/12/12/12/25/12 off the party, no breath: the
@@ -8698,6 +8789,69 @@ def breath_cone(v, work, opts):
     wild = {BREATH_CONE_RED: hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=BREATH_CONE_RED)))}
     breath_cone_breath(v, work, wild, opts)
     breath_cone_chromatic(v, work, opts)
+
+
+# Part 37d (the FIRESHADOW's ray, 78e4:45e2 on event 0x0e), the flow shadow. The FIRESHADOW pair (MONCHA 40, magic resistance
+# 50; records 6 and 7) on the open ground, E typed at every party menu (undead_b_original, counts 2 and 6). Measured in the
+# original (the scoping probe probe37.py `breath 40 10`, 2026-12-06): RandSeed 0xce7f005e at the first menu, 0xe3aa8e72 at 2 E
+# (44 draws), 0x858111c2 at 6 E (92 draws; still that at 10 E). At 2 E one ray goes through TIMASALIN and BALTHIR (61 -> 51,
+# 106 -> 96) and FIRESHADOW 2 (record 7)'s 0xc6 value 0xff -> 0 (fired). At 6 E FIRESHADOW 1 (record 6)'s value is 1: set, not
+# fired (its aim did not pass, or an ally was in the line). Not in this flow: the immolation 0xa1 (78e4:2f61; no measured damage,
+# the say is the only thing seen before the melee). The melee ids 0xc9 0xc5 0xc4 (part 37e's) are ported too, and flow
+# greenfire measures 0xc5; the scoping found no FIRESHADOW melee in the first 10 E here. Each menu is compared with
+# eclplay's stop after as many E (RandSeed, records, blocks, turn list, effect chains, the whole screen).
+SHADOW_FIRESHADOW = 40                  # the FIRESHADOW (LOAD MONSTER 40, x9), two on the open ground: records 6 and 7
+SHADOW_FIRESHADOWS = (6, 7)
+SHADOW_COUNTS = (2, 6)                  # E typed before the menus compared
+SHADOW_SEEDS = {2: 0xE3AA8E72, 6: 0x858111C2}           # RandSeed at the menus (measured 2026-12-06)
+SHADOW_DRAWS = {2: 44, 6: 92}           # RandSeed draws past the first menu at those menus
+SHADOW_RAY = 0xC6                       # the ray's node, kept by each FIRESHADOW's record
+SHADOW_NODES = {2: {7: [0]}, 6: {6: [1]}}                # the ray's values on the records named, at each menu
+SHADOW_HP_FIRST = {1: 61, 3: 106}       # TIMASALIN and BALTHIR at the first menu (the party's records 1 and 3)
+SHADOW_HP = {2: {1: 51, 3: 96}}         # the same two at the menu after 2 E (the one ray through both)
+
+
+def shadow_ray(v, work, wild, opts):
+    """The ray: the original's menus after 2 and 6 E (undead_b_original) against eclplay's stops after as many E."""
+    patched = wild[SHADOW_FIRESHADOW]
+    o = undead_b_original(work, patched, "shadow", SHADOW_COUNTS, opts.verbose)
+    base = o["menu"]["seed"]
+    prev = base
+    first = tuple(rec_byte(o["menu"]["records"][i], HIT_POINTS) for i in range(PARTY))
+    for k in SHADOW_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the FIRESHADOW's fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        draws = L.draws(base, s["seed"])
+        v.check(s["seed"] == SHADOW_SEEDS[k] and draws == SHADOW_DRAWS[k],
+                f"the original's RandSeed at {tag} is {SHADOW_SEEDS[k]:#x}, {SHADOW_DRAWS[k]} draws past the first menu",
+                f"{draws} draws, {s['seed']:#x}")
+        values = {i: [n[2] for n in s["chains"][i] if n[0] == SHADOW_RAY] for i in SHADOW_FIRESHADOWS}
+        want = SHADOW_NODES[k]
+        v.check(all(values[i] == want[i] for i in want), f"the ray's values at {tag} are {want} (records "
+                f"{SHADOW_FIRESHADOWS}, the others unmeasured)", f"{values}")
+        hp = tuple(rec_byte(s["records"][i], HIT_POINTS) for i in range(PARTY))
+        if k in SHADOW_HP:
+            v.check(all(first[i] == SHADOW_HP_FIRST[i] for i in SHADOW_HP_FIRST) and
+                    all(hp[i] == SHADOW_HP[k][i] for i in SHADOW_HP[k]),
+                    f"at {tag} TIMASALIN and BALTHIR are at {SHADOW_HP[k]} (from {SHADOW_HP_FIRST}), one ray through both",
+                    f"{first} -> {hp}")
+        p = melee_port(work, patched, f"shadow-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, prev)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        print(f"eclplay (shadow, {k} E) ends {p['last']!r}", flush=True)
+        prev = s["seed"]
+
+
+def shadow(v, work, opts):
+    """Part 37d's flow shadow: the FIRESHADOW pair's ray (the menus after 2 and 6 E against eclplay's stops)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = {SHADOW_FIRESHADOW: hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SHADOW_FIRESHADOW)))}
+    shadow_ray(v, work, wild, opts)
 
 
 # Part 36b, the flow breath_bolt: the dragons' lightning (7e76:10ab, 0x5b) on the open ground, with two BLUE DRAGONs (MONCHA
@@ -9175,10 +9329,14 @@ def main():
         golem_fire(v, work, opts)
     if "draconians" in flows:
         draconians(v, work, opts)
+    if "greenfire" in flows:
+        greenfire(v, work, opts)
     if "breath_cone" in flows:
         breath_cone(v, work, opts)
     if "breath_bolt" in flows:
         breath_bolt(v, work, opts)
+    if "shadow" in flows:
+        shadow(v, work, opts)
     if "resist" in flows:
         resist(v, work, opts)
     if "spiders" in flows:

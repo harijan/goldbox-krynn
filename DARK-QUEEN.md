@@ -210,7 +210,7 @@ added during play, by spells, attacks, items or other effects.
 | 35 | The undead: ZOMBIE (0x62 0x8d 0x8f 0x9e), SKEL WARRIOR, MUMMY, ZOMBIE MINOTAUR, GHAST, SPECTRE, the VAMPIREs, WRAITH, LICH | 0x42 0x58 0x62 0x65 0x66 0x67 0x7c 0x7e 0x84 0x89 0x8a 0x8d 0x8e 0x8f 0x9e 0xa8 0xa9 0xaa 0xab | 19, ~1.4 KB |
 | 36 | The dragons and their heads (breath on event 0x0e: `7e76:12a1`, `0ebf`, `10ab`; the fear 0x49), the mages (THENOL, MINOTAUR, DARK WIZARD), the draconians' living powers, BAKALI | 0x49 0x54 0x55 0x5a 0x5b 0x60 0x79 0x7a 0x7b 0x97 0xa5 0xb4 0xbb 0xc0 0xc7 0xcc | 12, ~2.3 KB |
 | 37 | The other monsters: sea (worm, snake, squid, eye, anemone), fire (elemental, minion, fireshadow, giant mage), IRON GOLEM, UMBER HULK, OTYUGH, WHISPER SPIDER, BEHOLDER, SHAMBLING MOUND, BLACK PUDDING, DISIR, GAS SPORE, 2 HEADED TROLL; also the three no script loads | 0x3c 0x40 0x46 0x4c 0x4f 0x56 0x5d 0x61 0x6c 0x70 0x75 0x7d 0x85 0x86 0x87 0xa1 0xad 0xae 0xaf 0xb0 0xb5 0xb6 0xb8 0xba 0xc1 0xc5 0xc6 0xc9 0xca 0xcd 0xce 0xd0 0xd1 0xd3 0xd4 | 35, ~5.4 KB |
-| 38 | Added during play: spells' lasting effects, monsters' attacks (0x41, the stone of `7e76:069f`, a monster's touch), items | 0x1e 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x53 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x95 0xa2 0xa3 0xa6 0xa7 0xac 0xc4 0xc8 0xcb 0xcf 0xd6 0xd7 | 50, ~8.8 KB |
+| 38 | Added during play: spells' lasting effects, monsters' attacks (0x41, the stone of `7e76:069f`, a monster's touch), items | 0x1e 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x95 0xa2 0xa3 0xa6 0xa7 0xac 0xc8 0xcb 0xcf 0xd6 0xd7 | 50, ~8.8 KB |
 | 39 | Event 0x0d's list (on a death) joins the clouds and the pending lists already planned for part 39: the draconians' death throes (0x9a, 0xbc, 0xbd are the pending-list stop's) | 0x98 0x99 0x9a 0x9c 0xa0 0xbc 0xbd | 8, ~2.3 KB |
 
 The sizes run from each routine to the next known handler, so they include any
@@ -350,6 +350,46 @@ The user chose on 2026-10-26:
 Things the step 4 reviews found that no part has taken yet, each with the part
 that should pick it up. Planned stops (cited in the code) are not repeated
 here; search for their `dqk SEG:OFF`.
+
+From part 37d (`dqk-37d-shadow`, 2026-12-06):
+
+- **The FIRESHADOW's immolation 0xa1 (`78e4:2f61`)** is ported with repo tests only. Its 1d6 of fire at each enemy beside the
+  FIRESHADOW at the start of its turn is not measured in the original, and no flow holds a member there: BALTHIR's strike
+  reaches it, but his turn runs 0xc5 (part 37e's melee) first. Check it against the original when a flow can hold a member
+  beside a FIRESHADOW on its own turn. Its say ("immolates") runs on the flow's FIRESHADOW turns with nobody near; the RandSeed there agrees with the original.
+- **The ray's "is disintegrated" status 8** is set only from a dying target (status 5). A ready one (status 1) that the
+  ray takes to 0 is killed by the damage first (status 6), and the kill keeps 6 (`60f4:00eb` leaves a status of 6 to 8
+  alone). Both are from the disassembly; neither is measured in the original, and the repo tests pin the port's reading.
+
+From part 37e (the FIRESHADOW's skin, green touch and green fire, 2026-12-06):
+
+- **The timer walk after a removal** (`dark_queen.c`'s `pass_time`,
+  `1396:019f`): the original reads the node's next before the removal (02b2)
+  and goes on from it (031c). A handler that re-adds its id (0xc4, and 0x2b's
+  and 0x2c's `again`, `78e4:00bf`) appends the new node (`148f:19c2`), so the
+  new node is reached in the same pass only when the removed node was not the
+  last. The port went on from the kept node's link, which reached the appended
+  node after a last node too: a one-minute 0xc4 then burned again and again in
+  one round's end, to 0 hit points. The walk now ends a record's pass where the
+  removed node was the last. Measured (review of part 37e, DOSBox-X, saved game
+  A with 0xc4 on five members' first nodes, SHARKMEN on the open ground, E at
+  every menu): one burn a round for a member whose 0xc4 is its only node, two
+  for one with a node after it; eclplay agrees on RandSeed, records, blocks,
+  turn list and chains at the menus after 5, 6 and 12 E (round 1 and 2), and
+  the old walk does not (every 0xc4 member at 0 after round 1). A handler that
+  removes the next node is still followed from the kept node's link (the
+  original reads the freed node, whose bytes `1df9:03c1` leaves, and goes on to
+  its next: the same place unless that freed node's own handler would run
+  again).
+- **The FIRESHADOW's melee** (0xc9 the touch, 0xc4 on the victim): flow
+  `greenfire`'s melee case, after the 37d+37e merge, measures it: FIRESHADOW x2,
+  E at every menu, the first member struck at 12 E (record 5 gets 0xc4, one
+  minute, flag 1; 69 to 33). It agrees with eclplay at that menu (RandSeed
+  0xdc324493, records, blocks, turn list, chains, screen). Still unmeasured: the
+  burn at the next round's end (the case stops at that menu), and 0xa1's
+  immolation of a member beside a FIRESHADOW on its own turn (BALTHIR next to one).
+- **The bare skin case** (0xc5's 0 with no weapon or a bonus-0 weapon) is
+  repo-tested only: no striker with no readied weapon was found in saved game A.
 
 From part 32 (spell band c, 2026-11-22):
 
