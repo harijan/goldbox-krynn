@@ -345,6 +345,26 @@ Things the step 4 reviews found that no part has taken yet, each with the part
 that should pick it up. Planned stops (cited in the code) are not repeated
 here; search for their `dqk SEG:OFF`.
 
+From part 37e (the FIRESHADOW's skin and green touch, 2026-12-06):
+
+- **The green fire (0xc4) is held out of part 37e.** Its burn handler and
+  tests were written and passed on direct calls, but a kind needs a row (the
+  check in `test_magic_rules.c`), and the row would run the burn inside
+  `dark_queen.c`'s `pass_time` removal. That walk's handling of a node re-added
+  during its own removal is not settled: the original (`1396:019f`, 02b2 and
+  031c) goes on from the removed node's saved next, the port from the kept
+  node's link, and a wired experiment ran one burn for a one-minute pass and
+  one for a three-minute pass, the node left at duration 0. Measure the
+  original's walk before wiring it. 0xc9 adds 0xc4, so the first timer walk
+  that reaches it stops, cited `dqk 78e4:445c`.
+- **The FIRESHADOW's own melee** (its turn, 0xa1 and 0xc6, part 37d's) is not
+  reached by a flow on this branch: 0xc9 (the touch) and the burn need the
+  monster to strike a member. The 37d+37e merge should add that case (FIRESHADOW
+  x2, E at every menu until one hits: 0xc4 on the victim, the burn at the next
+  round's end).
+- **The bare skin case** (0xc5's 0 with no weapon or a bonus-0 weapon) is
+  repo-tested only: no striker with no readied weapon was found in saved game A.
+
 From part 32 (spell band c, 2026-11-22):
 
 - **Slow Poison's effect 0x16** was ported in part 33b; its camp tail is listed under part 33.
