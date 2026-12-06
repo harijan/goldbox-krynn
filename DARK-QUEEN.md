@@ -278,6 +278,12 @@ helpers in between. They are rough.
   and its chance (MR + 5 * (11 - level)) is a signed 16-bit word, where COK's
   is a byte.
 
+From part 36d (the draconians' grip and venom, 2026-12-06):
+
+- **The grip's loss is unmeasured in DOSBox-X.** The repo tests (`test_draconians_grip_lose`) cover it, and the flow `draconians` measures the keep (the d20 below dex - 3, TIMASALIN's weapon kept). A fixture for a real loss (ROARK's dexterity unchanged, another attacker, or the real ENCHANTED BAAZ 87 struck by BALTHIR on the open ground) was not tried.
+- **A won battle after a loss stops at `75cc:1297`** (`dark_queen.c`: "dqk 75cc:1297 (a weapon lost in combat goes back)", part 16's list). A grip that takes a weapon leaves it in `game->lost_weapons`, and the battle's end then stops; no flow reaches that end, so the stop is only seen in the repo tests (`test_monster.c`).
+- **The venom's failed save** (3d6 drawn and never read, then the holder's paralysis on its target) is in the repo tests only: the shipped fixtures' save is made.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
