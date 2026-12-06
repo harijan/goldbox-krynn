@@ -12028,6 +12028,175 @@ static void test_aurak_stops(void)
     battle_clear();
 }
 
+/* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, the event 0x0e of 0x75, through the stub 2d99:10a3). The
+ * monster beholder_v (side 1, 40 hit points, the selected member, initiative 5, movement 3) at 6, 5; the party's targets
+ * (side 0, 40 hit points) are placed by each test. A target holding 0x76 rolls 1 on every save, so its save fails. */
+static cok_character *beholder_v;
+
+static unsigned logged_count(const char *text)
+{
+    unsigned n = 0;
+    for (const char *p = log_text; (p = strstr(p, text)) != NULL; p += strlen(text)) ++n;
+    return n;
+}
+
+static cok_effect *beholder_battle(void)
+{
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    game.vm.mode = 5;
+    game.effects.rolls.round = 0;
+    game.effects.rolls.images = 0;
+    beholder_v = record('V', 1, 0);
+    place(beholder_v, 6, 5);
+    cok_field_set8(L, beholder_v->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, beholder_v->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(L, beholder_v->record, COK_FIELD_HIT_POINTS, 40);
+    cok_field_set8(L, beholder_v->record, COK_FIELD_MAX_HIT_POINTS, 40);
+    game.vm.character = beholder_v->record;
+    beholder_v->combat->initiative = 5;
+    beholder_v->combat->spell = 0x55;
+    beholder_v->combat->movement = 3;
+    log_text[0] = '\0';
+    game.error[0] = '\0';
+    game.vm.status = COK_ECL_OK;
+    game.vm.abort = false;
+    game.vm.seed = 1;
+    cok_effect *n = cok_character_add_effect(beholder_v, 0x75, 0, 0xff, false);
+    CHECK(n != NULL);
+    return n;
+}
+
+/* A party target at x, y (active, 40 hit points); fails makes its saves fail (0x76). */
+static cok_character *beholder_target(char name, int8_t x, int8_t y, bool fails)
+{
+    cok_character *t = breath_actor(name, 0, x, y, 40);
+    if (fails) CHECK(cok_character_add_effect(t, 0x76, 0, 0, false) != NULL);
+    return t;
+}
+
+/* The bands (52db:504c..51c2): four targets at 2 that fail their saves. Act 1 takes the disintegrate ray (2, type 3)
+ * and the target dies ("is disintegrated"); the repick takes the next at 2, the flesh to stone (3, type 1, "is Stoned");
+ * the third, the death ray (4, type 0x48 then 8 at the next act, "is killed"); the fourth, Cause Serious Wounds (5, 2d8 + 1
+ * with rolls.dice 2 and the spell 0x42; it does not kill). Four acts, each once a turn, and the turn is kept (initiative 5
+ * and movement 3). Mutants: dist < 2 for <= 2 (disintegrate never), a ray used twice (a second "is disintegrated"), the
+ * count 3 (no fourth act, no wounds), the rays ending the turn (initiative 0). */
+static void test_beholder_rays(void)
+{
+    cok_effect *n = beholder_battle();
+    beholder_target('A', 4, 5, true);
+    beholder_target('B', 4, 6, true);
+    beholder_target('C', 4, 4, true);
+    beholder_target('D', 5, 4, true);
+    CHECK(game.effects.distance != NULL);
+    CHECK(cok_effects_run(&game.effects, beholder_v, 0x75, n) && game.vm.status == COK_ECL_OK);
+    CHECK(logged_count("is disintegrated") == 1 && logged_count("is Stoned") == 1 && logged_count("is killed") == 1);
+    CHECK(logged_count("fires a disintegrate ray") == 1 && logged_count("fires a flesh to stone ray") == 1);
+    CHECK(logged_count("fires a death ray") == 1 && logged_count("Causes Serious Wounds") == 1);
+    CHECK(game.effects.rolls.spell == 0x42 && game.effects.rolls.dice == 2);
+    CHECK(game.effects.rolls.amount16 >= 3 && game.effects.rolls.amount16 <= 17);
+    CHECK(beholder_v->combat->initiative == 5 && beholder_v->combat->movement == 3);
+    CHECK(game.effects.rolls.damage_type == 8);
+    battle_clear();
+}
+
+/* One band at a time: the disintegrate ray at 2 ("is disintegrated", the damage type 8) and the flesh to
+ * stone at 3 ("is Stoned"), each ending the act with no further ray (the target dead, the repick none), and the
+ * death ray at 4 (type 0x48 and save type 0, "is killed"). Mutant: the death ray's type 8. */
+static void test_beholder_bands(void)
+{
+    cok_effect *n = beholder_battle();
+    beholder_target('A', 4, 5, true);
+    CHECK(cok_effects_run(&game.effects, beholder_v, 0x75, n) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("fires a disintegrate ray") && LOGGED("is disintegrated") && !LOGGED("flesh to stone"));
+    CHECK(game.effects.rolls.damage_type == 8);
+    CHECK(beholder_v->combat->initiative == 5);
+    battle_clear();
+
+    n = beholder_battle();
+    beholder_target('A', 3, 5, true);
+    CHECK(cok_effects_run(&game.effects, beholder_v, 0x75, n) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("fires a flesh to stone ray") && LOGGED("is Stoned") && !LOGGED("fires a disintegrate ray"));
+    CHECK(game.effects.rolls.damage_type == 8);
+    battle_clear();
+
+    n = beholder_battle();
+    beholder_target('A', 2, 5, true);
+    CHECK(cok_effects_run(&game.effects, beholder_v, 0x75, n) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("fires a death ray") && LOGGED("is killed") && !LOGGED("fires a disintegrate ray"));
+    CHECK(game.effects.rolls.damage_type == 0x48);
+    battle_clear();
+}
+
+/* Cause Serious Wounds at 5 (no save: no kill words, the target taking its damage): rolls.dice 2, the damage is the
+ * dice's sum plus one (3 to 17), and the target's hit points less that damage. Over 400 seeds, so the sum of 2 (both dice
+ * 1, one seed in 64) comes up: the +1 is what keeps it at 3. Mutant: the +1 missing. */
+static void test_beholder_wounds(void)
+{
+    for (uint32_t s = 1; s <= 400; ++s) {
+        cok_effect *n = beholder_battle();
+        cok_character *a = beholder_target('A', 1, 5, false);
+        game.vm.seed = s;
+        CHECK(cok_effects_run(&game.effects, beholder_v, 0x75, n) && game.vm.status == COK_ECL_OK);
+        CHECK(LOGGED("Causes Serious Wounds") && !LOGGED("is killed") && !LOGGED("is Stoned"));
+        CHECK(game.effects.rolls.dice == 2);
+        CHECK(game.effects.rolls.amount16 >= 3 && game.effects.rolls.amount16 <= 17);
+        CHECK(hp_of(a) == 40 - game.effects.rolls.amount16);
+        battle_clear();
+    }
+}
+
+/* The disintegrate ray at 2 on a target whose saves are 0 (made unless the roll is 1), over 200 seeds: the target dies
+ * ("is disintegrated") exactly when the save fails. A saved target stays the one picked, so the flesh to stone (3) is
+ * then the act that follows, and a dead one leaves no target to fire at. Both outcomes must come up. Mutant: a kill on
+ * a made save (the made test dropped). */
+static void test_beholder_saves(void)
+{
+    unsigned killed = 0, saved = 0;
+    for (uint32_t s = 1; s <= 200; ++s) {
+        cok_effect *n = beholder_battle();
+        cok_character *a = beholder_target('A', 4, 5, false);
+        for (unsigned k = 0; k < 5; ++k) cok_field_set8_at(R->character, a->record, COK_FIELD_SAVING_THROW, k, 0);
+        game.vm.seed = s;
+        CHECK(cok_effects_run(&game.effects, beholder_v, 0x75, n) && game.vm.status == COK_ECL_OK);
+        bool dead = LOGGED("is disintegrated"), flesh = LOGGED("fires a flesh to stone ray");
+        CHECK(dead != flesh && LOGGED("fires a disintegrate ray"));
+        if (dead) ++killed;
+        else ++saved;
+        battle_clear();
+    }
+    CHECK(killed > 0 && saved > 0);
+}
+
+/* Fear, Slow and Sleep at 6 (the target out of every ray's band): each cast once, in this order, with the spell set
+ * first (rolls.spell is left at 0 by the cast, but the words name it: "Spell:" with its name). The turn ends at four
+ * acts with the target still there. Mutants: the spells' order, a spell cast twice (the bit), the repick after a spell
+ * (a ray's act is none here: no kill, no second target). */
+static void test_beholder_spells(void)
+{
+    cok_effect *n = beholder_battle();
+    cok_character *a = beholder_target('A', 0, 5, false);
+    CHECK(cok_effects_run(&game.effects, beholder_v, 0x75, n) && game.vm.status == COK_ECL_OK);
+    /* Fear's words (saved: "is unaffected", else "flees in terror") come before Slow's ("is Slowed"). */
+    const char *fear = strstr(log_text, "is unaffected");
+    if (fear == NULL) fear = strstr(log_text, "flees in terror");
+    const char *slow = strstr(log_text, "is Slowed");
+    CHECK(fear != NULL && slow != NULL && fear < slow);
+    CHECK(logged_count("Casts a Spell") == 3);
+    CHECK(!LOGGED("fires a disintegrate ray") && !LOGGED("Causes Serious Wounds"));
+    CHECK(a != NULL);
+    battle_clear();
+}
+
+/* No enemy: the pick finds none, and the turn has no act: no words, the turn kept (initiative 5, movement 3). */
+static void test_beholder_none(void)
+{
+    cok_effect *n = beholder_battle();
+    CHECK(cok_effects_run(&game.effects, beholder_v, 0x75, n) && game.vm.status == COK_ECL_OK);
+    CHECK(log_text[0] == '\0' && beholder_v->combat->initiative == 5 && beholder_v->combat->target == NULL);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -12285,6 +12454,13 @@ int main(void)
     test_aurak_no_target();
     test_aurak_stops();
     test_aurak_size();
+    /* part 37i: the BEHOLDER's rays and spells */
+    test_beholder_rays();
+    test_beholder_bands();
+    test_beholder_wounds();
+    test_beholder_saves();
+    test_beholder_spells();
+    test_beholder_none();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
