@@ -10609,6 +10609,317 @@ static void test_undead_d_gaze(void)
     battle_clear();
 }
 
+/* part 36f: the AURAKs' breath and energy bolt (0x97; repo tests only, no flow: no record reaches it, docs/games.md).
+ * The holder v is the AURAK (side 1, at 6, 5) with its node. a and b are the party's (side 0; a at 5, 5 and b at 5, 6
+ * when near, else a at 2, 2 and no b), and h is on v's side at 7, 5. The victims' saving throw of type 3 is 0xff, so a
+ * save is made only on a natural 20. v is the selected member, the caster of the computer's aim (vm.character). */
+static cok_character *aurak_v, *aurak_a, *aurak_b, *aurak_h;
+
+static cok_effect *aurak_battle(bool near, uint8_t value, bool on_remove)
+{
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    game.vm.mode = 5;
+    game.effects.rolls.round = 2;
+    aurak_v = record('V', 1, 0);
+    place(aurak_v, 6, 5);
+    aurak_a = record('A', 0, 0);
+    place(aurak_a, near ? 5 : 2, near ? 5 : 2);
+    aurak_h = record('H', 1, 0);
+    place(aurak_h, 7, 5);
+    aurak_b = NULL;
+    if (near) {
+        aurak_b = record('B', 0, 0);
+        place(aurak_b, 5, 6);
+    }
+    cok_character *all[] = {aurak_v, aurak_a, aurak_h, aurak_b};
+    for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {
+        if (all[i] == NULL) continue;
+        cok_field_set8(L, all[i]->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(L, all[i]->record, COK_FIELD_HIT_POINTS, 100);
+    }
+    cok_field_set8_at(L, aurak_a->record, COK_FIELD_SAVING_THROW, 3, 0xff);
+    if (aurak_b != NULL) cok_field_set8_at(L, aurak_b->record, COK_FIELD_SAVING_THROW, 3, 0xff);
+    aurak_v->combat->initiative = 5;
+    aurak_v->combat->movement = 3;
+    game.vm.character = aurak_v->record;
+    game.vm.seed = 1;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.effects.rolls.save_type = 0xee; /* a roll of 1 leaves the save type as it was: a sentinel */
+    log_text[0] = '\0';
+    game.error[0] = '\0';
+    return cok_character_add_effect(aurak_v, 0x97, 0, value, on_remove);
+}
+
+/* The 0x21 nodes on the two victims (a and b). */
+static unsigned aurak_blinded(void)
+{
+    return effects_of(aurak_a, 0x21) + (aurak_b != NULL ? effects_of(aurak_b, 0x21) : 0);
+}
+
+/* The last combatant listed from 2 on (the breath's target, 26a1's found) on another side than v; NULL for none. */
+static cok_character *aurak_last_other(void)
+{
+    const cok_combat *k = &game.combat;
+    cok_character *last = NULL;
+    for (unsigned i = 2; i <= k->listed_count; ++i) {
+        cok_character *t = k->combatant[k->listed[i].index].character;
+        if (cok_combat_field_word(R, t->record, COK_FIELD_HOSTILE) !=
+            cok_combat_field_word(R, aurak_v->record, COK_FIELD_HOSTILE))
+            last = t;
+    }
+    return last;
+}
+
+/* The first seed (from 1) at which the breath with value happens and its save fails (failed; a roll of 1 is not
+ * taken: it leaves the save type alone) or is made. The say's waited draws come before the save, so the seed is
+ * searched, each try in a fresh battle. */
+static uint32_t aurak_breath_seed(bool failed, uint8_t value)
+{
+    for (uint32_t s = 1; s < 100000; ++s) {
+        cok_effect *n = aurak_battle(true, value, false);
+        game.vm.seed = s;
+        CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("Breathes!") && (aurak_blinded() != 0) == failed &&
+            (!failed || game.effects.rolls.save_type == 3))
+            return s;
+    }
+    CHECK(false);
+    return 0;
+}
+
+/* 78e4:259d (0x97) through cok_effects_remove (148f:017d): a flag-1 node runs the handler before its unlink; a first d100
+ * above 75 is its one draw. A flag-0 node removed runs nothing: the seed is unmoved and no words are said. The row is
+ * no longer COK_FX_MISSING. Mutant: the handler not run for a flag-1 removal. */
+static void test_aurak_reach(void)
+{
+    CHECK(R->effects.handlers[0x97].handler == COK_FX_QUEEN_AURAK);
+    cok_effect *n = aurak_battle(true, 9, true);
+    game.effects.rolls.round = 0;
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 76, 100});
+    uint32_t after = after_draws(game.vm.seed, 1, 100);
+    CHECK(cok_effects_remove(&game.effects, aurak_v, n, 0x97) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == after && cok_character_find_effect(aurak_v, 0x97) == NULL);
+    CHECK(!LOGGED("Breathes!") && !LOGGED("Fires An Energy Bolt!"));
+    n = aurak_battle(true, 9, false);
+    game.vm.seed = 7;
+    CHECK(cok_effects_remove(&game.effects, aurak_v, n, 0x97) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == 7 && cok_character_find_effect(aurak_v, 0x97) == NULL);
+    CHECK(!LOGGED("Breathes!") && !LOGGED("Fires An Energy Bolt!"));
+    battle_clear();
+}
+
+/* A first d100 above 75 is one draw and nothing else: in round 2 the value is kept (9), and in round 0 it is 3 whatever
+ * it was (0xff). Mutants: `>= 75`, the value reset in round 2, the value not set in round 0. */
+static void test_aurak_skip(void)
+{
+    cok_effect *n = aurak_battle(true, 9, false);
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 76, 100});
+    uint32_t after = after_draws(game.vm.seed, 1, 100);
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == after && n->value == 9);
+    CHECK(!LOGGED("Breathes!") && !LOGGED("Fires An Energy Bolt!"));
+    n = aurak_battle(true, 0xff, false);
+    game.effects.rolls.round = 0;
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 76, 100});
+    after = after_draws(game.vm.seed, 1, 100);
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == after && n->value == 3);
+    /* A first draw of exactly 75 is not above 75: the bolts follow (value 0, no second draw). */
+    n = aurak_battle(true, 0, false);
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 75, 75});
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("Fires An Energy Bolt!"));
+    battle_clear();
+}
+
+/* A breath with the holder of size 2 and a party member at 6, 7, two cells off: the list around the holder is made with the
+ * literal size 1 (not the holder's), so a is not listed and no breath is said; the value is kept. */
+static void test_aurak_size(void)
+{
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    game.vm.mode = 5;
+    game.effects.rolls.round = 2;
+    aurak_v = record('V', 1, 0);
+    place_sized(aurak_v, 6, 5, 2);
+    aurak_a = record('A', 0, 0);
+    place(aurak_a, 6, 7); /* listed for size 2 (the holder's), not for size 1 */
+    aurak_b = NULL;
+    aurak_h = NULL;
+    cok_field_set8(L, aurak_v->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, aurak_a->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8_at(L, aurak_a->record, COK_FIELD_SAVING_THROW, 3, 0xff);
+    game.vm.character = aurak_v->record;
+    cok_effect *n = cok_character_add_effect(aurak_v, 0x97, 0, 3, false);
+    game.vm.seed = seed_from(2, (const unsigned[]){100, 1, 75, 100, 1, 25});
+    log_text[0] = '\0';
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("Breathes!") && aurak_blinded() == 0 && n->value == 3);
+    battle_clear();
+}
+
+/* The breath, the save failed: "Breathes!"; 0x21 "is blinded" (0 minutes, value 0, flag 0) on the last other-side
+ * combatant listed (a or b; h, on v's side, is never breathed on); 20 damage (the save kind 0 does nothing to a failed
+ * save); the holder's turn ends (initiative and movement 0); the value counts down to 2; no bolt. Mutants: the first
+ * other-side kept, the holder's own side breathed on, the turn not ended, 0x21 with 10 minutes, value 1 or flag 1, the
+ * value not decremented, a bolt fired after the breath, the save kind 2 (halving applies only when made). */
+static void test_aurak_breath_failed(void)
+{
+    uint32_t s = aurak_breath_seed(true, 3);
+    cok_effect *n = aurak_battle(true, 3, false);
+    game.vm.seed = s;
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    cok_character *victim = aurak_last_other();
+    CHECK(victim != NULL && (victim == aurak_a || victim == aurak_b));
+    cok_character *other = victim == aurak_a ? aurak_b : aurak_a;
+    CHECK(LOGGED("Breathes!") && LOGGED("is blinded") && !LOGGED("Fires An Energy Bolt!"));
+    CHECK(effects_of(victim, 0x21) == 1 && (other == NULL || effects_of(other, 0x21) == 0));
+    CHECK(effects_of(aurak_h, 0x21) == 0 && effects_of(aurak_v, 0x21) == 0);
+    cok_effect *blind = cok_character_find_effect(victim, 0x21);
+    CHECK(blind != NULL && blind->duration == 0 && blind->value == 0 && !blind->on_remove);
+    CHECK(game.effects.rolls.save_type == 3 && game.effects.rolls.save_made == 0);
+    CHECK(game.effects.rolls.amount16 == 20 && game.effects.rolls.amount == 20);
+    CHECK(aurak_v->combat->initiative == 0 && aurak_v->combat->movement == 0);
+    CHECK(n->value == 2);
+    /* The draws in order: d100, d100, the say's wait (one draw), then the save's d20 (2214 comes after the save). And
+     * the damage is said before the add (26ff, then 2724). Mutants: the say not waited, the save before the say, the
+     * add before the damage. */
+    uint32_t at = after_draws(s, 2, 100);
+    cok_tp_random(&at, 1000);
+    uint8_t d20 = cok_dice(&at, 1, 20);
+    int8_t bonus = cok_field_s8(R->character, victim->record, COK_FIELD_SAVE_BONUS);
+    CHECK(game.effects.rolls.save_roll == (uint8_t)(bonus + d20));
+    const char *hurt = strstr(log_text, "takes 20 points of damage"), *blinded = strstr(log_text, "is blinded");
+    CHECK(hurt != NULL && blinded != NULL && hurt < blinded);
+    battle_clear();
+}
+
+/* The breath, the save made: "Breathes!", 10 damage, no 0x21, the turn NOT ended (initiative 5 and movement 3 kept), the
+ * value 2, no bolt. Mutants: the turn ended on a made save; the made damage 20. */
+static void test_aurak_breath_made(void)
+{
+    uint32_t s = aurak_breath_seed(false, 3);
+    cok_effect *n = aurak_battle(true, 3, false);
+    game.vm.seed = s;
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("Breathes!") && !LOGGED("is blinded") && !LOGGED("Fires An Energy Bolt!"));
+    CHECK(aurak_blinded() == 0 && game.effects.rolls.save_made == 1);
+    CHECK(game.effects.rolls.amount16 == 10 && game.effects.rolls.amount == 10);
+    CHECK(aurak_v->combat->initiative == 5 && aurak_v->combat->movement == 3);
+    CHECK(n->value == 2);
+    battle_clear();
+}
+
+/* One breath takes the value from 0xff to 0xfe, with round 2 (no reset). Mutant: the decrement before the breath's
+ * damage, or a second decrement for the save. */
+static void test_aurak_round(void)
+{
+    uint32_t s = aurak_breath_seed(true, 0xff);
+    cok_effect *n = aurak_battle(true, 0xff, false);
+    game.vm.seed = s;
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(n->value == 0xfe);
+    battle_clear();
+}
+
+/* A d100 of 25 or under with no one listed on another side: no breath words, the bolts follow (the aim takes a, at 2, 2,
+ * which is no adjacent cell), and the value is kept: the bolts do not count it down. */
+static void test_aurak_no_one(void)
+{
+    cok_effect *n = aurak_battle(false, 3, false);
+    game.vm.seed = seed_from(2, (const unsigned[]){100, 1, 75, 100, 1, 25});
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("Breathes!") && LOGGED("Fires An Energy Bolt!"));
+    CHECK(n->value == 3 && aurak_v->combat->initiative == 0);
+    battle_clear();
+}
+
+/* The bolts (value 0 in round 2: no second d100): the aim takes a (the computer's spell 0x82, v selected), "Fires An
+ * Energy Bolt!" once, the missile, then 1d8 + 2 twice at a while it stays active (7 and 6 here: a at 87), and the
+ * turn ends. b, out of the aim, is untouched. Mutants: the second bolt re-aimed (a second "Fires"), 1d8 + 1, the turn
+ * not ended, the value counted down. */
+static void test_aurak_bolts(void)
+{
+    cok_effect *n = aurak_battle(true, 0, false);
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 1, 75});
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(count_of("Fires An Energy Bolt!") == 1 && count_of("points of damage") == 2);
+    CHECK(LOGGED("takes 7 points of damage") && LOGGED("takes 6 points of damage"));
+    CHECK(cok_field_u8(R->character, aurak_a->record, COK_FIELD_HIT_POINTS) == 87);
+    CHECK(cok_field_u8(R->character, aurak_b->record, COK_FIELD_HIT_POINTS) == 100);
+    CHECK(aurak_v->combat->initiative == 0 && n->value == 0);
+    battle_clear();
+}
+
+/* A target felled by the first bolt (a at 1 hit point, down and dying): the loop aims again, and the second bolt goes
+ * to b, with a new missile ("Fires" twice); the turn ends. */
+static void test_aurak_felled(void)
+{
+    cok_effect *n = aurak_battle(true, 0, false);
+    cok_field_set8(R->character, aurak_a->record, COK_FIELD_HIT_POINTS, 1);
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 1, 75});
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(count_of("Fires An Energy Bolt!") == 2 && LOGGED("Goes Down"));
+    CHECK(cok_field_u8(R->character, aurak_a->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(cok_field_u8(R->character, aurak_b->record, COK_FIELD_HIT_POINTS) < 100);
+    /* One bolt each: b, still active after the second aim's bolt, gets no other (n is 2, 2821). Mutant: the n == 1 test
+     * dropped. */
+    CHECK(count_of("points of damage") == 2);
+    CHECK(aurak_v->combat->initiative == 0);
+    /* a felled with no one else to aim at: the second aim picks none (not done; DS:c5e3 still names a), so no other
+     * bolt, and the turn ends for the first. Mutant: the done test dropped (a second "Fires" at a). */
+    n = aurak_battle(false, 0, false);
+    cok_field_set8(R->character, aurak_a->record, COK_FIELD_HIT_POINTS, 1);
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 1, 75});
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(count_of("Fires An Energy Bolt!") == 1 && count_of("points of damage") == 1 && LOGGED("Goes Down"));
+    CHECK(game.spell_targets[1] == aurak_a && aurak_v->combat->initiative == 0);
+    battle_clear();
+}
+
+/* No target picked (both party members on v's side): no bolt, no words, and the turn is not ended. */
+static void test_aurak_no_target(void)
+{
+    cok_effect *n = aurak_battle(true, 0, false);
+    cok_combat_set_field_word(R, aurak_a->record, COK_FIELD_HOSTILE, 1);
+    cok_combat_set_field_word(R, aurak_b->record, COK_FIELD_HOSTILE, 1);
+    game.spell_targets[1] = NULL; /* none picked: the first target is not read */
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 1, 75});
+    CHECK(cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("Fires An Energy Bolt!") && aurak_v->combat->initiative == 5 && n->value == 0);
+    battle_clear();
+}
+
+/* The stops: outside a battle the breath's list (dqk 78e4:259d outside combat, 5d71:07d7) and the bolts' aim (dqk
+ * 2d99:0fd1, the camp's picker); with no one selected the aim reads 52db:1f78's caster through NULL (undefined). */
+static void test_aurak_stops(void)
+{
+    cok_effect *n = aurak_battle(true, 3, false);
+    game.vm.mode = 0;
+    game.vm.seed = seed_from(2, (const unsigned[]){100, 1, 75, 100, 1, 25});
+    CHECK(!cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.error, "259d outside combat") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    n = aurak_battle(true, 0, false);
+    game.vm.mode = 0;
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 1, 75});
+    CHECK(!cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.error, "2d99:0fd1") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    n = aurak_battle(true, 0, false);
+    game.vm.character = NULL;
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 1, 75});
+    CHECK(!cok_effects_run(&game.effects, aurak_v, 0x97, n) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "52db:1f78") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -10826,6 +11137,17 @@ int main(void)
     test_undead_d_flags();
     test_undead_d_mummy();
     test_undead_d_gaze();
+    test_aurak_reach();
+    test_aurak_skip();
+    test_aurak_breath_failed();
+    test_aurak_breath_made();
+    test_aurak_round();
+    test_aurak_no_one();
+    test_aurak_bolts();
+    test_aurak_felled();
+    test_aurak_no_target();
+    test_aurak_stops();
+    test_aurak_size();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
