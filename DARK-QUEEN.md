@@ -243,8 +243,8 @@ helpers in between. They are rough.
   0x84's routine (`78e4:213a`) is 0x9b's too, so 35b ports both rows (0x9b
   is listed under 35b, not 38).
 - **Cited labels move with this split.** In the code: 0x40 (`78e4:0e7d`) is
-  part 37, not 35; 0x70 (`78e4:1b39`) is part 37, not 36; 0x65 (`7e76:093b`)
-  is part 35, not 38. 0x41 stays part 38.
+  part 37, not 35; 0x70 (`78e4:1b39`) is part 37 (ported in 37a), not 36;
+  0x65 (`7e76:093b`) is part 35, not 38. 0x41 stays part 38.
 - **Part 36's sub-parts** (scoped 2026-12-06). The part's 16 ids run 12
   routines of about 3.2 KB, not 2.3: 736 bytes of that is 0x97, which nothing
   reaches. All six sub-parts run in parallel and are merged in pairs: a with
@@ -364,12 +364,12 @@ From part 32 (spell band c, 2026-11-22):
 - **Dispel Magic's clouds** (part 39): besides the cited `7fd8:12cc`, `10d9`
   reads `DS:c7e5` stale (Enlarge `02e8` writes it); `queen_band_c.c` keeps it
   as an unused local `stale`.
-- **Event 9's list** holds 0x3f 0x4c 0x4f 0x5d, whose rows are
+- **Event 9's list** holds 0x3f 0x4c 0x4f 0x5d, whose rows were
   still `COK_FX_MISSING`, so a Haste, Slow or other event-9 target holding one
-  stops. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
+  stopped. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
   35a ported 0x8a 0x8d 0x8e 0x8f 0x9e.) Parts 36a and 36c ported 0xa5 (the
   cancel, `78e4:316c`) and 0x7b (the mind guard, `78e4:20dd`, in the mages flow);
-  0x3f (38) and 0x4c 0x4f 0x5d (37, all three in 37a) remain.
+  part 37a ported 0x4c 0x4f 0x5d. Only 0x3f (part 38) remains.
 - **From part 36c, unmeasured:** the source of 0x7b, Mind Blank (`7fd8:01aa`'s
   "is protected"), is not verified (it may be what adds 0x7b to a member). The
   fire touch's 0x6c (SALAMANDER 73) is repo-tested only: no script loads it.
@@ -463,9 +463,9 @@ From part 35 (the undead, 2026-12-05):
   DS:bebd after its events and 849a:10f9's end clears it after a spell, so
   every melee the flows reach sees type 0. A path that leaves a type set
   before a melee's damage (none found) would add the dice count there.
-- 35c: **`0d35`'s other callers** are part 37's: 0x3c (`0d8c`, need 3) and
-  0x7d (`210a`, need 2) are rows of `COK_FX_QUEEN_NEEDS_BONUS` with their
-  value; 0xc1 (`4223`) calls `0d35(0xff)` and goes on with more.
+- 35c: **`0d35`'s other callers**: 0x3c (`0d8c`, need 3) and 0x7d (`210a`,
+  need 2) are rows of `COK_FX_QUEEN_NEEDS_BONUS` with their value (part 37a
+  ported them); 0xc1 (`4223`) calls `0d35(0xff)` and goes on with more (37g).
 - 35c: **Repo tests only:** a missile against 0x42, 0x67 or 0xa9 (`07d4`
   takes the ammunition first; saved game A's bows and arrows all have type
   byte 7 1 and bonus 2, so a shot looks like the melee), a cursed weapon
