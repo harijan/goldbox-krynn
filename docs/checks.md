@@ -1539,3 +1539,19 @@ checked list's #27, #29, #38, #70, #90, #123 and #124):
   text delay flag (`DS:4b59`, see [Library](library.md#library)) for every running text and
   types it, its frames showing the text grow as the original's
   screenshots do (#90).
+- `sea` (`dqk_fight.py`, part 37h, `make dqk-checks ARGS="--only dqk_fight-sea --jobs 2"`, COKBOX_DISPLAYS=204-207): three cases.
+  The EYE OF THE DEEP (MONCHA 15) x2 on the open ground, E at every party menu, the original's menus after 3, 6 and 11 E against
+  eclplay's stops after the same E: RandSeed (90, 136, 204 draws past the first menu), every record, combat block, turn list, effect
+  chains and screen agree at all three. WALKER KEYS holds 0x34 at 3 E with 6 minutes and value 6 in both. The value 6 is not the
+  code's 0xff, and the port gives 6 too, so something rewrites the node's value after the add (not traced here: the add stores
+  its value as given, `party.c:856`). At 6 E WALKER is down; BALTHIR 106 -> 101 by 11 E. The GIANT ANEMONE (MONCHA 16): BALTHIR's
+  strike at ANEMONE 2 (`mages_strike`, no changes): the original's next menu is 13 draws past BALTHIR's (0x949f681b), BALTHIR 106 ->
+  97, ANEMONE 2 72 -> 65, ANEMONE 1 keeps 72, nobody holds 0x34. DIFFERS: eclplay's next menu is 4 draws past (0x1ad549da, the same
+  as the troll's strike), and BALTHIR is not hit (record 3 differs; ANEMONE 2's 65 agrees). So in eclplay the GIANT ANEMONE does not
+  take its turn between BALTHIR's strike and WALKER's menu: its 9 draws and its 9-point blow on BALTHIR are missing. This is the
+  computer's turn for that monster, not 37h's code; the sting and the acid are therefore not exercised by this case. The 7 points on
+  ANEMONE 2 are probably BALTHIR's own strike (not measured apart); the original's 9 extra draws are the anemone's turn, whose
+  blow and acid are not seen in eclplay. The 2 HEADED TROLL (MONCHA 42):
+  BALTHIR's strike at TROLL 2 (record 7): the next menu is 4 draws past (0x1ad549da), TROLL 2 45 -> 28, every record agrees; at the
+  round's end (the strike and 5 E, BALTHIR's next menu) RandSeed 0xd15b3857 agrees and TROLL 2 is back at 29 in both (0xb5 measured).
+  Verdict: DIFFERS (the anemone's turn, a gap in the computer's turn for an immobile monster, to be looked at with the AI).

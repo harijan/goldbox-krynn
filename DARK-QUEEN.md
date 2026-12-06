@@ -341,6 +341,12 @@ The user chose on 2026-10-26:
 
 ## Open findings
 
+From part 37h (dqk-37h-sea, 2026-12-06):
+
+- **GIANT ANEMONE's turn** (flow `sea`, checks.md): in eclplay the anemone takes no turn between BALTHIR's strike at it and WALKER's menu (4 draws, not the original's 13: no blow on BALTHIR, which is 9 short). The computer's turn for the monster (5bb8's attack path, or an immobile monster's skip) is to be checked; the sting 0xd3 and the acid 0xd4 are ported and repo-tested, unexercised by a flow until then.
+- **The stun's value 6** (0x34 from the EYE OF THE DEEP, 78e4:4bec, pushed as 0xff): the original and the port both hold 6 after the add, so something rewrites it after the add; not traced.
+- **148f:16b4** (the unported trap routine) also writes the damage type 0x100, as the acid does: when it is ported, use `queen_cast_damage_typed` (queen_cast.c) for its text, not the byte.
+
 Things the step 4 reviews found that no part has taken yet, each with the part
 that should pick it up. Planned stops (cited in the code) are not repeated
 here; search for their `dqk SEG:OFF`.
