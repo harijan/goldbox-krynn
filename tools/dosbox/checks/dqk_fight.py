@@ -243,7 +243,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d", "breath_cone")
+                 "undead_b", "undead_c", "undead_d", "breath_cone", "breath_bolt")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8269,6 +8269,57 @@ def breath_cone(v, work, opts):
     breath_cone_chromatic(v, work, opts)
 
 
+# Part 36b, the flow breath_bolt: the dragons' lightning (7e76:10ab, 0x5b) on the open ground, with two BLUE DRAGONs (MONCHA
+# 82, records 6 and 7). Measured in the original (the scoping probe probe36.py breath 82, 2026-12-06): the first menu's RandSeed
+# 0xce7f005e; the dragons cast in the early rounds (spells 0x37 0x21 0x22 0x0f); BLUE DRAGON 2 (record 7) breathes first in
+# round 1 (0xff -> 3 -> 2: CINDER and ROARK take 40 each, half of 80), BLUE DRAGON 1 (record 6) in round 2. Compared at the
+# menus after 6, 11 and 12 E (the first breath is at 11). The GREEN DRAGON (0x5a, 7e76:0ebf) is not in this flow: see checks.md.
+BREATH_BOLT_BLUE = 82           # the BLUE DRAGON (LOAD MONSTER 82, x7; its MONCHA node holds 0x5b at value 0xff)
+BREATH_BOLT_COUNTS = (6, 11, 12)
+BREATH_BOLT_ID = 0x5B           # the breath's node, kept by the dragon's record (the value the rule sets each round)
+BREATH_BOLT_DRAGONS = (6, 7)    # the two BLUE DRAGONs' records, in the order the probe reported them
+BREATH_BOLT_VALUES = {6: (0xFF, 0xFF), 11: (0xFF, 2), 12: (2, 2)}   # the 0x5b node's value on records 6 and 7 at each menu
+BREATH_BOLT_HP = {6: (134, 49, 69, 106, 98, 69),                     # the party's hit points (records 0-5) at each menu
+                  11: (134, 49, 29, 106, 58, 69),
+                  12: (134, 49, 29, 66, 0, 69)}
+
+
+def breath_bolt_value(chain):
+    """The 0x5b node's value in a record's chain (id, minutes, value, flag), None where it holds none."""
+    nodes = [n for n in chain if n[0] == BREATH_BOLT_ID]
+    return nodes[0][2] if nodes else None
+
+
+def breath_bolt(v, work, opts):
+    """Part 36b's flow breath_bolt: the BLUE DRAGONs' fight (undead_b_original's menus after each count of E, with the
+    original's RandSeed, records, blocks, turn list, effect chains and screen compared with eclplay's stop after the same
+    E), the 0x5b node's values on records 6 and 7 (BREATH_BOLT_VALUES), and the party's hit points (BREATH_BOLT_HP)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=BREATH_BOLT_BLUE)))
+    o = undead_b_original(work, patched, "breath-bolt", BREATH_BOLT_COUNTS, opts.verbose)
+    prev = o["menu"]["seed"]
+    for k in BREATH_BOLT_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the BLUE DRAGONs' fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"breath-bolt-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        values = tuple(breath_bolt_value(s["chains"][i]) for i in BREATH_BOLT_DRAGONS)
+        v.check(values == BREATH_BOLT_VALUES[k], f"the 0x5b node's values on the BLUE DRAGONs (records 6, 7) at {tag} "
+                f"in the original are {BREATH_BOLT_VALUES[k]}", f"{values}")
+        hp = tuple(bytes.fromhex(s["records"][i])[0x198] for i in range(PARTY))
+        v.check(hp == BREATH_BOLT_HP[k], f"the party's hit points at {tag} in the original are {BREATH_BOLT_HP[k]}",
+                f"{hp}")
+        prev = s["seed"]
+        print(f"eclplay (breath bolt, {k} E) ends {p['last']!r}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -8398,6 +8449,8 @@ def main():
         undead_d(v, work, opts)
     if "breath_cone" in flows:
         breath_cone(v, work, opts)
+    if "breath_bolt" in flows:
+        breath_bolt(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()

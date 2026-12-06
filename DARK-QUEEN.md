@@ -475,3 +475,17 @@ From part 36a (the dragons' cone breath, 2026-12-06):
   the picked record's segment), not the 0xff that `queen_cone` assumes. Not
   reached in 228 lone-target placements x 20 seeds (0x54, 0x55, 0xca, 0x60),
   because Hold Person's reach is inside every cone.
+
+From part 36b (the dragons' steam, poison and lightning breath, 2026-12-06):
+
+- **36b: the GREEN DRAGON's poison (0x5a, `7e76:0ebf`) and the SEA DRAGON's steam (0xcc)
+  are unmeasured in the original.** A probe of the GREEN DRAGON (MONCHA 83, counts 11 and
+  12) was refused by the permission check, so there is no flow case for them; their routine
+  is repo-tested only. The BLUE DRAGON's lightning (0x5b, `7e76:10ab`) is in flow
+  `breath_bolt`.
+- **36b: the NULL first target of Lightning Bolt (`7e76:10ab`, `5837:16dd`) is cited, not
+  tested.** A done aim lists its cell's combatant in every layout tried, so the stop is
+  unreached; the count-0 branch of the cone (`7e76:0ebf`) is unreached for the same reason.
+- **36b: two mutants survive the repo tests:** the lightning's missile to target 1's cell
+  (missiles are not logged, and a done aim's target 1 is on the spell's cell) and the cone's
+  count-0 return. Each is an observation the tests do not make, not a wrong branch.

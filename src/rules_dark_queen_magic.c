@@ -456,8 +456,9 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x57] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0x58] = {0x12b5, COK_FX_QUEEN_TOUCH_PARALYZE, .applied_only = true}, /* 78e4:12b5: the LICH's paralysis within a square (queen_effect.c) */
     [0x59] = {0x12f3, COK_FX_MISSING, "dqk 78e4:12f3"},
-    [0x5a] = {0x0ebf, COK_FX_MISSING, "dqk 7e76:0ebf"},
-    [0x5b] = {0x10ab, COK_FX_MISSING, "dqk 7e76:10ab"},
+    /* part 36b: the dragons' steam, poison and lightning (queen_effect.c; no flag test, not applied_only) */
+    [0x5a] = {0x0ebf, COK_FX_QUEEN_BREATH_WIDE}, /* 7e76:0ebf: the poison cone */
+    [0x5b] = {0x10ab, COK_FX_QUEEN_BREATH_BOLT}, /* 7e76:10ab: the lightning bolt */
     /* The racial effects 0x5c, 0x5e and 0x5f (cancel, constitution save, resist charm 90;
      * Death Knights' 504d:2162, 21bd and 223d, with the same constants). DQK's three test the
      * removing flag first (applied_only). The racial nodes are made with the flag 0 (queen_create.c
@@ -575,7 +576,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xc9] = {0x4873, COK_FX_MISSING, "dqk 78e4:4873"},
     [0xca] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: BALDRIC, paralysis or cold cone (part 37's id, ported here) */
     [0xcb] = {0x425b, COK_FX_MISSING, "dqk 78e4:425b"},
-    [0xcc] = {0x0ebf, COK_FX_MISSING, "dqk 7e76:0ebf"},
+    [0xcc] = {0x0ebf, COK_FX_QUEEN_BREATH_WIDE}, /* 7e76:0ebf: the steam cone (part 36b) */
     [0xcd] = {0x49c2, COK_FX_MISSING, "dqk 78e4:49c2"},
     [0xce] = {0x49e4, COK_FX_MISSING, "dqk 78e4:49e4"},
     [0xcf] = {0x4a68, COK_FX_MISSING, "dqk 78e4:4a68"},
