@@ -8,10 +8,12 @@
 #include "combat.h"
 #include "effect.h"
 #include "field.h"
+#include "items.h"
 #include "party.h"
 #include "queen_levels.h"
 #include "round.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* The Dark Queen of Krynn's own effect routines (dqk 78e4 and 7e76), the handlers the descriptor's
@@ -1078,6 +1080,98 @@ static bool gaze(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 36d (the draconians' living powers): the BAAZ's grip 0xbb (78e4:3f58, event 5) and the KAPAK's venom 0xc7
+ * (78e4:4830, events 2 and 3). Neither tests its removing flag, so neither is applied_only. */
+
+/* 78e4:4050 (through 4111, 4127, 4137): the item a strike took from the member a (the grip's struck item, 07d4) is
+ * unreadied (86b8:1965, the readied branch: cok_item_unready_routine), copied with its owner (+0x3d, the record) to the
+ * end of the lost weapons (DS:b415: game->lost_weapons, the list freed at a battle's set-up), removed from the member
+ * (177e:13d2: cok_character_remove_item, as the View's Drop does), the weapon slot 0 cleared and the panel drawn. The
+ * stats are not recomputed here, as COK's effect_lose_weapon does not. */
+static bool draconian_lose(cok_adventure *game, cok_character *a, const uint8_t *struck)
+{
+    size_t index = a->item_count;
+    for (size_t i = 0; i < a->item_count && index == a->item_count; ++i)
+        if (a->items[i] == struck) index = i;
+    if (index == a->item_count) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4050 loses an item the member does not hold");
+        return false;
+    }
+    uint8_t *it = a->items[index];
+    if (!cok_item_unready_routine(game, it)) return false;
+    cok_lost_weapon *more = realloc(game->lost_weapons, (game->lost_weapon_count + 1) * sizeof *more);
+    if (more == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "out of memory");
+        return false;
+    }
+    game->lost_weapons = more;
+    cok_lost_weapon *lost = &more[game->lost_weapon_count++];
+    memcpy(lost->item, it, sizeof lost->item);
+    lost->owner = a->record;
+    cok_character_remove_item(a, index);
+    a->slots[0] = 0;
+    return cok_arena_panel(game, a);
+}
+
+/* 78e4:3f58 (0xbb, the BAAZ's grip; ev 5: the holder took damage, the attacker is the selected member, DS:ad67). In order:
+ * the distance from the holder to the selected member (51c2:0b26) above 1 returns; a damage word of 0 returns; so does a
+ * word the signed remainder of 3 (idiv) leaves non-zero. The struck item (07d4, struck_item: a stop with no selected
+ * member) is looked up; then one d20 is drawn (the only draw here, and always after the three tests above) and the
+ * selected member's dexterity byte less 3 (signed) above it returns. A spell being cast (rolls.spell) returns; no item
+ * returns; a cursed item (+0x34) returns. A pending list running (DS:b257, DS:c6f2, DS:c6f3) is always empty in the
+ * port, so it is not tested. Then "loses his weapon" (row 10, waited) on the member, and a spiritual hammer (type 6,
+ * named 0x79: +0x28, +0x2b) returns after the words. Else draconian_lose. The distance with no selected member is the
+ * listing's last entry (as touch_paralyze's NULL target). */
+static bool draconian_grip(cok_adventure *game, cok_character *c)
+{
+    enum { ITEM_TYPE = 0x28, ITEM_NAME = 0x2b, ITEM_FLAG = 0x34 };
+    cok_rolls *r = &game->effects.rolls;
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_character *a = selected_member(game);
+    char why[200] = "";
+    uint8_t d = 0;
+    if (!game->effects.distance(&game->effects, c->record, a != NULL ? a->record : NULL, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d > 1) return true;
+    if (r->amount16 == 0) return true;
+    if (r->amount16 % 3 != 0) return true;
+    cok_character *s;
+    const uint8_t *m;
+    if (!struck_item(game, 0x3f58, &s, &m)) return false;
+    uint8_t roll = cok_dice(&game->vm.seed, 1, 20);
+    if ((int)roll < (int)cok_field_u8_at(L, s->record, COK_FIELD_SCORE, COK_SCORE_DEXTERITY) - 3) return true;
+    if (r->spell != 0) return true;
+    if (m == NULL) return true;
+    if (m[ITEM_FLAG] != 0) return true;
+    if (!cok_arena_say(game, s, "loses his weapon", 10, true)) return false;
+    if (m[ITEM_TYPE] == 6 && m[ITEM_NAME] == 0x79) return true;
+    return draconian_lose(game, s, m);
+}
+
+/* 78e4:4830 (0xc7, the KAPAK's venom; ev 2, 3: the holder hit someone). The holder's combat target saves (148f:1886,
+ * type 4, bonus -4); made, nothing. Else 3d6 are drawn and never read (148f:1968, the 3d6 passed to 0000 unused, as 0x84's
+ * 100 is), and the holder's paralysis (paralyze: the target's save of type 0 and 0x34 for ten minutes, "paralyzed by
+ * poison"). A NULL target is read by the save: a stop, cited. */
+static bool draconian_venom(cok_adventure *game, cok_character *c)
+{
+    cok_combat_record *cr = hit_block(game, c, "dqk 78e4:4830 (effect 0xc7)");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 78e4:4830 (effect 0xc7)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4849 (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 4, 0xfc, &made)) return false;
+    if (made) return true;
+    (void)cok_dice(&game->vm.seed, 3, 6);
+    return paralyze(game, c, "dqk 78e4:4830 (effect 0xc7)");
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1234,6 +1328,11 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return mummy_fear(game, c);
     case COK_FX_QUEEN_GAZE:
         return gaze(game, c);
+    /* part 36d: the draconians' living powers 0xbb (the grip) and 0xc7 (the venom) */
+    case COK_FX_QUEEN_BAAZ_GRIP:
+        return draconian_grip(game, c);
+    case COK_FX_QUEEN_KAPAK_VENOM:
+        return draconian_venom(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

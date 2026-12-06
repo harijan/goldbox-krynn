@@ -10587,6 +10587,252 @@ static void test_undead_d_gaze(void)
     battle_clear();
 }
 
+/* Part 36d: the draconians' living powers (queen_effect.c's draconian_grip, draconian_lose, draconian_venom): the BAAZ's
+ * grip 0xbb (78e4:3f58, ev 5: the selected member a strikes the holder t, adjacent unless said) and the KAPAK's venom 0xc7
+ * (78e4:4830, ev 2 and 3). */
+
+/* The holder t (0xbb) beside the selected member a (DS:ad67), the damage word, a's dexterity byte, the seed. */
+static void dr_setup(cok_character **a, cok_character **t, int8_t tx, int8_t ty, int16_t amount, uint8_t dex)
+{
+    duel_at(a, t, tx, ty);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(*t, 0xbb, 0, 0, false) != NULL);
+    game.vm.character = (*a)->record;
+    set_rolls(amount, 0, 0);
+    game.effects.rolls.spell = 0;
+    cok_field_set8_at(R->character, (*a)->record, COK_FIELD_SCORE, COK_SCORE_DEXTERITY, dex);
+    b_reset();
+}
+
+/* A weapon (type, bonus, the flag at +0x34, the name at +0x2b) readied in slot 0. */
+static void dr_weapon(cok_character *a, uint8_t type, uint8_t bonus, uint8_t flag, uint8_t name)
+{
+    uint8_t item[COK_ITEM_SIZE] = {0};
+    item[0x28] = type;
+    item[0x30] = bonus;
+    item[0x34] = flag;
+    item[0x2b] = name;
+    CHECK(cok_character_insert_item(a, a->item_count, item));
+    a->slots[0] = a->item_count;
+}
+
+static void dr_end(void)
+{
+    free(game.lost_weapons);
+    game.lost_weapons = NULL;
+    game.lost_weapon_count = 0;
+    game.vm.character = NULL;
+    game.effects.rolls.spell = 0;
+    set_rolls(0, 0, 0);
+    battle_clear();
+}
+
+/* 0xbb, the lost weapon (78e4:3f58, the d20 at or above dex - 3 (7 for 10); the weapon unreadied, copied with its owner to
+ * the lost weapons, removed from a and the slot 0 cleared; "loses his weapon" waited (one draw), the d20 drawn and one more
+ * draw for the wait. The return is at the battle's end (75cc:1297, not run here). */
+static void test_draconians_grip_lose(void)
+{
+    cok_character *a, *t;
+    dr_setup(&a, &t, 6, 5, 6, 10);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    uint8_t before[COK_ITEM_SIZE];
+    memcpy(before, a->items[0], sizeof before);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&want, 1000); /* the say's wait (speed 0: one draw) */
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("loses his weapon"));
+    CHECK(a->item_count == 0 && a->slots[0] == 0);
+    CHECK(game.lost_weapon_count == 1 && game.lost_weapons[0].owner == a->record);
+    CHECK(memcmp(game.lost_weapons[0].item, before, sizeof before) == 0);
+    CHECK(game.vm.seed == want);
+    dr_end();
+    /* A bow readied in slot 0 (type 3, ammunition type 4) with its arrows (index 0, slot 11): the arrows are the item
+     * struck (07d4), lost and removed; the bow stays in the list and the weapon slot 0 is cleared (not the bow's). */
+    uint8_t row[16], next[16];
+    memcpy(row, game.item_types.type[3], sizeof row);
+    memcpy(next, game.item_types.type[4], sizeof next);
+    game.item_types.type[3][14] = 9;
+    dr_setup(&a, &t, 6, 5, 6, 10);
+    uint8_t arrows[COK_ITEM_SIZE] = {0}, bow[COK_ITEM_SIZE] = {0};
+    arrows[0x28] = 4;
+    bow[0x28] = 3;
+    CHECK(cok_character_insert_item(a, a->item_count, arrows));
+    CHECK(cok_character_insert_item(a, a->item_count, bow));
+    a->slots[0] = 2;
+    a->slots[11] = 1;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    uint32_t after = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&after, 1000);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("loses his weapon") && game.vm.seed == after);
+    CHECK(game.lost_weapon_count == 1 && game.lost_weapons[0].item[0x28] == 4 && game.lost_weapons[0].owner == a->record);
+    CHECK(a->item_count == 1 && a->items[0][0x28] == 3 && a->slots[0] == 0 && a->slots[11] == 0);
+    memcpy(game.item_types.type[3], row, sizeof row);
+    memcpy(game.item_types.type[4], next, sizeof next);
+    dr_end();
+}
+
+/* The early returns and the one d20 (78e4:3f58): distance 2 (no draw), damage 0 and 7 (no draw), the d20 below dex - 3
+ * (one draw, nothing said), a spell being cast (one draw, nothing), no weapon (one draw), a cursed weapon (one draw, no
+ * words; the weapon kept). */
+static void test_draconians_grip_keep(void)
+{
+    cok_character *a, *t;
+    uint32_t seed = 5;
+    dr_setup(&a, &t, 7, 5, 6, 10); /* distance 2 */
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed;
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == seed && a->item_count == 1 && !LOGGED("loses"));
+    dr_end();
+    dr_setup(&a, &t, 6, 5, 0, 10); /* no damage */
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed;
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == seed && a->item_count == 1 && !LOGGED("loses"));
+    dr_end();
+    dr_setup(&a, &t, 6, 5, 7, 10); /* not a multiple of 3 */
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed;
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == seed && a->item_count == 1 && !LOGGED("loses"));
+    dr_end();
+    /* The d20 below dex - 3 (7): 6 draws nothing more. */
+    dr_setup(&a, &t, 6, 5, 6, 10);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 6});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && a->item_count == 1 && !LOGGED("loses"));
+    dr_end();
+    /* A spell being cast: the d20 passes the dexterity test, then nothing. */
+    dr_setup(&a, &t, 6, 5, 6, 10);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.effects.rolls.spell = 0x0a;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && a->item_count == 1 && !LOGGED("loses"));
+    dr_end();
+    /* No weapon readied (an item carried, slot 0 empty): one draw. */
+    dr_setup(&a, &t, 6, 5, 6, 10);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    a->slots[0] = 0;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && a->item_count == 1 && !LOGGED("loses"));
+    dr_end();
+    /* A cursed weapon (+0x34 1): one draw, no words, kept. */
+    dr_setup(&a, &t, 6, 5, 6, 10);
+    dr_weapon(a, 0x12, 0, 1, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && a->item_count == 1 && a->slots[0] == 1 && !LOGGED("loses"));
+    dr_end();
+}
+
+/* The spiritual hammer (type 6, named 0x79): the words, then nothing (the hammer kept, nothing lost). */
+static void test_draconians_grip_hammer(void)
+{
+    cok_character *a, *t;
+    dr_setup(&a, &t, 6, 5, 6, 10);
+    uint8_t row[16];
+    memcpy(row, game.item_types.type[6], sizeof row);
+    game.item_types.type[6][14] = 0; /* no ammunition: the weapon itself */
+    dr_weapon(a, 6, 0, 0, 0x79);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&want, 1000);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("loses his weapon") && game.vm.seed == want);
+    CHECK(a->item_count == 1 && a->slots[0] == 1 && game.lost_weapon_count == 0);
+    memcpy(game.item_types.type[6], row, sizeof row);
+    dr_end();
+}
+
+/* Signed arithmetic (78e4:3f58): a damage word of -6 (remainder 0) loses, -7 (remainder -1) does not; dexterity 2 (dex - 3
+ * is -1, a signed compare: any d20 passes) loses on a d20 of 1. Mutants: `% 3` unsigned (65530 leaves 1); the dexterity
+ * compared unsigned. */
+static void test_draconians_grip_negative(void)
+{
+    cok_character *a, *t;
+    dr_setup(&a, &t, 6, 5, -6, 2);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&want, 1000);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("loses his weapon") && game.vm.seed == want);
+    CHECK(game.lost_weapon_count == 1 && a->item_count == 0);
+    dr_end();
+    dr_setup(&a, &t, 6, 5, -7, 10);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = 5;
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == 5 && !LOGGED("loses") && a->item_count == 1);
+    dr_end();
+}
+
+/* 78e4:4830 (0xc7): the holder's combat target t saves (type 4, bonus -4: the save roll is d20 + the save bonus - 4, against
+ * the saving throw of type 4 at 10). A d20 of 14 saves (10 <= 10); 13 fails (9), so 3d6 are drawn and never read, then the
+ * holder's paralysis on t: the save of type 0 (a d20 of 1 fails) and 0x34, "paralyzed by poison", on t, not on the holder.
+ * A holder with a NULL target stops (78e4:4849). Mutants: bonus 0 or +4 (13 saves), no 3d6, the venom on the holder. */
+static void test_draconians_venom(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(a, 0xc7, 0, 0, false) != NULL);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 10);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 0, 10);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 0);
+    /* Made (14 - 4 = 10): nothing, one d20 drawn, nothing said. */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 14, 14});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && held(t) == NULL && !LOGGED("paralyzed"));
+    /* Event 3 runs it too; a failed save (13 - 4 = 9): 3d6, then t's save (1), 0x34 on t. */
+    game.vm.seed = seed_from(5, (const unsigned[]){20, 13, 13, 6, 1, 6, 6, 1, 6, 6, 1, 6, 20, 1, 1});
+    want = game.vm.seed;
+    cok_dice(&want, 1, 20);
+    cok_dice(&want, 3, 6);
+    cok_dice(&want, 1, 20);
+    for (unsigned k = 0; k < 4; ++k) cok_tp_random(&want, 1000); /* the flash of "paralyzed by poison" (four frames) */
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want);
+    CHECK(held(t) != NULL && held(a) == NULL && LOGGED("paralyzed by poison"));
+    CHECK(held(t)->duration == 10 && held(t)->value == 0x0c);
+    clear_effect(t, 0x34);
+    /* The NULL target: the save reads it (undefined). */
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:4849") != NULL);
+    a->combat->target = t->record;
+    battle_clear();
+}
+
+/* The grip with no selected member: the distance is worked out, then 07d4 stops (dqk 78e4:3f58, the selected member). */
+static void test_draconians_stops(void)
+{
+    cok_character *a, *t;
+    dr_setup(&a, &t, 6, 5, 6, 10);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.character = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "3f58") != NULL && strstr(game.effects.error, "ad67") != NULL);
+    dr_end();
+}
+
 int main(void)
 {
     struct stat st;
@@ -10803,6 +11049,12 @@ int main(void)
     test_undead_d_flags();
     test_undead_d_mummy();
     test_undead_d_gaze();
+    test_draconians_grip_lose();
+    test_draconians_grip_keep();
+    test_draconians_grip_hammer();
+    test_draconians_grip_negative();
+    test_draconians_venom();
+    test_draconians_stops();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
