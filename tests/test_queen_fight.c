@@ -9640,7 +9640,8 @@ static void test_undead_b_drain_ends(void)
 /* 78e4:158d after a drain: a fighter's memorised spells all go (no spells a day: the bytes cleared in both passes, to
  * memorise too). A mage of order 1 at level 4 drained to 3, memorising one more level-1 spell of list 2 than level 3's
  * spells a day: with the moon's phase 1 (one extra) or 2 (two) all are kept, with phase 0 the last is cleared; one to
- * memorise (bit 7) over the count is cleared whatever the moon (the second extra of phase 2 is not for it). An order past the moons' days is a cited stop. Mutants: the extra not
+ * memorise (bit 7) over the count is cleared whatever the moon (the second extra of phase 2 is not for it). A cleric (the
+ * extra unset) over the count of list 0 is cleared with no stop: the unset extra is read only for list 2. An order past the moons' days is a cited stop. Mutants: the extra not
  * read (the last always cleared); the second pass keeping its bytes. */
 static void test_undead_b_drain_forget(void)
 {
@@ -9675,6 +9676,22 @@ static void test_undead_b_drain_forget(void)
         CHECK(t->record[memo + a_day + 1] == 0);
     }
     cok_ecl_set_var_at(&game.vm, COK_VAR_MOONS, 0, 0);
+    /* A cleric (no mage level: the extra unset) over the count of list 0 (Bless): cleared, no stop. */
+    b_drain_duel(&a, &t, 0x65, 0);
+    b_set_level(t, 0, 5);
+    cok_field_set8_at(L, t->record, COK_FIELD_SCORE, COK_SCORE_WISDOM, 10);
+    CHECK(queen_spell_word(&game, 0x01, 0) == 0 && queen_spell_byte(&game, 0x01, 2) == 1);
+    cok_character model = *t;
+    b_set_level(&model, 0, 4);
+    char error[300];
+    CHECK(cok_queen_levels(&model, R, &game.item_types, error, sizeof error));
+    uint8_t a_day = cok_field_u8_at2(L, model.record, COK_FIELD_SPELLS_A_DAY, 0, 1);
+    CHECK(a_day > 0 && a_day < 0x40);
+    for (unsigned i = 0; i <= a_day; ++i) t->record[memo + i] = 0x01;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 0) == 4);
+    for (unsigned i = 0; i < a_day; ++i) CHECK(t->record[memo + i] == 0x01);
+    CHECK(t->record[memo + a_day] == 0);
     /* An order past the moons' days (7): stopped, cited. */
     b_drain_duel(&a, &t, 0x65, 0);
     b_set_level(t, 5, 4);

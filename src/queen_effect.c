@@ -662,9 +662,9 @@ static bool drain_experience(cok_adventure *game, const uint8_t *r, unsigned lev
  * (the spell table's word at +0 and byte at +2) in 36 words zeroed (2093:0015), against the spells a day of that list and
  * level (+0x166 + list * 9 + level): while short, counted; else, in the first pass, cleared unless the spells a day are not
  * 0, the moon's extra is not 0 and the list is 2, when the extra goes down; in the second pass cleared. The moon is read
- * only for a mage: one without a mage level over the count of list 2 reads the unset extra (undefined), as a count outside
- * the 36 words does (a list past 3, or level 0). An order of 0 or past the moons' days reads past the named variables:
- * stopped, cited. */
+ * only for a mage: one without a mage level over the count of list 2 reads the unset extra (undefined; off list 2 the byte
+ * is cleared whatever the extra), as a count outside the 36 words does (a list past 3, or level 0). An order of 0 or past
+ * the moons' days reads past the named variables: stopped, cited. */
 static bool drain_forget(cok_adventure *game, cok_character *t)
 {
     const cok_character_layout *L = cok_game_rules(game)->character;
@@ -690,22 +690,21 @@ static bool drain_forget(cok_adventure *game, cok_character *t)
             uint16_t list = queen_spell_word(game, id, LIST);
             uint8_t level = queen_spell_byte(game, id, LEVEL);
             long index = (long)list * 9 + level - 1;
-            if (list > 3 || level == 0 || level > 9 || index < 0 || index >= 36) {
+            if (index < 0 || index >= 36) {
                 cok_adventure_fail(game, COK_ECL_UNDEFINED, "memorised spell 0x%02x (list %u, level %u) is counted "
                                    "outside the 36 words (dqk 78e4:158d)", id, list, level);
                 return false;
             }
-            uint8_t a_day = cok_field_u8_at2(L, r, COK_FIELD_SPELLS_A_DAY, list, level);
+            /* +0x166 + list * 9 + level: the spells a day's first byte (+0x167) plus the count's index. */
+            uint8_t a_day = r[cok_field_offset(L, COK_FIELD_SPELLS_A_DAY) + (size_t)index];
             if (counts[index] < a_day) {
                 ++counts[index];
-            } else if (pass == 1 || a_day == 0) {
-                r[at + i] = 0;
+            } else if (pass == 1 || a_day == 0 || extra == 0 || list != 2) {
+                r[at + i] = 0; /* an unset extra decides nothing off list 2: 0 or not, the byte is cleared */
             } else if (extra < 0) {
-                cok_adventure_fail(game, COK_ECL_UNDEFINED, "a spell over the count of one without a mage level reads "
-                                   "the unset moon's extra (dqk 78e4:158d, [bp-1] at 16b0)");
+                cok_adventure_fail(game, COK_ECL_UNDEFINED, "a list 2 spell over the count of one without a mage level "
+                                   "reads the unset moon's extra (dqk 78e4:158d, [bp-1] at 16b0)");
                 return false;
-            } else if (extra == 0 || list != 2) {
-                r[at + i] = 0;
             } else {
                 --extra;
             }
