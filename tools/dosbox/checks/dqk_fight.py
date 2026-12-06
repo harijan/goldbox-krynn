@@ -8386,7 +8386,6 @@ ENGULF_COLD_HP = (ENGULF_MOUND_HP, 41)  # MOUND 2 (record 7) 49 -> 41: the cone 
 ENGULF_STRIKE = (4, 0x1AD549DA)         # WALKER's menu after BALTHIR's strike at MOUND 2: 4 draws past BALTHIR's menu
 ENGULF_STRIKE_HP = (ENGULF_MOUND_HP, 46)  # MOUND 2 after the strike: 49 -> 46 (the 7 halved by 0xaf)
 ENGULF_SQUID_COUNTS = (10, 12)          # the menus compared: after 10 E and after 12 E
-ENGULF_0X5D_STOP = "effect 0x5d (dqk 78e4:1347)"   # the not-yet-ported stop at the mound's tail (37a)
 ENGULF_ACTIVE = 0x18B                   # a record's ACTIVE byte (+0x18b)
 ENGULF_SQUID_WALKER = CAST_WALKER       # record 5, WALKER KEYS: the one the squid's engulf and smother hold
 ENGULF_MOUND_COUNTS = (22, 24, 25, 29)  # the engulf by 22 E (21 E has none), 24 E, 25 E (0xb1 2 -> 1), 29 E (the squeeze)
@@ -8415,12 +8414,6 @@ def engulf_cold(v, work, mound, opts):
             f"MOUND 2's hit points go from {ENGULF_MOUND_HP} to {ENGULF_COLD_HP[1]} and MOUND 1's stay {ENGULF_MOUND_HP} "
             "(the 0xae's half on a failed save)", f"{hp}")
     p = turn_port(work, mound, "engulf-cold", MAGES_CONE_KEYS, entry=entry)
-    if ENGULF_0X5D_STOP in (p["last"] or ""):
-        # The MOUND's effect 0x5d (its fire row, dqk 78e4:1347) is part 37a's and not on this base: the tail's turn mark is
-        # never written, so only the original's side is compared here. Once 37a is merged this case compares the mark too.
-        v.ok("eclplay stops at the MOUND's effect 0x5d (dqk 78e4:1347, part 37a's row, not on this base) before the tail's "
-             "turn mark, which is not compared", p["last"])
-        return
     mark = undead_a_mark(v, p, ENGULF_COLD_MARK, "Cone of Cold's tail", MAGES_CONE_KEYS)
     if mark is None:
         return
