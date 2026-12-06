@@ -931,8 +931,9 @@ const cok_rules cok_rules_dark_queen = {
             .count = 0xe6, /* ids 0-0xe5; 0x80, 0x90 and 0x9d are never filled */
             .handlers = cok_dark_queen_effect_handlers,
             /* 148f:0512's lists (events 1-0x18), 0369's shared ids (Prayer in 6 squares),
-             * 02ed's pending list, 2a6d's immunity (the record's +0xc8), 0369's 0xd4 (the
-             * selected record), the stat recompute (1dfc), and 19c2's pool of 400 nodes (DS:bd51). */
+             * 02ed's pending list, 2a6d's immunity (the record's +0xc8), 0512's and 0369's 0xd4
+             * (looked for on the combat target, run for the selected record), the stat recompute
+             * (1dfc), and 19c2's pool of 400 nodes (DS:bd51). */
             .events = cok_dark_queen_event_lists,
             .event_count = 0x19,
             .shared = cok_dark_queen_shared,

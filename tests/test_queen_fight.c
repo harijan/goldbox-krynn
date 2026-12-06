@@ -12357,6 +12357,292 @@ static void test_aurak_no_target(void)
     battle_clear();
 }
 
+/* part 37h: the EYE OF THE DEEP's ray (0xd1, ev 0x0e), the GIANT ANEMONE's sting (0xd3, ev 2 and 3) and acid (0xd4), the
+ * troll's regeneration (0xb5, ev 0x13), and the acid's word type in the damage text (queen_cast_damage_typed). A save
+ * is forced to fail by effect 0x76 (queen_save rolls 1), and a type-0 save at 0 is made unless the roll is 1; the seeds
+ * are searched where the outcome is wanted, as breath_seed does. */
+
+/* The type-0 saving throw at value (the type-4 one at 21, so a save of the wrong type is not made). */
+static void sea_save(cok_character *x, uint8_t value)
+{
+    cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 0, value);
+    cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 4, 21);
+    cok_field_set8(R->character, x->record, COK_FIELD_SAVE_BONUS, 0);
+}
+
+/* The save always fails: effect 0x76 (queen_save's roll of 1). */
+static void sea_fail(cok_character *x)
+{
+    CHECK(cok_character_add_effect(x, 0x76, 0, 0, false) != NULL);
+}
+
+/* The first seed (from 1) at which the eye's ray, from d (breath_set's holder, side 1) at the two party members b and c
+ * (side 0), finds both and stuns each for 5 minutes or more (2d4: a 1d4 never does). b's save fails (made_b false) or is
+ * made (type 0 at 0 and a roll other than 1); c's always fails. */
+static uint32_t sea_eye_seed(bool made_b)
+{
+    for (uint32_t s = 1; s <= 2000; ++s) {
+        cok_character *b, *c;
+        cok_effect *n;
+        cok_character *d = breath_set(&b, &c, 0xd1, 0, &n);
+        if (made_b) sea_save(b, 0);
+        else sea_fail(b);
+        sea_fail(c);
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (game.spell_target_count != 2 || held(c) == NULL || held(c)->duration < 5) continue;
+        if (made_b ? (held(b) == NULL && LOGGED("is Unaffected")) : (held(b) != NULL && held(b)->duration >= 5))
+            return s;
+    }
+    CHECK(!"no seed in 1..2000 stuns the two with 5 minutes or more");
+    return 0;
+}
+
+/* 78e4:4bec (0xd1): the aim finds b and c, "gazes" and each failed save takes 0x34 for 2d4 minutes, value 0xff (the
+ * flow's 0x34 of value 6 is the EYE's Hold Person, docs/checks.md), the stun's text; a made save (b) says "is Unaffected" and takes nothing. The turn
+ * ends, the images flag is clear, the damage type is 0. The side and aim stops are the next two tests. */
+static void test_sea_eye(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    uint32_t s = sea_eye_seed(false);
+    cok_character *d = breath_set(&b, &c, 0xd1, 0, &n);
+    sea_fail(b);
+    sea_fail(c);
+    game.vm.seed = s;
+    game.effects.rolls.damage_type = 0x10;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gazes") && game.spell_target_count == 2);
+    CHECK(held(b) != NULL && held(c) != NULL && LOGGED("is stunned by the Eye of the Deep's Blinding Ray"));
+    CHECK(held(b)->value == 0xff && held(c)->value == 0xff && !held(b)->on_remove);
+    CHECK(held(b)->duration >= 5 && held(b)->duration <= 8 && held(c)->duration >= 5 && held(c)->duration <= 8);
+    CHECK(d->combat->initiative == 0 && game.effects.rolls.images == 0 && game.effects.rolls.damage_type == 0);
+    /* b's save made (a seed where it is made): b is unaffected and takes nothing, c is stunned still. */
+    /* The first seed at which b's type-0 save is made is 1 (pinned: under a wrong save type the search finds another). */
+    CHECK(sea_eye_seed(true) == 1);
+    s = 1;
+    d = breath_set(&b, &c, 0xd1, 0, &n);
+    sea_save(b, 0);
+    sea_fail(c);
+    game.vm.seed = s;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is Unaffected") && held(b) == NULL && held(c) != NULL && held(c)->duration >= 5);
+    /* No one to aim at (b and c on the eye's own side, so no enemy is listed for the aim): nothing said, the turn kept, the
+     * images flag clear. */
+    d = breath_set(&b, &c, 0xd1, 0, &n);
+    set_side(b, 1);
+    set_side(c, 1);
+    game.vm.seed = s;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("gazes") && d->combat->initiative == 5 && game.effects.rolls.images == 0);
+    battle_clear();
+}
+
+/* The eye's side test: a combatant of the eye's own side on the line (c, side 1) cancels the ray: no words, no stun, the turn
+ * kept, the images flag clear. */
+static void test_sea_eye_side(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    uint32_t s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        cok_character *d = breath_set(&b, &c, 0xd1, 0, &n);
+        set_side(c, 1);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (game.spell_target_count == 2) s = t;
+    }
+    CHECK(s != 0);
+    cok_character *d = breath_set(&b, &c, 0xd1, 0, &n);
+    set_side(c, 1);
+    game.vm.seed = s;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("gazes") && held(b) == NULL && held(c) == NULL && d->combat->initiative == 5);
+    CHECK(game.effects.rolls.images == 0);
+}
+
+/* 78e4:4def (0xd3, the GIANT ANEMONE's sting, ev 2): the holder's combat target (not a stale rolls.target, which the sting
+ * sets) with a failed save takes 1d6 onto the damage word (drawn after the save), then 0x34 for 3d6 minutes, value 0x0c,
+ * "paralyzed by poison". A made save draws the save's d20 only. */
+static void test_sea_sting(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(a, 0xd3, 0, 0, false) != NULL);
+    a->combat->target = t->record;
+    game.effects.rolls.target = a->record; /* stale: the sting reads the combat target */
+    game.effects.rolls.amount16 = 5;
+    game.effects.rolls.amount = 5;
+    sea_fail(t);
+    uint32_t s0 = 1234, x = s0;
+    cok_dice(&x, 1, 20);
+    uint8_t d6 = cok_dice(&x, 1, 6);
+    uint16_t minutes = cok_dice(&x, 3, 6);
+    uint32_t want = x;
+    for (unsigned k = 0; k < 4; ++k) cok_tp_random(&want, 1000); /* the flash of the text (four frames) */
+    game.vm.seed = s0;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 5 + d6);
+    CHECK(held(t) != NULL && held(t)->duration == minutes && held(t)->value == 0x0c && !held(t)->on_remove);
+    CHECK(LOGGED("paralyzed by poison") && game.vm.seed == want && game.effects.rolls.target == t->record);
+    CHECK(held(a) == NULL);
+    clear_effect(t, 0x34);
+    /* A made save (type 0 at 0, a roll other than 1: the seed's first d20 is 2 to 20): one d20 drawn, nothing added to the
+     * damage, no stun. */
+    clear_effect(t, 0x76);
+    sea_save(t, 0);
+    uint32_t made = seed_from(1, (const unsigned[]){20, 2, 20});
+    game.effects.rolls.amount16 = 5;
+    game.vm.seed = made;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK);
+    uint32_t one = made;
+    cok_dice(&one, 1, 20);
+    CHECK(game.vm.seed == one && game.effects.rolls.amount16 == 5 && held(t) == NULL && !LOGGED("paralyzed"));
+    /* No combat target: the save reads it (undefined). */
+    a->combat->target = NULL;
+    game.effects.rolls.target = t->record;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "4e10") != NULL);
+    battle_clear();
+}
+
+/* 78e4:4e63 (0xd4, the GIANT ANEMONE's acid, ev 2): the event on the attacker (a, the selected member) finds 0xd4 on a's
+ * combat target (t, the struck ANEMONE: 0512's 0xd4), and a, next to t, with damage 9 (at most 15) is squirted: "is
+ * squirted by anemone's acid!", 3d4 on a with the text "from Acid", and the damage type restored after. 0xd4 on the
+ * attacker itself is not found (an ANEMONE striking one without it squirts no one). Damage 16 is nothing; a target 2
+ * squares away (distance 2) is nothing; no combat target finds nothing; no combat record is read through NULL (a stop). */
+static void test_sea_acid(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 60);
+    CHECK(cok_character_add_effect(t, 0xd4, 0, 0, false) != NULL);
+    game.effects.rolls.amount16 = 9;
+    game.effects.rolls.amount = 9;
+    game.effects.rolls.damage_type = 0x10;
+    game.vm.seed = 4321;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is squirted by anemone's acid!"));
+    /* 3d4 on a (the say's draws come first, so the count is read back): 3 to 12, the text "from Acid". */
+    unsigned dealt = 60 - hp_of(a);
+    char text[64];
+    snprintf(text, sizeof text, "takes %u points of damage from Acid", dealt);
+    CHECK(dealt >= 3 && dealt <= 12 && LOGGED(text) && hp_of(t) == 10);
+    CHECK(game.effects.rolls.damage_type == 0x10 && game.effects.rolls.target == a->record);
+    /* 0xd4 on the attacker, not on its target: not found, nothing. */
+    clear_effect(t, 0xd4);
+    CHECK(cok_character_add_effect(a, 0xd4, 0, 0, false) != NULL);
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 60);
+    game.vm.seed = 77;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("squirted") && game.vm.seed == 77 && hp_of(a) == 60);
+    clear_effect(a, 0xd4);
+    CHECK(cok_character_add_effect(t, 0xd4, 0, 0, false) != NULL);
+    /* Damage 16 (above 15): nothing, no draw. */
+    game.effects.rolls.amount16 = 16;
+    game.vm.seed = 77;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("squirted") && game.vm.seed == 77 && hp_of(a) == 60);
+    /* No combat target (a blow always has one, 52db:18d6's 1a17): nothing found, nothing done. No combat record: read
+     * through NULL, a stop. */
+    a->combat->target = NULL;
+    game.effects.rolls.amount16 = 9;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && !LOGGED("squirted"));
+    a->combat->target = t->record;
+    cok_combat_record *keep = a->combat;
+    a->combat = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && strstr(game.effects.error, "148f:0745") != NULL);
+    a->combat = keep;
+    /* Distance 2 (the target two squares off): nothing. */
+    battle_clear();
+    duel_at(&a, &t, 7, 5);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 60);
+    CHECK(cok_character_add_effect(t, 0xd4, 0, 0, false) != NULL);
+    game.effects.rolls.amount16 = 9;
+    game.vm.seed = 77;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("squirted") && game.vm.seed == 77 && hp_of(a) == 60);
+    battle_clear();
+}
+
+/* queen_cast_damage_typed (148f:2214's text, the word type): 0x100 is "from Acid", 1 and 9 (the 8 masked) "from Fire", 0 and
+ * 8 "from Magic", 3 nothing (no source). queen_cast_damage with a byte is unchanged: 4 is "from Electricity". */
+static void test_sea_damage_text(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    static const struct { uint16_t type; const char *text; } cases[] = {
+        {0x100, "from Acid"}, {1, "from Fire"}, {9, "from Fire"}, {0, "from Magic"}, {8, "from Magic"}, {3, NULL},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 60);
+        b_reset();
+        CHECK(queen_cast_damage_typed(&game, t, 5, 0, false, cases[i].type) && game.vm.status == COK_ECL_OK);
+        if (cases[i].text != NULL) {
+            CHECK(LOGGED(cases[i].text) && LOGGED("takes 5 points of damage "));
+        } else {
+            CHECK(LOGGED("takes 5 points of damage ;") && !LOGGED("from"));
+        }
+    }
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 60);
+    b_reset();
+    game.effects.rolls.damage_type = 4;
+    CHECK(queen_cast_damage(&game, t, 5, 0, false) && LOGGED("from Electricity"));
+    battle_clear();
+}
+
+/* 78e4:3baa (0xb5, the troll's regeneration, ev 0x13): with enemies up (combat.sides[1] above 0) a hurt troll gets one hit
+ * point back ("is partially healed", and "is fully healed" when that makes it whole). At full hit points, or with no
+ * enemies, nothing. */
+static void test_sea_regenerate(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(a, 0xb5, 0, 0xff, false) != NULL);
+    cok_field_set8(R->character, a->record, COK_FIELD_MAX_HIT_POINTS, 10);
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 5);
+    game.combat.sides[1] = 1;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x13) && game.vm.status == COK_ECL_OK);
+    CHECK(hp_of(a) == 6 && LOGGED("is partially healed"));
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 9);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x13) && game.vm.status == COK_ECL_OK);
+    CHECK(hp_of(a) == 10 && LOGGED("is fully healed"));
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x13) && game.vm.status == COK_ECL_OK);
+    CHECK(hp_of(a) == 10 && !LOGGED("healed"));
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 5);
+    game.combat.sides[1] = 0;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x13) && game.vm.status == COK_ECL_OK);
+    CHECK(hp_of(a) == 5 && !LOGGED("healed"));
+    game.combat.sides[1] = 1;
+    battle_clear();
+}
+
 /* The stops: outside a battle the breath's list (dqk 78e4:259d outside combat, 5d71:07d7) and the bolts' aim (dqk
  * 2d99:0fd1, the camp's picker); with no one selected the aim reads 52db:1f78's caster through NULL (undefined). */
 static void test_aurak_stops(void)
@@ -12787,10 +13073,12 @@ static void test_spiders_bite(void)
     game.vm.mode = 5;
     cok_combat_record *block = a->combat;
     a->combat = NULL;
-    CHECK(cok_character_add_effect(a, 0x40, 0, 0, false) != NULL);
+    cok_effect *bite = cok_character_add_effect(a, 0x40, 0, 0, false);
+    CHECK(bite != NULL);
     game.vm.seed = keep = 9;
     b_reset();
-    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK && game.vm.seed == keep);
+    /* The handler alone: event 3's list now holds 0xd4, which reads the combat record through NULL (undefined). */
+    CHECK(cok_effects_run(&game.effects, a, 0x40, bite) && game.vm.status == COK_ECL_OK && game.vm.seed == keep);
     a->combat = block;
     battle_clear();
 
@@ -14446,6 +14734,13 @@ int main(void)
     test_pudding_venom();
     test_pudding_crippled();
     test_pudding_hardy();
+    /* part 37h: the EYE OF THE DEEP, the GIANT ANEMONE and the troll's regeneration */
+    test_sea_eye();
+    test_sea_eye_side();
+    test_sea_sting();
+    test_sea_acid();
+    test_sea_damage_text();
+    test_sea_regenerate();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

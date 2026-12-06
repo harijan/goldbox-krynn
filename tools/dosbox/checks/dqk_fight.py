@@ -244,7 +244,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
-                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding")
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -7953,10 +7953,11 @@ def undead_b_wait(box, traps, where):
     raise cokbox.BoxError(f"the original's trap at {where} is not reached after {TAIL_SECONDS} s")
 
 
-def undead_b_original(work, patched, tag, counts, verbose, items=False):
+def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E"):
     """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
     given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen, and with ITEMS
-    each record's item list (drop_list). Returns the first menu and the states by count."""
+    each record's item list (drop_list). FIRST is the keys typed at the first menu (E by default; part 37h's strike types
+    AIM_TARGET_KEYS there, counted as one). Returns the first menu and the states by count."""
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
                     files=L.files(patched)) as box:
         enter(box)
@@ -7965,7 +7966,7 @@ def undead_b_original(work, patched, tag, counts, verbose, items=False):
         handle = menu["handle"]
         t_menu = arm(box, handle, MENU)
         t_comp = arm(box, handle, COMPUTER)
-        box.keys("E")
+        box.keys(first)
         typed, stops, out = 1, 0, {}
         while True:
             stops += 1
@@ -9297,6 +9298,177 @@ def spore(v, work, opts):
     (Heal). The touch 0xb8 is the repo tests' (see the comment above)."""
     spore_burst(v, work, opts)
     spore_cure(v, work, opts)
+# Part 37h, the flow sea: the EYE OF THE DEEP (0xd1, 78e4:4bec: its ray at each fight turn), the GIANT ANEMONE's sting
+# (0xd3, 78e4:4def: on its own blows) and acid (0xd4, 78e4:4e63: 0512 finds it on the attacker's combat target, so a blow
+# that strikes an ANEMONE squirts the striker) and the 2 HEADED TROLL's regeneration (0xb5, 78e4:3baa: at the round's end).
+# Four cases, each the original against eclplay by number of keys:
+# - eye: two EYE OF THEs (MONCHA 15) on the open ground, E at every party menu: the states after 3, 6 and 11 E against
+#   melee_port's stops after the same E. Measured in the original (probe37.py breath 15 12, 2026-12-06): RandSeed 90, 136
+#   and 204 draws past the first menu; WALKER KEYS (record 5) holds 0x34 at 3 E with 6 minutes and value 6: the EYE's own
+#   Hold Person (0x17, cast in round 1, 849a:1e0d's value the caster level 6), not the ray; at 6 E WALKER is 69 -> 0 and
+#   inactive (slain helpless); BALTHIR 106 -> 101 by 11 E. The ray never fires here (its aim, 0x17's computer targets,
+#   is not done at either EYE's fight turns, in both): this case compares 0xd1's no-ray path only; the ray itself is
+#   repo-tested (test_sea_eye).
+# - anemone: BALTHIR's strike at GIANT ANEMONE 2 (MONCHA 16, Aim's Target: mages_strike, no changes): ANEMONE 2 (record 7)
+#   72 -> 65 by the blow (4 draws), then the acid on BALTHIR (the selected, his target next to him, 7 <= 15): "is squirted
+#   by anemone's acid!" and 3d4 = 9 "from Acid", BALTHIR 106 -> 97; WALKER's menu 13 draws past BALTHIR's (RandSeed
+#   949f681b). Measured with traps (reviewer, 2026-12-06): 78e4:4e63 and 4e97 are reached at 4 draws with DS:ad67 =
+#   BALTHIR; the sting (0xd3, 78e4:4def) is not run (it is on the attacker's own chain). ANEMONE 1 (record 6) keeps 72;
+#   nobody holds 0x34.
+# - sting: BALTHIR steps next to ANEMONE 2 and ends his turn (E after): the ANEMONE strikes him five times, the third and fifth
+#   sting (0xd3: the holder's combat target, type-0 save failed, 1d6 more, 0x34 for 3d6 minutes, value 0x0c); compared at
+#   ROLAND's menu and the next (sea_sting).
+# - troll: BALTHIR's strike at 2 HEADED TROLL 2 (MONCHA 42): the next menu 4 draws past the first (RandSeed 1ad549da), TROLL 2
+#   (record 7) 45 -> 28. The round's end: the menu after the strike and 5 more E (BALTHIR's next menu, round 2), where TROLL 2
+#   is back at 29 (one hit point, 0xb5).
+SEA_EYE = 15                              # MONCHA 15, EYE OF THE DEEP (LOAD MONSTER x10 in the scripts)
+SEA_ANEMONE = 16                          # MONCHA 16, GIANT ANEMONE (x9)
+SEA_TROLL = 42                            # MONCHA 42, 2 HEADED TROLL (x5)
+SEA_EYE_COUNTS = (3, 6, 11)               # E typed before the menus compared
+SEA_EYE_DRAWS = {3: (90, 0x39C291FC), 6: (136, 0x98BA8316), 11: (204, 0x52FFBAD2)}   # RandSeed draws and seed there
+SEA_STUN = 0x34                           # the paralysis (78e4:010d's turn end) Hold Person, the ray and the sting add
+SEA_EYE_STUN = [0x34, 6, 6, 0]            # WALKER KEYS's node at 3 E in the original: the EYE's Hold Person (level 6)
+SEA_EYE_HP_FIRST = {CAST_WALKER: 69, CAST_BALTHIR: 106}
+SEA_EYE_HP = {6: {CAST_WALKER: 0}, 11: {CAST_BALTHIR: 101}}
+SEA_EYE_ACTIVE = 0x18B                    # a record's active byte (0 for one who is down)
+SEA_SECOND = 7                            # the second monster's record (SHARKMAN 2's place)
+SEA_ANEMONE_DRAWS = (13, 0x949F681B)
+SEA_ANEMONE_HP = {CAST_BALTHIR: (106, 97), SEA_SECOND: (72, 65), 6: (72, 72)}
+SEA_TROLL_DRAWS = (4, 0x1AD549DA)
+SEA_TROLL_HP = (45, 28)
+SEA_TROLL_ROUND = 6                       # the keys typed at the round's end: the strike and 5 E
+SEA_TROLL_REGEN = 29                      # TROLL 2 at the round's end (28 + one hit point back)
+
+
+def sea_eye(v, work, glb, opts):
+    """The eye's flow: the original's menus after 3, 6 and 11 E (undead_b_original, E at each party menu) against eclplay's
+    stops after the same E (melee_port): RandSeed, records, blocks, turn list, effect chains and screen; the counts' facts
+    (SEA_EYE_*) in the original."""
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SEA_EYE)))
+    o = undead_b_original(work, patched, "sea-eye", SEA_EYE_COUNTS, opts.verbose)
+    first = o["menu"]
+    hp = {r: rec_byte(first["records"][r], HIT_POINTS) for r in SEA_EYE_HP_FIRST}
+    v.check(hp == SEA_EYE_HP_FIRST, f"the party's hit points at the first menu in the original are {SEA_EYE_HP_FIRST}",
+            f"{hp}")
+    for k in SEA_EYE_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the EYE OF THE DEEP's fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"sea-eye-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, first["seed"])
+        v.check((draws, s["seed"]) == SEA_EYE_DRAWS[k], f"the original's RandSeed at {tag} is {SEA_EYE_DRAWS[k][0]} draws "
+                f"past the first menu, at {SEA_EYE_DRAWS[k][1]:#x}", f"{draws} draws, {s['seed']:#x}")
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        if k == 3:
+            stun = [list(n) for n in s["chains"][CAST_WALKER] if n[0] == SEA_STUN]
+            v.check(stun == [SEA_EYE_STUN], f"WALKER KEYS holds the EYE's Hold Person 0x34 (6 minutes, value 6: the caster "
+                    f"level, flag 0) in the original at {tag}",
+                    f"{stun}")
+        for r, want in SEA_EYE_HP.get(k, {}).items():
+            got = rec_byte(s["records"][r], HIT_POINTS)
+            if want == 0:
+                v.check(got == 0 and rec_byte(s["records"][r], SEA_EYE_ACTIVE) == 0,
+                        f"record {r} is down (0 hit points, inactive) in the original at {tag}", f"{got}")
+            else:
+                v.check(got == want, f"record {r}'s hit points at {tag} in the original are {want}", f"{got}")
+        print(f"eclplay (sea eye, {k} E) ends {p['last']!r}", flush=True)
+
+
+def sea_anemone(v, work, glb, opts):
+    """BALTHIR's strike at GIANT ANEMONE 2 (mages_strike with no changes): the next menu (WALKER's) against eclplay's stop after
+    the same keys, the draws, the hit points (BALTHIR's blow on ANEMONE 2, the acid on BALTHIR) and no 0x34 anywhere."""
+    block = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SEA_ANEMONE)))
+    first, s = mages_strike(v, work, block, opts, "anemone", {},
+                            "BALTHIR's strike at GIANT ANEMONE 2 (the acid on the striker)")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == SEA_ANEMONE_DRAWS, f"the original's RandSeed at WALKER's menu after the strike is "
+            f"{SEA_ANEMONE_DRAWS[0]} draws past BALTHIR's, at {SEA_ANEMONE_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = {r: (rec_byte(first["records"][r], HIT_POINTS), rec_byte(s["records"][r], HIT_POINTS)) for r in SEA_ANEMONE_HP}
+    v.check(hp == SEA_ANEMONE_HP, "the hit points after the strike in the original are "
+            f"{ {r: f'{a} -> {b}' for r, (a, b) in SEA_ANEMONE_HP.items()} }", f"{ {r: f'{a} -> {b}' for r, (a, b) in hp.items()} }")
+    held = [i for i, chain in enumerate(s["chains"]) if any(n[0] == SEA_STUN for n in chain)]
+    v.check(not held, "no one holds 0x34 at WALKER's menu after the strike in the original", f"records {held}")
+
+
+def sea_troll(v, work, glb, opts):
+    """BALTHIR's strike at 2 HEADED TROLL 2 (Aim's Target), the next menu (WALKER's: 4 draws past his, TROLL 2 45 -> 28), and
+    the round's end: the menu after the strike and 5 E (BALTHIR's next menu), where TROLL 2 has one hit point back (0xb5).
+    eclplay's stops after the same keys are compared (RandSeed, records, blocks, turn list, effect chains, screen)."""
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SEA_TROLL)))
+    o = undead_b_original(work, patched, "sea-troll", (1, SEA_TROLL_ROUND), opts.verbose, first=AIM_TARGET_KEYS)
+    first = o["menu"]
+    for k, tag, typed in ((1, "the next menu after BALTHIR's strike at 2 HEADED TROLL 2 (WALKER's)", AIM_TARGET_KEYS),
+                          (SEA_TROLL_ROUND, "the round's end (BALTHIR's next menu, after the strike and 5 E)",
+                           AIM_TARGET_KEYS + "E" * (SEA_TROLL_ROUND - 1))):
+        s = o["stops"].get(k)
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = command_port(work, patched, f"sea-troll-{k}", typed, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, first["seed"])
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        if k == 1:
+            v.check((draws, s["seed"]) == SEA_TROLL_DRAWS, f"the original's RandSeed at {tag} is {SEA_TROLL_DRAWS[0]} draws "
+                    f"past BALTHIR's menu, at {SEA_TROLL_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+            hp = (rec_byte(first["records"][SEA_SECOND], HIT_POINTS), rec_byte(s["records"][SEA_SECOND], HIT_POINTS))
+            v.check(hp == SEA_TROLL_HP, f"TROLL 2 (record {SEA_SECOND}) goes {SEA_TROLL_HP[0]} -> {SEA_TROLL_HP[1]} at the "
+                    "strike in the original", f"{hp[0]} -> {hp[1]}")
+        else:
+            hp = rec_byte(s["records"][SEA_SECOND], HIT_POINTS)
+            v.check(hp == SEA_TROLL_REGEN, f"TROLL 2 (record {SEA_SECOND}) is at {SEA_TROLL_REGEN} hit points at {tag} in "
+                    "the original (one back by 0xb5)", f"{hp}")
+        print(f"eclplay (sea troll, {k} keys) ends {p['last']!r}", flush=True)
+
+
+SEA_STING_FIRST = "\\#51\\#51\\#51DE"    # BALTHIR's three steps next to ANEMONE 2, Done, End (one count)
+SEA_STING_COUNTS = (5, 6)                 # ROLAND's menu (round 1's last party menu), then the next one (TIMASALIN's)
+SEA_STING_HP = 95                         # BALTHIR at 5: 106 less five blows of the ANEMONE (1, 3, 4, 1, 2)
+SEA_STING_NODE = {5: [0x34, 11, 0x0C, 0], 6: [0x34, 10, 0x0C, 0]}   # BALTHIR's sting (the second, 3d6 = 11 minutes)
+
+
+def sea_sting(v, work, glb, opts):
+    """The anemone's own blows (0xd3, the sting): BALTHIR steps next to GIANT ANEMONE 2 and ends his turn, E at every party menu
+    after. The ANEMONE (initiative 6, after WALKER) strikes him five times (1, 3, 4, 1, 2); the third and the fifth sting
+    ("paralyzed by poison": 0x34, value 0x0c, the second replacing the first), so at ROLAND's menu (5 counts) BALTHIR has 95 and
+    [0x34, 11, 0x0c, 0], and 10 minutes at the next menu (6). Measured 2026-12-06 (reviewer). The original's menus after 5 and 6
+    counts against eclplay's stops after the same keys (RandSeed, records, blocks, turn list, effect chains, screen)."""
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SEA_ANEMONE)))
+    o = undead_b_original(work, patched, "sea-sting", SEA_STING_COUNTS, opts.verbose, first=SEA_STING_FIRST)
+    first = o["menu"]
+    for k in SEA_STING_COUNTS:
+        tag = f"the GIANT ANEMONE's fight, the menu after BALTHIR's End and {k - 1} E"
+        s = o["stops"].get(k)
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = command_port(work, patched, f"sea-sting-{k}", SEA_STING_FIRST + "E" * (k - 1), effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, first["seed"])
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        hp = rec_byte(s["records"][CAST_BALTHIR], HIT_POINTS)
+        v.check(hp == SEA_STING_HP, f"BALTHIR has {SEA_STING_HP} hit points at {tag} in the original", f"{hp}")
+        stun = [list(n) for n in s["chains"][CAST_BALTHIR] if n[0] == SEA_STUN]
+        v.check(stun == [SEA_STING_NODE[k]], f"BALTHIR holds the sting's 0x34 {SEA_STING_NODE[k]} at {tag} in the original",
+                f"{stun}")
+        print(f"eclplay (sea sting, {k} keys) ends {p['last']!r}", flush=True)
+
+
+def sea(v, work, opts):
+    """Part 37h's flow sea: the eye's fight (sea_eye), the acid on a strike at the anemone (sea_anemone), the anemone's own
+    blow (sea_sting) and the troll's regeneration (sea_troll), each against eclplay."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    sea_eye(v, work, glb, opts)
+    sea_anemone(v, work, glb, opts)
+    sea_sting(v, work, glb, opts)
+    sea_troll(v, work, glb, opts)
 
 
 def main():
@@ -9450,6 +9622,8 @@ def main():
         spore(v, work, opts)
     if "pudding" in flows:
         pudding(v, work, opts)
+    if "sea" in flows:
+        sea(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()

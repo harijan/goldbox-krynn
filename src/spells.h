@@ -464,6 +464,11 @@ typedef enum {
     COK_FX_QUEEN_DISIR_VENOM,       /* 0xce (78e4:49e4): a failed save cripples the target with 0xcf (events 2, 3) */
     COK_FX_QUEEN_CRIPPLED,          /* 0xcf (78e4:4a68): the attack roll 1 worse; removing removes a 0xcf (event 0x10) */
     COK_FX_QUEEN_HARDY_SAVE,        /* 0x61 (78e4:140c): the constitution's bonus to a type 4 or 2 save (event 0x0c) */
+    /* part 37h: the EYE OF THE DEEP's ray, the GIANT ANEMONE's sting and acid, the troll's regeneration */
+    COK_FX_QUEEN_EYE_RAY,           /* 0xd1 (78e4:4bec): the EYE's blinding ray at each fight turn: a type 0 save, 0x34 */
+    COK_FX_QUEEN_ANEMONE_STING,     /* 0xd3 (78e4:4def): the ANEMONE's sting after a blow: 1d6 more, 0x34 on a failed save */
+    COK_FX_QUEEN_ANEMONE_ACID,      /* 0xd4 (78e4:4e63): the acid on one striking the ANEMONE, word type 0x100 */
+    COK_FX_QUEEN_REGENERATE,        /* 0xb5 (78e4:3baa): the troll's regeneration at the round's end */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

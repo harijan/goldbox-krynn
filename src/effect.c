@@ -3263,15 +3263,42 @@ static bool listed(const uint8_t *ids, uint8_t id)
  * for Prayer (0x31), 1 for the others (6b30:08d8 around the holder,
  * which the original runs with the list it keeps in DS:6a33 saved and
  * restored, but not its count). */
+/* dqk 148f:0742: 0512 passes 0369 acting_id (0xd4) with the address of c's combat target
+ * (+0x40, then +0x0b), not c's: the node is looked for on the one c's blow struck (events 2
+ * and 3). *holder NULL for no target: 177e:1734 would read 0000:0004 (the INT 1 vector) as
+ * the chain, but a blow always has one (52db:18d6's 1a17 sets it), so only a test reaches
+ * it, and the port finds nothing. No combat record (read through NULL) or a target in no
+ * list: undefined. */
+static bool acting_holder(cok_effects *fx, cok_character *c, uint8_t id, cok_character **holder)
+{
+    *holder = NULL;
+    if (c->combat == NULL)
+        return fail(fx, "effect 0x%02x is looked for on the combat target of a record with no combat "
+                        "record, read through NULL (dqk 148f:0745)", id);
+    const uint8_t *t = c->combat->target;
+    if (t == NULL) return true;
+    for (size_t i = 0; i < fx->party->count; ++i)
+        if (fx->party->members[i]->record == t) {
+            *holder = fx->party->members[i];
+            return true;
+        }
+    return fail(fx, "effect 0x%02x is looked for on a combat target in no list (dqk 148f:0742)", id);
+}
+
 static bool dispatch_id(cok_effects *fx, cok_character *target, uint8_t id)
 {
     const cok_rules_effects *E = &fx->rules->effects;
+    bool acting = E->acting_id != 0 && id == E->acting_id;
+    if (acting) {
+        if (!acting_holder(fx, target, id, &target)) return false;
+        if (target == NULL) return true;
+    }
     cok_effect *effect = cok_character_find_effect(target, id);
     if (effect != NULL) {
         /* dqk 0369: a handler of acting_id gets the selected record (DS:ad67), with the
-         * target's node. */
+         * node of the combat target (acting_holder). */
         cok_character *who = target;
-        if (E->acting_id != 0 && id == E->acting_id) {
+        if (acting) {
             who = selected(fx, id);
             if (who == NULL) return false;
         }

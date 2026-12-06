@@ -1551,3 +1551,20 @@ checked list's #27, #29, #38, #70, #90, #123 and #124):
   text delay flag (`DS:4b59`, see [Library](library.md#library)) for every running text and
   types it, its frames showing the text grow as the original's
   screenshots do (#90).
+- `sea` (`dqk_fight.py`, part 37h, `make dqk-checks ARGS="--only dqk_fight-sea --jobs 2"`, COKBOX_DISPLAYS=204-207): four cases.
+  The EYE OF THE DEEP (MONCHA 15) x2 on the open ground, E at every party menu, the original's menus after 3, 6 and 11 E against
+  eclplay's stops after the same E: RandSeed (90, 136, 204 draws past the first menu), every record, combat block, turn list, effect
+  chains and screen agree at all three. The ray (0xd1) never fires in this fight, in either: its aim (the computer's Hold Person
+  targets) is not done at the EYEs' fight turns, so the case compares 0xd1's no-ray path; the ray is repo-tested. WALKER KEYS's 0x34
+  at 3 E (6 minutes, value 6) is the EYE's own Hold Person (cast in round 1, the node's value the caster level, 849a:1e0d). At 6 E
+  WALKER is down (slain helpless); BALTHIR 106 -> 101 by 11 E. The GIANT ANEMONE (MONCHA 16): BALTHIR's strike at ANEMONE 2
+  (`mages_strike`, no changes): his blow does 7 (72 -> 65, 4 draws), then the acid: 0512 looks for 0xd4 on the attacker's combat
+  target (148f:0742), so it is found on the ANEMONE he struck and run for the selected (BALTHIR): "is squirted by anemone's acid!",
+  3d4 = 9 "from Acid" (106 -> 97); WALKER's menu is 13 draws past BALTHIR's (0x949f681b), every record agrees, nobody holds 0x34.
+  Measured with traps: 78e4:4e63 and 4e97 reached at 4 draws with DS:ad67 BALTHIR, the sting (78e4:4def) not run. The sting:
+  BALTHIR steps next to ANEMONE 2 and ends his turn, E after; the ANEMONE strikes him five times (1, 3, 4, 1, 2), the third and the
+  fifth sting him ("paralyzed by poison", the second 0x34 replacing the first); at ROLAND's menu and the next, RandSeed, every record,
+  block, turn list, chain and screen agree, BALTHIR at 95 holding [0x34, 11, 0x0c, 0], then 10 minutes. The 2 HEADED
+  TROLL (MONCHA 42): BALTHIR's strike at TROLL 2 (record 7): the next menu is 4 draws past (0x1ad549da), TROLL 2 45 -> 28, every
+  record agrees; at the round's end (the strike and 5 E, BALTHIR's next menu) RandSeed 0xd15b3857 agrees and TROLL 2 is back at 29
+  in both (0xb5 measured).
