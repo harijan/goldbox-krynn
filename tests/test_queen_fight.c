@@ -10895,6 +10895,113 @@ static void test_breath_cone_stops(void)
     battle_clear();
 }
 
+/* Review of part 36a: each id's cone (7e76:12a1's width and length) pinned. d (side 1, maximum hit points 1) at 10, 12
+ * and seventeen of the party (255 hit points, above 0x53's 24d10 + 12, so no one falls) east of it, on its row (2 and 5
+ * to 10 away) and off it. At each seed tried the breath's targets must be queen_cone's for the id's width and length
+ * from d's cell to the aim's (spell_x, spell_y), and the geometry must tell that cone from the ones a width or a length
+ * off (else the next seed). 0xca draws first: a 1 is the paralysis (4 by 5; width 4 is width 3 in queen_cone, so not
+ * told apart), a 0 the cold (3 by 7). */
+static cok_character *breath_cone_spread(uint8_t id, cok_effect **node)
+{
+    static const int8_t cells[][2] = {{12, 12}, {15, 12}, {16, 12}, {17, 12}, {18, 12}, {19, 12}, {20, 12},
+                                      {14, 10}, {14, 14}, {16, 10}, {16, 14}, {18, 10}, {18, 14},
+                                      {17, 11}, {17, 13}, {15, 11}, {15, 13}};
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    cok_character *d = record('D', 1, 0);
+    place(d, 10, 12);
+    cok_field_set8(L, d->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, d->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(L, d->record, COK_FIELD_MAX_HIT_POINTS, 1);
+    for (size_t i = 0; i < sizeof cells / sizeof *cells; ++i) {
+        cok_character *m = record((char)('a' + i), 0, 0);
+        place(m, cells[i][0], cells[i][1]);
+        cok_field_set8(L, m->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(L, m->record, COK_FIELD_ICON, ICON_SLOT);
+        cok_field_set8_at(L, m->record, COK_FIELD_CREATURE_FLAGS, 1, 2);
+        cok_field_set8_at(L, m->record, COK_FIELD_SAVING_THROW, 3, 10);
+        cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, 255);
+    }
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    game.vm.mode = 5;
+    game.vm.character = d->record;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    game.effects.rolls.round = 0;
+    game.effects.rolls.images = 0;
+    d->combat->initiative = 5;
+    *node = cok_character_add_effect(d, id, 0, 0xff, false);
+    CHECK(*node != NULL);
+    return d;
+}
+
+/* queen_cone's targets from d's cell to the aim's cell for width w and length l, into list (count returned). */
+static unsigned breath_cone_list(cok_character *d, unsigned w, unsigned l, cok_character **list)
+{
+    int8_t x = cok_combat_x(&game.combat, d->record), y = cok_combat_y(&game.combat, d->record);
+    CHECK(queen_cone(&game, x, y, game.spell_x, game.spell_y, (uint8_t)w, (uint8_t)l));
+    memcpy(list, game.spell_targets, sizeof game.spell_targets);
+    return game.spell_target_count;
+}
+
+static void test_breath_cone_shapes(void)
+{
+    static const struct { uint8_t id; unsigned w, l; int branch; } kinds[] = {
+        {0x54, 3, 9, -1}, {0x53, 3, 9, -1}, {0x55, 3, 7, -1}, {0x60, 1, 6, -1}, {0xb4, 1, 8, -1},
+        {0xca, 4, 5, 1}, {0xca, 3, 7, 0}};
+    for (size_t k = 0; k < sizeof kinds / sizeof *kinds; ++k) {
+        const unsigned w = kinds[k].w, l = kinds[k].l, ws = w > 3 ? 3 : w;
+        const unsigned alt[][2] = {{ws == 1 ? 2 : ws - 1, l}, {ws, l - 1}, {ws, l + 1}};
+        bool found = false;
+        for (uint32_t i = 0; i < 4000 && !found; ++i) {
+            uint32_t t = 1 + i * 0x9e3779b9u, first = t;
+            if (kinds[k].branch >= 0 && cok_tp_random(&first, 2) != (uint32_t)kinds[k].branch) continue;
+            cok_effect *n;
+            cok_character *d = breath_cone_spread(kinds[k].id, &n);
+            game.vm.seed = t;
+            CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+            if (!LOGGED("breathes") || n->value != 2) continue;
+            cok_character *got[COK_PARTY_RECORDS + 1], *want[COK_PARTY_RECORDS + 1], *other[COK_PARTY_RECORDS + 1];
+            unsigned ng = game.spell_target_count;
+            memcpy(got, game.spell_targets, sizeof got);
+            unsigned nw = breath_cone_list(d, ws, l, want);
+            if (ng != nw || memcmp(got + 1, want + 1, ng * sizeof *got) != 0) continue;
+            bool told = true;
+            for (size_t a = 0; a < 3 && told; ++a) {
+                unsigned no = breath_cone_list(d, alt[a][0], alt[a][1], other);
+                told = no != nw || memcmp(other + 1, want + 1, nw * sizeof *want) != 0;
+            }
+            found = told;
+        }
+        CHECK(found);
+    }
+    battle_clear();
+}
+
+/* Review of part 36a: 0x53's damage is 24d10 + 12 drawn first (before the aim), exactly: the failed save takes it all,
+ * the made one half. */
+static void test_breath_cone_dice(void)
+{
+    for (uint32_t i = 0, hits = 0; i < 4000 && hits < 3; ++i) {
+        uint32_t t = 1 + i * 0x9e3779b9u, first = t;
+        unsigned want = (unsigned)cok_dice(&first, 0x18, 10) + 12;
+        cok_character *b, *c;
+        cok_effect *n;
+        cok_character *d = breath_set(&b, &c, 0x53, 0xff, &n);
+        cok_field_set8(R->character, b->record, COK_FIELD_HIT_POINTS, 255);
+        cok_field_set8(R->character, c->record, COK_FIELD_HIT_POINTS, 255);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (!LOGGED("breathes Fire") || game.spell_target_count != 2) continue;
+        unsigned lost_b = 255u - hp_of(b), lost_c = 255u - hp_of(c);
+        CHECK((lost_b == want || lost_b == want / 2) && (lost_c == want || lost_c == want / 2));
+        ++hits;
+    }
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -11118,6 +11225,8 @@ int main(void)
     test_breath_cone_baldric();
     test_breath_cone_protect();
     test_breath_cone_stops();
+    test_breath_cone_shapes();
+    test_breath_cone_dice();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

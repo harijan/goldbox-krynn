@@ -469,3 +469,9 @@ From part 36a (the dragons' cone breath, 2026-12-06):
 - **36a: the 0x53 breath's dice amount is 16-bit (24d10 + 12, at most 252).** The brief said it can pass 255;
   `cok_dice_count` returns a byte, so the maximum is 252. The port keeps a
   16-bit amount, which is unreachable for 24d10 and so not measured either way.
+- **36a: the cone's unwritten side byte.** Under `7e76:12a1`, when the cone's
+  centre line meets no one, `849a:19ff` reads its unwritten bp-5 byte. Under
+  12a1 that byte would come from `52db:1f78`'s frame (bp-9, the high byte of
+  the picked record's segment), not the 0xff that `queen_cone` assumes. Not
+  reached in 228 lone-target placements x 20 seeds (0x54, 0x55, 0xca, 0x60),
+  because Hold Person's reach is inside every cone.
