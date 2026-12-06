@@ -8351,7 +8351,9 @@ def mages(v, work, opts):
 # - mound strike: BALTHIR's strike at MOUND 2 by Aim's Target (AIM_TARGET_KEYS, saved game A unchanged): the mound's 0xaf
 #   halves the 7 to 3, 49 -> 46; WALKER's menu is 4 draws past BALTHIR's (RandSeed 1ad549da).
 # - mound engulf: SHAMBLING MOUND x2, E at every menu: MOUND 1 engulfs WALKER between 21 and 22 E (0xb0 on its two blows
-#   in slot 1): WALKER holds 0xb2 and 0xb1, MOUND 1 0xb3, at 22 E and 24 E (engulf_mound).
+#   in slot 1): WALKER holds 0xb2 and 0xb1, MOUND 1 0xb3, at 22 E and 24 E (engulf_mound); at 25 E (WALKER's turn begun) his
+#   0xb1 has counted down to 1; by 29 E MOUND 1's squeeze (0xb3 on its fight turn) has dropped him with its first blow: his
+#   0xb2 and 0xb1 and the mound's 0xb3 are gone and the mound's turn ended there (the squeeze's own 51c2:0c11).
 # - squid: GIANT SQUID x2 (MONCHA 17), E at every menu (undead_b_original with the counts 10 and 12), eclplay's stops by number.
 #   At 10 E WALKER KEYS (record 5) holds 0xb2 (held fast) and 0xb1 (smothering) and SQUID 2 (record 7) 0xb3 (the squeeze).
 #   At 12 E WALKER is dead (0 hit points, inactive) with no 0xb2 (the kill's battle-only removal) and 0xb1 and 0xb3 still
@@ -8368,9 +8370,11 @@ ENGULF_SQUID_COUNTS = (10, 12)          # the menus compared: after 10 E and aft
 ENGULF_0X5D_STOP = "effect 0x5d (dqk 78e4:1347)"   # the not-yet-ported stop at the mound's tail (37a)
 ENGULF_ACTIVE = 0x18B                   # a record's ACTIVE byte (+0x18b)
 ENGULF_SQUID_WALKER = CAST_WALKER       # record 5, WALKER KEYS: the one the squid's engulf and smother hold
-ENGULF_MOUND_COUNTS = (22, 24)         # the mound's engulf of WALKER by 22 E (21 E has none), and 24 E
+ENGULF_MOUND_COUNTS = (22, 24, 25, 29)  # the engulf by 22 E (21 E has none), 24 E, 25 E (0xb1 2 -> 1), 29 E (the squeeze)
+ENGULF_MOUND_SMOTHER = {22: 2, 24: 2, 25: 1}  # WALKER's 0xb1 value: 2d4 = 2, less 1 at his turn's start (event 0x0f)
+ENGULF_MOUND_SQUEEZE = 29               # the menu after MOUND 1's squeeze (ROLAND's): RandSeed e1816a5b, 16 draws past 25 E
 ENGULF_MOUND_HOLDER = 6                 # record 6, MOUND 1: the holder (0xb3)
-ENGULF_MOUND_HOLDER_SLOT = 6            # the holder's slot: the value of 0xb2 and 0xb3
+ENGULF_MOUND_HOLDER_SLOT = 6            # WALKER's combatant index (5837:0b79): the value of 0xb2 and 0xb3
 ENGULF_MOUND_WALKER_HP = 5              # WALKER at 22 E (the mound's two blows)
 
 
@@ -8468,9 +8472,11 @@ def engulf_squid(v, work, squid, opts):
 
 
 def engulf_mound(v, work, mound, opts):
-    """SHAMBLING MOUND x2, E at every menu, compared at 22 E and 24 E (engulf_stops). In the original MOUND 1 (record 6) engulfs
-    WALKER (record 5) with its two blows in slot 1 between 21 and 22 E: WALKER holds 0xb2 (held fast, value 6, the holder's
-    slot) and 0xb1 (smothering, value 2), at 5 hit points from 22, and MOUND 1 holds 0xb3 (the squeeze, value 6, flag 1)."""
+    """SHAMBLING MOUND x2, E at every menu, compared at 22, 24, 25 and 29 E (engulf_stops). In the original MOUND 1 (record 6)
+    engulfs WALKER (record 5) with its two blows in slot 1 between 21 and 22 E: WALKER holds 0xb2 (held fast, value 6: his own
+    combatant index) and 0xb1 (smothering, value 2), at 5 hit points from 22, and MOUND 1 holds 0xb3 (the squeeze, value 6,
+    flag 1). At 25 E (WALKER's turn begun, event 0x0f) his 0xb1 is 1. Between 25 and 29 E MOUND 1's squeeze (event 0x0e) drops
+    him with its first blow: 0xb2 and 0xb1 off him, 0xb3 off the mound, and the mound's turn ended (ROLAND's menu next)."""
     o = engulf_stops(v, work, mound, "engulf-mound", ENGULF_MOUND_COUNTS, "SHAMBLING MOUND", opts)
     for k in ENGULF_MOUND_COUNTS:
         s = o["stops"].get(k)
@@ -8482,10 +8488,17 @@ def engulf_mound(v, work, mound, opts):
         smother = [n for n in walker if n[0] == 0xB1]
         squeeze = [n for n in s["chains"][ENGULF_MOUND_HOLDER] if n[0] == 0xB3]
         hp = rec_byte(s["records"][ENGULF_SQUID_WALKER], HIT_POINTS)
+        if k == ENGULF_MOUND_SQUEEZE:
+            active = rec_byte(s["records"][ENGULF_SQUID_WALKER], ENGULF_ACTIVE)
+            v.check(hp == 0 and active == 0 and not held and not smother and not squeeze,
+                    f"MOUND 1's squeeze dropped WALKER by {tag} in the original: no 0xb2 or 0xb1 on him, no 0xb3 on the mound",
+                    f"hp {hp}, active {active}, walker {walker}, holder {s['chains'][ENGULF_MOUND_HOLDER]}")
+            continue
         v.check(len(held) == 1 and held[0][2] == ENGULF_MOUND_HOLDER_SLOT and len(smother) == 1 and
-                squeeze == [[0xB3, 0, ENGULF_MOUND_HOLDER_SLOT, 1]],
-                f"WALKER holds 0xb2 (value {ENGULF_MOUND_HOLDER_SLOT}) and 0xb1, and MOUND 1 holds 0xb3 (value "
-                f"{ENGULF_MOUND_HOLDER_SLOT}, flag 1) at {tag} in the original", f"walker {walker}, holder {s['chains'][ENGULF_MOUND_HOLDER]}")
+                smother[0][2] == ENGULF_MOUND_SMOTHER[k] and squeeze == [[0xB3, 0, ENGULF_MOUND_HOLDER_SLOT, 1]],
+                f"WALKER holds 0xb2 (value {ENGULF_MOUND_HOLDER_SLOT}) and 0xb1 (value {ENGULF_MOUND_SMOTHER[k]}), and MOUND 1 "
+                f"holds 0xb3 (value {ENGULF_MOUND_HOLDER_SLOT}, flag 1) at {tag} in the original",
+                f"walker {walker}, holder {s['chains'][ENGULF_MOUND_HOLDER]}")
         if k == ENGULF_MOUND_COUNTS[0]:
             v.check(hp == ENGULF_MOUND_WALKER_HP, f"WALKER's hit points are {ENGULF_MOUND_WALKER_HP} at {tag} in the original",
                     f"{hp}")

@@ -12312,6 +12312,12 @@ static void engulf_squeeze_reset(cok_character *a, cok_character *t, bool holder
  * t's 0xb2 and 0xb1 off, its movement again (base 12, hostile: 24); a target down before, or the holder down, the release:
  * 0xb2 and 0xb1 off t, its movement again and 0xb3 removed; a removal with the holder active: the release, and 0xb3 left to
  * the removal; no combatant at its index: removed with flag 0, undefined with flag 1 (the removal runs it again). */
+
+
+
+
+
+
 static void test_engulf_squeeze(void)
 {
     cok_character *a, *t;
@@ -12329,6 +12335,24 @@ static void test_engulf_squeeze(void)
     CHECK(LOGGED("M (from behind)")); /* the attack is from behind (the squeeze's 1) */
     CHECK(breath_turn_ended(a));
     CHECK(effects_of(a, 0xb3) == 1 && effects_of(t, 0xb2) == 1 && effects_of(t, 0xb1) == 1);
+    /* The target dropped by the squeeze's first blow (13 hit points; the thac0 0xff hits from behind; seed 17's first blow
+     * is 16, past 1d4, 1d8 and 2d6: slot 1's dice are 2d8): the second blow is not swung, so the strike leaves the turn going
+     * (slot 1's attacks left 1, slot 2's 0 though it held 1) and only the squeeze's own 51c2:0c11 ends it; then 0xb3 off the
+     * holder (its release first), 0xb2 and 0xb1 off t (3b5c-3ba6). */
+    engulf_squeeze_reset(a, t, true, true);
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 13);
+    cok_field_set8(L, a->record, COK_FIELD_THAC0, 0xff);
+    cok_field_set8_at(L, a->record, COK_FIELD_ATTACKS_LEFT, 2, 1);
+    game.vm.seed = 17;
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("M (from behind) Hitting for 16 points") && cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(cok_field_u8_at(L, a->record, COK_FIELD_ATTACKS_LEFT, 1) == 1 &&
+          cok_field_u8_at(L, a->record, COK_FIELD_ATTACKS_LEFT, 2) == 0);
+    CHECK(breath_turn_ended(a));
+    CHECK(effects_of(a, 0xb3) == 0 && effects_of(t, 0xb2) == 0 && effects_of(t, 0xb1) == 0);
+    cok_field_set8(L, a->record, COK_FIELD_THAC0, 10);
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 40);
+    cok_field_set8(L, t->record, COK_FIELD_STATUS, 0);
     /* The target down before: released, the movement 24, and 0xb3 removed. */
     engulf_squeeze_reset(a, t, true, false);
     CHECK(cok_effects_dispatch(&game.effects, a, 0x0e) && game.vm.status == COK_ECL_OK);
