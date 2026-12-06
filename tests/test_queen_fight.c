@@ -5966,8 +5966,8 @@ static void test_undead_a_poison(void)
 /* 0x7e (2117, the SPECTRAL MINION's; ev 0x0c): damage with bit 0x10 of its type (the byte at DS:bebd) makes the save roll
  * 0x14, whatever it was: through the save, a throw of 20 is made on a d20 of 2, and a d20 of 19 with a bonus of 3 (22) fails a
  * throw of 21 that it makes without the bit (the roll can go down). Natural 1s and 20s run no event. Not on events 6 and 9.
- * On event 0x0c's list 0x7e runs before 0x8f: a holder of both at a type 0 save rolls 0x64. A removed node of flag 1 runs it
- * (not applied_only). 0x8b's stoning gaze (7fd8:4250) leaves a 0x7e holder that fails its save, the real row run. */
+ * On event 0x0c's list 0x7e runs before 0x8f: a holder of both at a type 0 save rolls 0x64, at type 2 0x14. A removed node of
+ * flag 1 runs it (not applied_only). (0x8b's immunity on the real row is test_band_d3_gaze's.) */
 static void test_undead_a_save_20(void)
 {
     game.vm.mode = 5; /* the battle */
