@@ -455,7 +455,6 @@ From part 35 (the undead, 2026-12-05):
 - **36b: the NULL first target of Lightning Bolt (`7e76:10ab`, `5837:16dd`) is cited, not
   tested.** A done aim lists its cell's combatant in every layout tried, so the stop is
   unreached; the count-0 branch of the cone (`7e76:0ebf`) is unreached for the same reason.
-- **36b: four mutants survive the repo tests:** the lightning's damage type set after the
-  aim (the aim does not read it), its missile to target 1's cell (missiles are not logged),
-  its walk of 8 instead of 9 (the layouts tried do not pin the walk's length), and the cone's
+- **36b: two mutants survive the repo tests:** the lightning's missile to target 1's cell
+  (missiles are not logged, and a done aim's target 1 is on the spell's cell) and the cone's
   count-0 return. Each is an observation the tests do not make, not a wrong branch.

@@ -10749,20 +10749,22 @@ static void test_breath_wide_reach(void)
     battle_clear();
 }
 
-/* 7e76:10ab's bolt along the line from the aim's cell a (23, 5) away from the dragon (24, 5), to c (6, 5) on the same
- * line, far off: c holds 0x76 (its save fails, so the full 12 when hit). Over the seeds the bolt's hit roll hits c (28)
- * or misses (40), and c never takes half. (The walk's length is not pinned: a mutant of 8 for 9 survives this layout.) */
+/* 7e76:10ab's bolt of 9 (7fd8:1772's len: 18 half-cells of walk) from the aim's cell (a at 23, 5, the only enemy) away
+ * from the dragon (24, 5). c and d are on the dragon's side (never aimed at, but the bolt hits anyone): c at 14, 5 is 9
+ * cells on (the walk's last step reaches it), d at 13, 5 is 10 on (out of reach). Both hold 0x76 (the save fails: the
+ * full 12). A walk of 8 misses c; a walk of 10 hits d. */
 static void test_breath_bolt_reach(void)
 {
-    unsigned hits = 0;
-    for (uint32_t seed = 1; seed <= 60; ++seed) {
+    for (uint32_t seed = 1; seed <= 20; ++seed) {
         battle_clear();
         game.vm.mode = 5;
         cok_character *v = breath_actor('M', 1, 24, 5, 12);
-        breath_actor('A', 0, 23, 5, 40);
-        cok_character *c = breath_actor('C', 0, 6, 5, 40);
+        cok_character *a = breath_actor('A', 0, 23, 5, 40);
+        cok_character *c = breath_actor('C', 1, 14, 5, 40);
+        cok_character *d = breath_actor('D', 1, 13, 5, 40);
         cok_field_set8(R->character, v->record, COK_FIELD_MAX_HIT_POINTS, 12);
         CHECK(cok_character_add_effect(c, 0x76, 0, 0, false) != NULL);
+        CHECK(cok_character_add_effect(d, 0x76, 0, 0, false) != NULL);
         game.vm.character = v->record;
         game.effects.rolls.round = 0;
         v->combat->initiative = 5;
@@ -10771,11 +10773,12 @@ static void test_breath_bolt_reach(void)
         game.vm.seed = seed;
         log_text[0] = '\0';
         CHECK(cok_effects_run(&game.effects, v, 0x5b, n) && game.vm.status == COK_ECL_OK);
-        uint8_t hc = cok_field_u8(R->character, c->record, COK_FIELD_HIT_POINTS);
-        CHECK(hc == 40 || hc == 28);
-        hits += hc == 28;
+        CHECK(game.spell_x == 23 && game.spell_y == 5 && game.spell_targets[1] == a);
+        uint8_t ha = cok_field_u8(R->character, a->record, COK_FIELD_HIT_POINTS);
+        CHECK(ha == 28 || ha == 34);
+        CHECK(cok_field_u8(R->character, c->record, COK_FIELD_HIT_POINTS) == 28);
+        CHECK(cok_field_u8(R->character, d->record, COK_FIELD_HIT_POINTS) == 40);
     }
-    CHECK(hits > 0);
     battle_clear();
 }
 
@@ -10786,7 +10789,9 @@ static void test_breath_wide_steam(void)
     cok_character *v;
     cok_effect *n = breath_alone(&v, 0xcc, 0xff);
     game.vm.seed = 3;
+    game.effects.rolls.damage_type = 0;
     CHECK(cok_effects_run(&game.effects, v, 0xcc, n) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.damage_type == 0); /* 0f47: 0x20 only once the cone holds someone */
     /* round 0 sets the value to 3, and no breath takes it down: 3 is kept */
     CHECK(!LOGGED("breathes") && v->combat->initiative == 5 && n->value == 3);
     CHECK(game.effects.rolls.images == 0 && game.spell_target_count == 0);
@@ -10849,8 +10854,10 @@ static void test_breath_bolt_empty(void)
 {
     cok_character *v;
     cok_effect *n = breath_alone(&v, 0x5b, 0xff);
+    game.effects.rolls.damage_type = 0;
     CHECK(cok_effects_run(&game.effects, v, 0x5b, n) && game.vm.status == COK_ECL_OK);
     CHECK(!LOGGED("breathes") && !LOGGED("sound") && n->value == 3);
+    CHECK(game.effects.rolls.damage_type == 0x24); /* 10d7: set before the aim, kept when it finds no one */
     CHECK(v->combat->initiative == 5 && game.spell_target_count == 0);
     battle_clear();
 }
