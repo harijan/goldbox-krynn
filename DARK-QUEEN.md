@@ -242,9 +242,8 @@ helpers in between. They are rough.
 
   0x84's routine (`78e4:213a`) is 0x9b's too, so 35b ports both rows (0x9b
   is listed under 35b, not 38).
-- **Cited labels move with this split.** In the code: 0x40 (`78e4:0e7d`) is
-  part 37, not 35; 0x70 (`78e4:1b39`) is part 37, not 36; 0x65 (`7e76:093b`)
-  is part 35, not 38. 0x41 stays part 38.
+- **Cited labels move with this split.** In the code: 0x70 (`78e4:1b39`) is
+  part 37, not 36; 0x65 (`7e76:093b`) is part 35, not 38. 0x41 stays part 38.
 - **Part 36's sub-parts** (scoped 2026-12-06). The part's 16 ids run 12
   routines of about 3.2 KB, not 2.3: 736 bytes of that is 0x97, which nothing
   reaches. All six sub-parts run in parallel and are merged in pairs: a with
@@ -425,8 +424,10 @@ From part 35 (the undead, 2026-12-05):
   flow the plan meant) is left to the coordinator, since it is one constant
   in `undead_a`'s set-up.
 - **35a: repo tests only.** 0x7e's roll of 0x14 needs damage of type 0x10,
-  which only 0x46 (`78e4:0fbb`, inside its routine at `0f6b`: 37b), 0x72
-  (`1c59`) and 0x7c (`7e76:11fc`) write (parts 37, 38 and 35d). 0x8f's roll
+  which 0x46 (`78e4:0fbb`, inside its routine at `0f6b`) now writes (37b: the
+  gaze's save on a 0x7e holder, `test_spiders_gaze`). The flow `spiders` does not
+  reach 0x7e (its optional case, the hulk on a 0x7e holder, was not run). 0x72
+  (`1c59`) and 0x7c (`7e76:11fc`) write it too (parts 38 and 35d). 0x8f's roll
   of 0x64 needs a save of type 0, and every save the port makes is of type 4
   or 1. 0x8a needs Confusion's 0x23 (band c2's Confusion has no flow either).
 - **35a: the save roll is compared in the original only.** 0x8f at event 9
@@ -550,3 +551,10 @@ From part 36f (the AURAKs' breath and bolt, 2026-12-06):
   nothing re-adds 0x97 with flag 1. If part 38 finds an item that carries it, or
   DQK's timer walk turns out to remove through 017d with the handler (a node's
   minutes running out in a battle round, not measured), a flow becomes possible.
+
+From part 37b (the spiders' poison and the UMBER HULK's gaze, 2026-12-06):
+
+- **37b: the gaze's aim takes the selected member as caster.** The aim is Poison's targeting (`queen_targets` for 0x44, DS:c6ed), which pushes `(&done, 1, 0x44)` only. The caster is the selected member (DS:ad67), not the holder, and the code follows that.
+- **37b: the gaze's distance-2 branch has no test.** `queen_targets` for 0x44 never picked a victim two squares away over 300 seeds (along a row and a diagonal), so the real aim never reaches the distance test (`51c2:0b26`, below 2).
+- **37b: two cases are repo tests only.** The UMBER HULK on a 0x7e holder (the save rolls 20, no 0x23) and the ENORMOUS SPIDER's 0x40 in the second slot (event 3) are not in flow `spiders`.
+- **37b: the failed bite's exact draw count is not pinned.** `cok_cast_add_effect`'s say and the kill's waits draw, so `test_spiders_bite` asserts the outcome and the save roll, not the RandSeed after a failed save.
