@@ -1078,6 +1078,32 @@ static bool gaze(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 36c: the mages' fire touch (0x79, 0x6c) and the BAKALI's cold (0xc0), and the mages' mind guard (0x7b). The fire touch's
+ * statics are mage_ named (sibling sub-parts). */
+
+/* 7e76:0ad9 (0x79, and 0x6c, which shares it; ev 2 and 3: the attacker after its hit). In a battle the target of the holder's
+ * combat record (+0x40, then +0x0b) takes 2d6 of fire and magic (damage type 9, DS:bebd) after a saving throw of type 4 and
+ * bonus 0 (148f:1886: the save is drawn first). A made save halves the damage (148f:2214's kind 2); the dice count is kept
+ * (DS:b7f4). Outside a battle nothing, and no draw. A NULL target does nothing. A NULL combat record is read through NULL
+ * (undefined). Not effect.c's h_fire_touch: that draws before its save and saves type 0. */
+static bool mage_fire_touch(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    if (c->combat == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0ad9 reads the holder's combat block (+0x40) through NULL");
+        return false;
+    }
+    cok_character *t;
+    if (!hit_target(game, c->combat->target, "dqk 7e76:0ad9", &t)) return false;
+    if (t == NULL) return true;
+    r->damage_type = 9;
+    bool made;
+    if (!queen_save(game, t, 4, 0, &made)) return false;
+    uint8_t total = cok_dice_count(&game->vm.seed, 2, 6, &r->dice);
+    return queen_cast_damage(game, t, total, 2, made);
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1234,6 +1260,22 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return mummy_fear(game, c);
     case COK_FX_QUEEN_GAZE:
         return gaze(game, c);
+    /* part 36c: the mages' fire touch 0x79 and 0x6c, the mind guard 0x7b, the BAKALI's cold 0xc0 */
+    case COK_FX_QUEEN_FIRE_TOUCH:
+        return mage_fire_touch(game, c);
+    case COK_FX_QUEEN_MIND_GUARD:
+        /* 78e4:20dd (0x7b; ev 9): 00a1(0x0b), 00a1(0x23), 00a1(0x34), 00a1(0x44), 00a1(0x6f): an effect being added is cancelled. */
+        cancel(game, 0x0b);
+        cancel(game, 0x23);
+        cancel(game, 0x34);
+        cancel(game, 0x44);
+        cancel(game, 0x6f);
+        return true;
+    case COK_FX_QUEEN_COLD_WEAK:
+        /* 78e4:4207 (0xc0; ev 6): with bit 2 of the damage type (DS:bebd, cold) the damage word grows by a fifth of itself (the
+         * fifth a signed word: idiv, so -7 is -8). */
+        if ((r->damage_type & 2) != 0) set_damage(game, (int16_t)(r->amount16 + (int16_t)r->amount16 / 5));
+        return true;
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

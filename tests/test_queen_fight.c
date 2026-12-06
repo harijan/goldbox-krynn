@@ -10587,6 +10587,144 @@ static void test_undead_d_gaze(void)
     battle_clear();
 }
 
+/* part 36c: the mages' and the BAKALI's effects (queen_effect.c). The fire touch 7e76:0ad9 (0x79, and 0x6c, which shares it) at
+ * the holder's combat target: the target's type 4 save (bonus 0; the record's type 4 word 10, its type 0 word 20 so a
+ * wrong type shows), then 2d6, the damage type 9, the dice count 2 (DS:b7f4), halved by a made save. The save's d20 is
+ * drawn before the dice: the seed is after three draws. Nothing outside a battle, with no target (no draw) or NULL
+ * combat record (a stop). */
+static void mage_hit_setup(cok_character **a, cok_character **t)
+{
+    const cok_character_layout *L = R->character;
+    duel(a, t);
+    game.vm.mode = 5;
+    (*a)->combat->target = (*t)->record;
+    cok_field_set8_at(L, (*t)->record, COK_FIELD_SAVING_THROW, 0, 20);
+    cok_field_set8_at(L, (*t)->record, COK_FIELD_SAVING_THROW, 4, 10);
+    cok_field_set8(L, (*t)->record, COK_FIELD_SAVE_BONUS, 0);
+    cok_field_set8(L, (*t)->record, COK_FIELD_MAX_HIT_POINTS, 60);
+    cok_field_set8(L, (*t)->record, COK_FIELD_HIT_POINTS, 60);
+}
+
+static void test_mages_fire_touch(void)
+{
+    const cok_character_layout *L = R->character;
+    static const struct { uint8_t event; uint8_t id; } ev[] = {{2, 0x79}, {3, 0x79}, {3, 0x6c}};
+    for (size_t k = 0; k < sizeof ev / sizeof *ev; ++k) {
+        cok_character *a, *t;
+        mage_hit_setup(&a, &t);
+        CHECK(cok_character_add_effect(a, ev[k].id, 0, 0, false) != NULL);
+        /* Made (d20 15 against 10): 2d6 of 4 and 3 (drawn after the save's d20) is 7, halved to 3. */
+        game.vm.seed = seed_from(3, (const unsigned[]){20, 15, 15, 6, 4, 4, 6, 3, 3});
+        b_reset();
+        set_rolls(0, 0, 0);
+        game.effects.rolls.dice = 0;
+        CHECK(cok_effects_dispatch(&game.effects, a, ev[k].event) && game.vm.status == COK_ECL_OK);
+        CHECK(cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 57);
+        CHECK(game.effects.rolls.damage_type == 9 && game.effects.rolls.dice == 2 && game.effects.rolls.save_roll == 15);
+        /* Failed (d20 5): 2d6 of 7 in full, and the type 4 save is the one checked (type 0 would fail it at 15 too). */
+        cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 60);
+        game.vm.seed = seed_from(3, (const unsigned[]){20, 5, 5, 6, 4, 4, 6, 3, 3});
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, ev[k].event) && game.vm.status == COK_ECL_OK);
+        CHECK(cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 53 && game.effects.rolls.save_roll == 5);
+    }
+    /* Outside a battle: nothing, no draw. */
+    cok_character *a, *t;
+    mage_hit_setup(&a, &t);
+    CHECK(cok_character_add_effect(a, 0x79, 0, 0, false) != NULL);
+    game.vm.mode = 0;
+    game.vm.seed = 5;
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && game.vm.seed == 5);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 60);
+    /* No target: nothing, no draw. */
+    game.vm.mode = 5;
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && game.vm.seed == 5);
+    /* A NULL combat record: read through NULL, a stop. */
+    a->combat->target = t->record;
+    cok_combat_record *keep = a->combat;
+    a->combat = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "dqk 7e76:0ad9 reads the holder's combat block") != NULL);
+    a->combat = keep;
+    battle_clear();
+}
+
+/* part 36c: 78e4:20c9 (0x7a, the armour: ev 0x0b; no flag test). AC and AC behind rise by 4 (the row's value) on the event, and
+ * again when the node is removed, whatever its flag (the handler adds on every run). Mutants: applied_only; AC alone. */
+static void test_mages_armour(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *a, *t;
+    duel(&a, &t);
+    cok_field_set8(L, t->record, COK_FIELD_AC, 10);
+    cok_field_set8(L, t->record, COK_FIELD_AC_BEHIND, 12);
+    CHECK(cok_character_add_effect(t, 0x7a, 0, 0, false) != NULL);
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0b) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_AC) == 14 && cok_field_u8(L, t->record, COK_FIELD_AC_BEHIND) == 16);
+    cok_effect *e = cok_character_add_effect(t, 0x7a, 1, 0, true);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, t, e, 0x7a) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_AC) == 18 && cok_field_u8(L, t->record, COK_FIELD_AC_BEHIND) == 20);
+    battle_clear();
+}
+
+/* part 36c: 78e4:20dd (0x7b, the mind guard; ev 9: an effect being added). A pending 0x0b, 0x23, 0x34, 0x44 or 0x6f is cancelled
+ * (the damage word and the pending effect cleared); 0x3d (DKK's Mind Blank's) and 0x35 are kept. A removed node (flag 1) runs it
+ * too. Mutants: 0x3d for 0x44; the 0x6f dropped; applied_only. */
+static void test_mages_mind_guard(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(t, 0x7b, 0, 0, false) != NULL);
+    static const struct { uint8_t pending; bool cancelled; } cases[] = {
+        {0x34, true}, {0x44, true}, {0x3d, false}, {0x0b, true}, {0x23, true}, {0x6f, true}, {0x35, false},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        set_rolls(300, 0, 0);
+        game.effects.rolls.pending = cases[k].pending;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.vm.status == COK_ECL_OK);
+        if (cases[k].cancelled)
+            CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.amount == 0 && game.effects.rolls.pending == 0);
+        else
+            CHECK(game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == cases[k].pending);
+    }
+    set_rolls(300, 0, 0);
+    game.effects.rolls.pending = 0x44;
+    cok_effect *e = cok_character_add_effect(t, 0x7b, 1, 0, true);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, t, e, 0x7b) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.pending == 0);
+    set_rolls(0, 0, 0);
+    battle_clear();
+}
+
+/* part 36c: 78e4:4207 (0xc0, the BAKALI's cold; ev 6). With bit 2 of the damage type (cold, 0x0a, 0x22) the damage word grows by a
+ * fifth of itself, signed: 20 is 24, 4 is 4, -7 is -8; fire (0x21) and type 0 are unchanged. The byte follows. Mutants: `& 0x20`;
+ * unsigned division; a quarter. */
+static void test_mages_cold_weak(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(t, 0xc0, 0, 0, false) != NULL);
+    static const struct { uint8_t type; int16_t amount, want; } cases[] = {
+        {0x0a, 20, 24}, {0x22, 20, 24}, {0x0a, 4, 4}, {0x0a, -7, -8}, {0x21, 20, 20}, {0x00, 20, 20}, {0x09, 300, 300},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        set_rolls(cases[k].amount, cases[k].type, 10);
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+    }
+    /* A removed node (flag 1) runs it too. */
+    cok_effect *e = cok_character_add_effect(t, 0xc0, 1, 0, true);
+    set_rolls(20, 0x0a, 10);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, t, e, 0xc0) && game.effects.rolls.amount16 == 24);
+    set_rolls(0, 0, 0);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -10803,6 +10941,10 @@ int main(void)
     test_undead_d_flags();
     test_undead_d_mummy();
     test_undead_d_gaze();
+    test_mages_fire_touch();
+    test_mages_armour();
+    test_mages_mind_guard();
+    test_mages_cold_weak();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
