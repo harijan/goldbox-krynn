@@ -272,11 +272,11 @@ helpers in between. They are rough.
   unverified. The tests reach it by removing a flag-1 node
   (`cok_effects_remove`).
 
-  Magic resistance's stop cites `dqk 02ed` and `177e:1900` as if they were one
-  routine. They are not: `02ed` is the roll, and `177e:1900` is the caster
-  level, which `queen_caster_level` already ports. 02ed has no amount test,
-  and its chance (MR + 5 * (11 - level)) is a signed 16-bit word, where COK's
-  is a byte.
+  Magic resistance (36e) cited `dqk 02ed` and `177e:1900` as one routine: the
+  stop was `02ed`'s roll, and `177e:1900` is the caster level, which
+  `queen_caster_level` already ported. Now the roll runs at the level through
+  the effects' `spell_level` hook. 02ed has no amount test, and its chance
+  (MR + 5 * (11 - level)) is a signed 16-bit word, where COK's is a byte.
 
 ## Size
 
@@ -367,11 +367,13 @@ From part 33 (spell band d, 2026-11-24):
 
 From part 35 (the undead, 2026-12-05):
 
-- **35a: the SPECTRAL MINION is no spell fixture yet.** Its magic resistance
-  of 20 (MONCHA 21, +0xcc) stops every spell's event 6 or 9 at the unported
-  roll (dqk 02ed), and a hit runs its 0x67 (part 35c). `undead_a` puts 0x7e
-  and 0x8e on WALKER's node 0 instead. Once 02ed is ported, a save on the
-  minion is the 0x7e flow the plan meant.
+- **35a: the SPECTRAL MINION is a spell fixture now (36e).** Its magic
+  resistance of 20 (MONCHA 21, +0xcc) stopped every spell's event 6 or 9 at
+  the unported roll (dqk 02ed); 36e ports it, and the `resist` flow runs
+  band b4's Cone of Cold on it (not resisted: 92 -> 75). The 35a flow `undead_a`
+  still puts 0x7e and 0x8e on WALKER's node 0; a save on the minion (the 0x7e
+  flow the plan meant) is left to the coordinator, since it is one constant
+  in `undead_a`'s set-up.
 - **35a: repo tests only.** 0x7e's roll of 0x14 needs damage of type 0x10,
   which only 0x46 (`78e4:0fbb`), 0x72 (`1c59`) and 0x7c (`7e76:11fc`) write
   (parts 37, 38 and 35d). 0x8f's roll of 0x64 needs a save of type 0, and
