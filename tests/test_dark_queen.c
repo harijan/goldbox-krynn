@@ -1027,6 +1027,8 @@ static void test_magic_ids(void)
          * 3ace, checked below; 36db's "is paralyzed with fear"; 7e76:11d6's "gazes"). */
         {0x41ff, "emits an evil stench"}, {0x41f6, "Affected"},   {0x84b9, "is paralyzed with fear"},
         {0x874d, "gazes"},
+        /* Part 36d's text (78e4:3f58's "loses his weapon"). */
+        {0x8447, "loses his weapon"},
     };
     for (size_t i = 0; i < sizeof words / sizeof *words; ++i)
         CHECK(strcmp((const char *)exe + ds + words[i].off, words[i].text) == 0);

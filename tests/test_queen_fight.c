@@ -10604,12 +10604,14 @@ static void dr_setup(cok_character **a, cok_character **t, int8_t tx, int8_t ty,
     b_reset();
 }
 
-/* A weapon (type, bonus, the flag at +0x34, the name at +0x2b) readied in slot 0. */
+/* A weapon (type, bonus, the flag at +0x34, the name at +0x2b) readied (+0x32: a slot holds only readied items) in
+ * slot 0. */
 static void dr_weapon(cok_character *a, uint8_t type, uint8_t bonus, uint8_t flag, uint8_t name)
 {
     uint8_t item[COK_ITEM_SIZE] = {0};
     item[0x28] = type;
     item[0x30] = bonus;
+    item[0x32] = 1;
     item[0x34] = flag;
     item[0x2b] = name;
     CHECK(cok_character_insert_item(a, a->item_count, item));
@@ -10634,16 +10636,21 @@ static void test_draconians_grip_lose(void)
 {
     cok_character *a, *t;
     dr_setup(&a, &t, 6, 5, 6, 10);
+    uint8_t carried[COK_ITEM_SIZE] = {0}; /* an item carried before the weapon: the weapon is not the first */
+    carried[0x28] = 0x12;
+    carried[0x30] = 1;
+    CHECK(cok_character_insert_item(a, 0, carried));
     dr_weapon(a, 0x12, 0, 0, 0);
     uint8_t before[COK_ITEM_SIZE];
-    memcpy(before, a->items[0], sizeof before);
+    memcpy(before, a->items[1], sizeof before);
+    before[0x32] = 0; /* copied after the unready (86b8:1965 at 4049, the copy at 4050) */
     game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
     uint32_t want = after_draws(game.vm.seed, 1, 20);
     cok_tp_random(&want, 1000); /* the say's wait (speed 0: one draw) */
     b_reset();
     CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("loses his weapon"));
-    CHECK(a->item_count == 0 && a->slots[0] == 0);
+    CHECK(a->item_count == 1 && a->items[0][0x30] == 1 && a->slots[0] == 0);
     CHECK(game.lost_weapon_count == 1 && game.lost_weapons[0].owner == a->record);
     CHECK(memcmp(game.lost_weapons[0].item, before, sizeof before) == 0);
     CHECK(game.vm.seed == want);
@@ -10657,7 +10664,9 @@ static void test_draconians_grip_lose(void)
     dr_setup(&a, &t, 6, 5, 6, 10);
     uint8_t arrows[COK_ITEM_SIZE] = {0}, bow[COK_ITEM_SIZE] = {0};
     arrows[0x28] = 4;
+    arrows[0x32] = 1;
     bow[0x28] = 3;
+    bow[0x32] = 1;
     CHECK(cok_character_insert_item(a, a->item_count, arrows));
     CHECK(cok_character_insert_item(a, a->item_count, bow));
     a->slots[0] = 2;
@@ -10670,6 +10679,7 @@ static void test_draconians_grip_lose(void)
     CHECK(LOGGED("loses his weapon") && game.vm.seed == after);
     CHECK(game.lost_weapon_count == 1 && game.lost_weapons[0].item[0x28] == 4 && game.lost_weapons[0].owner == a->record);
     CHECK(a->item_count == 1 && a->items[0][0x28] == 3 && a->slots[0] == 0 && a->slots[11] == 0);
+    CHECK(game.lost_weapons[0].item[0x32] == 0 && a->items[0][0x32] == 1); /* the arrows unreadied, the bow left readied */
     memcpy(game.item_types.type[3], row, sizeof row);
     memcpy(game.item_types.type[4], next, sizeof next);
     dr_end();
