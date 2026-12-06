@@ -394,6 +394,11 @@ typedef enum {
     COK_FX_QUEEN_HAMMER,            /* 0x17 (78e4:0397): c5's */
     COK_FX_QUEEN_FIRE_ABSORB,       /* 0x77 (78e4:2039): fire absorbed at 12 a point of value (d2) */
     COK_FX_QUEEN_SLOW_POISON,       /* 0x16 (78e4:0337): a poisoned holder dies, its 0x0f cured (d2) */
+    /* part 35d: the larger three of the undead */
+    COK_FX_QUEEN_STENCH,            /* 0x89 (78e4:2391): the GHAST's stench at the start of its turn */
+    COK_FX_QUEEN_MUMMY_FEAR,        /* 0xab (78e4:36db): the MUMMY's fear at the battle's set-up */
+    COK_FX_QUEEN_GAZE,              /* 0x7c (7e76:11d6): the VAMPIREs' gaze, Charm Person (0x0a) cast */
+    COK_FX_QUEEN_NAUSEATED,         /* 0x94 (78e4:250b): 0x89's on the GHAST, the attack roll 2 worse */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

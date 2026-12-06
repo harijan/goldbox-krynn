@@ -619,6 +619,141 @@ static bool slow_poison(cok_adventure *game, cok_character *c)
     return ok;
 }
 
+/* part 35d: the larger three of the undead (0x89 the GHAST's, 0xab the MUMMY's, 0x7c the VAMPIREs'), and 0x94,
+ * which only 0x89 adds. None of the four reads its removing flag or its node: each runs alike either way. */
+
+/* The combatant listed at k (DS:c2f3 + 3k, its index into DS:b2f8): NULL, after a stop, where the index is past the
+ * combatants or names no record (the original reads +0x66 through the NULL far pointer). */
+static cok_character *listed_record(cok_adventure *game, unsigned k, const char *routine)
+{
+    const cok_combat *combat = &game->combat;
+    uint8_t n = k <= COK_COMBATANTS ? combat->listed[k].index : 0xff;
+    cok_character *t = n <= COK_COMBATANTS ? combat->combatant[n].character : NULL;
+    if (t == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a combatant listed (DS:c2f3 + 3 * %u) is past the combatants "
+                                                    "or has no record, read through NULL (%s)", k, routine);
+    return t;
+}
+
+/* 78e4:2391 (0x89, the GHAST's stench; ev 0x0f, the start of a turn). "emits an evil stench" (row 10, not waited, the
+ * text through DS:3ad2), then the combatants around it are listed (5d71:07d7 at its cell, range 1, any direction, its
+ * size). Each listed from the second to the count (DS:ae26 from 2 while not above DS:c2dd, both read again each time:
+ * a save's shared effect lists again, 0369, and leaves its count) on another side (the words +0x66) makes a save of
+ * type 4, bonus 0 (148f:1886); one failed by a target without 0x76 (177e:1734) flashes "Affected" on it (51c2:0731,
+ * kind 1, through DS:3ace; no clear after) and adds 0x94 to the GHAST, not the target (148f:19c2: 0 minutes, value
+ * 0xff, flag 0; one node for each failed save, reproduced). Outside a battle the say is the camp's (177e:156e) and the
+ * list reads the battle's freed tables: a stop. */
+static bool stench(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the GHAST's stench outside a battle (the camp's text, then the battle's "
+                                           "list)", "dqk 78e4:2391 outside combat (177e:156e, 5d71:07d7)");
+    if (!cok_arena_say(game, c, "emits an evil stench", 10, false)) return false;
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 1, 0xff,
+                         cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around the GHAST (dqk 78e4:2391, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    for (uint8_t k = 2; k <= combat->listed_count; ++k) {
+        cok_character *t = listed_record(game, k, "dqk 78e4:23f4");
+        if (t == NULL) return false;
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) ==
+            cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE))
+            continue;
+        bool made;
+        if (!queen_save(game, t, 4, 0, &made)) return false;
+        if (made || cok_character_find_effect(t, 0x76) != NULL) continue;
+        if (!cok_arena_flash(game, t, 1, "Affected")) return false;
+        if (!add_raw(game, c, 0x94, 0, 0xff, false)) return false;
+    }
+    return true;
+}
+
+/* 78e4:250b (0x94, 0x89's on the GHAST; ev 0x0a): the attack roll (DS:bec5) 2 worse. */
+static void nauseated(cok_adventure *game)
+{
+    game->effects.rolls.attack_roll = (uint8_t)(game->effects.rolls.attack_roll - 2);
+}
+
+/* 78e4:36db (0xab, the MUMMY's fear; ev 8, the battle's set-up). For each record of the whole list (DS:c6e5, in its
+ * order) 0xab is removed first (017d, no node: the first; the holder's own too, so a second MUMMY's event 8 finds
+ * none), then one that can act (+0x18b) on the side 51c2:08fd gives (1 where the holder's word +0x66 is 0, else 0)
+ * makes a save of type 0 (148f:1886) with bonus 1 where its side counts 6 or more (DS:b7f2 by its word +0x66, the
+ * sides as last counted, at the placement here) and 2 more for the race word (+0x58) 6. Then 1d4 (148f:1968) minutes
+ * of 0x34 (paralysis), value 0x0c, flag 0, its save of kind 1 with the save's result (148f:252c, the cast's add: a
+ * made save "is Unaffected"), "is paralyzed with fear" (DS:84b9). */
+static bool mummy_fear(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        cok_character *r = game->party.members[i];
+        if (!cok_effects_remove(&game->effects, r, NULL, 0xab)) return cok_adventure_effect_failed(game);
+        if (cok_field_u8(L, r->record, COK_FIELD_ACTIVE) == 0) continue;
+        unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+        unsigned side = cok_combat_field_word(rules, r->record, COK_FIELD_HOSTILE);
+        if (side != other) continue;
+        uint8_t bonus = game->combat.sides[side] >= 6 ? 1 : 0;
+        if (cok_combat_field_word(rules, r->record, COK_FIELD_RACE) == 6) bonus = (uint8_t)(bonus + 2);
+        bool made;
+        if (!queen_save(game, r, 0, bonus, &made)) return false;
+        uint8_t minutes = cok_dice(&game->vm.seed, 1, 4);
+        if (!cok_cast_add_effect(game, r, 0x34, minutes, 0x0c, false, 1, made, "is paralyzed with fear"))
+            return false;
+    }
+    return true;
+}
+
+/* 7e76:11d6 (0x7c, the VAMPIREs' gaze; on no event list). It is reached only through 78e4:58e5 with an id not fixed in
+ * the code: 148f:017d's removal of a node with flag 1, or an item power (86b8:17f1, and 78e4:4f34's add on ready) with
+ * +0x37 0x7c; the VAMPIREs' own nodes (MONCHA 32-35) have flag 0 and 0 minutes, so none of their records ever runs it.
+ * The targets of Charm Person (0x0a) by the computer's aim (DS:c6ed: 52db:1f78 in a battle, its caster the selected
+ * character, DS:ad67); done, the images flag (DS:c280) is set, the damage type is 0x10, "gazes" (row 10, waited),
+ * the holder turns to the first target (5837:16dd, 09ab with image 1) and the missile (slot 0x13, 4 frames, delay
+ * 0x32) flies from its cell to the spell's (DS:bd2c, bd49); the spell is 0x0a (DS:b2ea, left set) and its handler
+ * runs (849a:21b5), then the flag is cleared. Outside a battle DS:c6ed is the camp's picker (2d99:0fd1): a stop. */
+static bool gaze(cok_adventure *game, cok_character *c)
+{
+    enum { CHARM_PERSON = 0x0a };
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the VAMPIREs' gaze outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(7e76:11d6)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, CHARM_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    r->images = 1;
+    r->damage_type = 0x10;
+    if (!cok_arena_say(game, c, "gazes", 10, true)) return false;
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the gaze's target (5837:16dd, "
+                                                    "7e76:11d6), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), game->spell_x,
+                           game->spell_y, 4, 0x32))
+        return false;
+    r->spell = CHARM_PERSON;
+    if (!queen_spell_dispatch(game, CHARM_PERSON)) return false;
+    r->images = 0;
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -727,6 +862,16 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return fire_absorb(game, c, effect);
     case COK_FX_QUEEN_SLOW_POISON:
         return slow_poison(game, c);
+    /* part 35d: the GHAST's stench 0x89 and its 0x94, the MUMMY's fear 0xab, the VAMPIREs' gaze 0x7c */
+    case COK_FX_QUEEN_STENCH:
+        return stench(game, c);
+    case COK_FX_QUEEN_NAUSEATED:
+        nauseated(game);
+        return true;
+    case COK_FX_QUEEN_MUMMY_FEAR:
+        return mummy_fear(game, c);
+    case COK_FX_QUEEN_GAZE:
+        return gaze(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

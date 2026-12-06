@@ -383,4 +383,9 @@ bool queen_cast(cok_adventure *game, uint8_t spell, bool ai, bool announce, bool
  * stopped; true with vm.abort set where the keys ran out. */
 bool queen_targets(cok_adventure *game, cok_character *c, uint8_t spell, bool ai, bool *done);
 
+/* 849a:21b5 (queen_cast.c): the handler of spell (queen_spell_handler; one not ported stops with its row's
+ * citation), then the guard after it (849a:000c, the pending lists). For an effect's cast in a battle: the
+ * VAMPIREs' gaze (7e76:11d6, queen_effect.c). */
+bool queen_spell_dispatch(cok_adventure *game, uint8_t spell);
+
 #endif
