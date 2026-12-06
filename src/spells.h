@@ -413,6 +413,13 @@ typedef enum {
     COK_FX_QUEEN_MUMMY_FEAR,        /* 0xab (78e4:36db): the MUMMY's fear at the battle's set-up */
     COK_FX_QUEEN_GAZE,              /* 0x7c (7e76:11d6): the VAMPIREs' gaze, Charm Person (0x0a) cast */
     COK_FX_QUEEN_NAUSEATED,         /* 0x94 (78e4:250b): 0x89's on the GHAST, the attack roll 2 worse */
+    /* part 36c: the mages' fire touch, mind guard and the BAKALI's cold */
+    COK_FX_QUEEN_FIRE_TOUCH,        /* 0x79, 0x6c (7e76:0ad9): 2d6 of fire at the holder's target, a type 4 save halves */
+    COK_FX_QUEEN_MIND_GUARD,        /* 0x7b (78e4:20dd): charm, confusion, hold, feeblemind and 0x6f cancelled when added */
+    COK_FX_QUEEN_COLD_WEAK,         /* 0xc0 (78e4:4207): cold damage a fifth worse */
+    /* part 36d: the draconians' living powers (dqk 78e4) */
+    COK_FX_QUEEN_BAAZ_GRIP,         /* 0xbb (78e4:3f58): the BAAZ's grip, a struck weapon lost (event 5) */
+    COK_FX_QUEEN_KAPAK_VENOM,       /* 0xc7 (78e4:4830): the KAPAK's venom, a failed save paralyses (events 2, 3) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

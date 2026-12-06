@@ -278,6 +278,12 @@ helpers in between. They are rough.
   and its chance (MR + 5 * (11 - level)) is a signed 16-bit word, where COK's
   is a byte.
 
+From part 36d (the draconians' grip and venom, 2026-12-06):
+
+- **The grip's loss is unmeasured in DOSBox-X.** The repo tests (`test_draconians_grip_lose`) cover it, and the flow `draconians` measures the keep (the d20 below dex - 3, TIMASALIN's weapon kept). A fixture for a real loss (ROARK's dexterity unchanged, another attacker, or the real ENCHANTED BAAZ 87 struck by BALTHIR on the open ground) was not tried.
+- **A won battle after a loss stops at `75cc:1297`** (`dark_queen.c`: "dqk 75cc:1297 (a weapon lost in combat goes back)", part 16's list). A grip that takes a weapon leaves it in `game->lost_weapons`, and the battle's end then stops; no flow reaches that end, so the stop is only seen in the repo tests (`test_monster.c`).
+- **The venom's failed save** (3d6 drawn and never read, then the holder's paralysis on its target) is in the repo tests only: the shipped fixtures' save is made.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
@@ -321,11 +327,18 @@ From part 32 (spell band c, 2026-11-22):
 - **Dispel Magic's clouds** (part 39): besides the cited `7fd8:12cc`, `10d9`
   reads `DS:c7e5` stale (Enlarge `02e8` writes it); `queen_band_c.c` keeps it
   as an unused local `stale`.
-- **Event 9's list** holds 0x3f 0x4c 0x4f 0x7b 0xa5 0x5d, but their rows are
+- **Event 9's list** holds 0x3f 0x4c 0x4f 0xa5 0x5d, whose rows are
   still `COK_FX_MISSING`, so a Haste, Slow or other event-9 target holding one
   stops. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
-  35a ported 0x8a 0x8d 0x8e 0x8f 0x9e.) Part 36 ports 0x7b (36c) and 0xa5
-  (36a); 0x3f (38) and 0x4c 0x4f 0x5d (37) remain.
+  35a ported 0x8a 0x8d 0x8e 0x8f 0x9e.) Part 36c ported 0x7b (the mind guard,
+  `78e4:20dd`, in the mages flow); 0xa5 is 36a's, and 0x3f (38) and 0x4c 0x4f
+  0x5d (37) remain. The coordinator reconciles 0xa5 with the 36a merge.
+- **From part 36c, unmeasured:** the source of 0x7b, Mind Blank (`7fd8:01aa`'s
+  "is protected"), is not verified (it may be what adds 0x7b to a member). The
+  fire touch's 0x6c (SALAMANDER 73) is repo-tested only: no script loads it.
+  (The armour's AC gain in the mages flow, 50 -> 61 on the struck wizard, is
+  measured and explained: its 0x11, `78e4:02b9`, raises AC to 0x39 on the same
+  event 0x0b before 0x7a adds 4.)
 - **Unreachable today, guard if that changes:** ROB with "all" on a readied
   hammer frees it twice in the original (`6c70:293c`); in the port it would
   remove the next item. The AI's weapon swap (`queen_ai.c`, `chosen`) could
