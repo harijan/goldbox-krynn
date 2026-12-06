@@ -1601,7 +1601,8 @@ static bool aurak_run(cok_adventure *game, cok_character *c, cok_effect *effect)
     return aurak_bolts(game, c);
 }
 
-/* part 37e: the FIRESHADOW's skin (0xc5) and its green touch (0xc9). The statics are greenfire_ named (sibling sub-parts). */
+/* part 37e: the FIRESHADOW's skin (0xc5), its green touch (0xc9) and the green fire (0xc4). The statics are greenfire_ named
+ * (sibling sub-parts). */
 
 /* 78e4:4596 (0xc5, the shadow's skin; ev 5: the target's damage roll; no flag test). The holder is the struck FIRESHADOW and the
  * attacker the selected member (DS:ad67): from a distance above 1 (51c2:0b26, the hook) the damage is kept. Else the item the
@@ -1651,6 +1652,47 @@ static bool greenfire_touch(cok_adventure *game, cok_character *c)
     const char *text = cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 0 ? "is engulfed in green fire!"
                                                                               : "is turning to green fire!";
     return cok_arena_say(game, t, text, 10, true);
+}
+
+/* 78e4:445c (0xc4, the green fire; flag 1, no flag test): run when its node's minutes run out (dark_queen.c's pass_time,
+ * through cok_effects_remove; 0xc9 adds it, and it re-adds itself). A holder of status 4 or 5 becomes 6 first. At 0 hit
+ * points, or at or above its maximum (+0x89, unsigned), nothing more: no burn, no re-add. The minutes are 1 in a battle
+ * (vm.mode 5), else 10. A cure in progress (rolls.curing, DS:b184): nothing, no re-add. The rest flag DS:b7fb (set around
+ * the camp's 1396:0d7d at 7070:2b88 and 2cc0, not modelled) is 0 in modes 5, 3, 0 and 10, the modes pass_time lets 0xc4
+ * through, so the burn always runs here. The burn: the damage type fire (DS:bebd 1), 1d8 counted (148f:199e) as damage of
+ * kind 0, not saved (148f:2214). With damage left and status not 3: a holder at 0 hit points gets status 6 where it is 4
+ * or 5, and says "is engulfed by green fire!" in a battle (row 10, waited), else is killed with it (148f:00d4, status 6);
+ * one with hit points says "is turning to green fire!". Then, with hit points, the re-add (again, 78e4:00bf: value 0xff,
+ * flag 1, unless curing). */
+static bool greenfire_burn(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t status = cok_field_u8(L, c->record, COK_FIELD_STATUS);
+    if (status == 4 || status == 5) cok_field_set8(L, c->record, COK_FIELD_STATUS, 6);
+    uint8_t hp = cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS);
+    if (hp == 0 || hp >= cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS)) return true;
+    uint16_t minutes = game->vm.mode == 5 ? 1 : 10;
+    if (r->curing != 0) return true;
+    r->damage_type = 1;
+    uint8_t total = cok_dice_count(&game->vm.seed, 1, 8, &r->dice);
+    if (!queen_cast_damage(game, c, total, 0, false)) return false;
+    status = cok_field_u8(L, c->record, COK_FIELD_STATUS);
+    if (r->amount16 != 0 && status != 3) {
+        if (cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) == 0) {
+            if (status == 4 || status == 5) cok_field_set8(L, c->record, COK_FIELD_STATUS, 6);
+            if (game->vm.mode == 5) {
+                if (!cok_arena_say(game, c, "is engulfed by green fire!", 10, true)) return false;
+            } else if (!cok_combat_kill(game, c, 6, "is engulfed by green fire!")) {
+                return false;
+            }
+        } else if (!cok_arena_say(game, c, "is turning to green fire!", 10, true)) {
+            return false;
+        }
+    }
+    if (cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) == 0) return true;
+    bool added;
+    return again(game, c, 0xc4, 0xff, minutes, &added);
 }
 
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
@@ -1841,11 +1883,13 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 36f: the AURAKs' breath and energy bolt (0x97, a flag-1 removal only; no flag test) */
     case COK_FX_QUEEN_AURAK:
         return aurak_run(game, c, effect);
-    /* part 37e: the FIRESHADOW's skin 0xc5 and green touch 0xc9 */
+    /* part 37e: the FIRESHADOW's skin 0xc5, green touch 0xc9 and green fire 0xc4 */
     case COK_FX_QUEEN_SHADOW_SKIN:
         return greenfire_skin(game, c);
     case COK_FX_QUEEN_GREEN_TOUCH:
         return greenfire_touch(game, c);
+    case COK_FX_QUEEN_GREEN_FIRE:
+        return greenfire_burn(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

@@ -345,18 +345,26 @@ Things the step 4 reviews found that no part has taken yet, each with the part
 that should pick it up. Planned stops (cited in the code) are not repeated
 here; search for their `dqk SEG:OFF`.
 
-From part 37e (the FIRESHADOW's skin and green touch, 2026-12-06):
+From part 37e (the FIRESHADOW's skin, green touch and green fire, 2026-12-06):
 
-- **The green fire (0xc4) is held out of part 37e.** Its burn handler and
-  tests were written and passed on direct calls, but a kind needs a row (the
-  check in `test_magic_rules.c`), and the row would run the burn inside
-  `dark_queen.c`'s `pass_time` removal. That walk's handling of a node re-added
-  during its own removal is not settled: the original (`1396:019f`, 02b2 and
-  031c) goes on from the removed node's saved next, the port from the kept
-  node's link, and a wired experiment ran one burn for a one-minute pass and
-  one for a three-minute pass, the node left at duration 0. Measure the
-  original's walk before wiring it. 0xc9 adds 0xc4, so the first timer walk
-  that reaches it stops, cited `dqk 78e4:445c`.
+- **The timer walk after a removal** (`dark_queen.c`'s `pass_time`,
+  `1396:019f`): the original reads the node's next before the removal (02b2)
+  and goes on from it (031c). A handler that re-adds its id (0xc4, and 0x2b's
+  and 0x2c's `again`, `78e4:00bf`) appends the new node (`148f:19c2`), so the
+  new node is reached in the same pass only when the removed node was not the
+  last. The port went on from the kept node's link, which reached the appended
+  node after a last node too: a one-minute 0xc4 then burned again and again in
+  one round's end, to 0 hit points. The walk now ends a record's pass where the
+  removed node was the last. Measured (review of part 37e, DOSBox-X, saved game
+  A with 0xc4 on five members' first nodes, SHARKMEN on the open ground, E at
+  every menu): one burn a round for a member whose 0xc4 is its only node, two
+  for one with a node after it; eclplay agrees on RandSeed, records, blocks,
+  turn list and chains at the menus after 5, 6 and 12 E (round 1 and 2), and
+  the old walk does not (every 0xc4 member at 0 after round 1). A handler that
+  removes the next node is still followed from the kept node's link (the
+  original reads the freed node, whose bytes `1df9:03c1` leaves, and goes on to
+  its next: the same place unless that freed node's own handler would run
+  again).
 - **The FIRESHADOW's own melee** (its turn, 0xa1 and 0xc6, part 37d's) is not
   reached by a flow on this branch: 0xc9 (the touch) and the burn need the
   monster to strike a member. The 37d+37e merge should add that case (FIRESHADOW

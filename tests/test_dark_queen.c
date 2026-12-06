@@ -1132,8 +1132,8 @@ static void test_magic_ids(void)
      * disease); 35c's 0x42, 0x67, 0xa8 and 0xa9 (the hits on the undead); 35d's 0x7c, 0x89, 0x94 and 0xab (the gaze, the
      * stench, nauseated and the MUMMY's fear); 36c's 0x6c and 0x79 (the mages' fire touch, one routine), 0x7a (a row of
      * COK_FX_ARMOUR), 0x7b (the mind guard) and 0xc0 (the BAKALI's cold); 36d's 0xbb and 0xc7 (the draconians' grip and
-     * venom); 37e's 0xc5 and 0xc9 (the FIRESHADOW's skin and green touch, queen_effect.c; 0xc4, the green fire, is not wired:
-     * its row stays a stop, see rules_dark_queen_magic.c); 36a's 0x49, 0x53, 0x54, 0x55, 0x60, 0xa5, 0xb4 and 0xca (the dragons' cone breath and its cancels,
+     * venom); 37e's 0xc4, 0xc5 and 0xc9 (the FIRESHADOW's green fire, skin and green touch, queen_effect.c); 36a's 0x49,
+     * 0x53, 0x54, 0x55, 0x60, 0xa5, 0xb4 and 0xca (the dragons' cone breath and its cancels,
      * queen_effect.c); 36b's 0x5a, 0x5b and 0xcc (the dragons' breath, queen_effect.c); 36f's 0x97 (the AURAKs' breath and
      * bolt, a flag-1 removal only). The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
@@ -1174,6 +1174,7 @@ static void test_magic_ids(void)
         {0xbb, 0x78e4, 0x3f58},
         {0xc0, 0x78e4, 0x4207},
         {0xc3, 0x78e4, 0x4949},
+        {0xc4, 0x78e4, 0x445c},
         {0xc5, 0x78e4, 0x4596},
         {0xc7, 0x78e4, 0x4830},
         {0xc9, 0x78e4, 0x4873},

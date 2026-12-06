@@ -12029,8 +12029,7 @@ static void test_aurak_stops(void)
     battle_clear();
 }
 
-/* part 37e: the FIRESHADOW's skin (0xc5, event 5) and green touch (0xc9, event 4). The green fire's burn (0xc4) is held out of
- * this branch (see rules_dark_queen_magic.c). */
+/* part 37e: the FIRESHADOW's skin (0xc5, event 5), green touch (0xc9, event 4) and green fire (0xc4, its timer's removal). */
 
 /* A duel with t at (tx, ty) holding id (flag on_remove), the selected member a, the damage word at amount. */
 static void gf_duel(cok_character **a, cok_character **t, int8_t tx, int8_t ty, uint8_t id, bool on_remove, int16_t amount)
@@ -12057,7 +12056,7 @@ static cok_effect *held_green(const cok_character *c)
     return cok_character_find_effect(c, 0xc4);
 }
 
-/* Unlinks and frees every node of id c without running its handler (the row of 0xc4 is not wired). */
+/* Unlinks and frees every node of id c without running its handler (0xc4's would burn). */
 static void gf_drop(cok_character *c, uint8_t id)
 {
     cok_effect **link = &c->effects;
@@ -12149,6 +12148,122 @@ static void test_greenfire_touch(void)
     CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
     CHECK(strstr(game.effects.error, "4879") != NULL);
     a->combat->target = t->record;
+    battle_clear();
+}
+
+/* Runs 0xc4 (the green fire's burn and re-add) on holder c, as its removal would with a node of flag 1 (the node is not in the
+ * chain: the handler does not read it). */
+static bool gf_burn(cok_character *c)
+{
+    cok_effect node = {.id = 0xc4, .duration = 1, .value = 0xff, .on_remove = true};
+    game.effects.running = 0xc4;
+    return cok_dark_queen_effect(&game, COK_FX_QUEEN_GREEN_FIRE, true, &node, c);
+}
+
+/* How many times text is in the log. */
+static unsigned gf_said(const char *text)
+{
+    unsigned n = 0;
+    for (const char *at = strstr(log_text, text); at != NULL; at = strstr(at + 1, text)) ++n;
+    return n;
+}
+
+/* 78e4:445c (0xc4; flag 1, no flag test): in a battle a hurt holder takes 1d8 of fire, "is turning to green fire!", and is
+ * re-added for one minute (value 0xff, flag 1); at 0 it says "is engulfed by green fire!" (status 4 or 5 becomes 6), no
+ * re-add; at full hit points or curing nothing is drawn and nothing is re-added; at 0 hit points nothing. Outside a battle the
+ * damage is the camp's (148f:2214): a stop, cited. Mutants: hp > max for >= (the full holder burns), the re-add at 0, curing
+ * ignored, the damage type 0, 10 minutes in a battle, no re-add. */
+static void test_greenfire_burn(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    /* Hurt (5 of 10), 1d8 = 2: hit points 3, said, re-added for one minute. */
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 5);
+    cok_field_set8(R->character, t->record, COK_FIELD_MAX_HIT_POINTS, 10);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 2, 2});
+    b_reset();
+    CHECK(gf_burn(t) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) == 3 && game.effects.rolls.damage_type == 1);
+    CHECK(LOGGED("is turning to green fire!") && gf_count(t, 0xc4) == 1);
+    CHECK(held_green(t)->duration == 1 && held_green(t)->value == 0xff && held_green(t)->on_remove);
+    gf_drop(t, 0xc4);
+    /* 1d8 = 5 takes a party member (a) to 0 in a battle: "is engulfed by green fire!", status 6 where it was 4, no re-add, and
+     * no kill (a battle's kill lays a body of its own in combat.bodies, the damage's one only). */
+    unsigned bodies = game.combat.bodies;
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 5);
+    cok_field_set8(R->character, a->record, COK_FIELD_MAX_HIT_POINTS, 10);
+    cok_field_set8(R->character, a->record, COK_FIELD_STATUS, 4);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 5, 5});
+    b_reset();
+    CHECK(gf_burn(a) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_HIT_POINTS) == 0);
+    CHECK(LOGGED("is engulfed by green fire!") && gf_count(a, 0xc4) == 0);
+    /* The damage's own death lays one body (cok_combat_damage); the burn lays no other. */
+    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_STATUS) == 6 && game.combat.bodies == bodies + 1);
+    gf_drop(a, 0xc4);
+    /* At full hit points: nothing drawn, nothing re-added. */
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 10);
+    cok_field_set8(R->character, t->record, COK_FIELD_STATUS, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 2, 2});
+    uint32_t seed = game.vm.seed;
+    CHECK(gf_burn(t) && game.vm.seed == seed && gf_count(t, 0xc4) == 0);
+    /* At 0 hit points: nothing. */
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 0);
+    CHECK(gf_burn(t) && game.vm.seed == seed && gf_count(t, 0xc4) == 0);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 5);
+    /* Curing: nothing drawn, nothing re-added. */
+    game.effects.rolls.curing = 1;
+    CHECK(gf_burn(t) && game.vm.seed == seed && gf_count(t, 0xc4) == 0);
+    game.effects.rolls.curing = 0;
+    /* Outside a battle the damage is the camp's (148f:2214): a stop, cited (the member is up again: the kill above left
+     * it inactive, and an inactive one takes no damage). */
+    cok_field_set8(R->character, t->record, COK_FIELD_ACTIVE, 1);
+    game.vm.mode = 0;
+    CHECK(!gf_burn(t) && strstr(game.error, "2214") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    game.vm.mode = 5;
+    gf_drop(t, 0xc4);
+    battle_clear();
+}
+
+/* 0xc4 through the round's clock (5045:0f6c, 1396:019f's walk in dark_queen.c's pass_time, one minute in a battle): the walk
+ * goes on from the node after the removed one, read before the removal (02b2, 031c). 0xc4 the last node: one burn, the
+ * re-added node (appended, 148f:19c2) left for the next round. 0xc4 with a node after it: the walk reaches the re-added node
+ * in the same pass, so two burns (two d8), and the second re-add waits. Measured in the original (DOSBox-X, saved game A,
+ * 0xc4 on members' first nodes, SHARKMEN on the open ground, E at every menu): RandSeed and records agree with eclplay at
+ * round 1 and 2 only so. Mutant: the walk going on from the kept node's link after a last node (the re-added node burned
+ * again and again, to 0 hit points). */
+static void test_greenfire_timer(void)
+{
+    cok_character *a, *t;
+    /* The last node: one burn (2), re-added for a minute. */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 8);
+    cok_field_set8(R->character, t->record, COK_FIELD_MAX_HIT_POINTS, 20);
+    CHECK(cok_character_add_effect(t, 0xc4, 1, 0xff, true) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 2, 2});
+    b_reset();
+    CHECK(cok_dark_queen_round_clock(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) == 6 && gf_said("is turning to green fire!") == 1);
+    CHECK(t->effects != NULL && t->effects->id == 0xc4 && t->effects->duration == 1 && t->effects->value == 0xff &&
+          t->effects->on_remove && t->effects->next == NULL);
+    /* A node after it (0xc2, no minutes; its routine is a retf): two burns (the first 2; the say's wait draws between them),
+     * the chain 0xc2 then the re-added 0xc4. */
+    gf_drop(t, 0xc4);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 8);
+    CHECK(cok_character_add_effect(t, 0xc4, 1, 0xff, true) != NULL);
+    CHECK(cok_character_add_effect(t, 0xc2, 0, 0xff, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 2, 2});
+    b_reset();
+    CHECK(cok_dark_queen_round_clock(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) < 6 && gf_said("is turning to green fire!") == 2);
+    CHECK(t->effects != NULL && t->effects->id == 0xc2 && t->effects->next != NULL && t->effects->next->id == 0xc4 &&
+          t->effects->next->duration == 1 && t->effects->next->next == NULL);
+    gf_drop(t, 0xc4);
+    gf_drop(t, 0xc2);
     battle_clear();
 }
 
@@ -12412,6 +12527,8 @@ int main(void)
     /* part 37e: the FIRESHADOW's skin and green touch */
     test_greenfire_skin();
     test_greenfire_touch();
+    test_greenfire_burn();
+    test_greenfire_timer();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
