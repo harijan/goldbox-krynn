@@ -447,3 +447,12 @@ From part 35 (the undead, 2026-12-05):
 - **35d: effect.c's "loses" log line** reads the first name byte as a length,
   as Champions' names are stored; Dark Queen's are C strings, so it logs
   "UMMY loses 0xab". Cosmetic (the transcript's `effect:` lines only).
+
+From part 36f (the AURAKs' breath and bolt, 2026-12-06):
+
+- **36f: 0x97 is ported with repo tests only; no record reaches it.** Its only
+  removals are 0xa0's and 0xa3's (`148f:017d`, parts 39 and 38), and 017d runs
+  a handler only for a flag-1 node; both AURAK holders' nodes are flag 0, and
+  nothing re-adds 0x97 with flag 1. If part 38 finds an item that carries it, or
+  DQK's timer walk turns out to remove through 017d with the handler (a node's
+  minutes running out in a battle round, not measured), a flow becomes possible.
