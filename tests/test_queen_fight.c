@@ -1708,6 +1708,28 @@ static void test_caster_level(void)
     cok_ecl_set_var_at(&game.vm, COK_VAR_MOONS, 0, 0);
 }
 
+/* The effects' spell_level hook (effect.h, set by adventure.c for 02ed, part 36e): queen_spell_level for the
+ * selected character, uncapped (the cap is 0x1f: a class 0 of 0x25 reads 0x25); with none selected the
+ * hook fails with the stop (DS:ad67) in the effects' error. */
+static void test_resist_level(void)
+{
+    cok_character *a = record('A', 0, 0);
+    uint8_t lv = 0;
+    set_class(a, 0, 0x25);
+    set_class(a, 1, 0);
+    CHECK(game.effects.spell_level != NULL);
+    game.vm.character = a->record;
+    CHECK(game.effects.spell_level(&game.effects, 0x03, &lv, game.effects.context) && lv == 0x25);
+    CHECK(queen_spell_level(&game, 0x03, true, &lv) && lv == 0x1f);
+    game.vm.character = NULL;
+    CHECK(!game.effects.spell_level(&game.effects, 0x03, &lv, game.effects.context) &&
+          strstr(game.effects.error, "DS:ad67") != NULL && game.effects.failed);
+    game.effects.failed = false;
+    game.effects.error[0] = '\0';
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+}
+
 /* The range (dqk 849a:0f34): MM at level 2 is 14 (the base 6 and 4 a level), CLW 1 (its base 0 and a
  * target), an item's 4 * 6 + 6 (30), the quarter of spell 0x7d, and the caster-level-free kind 4. */
 static void test_spell_range(void)
@@ -10635,6 +10657,7 @@ int main(void)
     test_battle_only_leave_place();
     test_flash_draws();
     test_caster_level();
+    test_resist_level();
     test_spell_range();
     test_spell_duration();
     test_magic_missile();

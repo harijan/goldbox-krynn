@@ -236,6 +236,11 @@ struct cok_effects {
      * Returns false with fx->error set. NULL fails. */
     bool (*own)(cok_effects *fx, uint8_t kind, bool removing, cok_effect *effect, cok_character *c,
                 void *context);
+    /* Dark Queen's 177e:1900 for the selected character (queen_spell_level, uncapped), the caster
+     * level magic resistance (02ed, rules' resist_word) rolls at: *level is set, or the hook
+     * fails with fx->error set. NULL uses the effects' own caster level (6346:29fe, caster_level).
+     * Read only where resist_word is set. */
+    bool (*spell_level)(cok_effects *fx, uint8_t spell, uint8_t *level, void *context);
     void *context;
     /* How deep the public calls are nested, a hook calling back in. */
     unsigned depth;

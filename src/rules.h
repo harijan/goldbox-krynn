@@ -740,11 +740,12 @@ typedef struct {
      * id whose handler gets the selected character's record (DS:ad67, the one acting)
      * in place of the caller's, when the target holds it (0369's 0xd4). */
     uint8_t acting_id;
-    /* 02ed's magic resistance is run whenever an effect is pending or the damage is
-     * magic, with no test of the amount; its roll needs the caster level, which is not
-     * ported (dqk 177e:1900): where resist_unported is set, a holder of resistance rolls
-     * stops there, cited. */
-    const char *resist_unported;
+    /* 02ed's magic resistance (dqk; part 36e): run whenever an effect is pending or the
+     * damage is magic, with no test of the amount; its chance is the resistance plus 5 for
+     * each level below 11 as a signed word (it may be 0 or below, or above 255), its level
+     * the game's caster level (effect.h's spell_level, uncapped). Where resist_word is set,
+     * 02ed replaces the byte chance of Champions and Death Knights. */
+    bool resist_word;
     /* 2a6d: after event 6's list, the record's byte at this offset (0 none) makes it
      * immune to the damage with 0x80 (bit 0x10) or 0x40 (bit 8): the damage and the
      * effect pending are cleared. */
@@ -1235,10 +1236,10 @@ typedef struct {
      * 0x16) and clears its block's turning byte (+0x12), not turns (+0x11); and 1dd7 clears Move
      * mode (DS:af3d) and leaves the cursors (DS:71a5, 71a6) as they are: setup_effect_8_only,
      * setup_clears_turning and setup_keeps_aim.
-     * The tail also clears combatant 0's x (DS:c3f1, its first byte) and DS:b2ea (the caster's
-     * level, read by the magic resistance 148f:02ed). The port does not model either yet: nothing
-     * before the first turn reads them, and a part that writes combatant 0 or casts (10b on) must
-     * clear them here. */
+     * The tail also clears combatant 0's x (DS:c3f1, its first byte) and DS:b2ea (the spell
+     * that magic resistance 148f:02ed reads; its level is 177e:1900's). The port does not model
+     * either yet: nothing before the first turn reads them, and a part that writes combatant 0 or
+     * casts (10b on) must clear them here. */
     bool setup_effect_8_only, setup_clears_turning, setup_keeps_aim;
     /* The movement is Dark Queen's (dqk 177e:0a5f and 01ef: the base movement at +0x90, the readied
      * items' weights, the effects 0x27, 0x2a, 0x4a, 0x96 and 0xb2, and the party's var 0x1c; no
