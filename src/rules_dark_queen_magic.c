@@ -471,7 +471,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x5e] = {0x1355, COK_FX_CONSTITUTION_SAVE, .applied_only = true}, /* 78e4:1355: saves of types 0, 2, 4 */
     [0x5f] = {0x13df, COK_FX_RESIST_CHARM_90, .applied_only = true}, /* 78e4:13df: a d100 of 90 or less, 0x0b, 0x35 */
     [0x60] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: BLACK DRAGON, acid line */
-    [0x61] = {0x140c, COK_FX_MISSING, "dqk 78e4:140c"},
+    [0x61] = {0x140c, COK_FX_QUEEN_HARDY_SAVE, .applied_only = true}, /* 78e4:140c: the hardy save (queen_effect.c) */
     [0x62] = {0x148c, COK_FX_QUEEN_TYPE_CANCEL, .value = 2, .applied_only = true}, /* 78e4:148c: the cold cancelled (00f7(2) inline) */
     [0x63] = {0x14a6, COK_FX_MISSING, "dqk 78e4:14a6"},
     [0x64] = {0x14d1, COK_FX_PRESENCE, NULL, 0x78, "is terrified"}, /* DS:83bc */
@@ -566,14 +566,14 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xb7] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xb8] = {0x3d76, COK_FX_QUEEN_SPORE_TOUCH}, /* 78e4:3d76: disease 0xb9 on the target, the spore dies (queen_effect.c) */
     [0xb9] = {0x3e15, COK_FX_QUEEN_SPORE_DISEASE}, /* 78e4:3e15: the holder dies when removed (flag 1) (queen_effect.c) */
-    [0xba] = {0x3e36, COK_FX_MISSING, "dqk 78e4:3e36"},
+    [0xba] = {0x3e36, COK_FX_QUEEN_DISSOLVE}, /* 78e4:3e36: the BLACK PUDDING's touch (queen_effect.c); no flag test */
     [0xbb] = {0x3f58, COK_FX_QUEEN_BAAZ_GRIP}, /* 78e4:3f58: the BAAZ's grip (queen_effect.c); no flag test */
     [0xbc] = {0x4147, COK_FX_MISSING, "dqk 78e4:4147"},
     [0xbd] = {0x41a7, COK_FX_MISSING, "dqk 78e4:41a7"},
     [0xbe] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xbf] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xc0] = {0x4207, COK_FX_QUEEN_COLD_WEAK}, /* 78e4:4207: cold damage a fifth worse (queen_effect.c); no flag test */
-    [0xc1] = {0x4223, COK_FX_MISSING, "dqk 78e4:4223"},
+    [0xc1] = {0x4223, COK_FX_QUEEN_PUDDING_SKIN}, /* 78e4:4223: the BLACK PUDDING's skin (queen_effect.c); no flag test */
     [0xc2] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xc3] = {0x4949, COK_FX_KIN, NULL, 0xcb},
     [0xc4] = {0x445c, COK_FX_QUEEN_GREEN_FIRE}, /* 78e4:445c: the green fire's burn and re-add (queen_effect.c); no flag test */
@@ -585,9 +585,9 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xca] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: BALDRIC, paralysis or cold cone (part 37's id, ported here) */
     [0xcb] = {0x425b, COK_FX_MISSING, "dqk 78e4:425b"},
     [0xcc] = {0x0ebf, COK_FX_QUEEN_BREATH_WIDE}, /* 7e76:0ebf: the steam cone (part 36b) */
-    [0xcd] = {0x49c2, COK_FX_MISSING, "dqk 78e4:49c2"},
-    [0xce] = {0x49e4, COK_FX_MISSING, "dqk 78e4:49e4"},
-    [0xcf] = {0x4a68, COK_FX_MISSING, "dqk 78e4:4a68"},
+    [0xcd] = {0x49c2, COK_FX_QUEEN_DISIR_HIDE}, /* 78e4:49c2: the DISIR's hide (queen_effect.c); no flag test */
+    [0xce] = {0x49e4, COK_FX_QUEEN_DISIR_VENOM}, /* 78e4:49e4: the DISIR's venom (queen_effect.c); no flag test */
+    [0xcf] = {0x4a68, COK_FX_QUEEN_CRIPPLED}, /* 78e4:4a68: crippled (queen_effect.c); the removing flag tested inside */
     [0xd0] = {0x4a8d, COK_FX_QUEEN_ENGULF, .value = 1}, /* 78e4:4a8d: the GIANT SQUID's engulf, the d10 first (part 37c) */
     [0xd1] = {0x4bec, COK_FX_MISSING, "dqk 78e4:4bec"},
     [0xd2] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */

@@ -7,6 +7,7 @@
 #include "attack.h"
 #include "cloud.h"
 #include "combat.h"
+#include "dark_queen.h"
 #include "data.h"
 #include "dark_queen.h"
 #include "ecl.h"
@@ -13836,6 +13837,319 @@ static void test_greenfire_timer(void)
     battle_clear();
 }
 
+/* Part 37g (queen_effect.c's pudding_*): the BLACK PUDDING's dissolving touch 0xba (78e4:3e36, event 4, on the holder with
+ * its combat target), its skin 0xc1 (78e4:4223, event 5), the DISIR's hide 0xcd (78e4:49c2, events 6 and 0x0c) and venom 0xce
+ * (78e4:49e4, events 2 and 3), crippled 0xcf (78e4:4a68, event 0x10) and the hardy save 0x61 (78e4:140c, event 0x0c). */
+
+/* The item types the dissolve reads: 0x1f, 0x23, 0x24 and 0x26 are armour (type byte 0 = 2; the last three the -1 types),
+ * 0x12 a weapon (type byte 1). Their rows are borrowed and restored at the end of the dissolve test. */
+static const uint8_t pudding_kinds[5] = {0x1f, 0x23, 0x24, 0x26, 0x12};
+static uint8_t pudding_rows[5][16];
+
+static void pudding_types_save(void)
+{
+    for (size_t k = 0; k < 5; ++k) {
+        memcpy(pudding_rows[k], game.item_types.type[pudding_kinds[k]], 16);
+        game.item_types.type[pudding_kinds[k]][0] = k == 4 ? 1 : 2;
+    }
+}
+
+static void pudding_types_restore(void)
+{
+    for (size_t k = 0; k < 5; ++k) memcpy(game.item_types.type[pudding_kinds[k]], pudding_rows[k], 16);
+}
+
+/* An item of type and bonus in t's list, readied (+0x32) or not. */
+static void pudding_item(cok_character *t, uint8_t type, uint8_t bonus, bool readied)
+{
+    uint8_t item[COK_ITEM_SIZE] = {0};
+    item[0x28] = type;
+    item[0x30] = bonus;
+    item[0x32] = readied ? 1 : 0;
+    CHECK(cok_character_insert_item(t, t->item_count, item));
+}
+
+/* The holder a with 0xba and its combat target t, a battle, the damage amount (type 0). */
+static void pudding_touch(cok_character **a, cok_character **t, int16_t amount)
+{
+    game.vm.mode = 5;
+    duel(a, t);
+    CHECK(cok_character_add_effect(*a, 0xba, 0, 0, false) != NULL);
+    (*a)->combat->target = (*t)->record;
+    set_rolls(amount, 0, 0);
+    b_reset();
+}
+
+/* 0xba (78e4:3e36): a readied armour (type byte 2) loses a bonus above its threshold (signed: -1 for 0x23, 0x24, 0x26, else 0)
+ * and is "is Disolving" (waited, one draw); at or below it is "Dissolves", removed, and the original reads the freed item's
+ * next pointer: undefined, stopped there. Any armour found makes the damage 0. An unreadied armour and a weapon do nothing.
+ * No combat record or target is a stop. Mutants: threshold -1 for all, an unsigned bonus compare, found only on removal,
+ * no stop after the removal. */
+static void test_pudding_dissolve(void)
+{
+    cok_character *a, *t;
+    pudding_types_save();
+    /* A readied armour of bonus 2 loses one (to 1), with one draw for the say. */
+    pudding_touch(&a, &t, 9);
+    pudding_item(t, 0x1f, 2, true);
+    uint32_t want = game.vm.seed;
+    cok_tp_random(&want, 1000);
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is Disolving") && t->item_count == 1 && t->items[0][0x30] == 1);
+    CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.amount == 0 && game.vm.seed == want);
+    /* The holder (A) says it, with the target's whole name (t + 0x68, a C string: M). */
+    CHECK(LOGGED("print: A;print: is Disolving M's armor!;"));
+    battle_clear();
+    /* Every readied armour is walked: two lowered (2 to 1, and 0x24's 1 to 0), two says (two draws), the damage 0. */
+    pudding_touch(&a, &t, 9);
+    pudding_item(t, 0x1f, 2, true);
+    pudding_item(t, 0x24, 1, true);
+    want = game.vm.seed;
+    cok_tp_random(&want, 1000);
+    cok_tp_random(&want, 1000);
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(t->item_count == 2 && t->items[0][0x30] == 1 && t->items[1][0x30] == 0 && game.vm.seed == want);
+    CHECK(strstr(strstr(log_text, "is Disolving M's armor!") + 1, "is Disolving M's armor!") != NULL);
+    CHECK(game.effects.rolls.amount16 == 0);
+    battle_clear();
+    /* The -1 types at bonus 0 go to -1 (0xff) and are not removed. */
+    static const uint8_t thin[3] = {0x23, 0x24, 0x26};
+    for (size_t k = 0; k < 3; ++k) {
+        pudding_touch(&a, &t, 9);
+        pudding_item(t, thin[k], 0, true);
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        CHECK(LOGGED("is Disolving") && t->item_count == 1 && t->items[0][0x30] == 0xff);
+        CHECK(game.effects.rolls.amount16 == 0);
+        battle_clear();
+    }
+    /* The bonus is signed: 0x7f (127) on a plain armour is above 0 and loses one; 0x80 (-128) is not and goes. */
+    pudding_touch(&a, &t, 9);
+    pudding_item(t, 0x1f, 0x7f, true);
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is Disolving") && t->items[0][0x30] == 0x7e && game.effects.rolls.amount16 == 0);
+    battle_clear();
+    pudding_touch(&a, &t, 9);
+    pudding_item(t, 0x1f, 0x80, true);
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(LOGGED("print: A;print: Dissolves M's armor!;") && t->item_count == 0);
+    CHECK(strstr(game.effects.error, "78e4:3f30") != NULL);
+    game.vm.status = COK_ECL_OK;
+    battle_clear();
+    /* A plain armour at bonus 0 is not above 0: removed, then the stop (the -1 types are the only ones that go to -1). */
+    pudding_touch(&a, &t, 9);
+    pudding_item(t, 0x1f, 0, true);
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(t->item_count == 0 && strstr(game.effects.error, "78e4:3f30") != NULL);
+    game.vm.status = COK_ECL_OK;
+    battle_clear();
+    /* The -1 types at 0xff are not above -1: removed, then the stop. */
+    pudding_touch(&a, &t, 9);
+    pudding_item(t, 0x23, 0xff, true);
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(t->item_count == 0 && strstr(game.effects.error, "78e4:3f30") != NULL);
+    game.vm.status = COK_ECL_OK;
+    battle_clear();
+    /* An unreadied armour and a readied weapon: untouched, the damage kept (no armour found). */
+    pudding_touch(&a, &t, 9);
+    pudding_item(t, 0x1f, 0, false);
+    pudding_item(t, 0x12, 0, true);
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(t->item_count == 2 && t->items[0][0x30] == 0 && t->items[1][0x30] == 0);
+    CHECK(game.effects.rolls.amount16 == 9 && game.effects.rolls.amount == 9 && !LOGGED("armor"));
+    battle_clear();
+    /* No combat record of the holder, and no target: stops. */
+    pudding_touch(&a, &t, 9);
+    cok_combat_record *saved = a->combat;
+    a->combat = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:3e36") != NULL);
+    game.vm.status = COK_ECL_OK;
+    a->combat = saved;
+    a->combat->target = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:3e36") != NULL);
+    game.vm.status = COK_ECL_OK;
+    battle_clear();
+    pudding_types_restore();
+}
+
+/* 0xc1 (78e4:4223): needs_bonus(0xff) first (0d35: a weapon of bonus 0xff or more passes; with no weapon the race 7 and level
+ * clause), then with no weapon and no magic (damage type bit 8) the damage is 0. Mutants: 0d35 dropped; the magic test
+ * inverted; 0xff read as signed. A removal runs it too (no flag test). No selected member is a stop at 0d35. */
+static void test_pudding_skin(void)
+{
+    cok_character *a, *t;
+    static const struct { uint8_t bonus; int16_t want; } armed[] = {{0, 0}, {2, 0}, {0x7f, 0}, {0xfe, 0}, {0xff, 300}, {0x80, 0}};
+    for (size_t k = 0; k < sizeof armed / sizeof *armed; ++k) {
+        uc_duel(&a, &t, 0xc1, false, 300);
+        uc_weapon(a, 0x12, armed[k].bonus);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == armed[k].want && game.effects.rolls.amount == (uint8_t)armed[k].want);
+        uc_end();
+    }
+    /* Bare: the race 7 clause passes at level 1 or above (0d35), then magic keeps the damage; without magic it goes. */
+    static const struct { uint8_t type; uint16_t race; uint8_t highest; int16_t want; } bare[] = {
+        {8, 7, 5, 300}, {8, 7, 0, 0}, {8, 6, 18, 0}, {0, 7, 5, 0}, {0, 6, 18, 0}, {0x0c, 7, 5, 300},
+    };
+    for (size_t k = 0; k < sizeof bare / sizeof *bare; ++k) {
+        uc_duel(&a, &t, 0xc1, false, 300);
+        cok_combat_set_field_word(R, a->record, COK_FIELD_RACE, bare[k].race);
+        cok_field_set8(R->character, a->record, COK_FIELD_HIGHEST_LEVEL, bare[k].highest);
+        game.effects.rolls.damage_type = bare[k].type;
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == bare[k].want);
+        uc_end();
+    }
+    /* A removal runs it: a weapon of bonus 2 does nothing, the damage goes. */
+    uc_duel(&a, &t, 0xc1, true, 300);
+    uc_weapon(a, 0x12, 2);
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0xc1), 0xc1) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0);
+    uc_end();
+    /* No selected member: 0d35 stops (the weapon is read through DS:ad67). */
+    uc_duel(&a, &t, 0xc1, false, 300);
+    game.vm.character = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "0d35") != NULL);
+    game.vm.status = COK_ECL_OK;
+    uc_end();
+}
+
+/* 0xcd (78e4:49c2, the DISIR's hide; events 6 and 0x0c): fire (bit 1 of the damage type) makes the damage a fifth less (signed
+ * idiv by 5, times 4) and the save 4 better; other types nothing. -23 is -16 (idiv rounds toward 0), 300 is 240. The save byte
+ * wraps. Mutants: /4*3, unsigned, no save +4, the fire bit tested as 8. */
+static void test_pudding_hide(void)
+{
+    cok_character *a, *t;
+    static const struct { int16_t amount; uint8_t type; uint8_t event; int16_t want; uint8_t save; } cases[] = {
+        {23, 1, 6, 16, 4}, {-23, 1, 6, -16, 4}, {300, 1, 6, 240, 4}, {23, 2, 6, 23, 0}, {23, 9, 6, 16, 4},
+        {23, 1, 0x0c, 16, 4}, {23, 8, 0x0c, 23, 0}, {0, 1, 6, 0, 4},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        uc_duel(&a, &t, 0xcd, false, cases[k].amount);
+        game.effects.rolls.damage_type = cases[k].type;
+        set_rolls(cases[k].amount, cases[k].type, 7);
+        CHECK(cok_effects_dispatch(&game.effects, t, cases[k].event) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+        CHECK(game.effects.rolls.save_roll == (uint8_t)(7 + cases[k].save));
+        uc_end();
+    }
+    /* The save byte wraps: 252 + 4 is 0. */
+    uc_duel(&a, &t, 0xcd, false, 10);
+    set_rolls(10, 1, 252);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.effects.rolls.save_roll == 0);
+    uc_end();
+}
+
+/* 0xce (78e4:49e4, the DISIR's venom; events 2 and 3): the target saves (type 0, bonus 0). Made: nothing. Failed: "is crippled
+ * by venom." (said to the target, waited), any 0xcf on the target removed, and a new 0xcf of 1d4 minutes, value 0xff, flag 0
+ * (after the save's draw and the say's wait). A NULL target is a stop. Mutants: save type 4, no removal of an old 0xcf. */
+static void test_pudding_venom(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(a, 0xce, 0, 0, false) != NULL);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 0, 10);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 20);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 0);
+    /* Made: a d20 of 15 (at or over the type 0 throw of 10; the type 4 throw of 20 would fail it). Nothing said, no 0xcf, one draw. */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 15, 15});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && cok_character_find_effect(t, 0xcf) == NULL && !LOGGED("crippled"));
+    /* Failed: a d20 of 5 (under 10). An old 0xcf (9 minutes, value 0x10) goes; the say (one draw), then 1d4 for the new one. */
+    CHECK(cok_character_add_effect(t, 0xcf, 9, 0x10, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 5, 5});
+    want = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&want, 1000);
+    uint8_t minutes = cok_dice(&want, 1, 4);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("print: M;print: is crippled by venom.;") && game.vm.seed == want); /* said by the target */
+    size_t n = 0;
+    for (const cok_effect *e = t->effects; e != NULL; e = e->next)
+        if (e->id == 0xcf) ++n;
+    CHECK(n == 1 && cok_character_find_effect(t, 0xcf)->duration == minutes);
+    CHECK(cok_character_find_effect(t, 0xcf)->value == 0xff && !cok_character_find_effect(t, 0xcf)->on_remove);
+    clear_effect(t, 0xcf);
+    /* A NULL target: the save reads it. */
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "4a05") != NULL);
+    game.vm.status = COK_ECL_OK;
+    a->combat->target = t->record;
+    battle_clear();
+}
+
+/* 0xcf (78e4:4a68, crippled; event 0x10): not removing, the holder's attack roll is one less. Removing (the hook run with the
+ * flag set) removes the first 0xcf on the holder, and the attack roll stays. A flag-0 node removed by cok_effects_remove runs
+ * no handler. Mutants: the attack roll one more, the removing branch dropped. */
+static void test_pudding_crippled(void)
+{
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0xcf, false, 0);
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x10) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.attack_roll == 9);
+    cok_effect *node = cok_character_find_effect(t, 0xcf);
+    CHECK(node != NULL);
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_dark_queen_effect(&game, COK_FX_QUEEN_CRIPPLED, true, node, t) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(t, 0xcf) == NULL && game.effects.rolls.attack_roll == 10);
+    CHECK(cok_character_add_effect(t, 0xcf, 0, 0, false) != NULL);
+    CHECK(cok_effects_remove(&game.effects, t, NULL, 0xcf) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(t, 0xcf) == NULL);
+    uc_end();
+}
+
+/* 0x61 (78e4:140c, TASSLEHOFF's and DAWNSHINE's hardy save; event 0x0c; applied_only): types 4 and 2 get the constitution's
+ * bonus, the bands of 0x5e: 4-6 +1, 7-10 +2, 11-13 +3, 14-17 +4, 18-20 +5. Type 0 nothing; a removal nothing; a constitution
+ * of 3 or 21 is the uninitialised local: a stop, cited. Mutants: type 0 included, the bands shifted. */
+static void test_pudding_hardy(void)
+{
+    cok_character *a, *t;
+    static const struct { uint8_t con, bonus; } bands[] = {
+        {4, 1}, {6, 1}, {7, 2}, {10, 2}, {11, 3}, {13, 3}, {14, 4}, {17, 4}, {18, 5}, {20, 5},
+    };
+    for (size_t k = 0; k < sizeof bands / sizeof *bands; ++k) {
+        for (uint8_t type = 4; type >= 2; type -= 2) {
+            uc_duel(&a, &t, 0x61, false, 0);
+            cok_field_set8_at(R->character, t->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION, bands[k].con);
+            set_rolls(0, 0, 7);
+            game.effects.rolls.save_type = type;
+            CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.vm.status == COK_ECL_OK);
+            CHECK(game.effects.rolls.save_roll == 7 + bands[k].bonus);
+            uc_end();
+        }
+    }
+    /* Type 0 and removal: nothing. */
+    uc_duel(&a, &t, 0x61, false, 0);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION, 10);
+    set_rolls(0, 0, 7);
+    game.effects.rolls.save_type = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.effects.rolls.save_roll == 7);
+    game.effects.rolls.save_type = 4;
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0x61), 0x61) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_roll == 7 && cok_character_find_effect(t, 0x61) == NULL);
+    uc_end();
+    /* Constitution 3 and 21: the uninitialised local, a stop. */
+    static const uint8_t outside[] = {3, 21};
+    for (size_t k = 0; k < sizeof outside; ++k) {
+        uc_duel(&a, &t, 0x61, false, 0);
+        cok_field_set8_at(R->character, t->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION, outside[k]);
+        set_rolls(0, 0, 7);
+        game.effects.rolls.save_type = 4;
+        CHECK(!cok_effects_dispatch(&game.effects, t, 0x0c) && game.vm.status == COK_ECL_UNDEFINED);
+        CHECK(strstr(game.effects.error, "78e4:140c") != NULL);
+        game.vm.status = COK_ECL_OK;
+        uc_end();
+    }
+}
+
 int main(void)
 {
     struct stat st;
@@ -14125,6 +14439,13 @@ int main(void)
     test_greenfire_touch();
     test_greenfire_burn();
     test_greenfire_timer();
+    /* part 37g: the BLACK PUDDING, the DISIR and the NPCs' save */
+    test_pudding_dissolve();
+    test_pudding_skin();
+    test_pudding_hide();
+    test_pudding_venom();
+    test_pudding_crippled();
+    test_pudding_hardy();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

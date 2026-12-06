@@ -457,6 +457,13 @@ typedef enum {
     COK_FX_QUEEN_SHADOW_SKIN,       /* 0xc5 (78e4:4596): the shadow's skin, a blow from beside with no weapon bonus does 0 */
     COK_FX_QUEEN_GREEN_TOUCH,       /* 0xc9 (78e4:4873): a failed type 4 save adds 0xc4 (one minute) and says "green fire" */
     COK_FX_QUEEN_GREEN_FIRE,        /* 0xc4 (78e4:445c): the green fire's burn on its timer's removal, and its re-add */
+    /* part 37g: the BLACK PUDDING, the DISIR and the NPCs' save */
+    COK_FX_QUEEN_DISSOLVE,          /* 0xba (78e4:3e36): the PUDDING's touch dissolves readied armour (event 4) */
+    COK_FX_QUEEN_PUDDING_SKIN,      /* 0xc1 (78e4:4223): the PUDDING's skin, no damage but from a weapon of bonus 0xff */
+    COK_FX_QUEEN_DISIR_HIDE,        /* 0xcd (78e4:49c2): fire damage a fifth less, the save 4 better (events 6, 0x0c) */
+    COK_FX_QUEEN_DISIR_VENOM,       /* 0xce (78e4:49e4): a failed save cripples the target with 0xcf (events 2, 3) */
+    COK_FX_QUEEN_CRIPPLED,          /* 0xcf (78e4:4a68): the attack roll 1 worse; removing removes a 0xcf (event 0x10) */
+    COK_FX_QUEEN_HARDY_SAVE,        /* 0x61 (78e4:140c): the constitution's bonus to a type 4 or 2 save (event 0x0c) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

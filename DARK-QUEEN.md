@@ -210,8 +210,8 @@ added during play, by spells, attacks, items or other effects.
 | 35 | The undead: ZOMBIE (0x62 0x8d 0x8f 0x9e), SKEL WARRIOR, MUMMY, ZOMBIE MINOTAUR, GHAST, SPECTRE, the VAMPIREs, WRAITH, LICH | 0x42 0x58 0x62 0x65 0x66 0x67 0x7c 0x7e 0x84 0x89 0x8a 0x8d 0x8e 0x8f 0x9e 0xa8 0xa9 0xaa 0xab | 19, ~1.4 KB |
 | 36 | The dragons and their heads (breath on event 0x0e: `7e76:12a1`, `0ebf`, `10ab`; the fear 0x49), the mages (THENOL, MINOTAUR, DARK WIZARD), the draconians' living powers, BAKALI | 0x49 0x54 0x55 0x5a 0x5b 0x60 0x79 0x7a 0x7b 0x97 0xa5 0xb4 0xbb 0xc0 0xc7 0xcc | 12, ~2.3 KB |
 | 37 | The other monsters: sea (worm, snake, squid, eye, anemone), fire (elemental, minion, fireshadow, giant mage), IRON GOLEM, UMBER HULK, OTYUGH, WHISPER SPIDER, BEHOLDER, SHAMBLING MOUND, BLACK PUDDING, DISIR, GAS SPORE, 2 HEADED TROLL; also the three no script loads | 0x3c 0x40 0x46 0x4c 0x4f 0x56 0x5d 0x61 0x6c 0x70 0x75 0x7d 0x85 0x86 0x87 0xa1 0xad 0xae 0xaf 0xb0 0xb5 0xb6 0xb8 0xba 0xc1 0xc5 0xc6 0xc9 0xca 0xcd 0xce 0xd0 0xd1 0xd3 0xd4 | 35, ~5.4 KB |
-| 38 | Added during play: spells' lasting effects, monsters' attacks (0x41, the stone of `7e76:069f`, a monster's touch), items | 0x1e 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x95 0xa2 0xa3 0xa6 0xa7 0xac 0xc8 0xcb 0xcf 0xd6 0xd7 | 50, ~8.8 KB |
-| 39 | Event 0x0d's list (on a death) joins the clouds and the pending lists already planned for part 39: the draconians' death throes (0x9a, 0xbc, 0xbd are the pending-list stop's) | 0x98 0x99 0x9a 0x9c 0xa0 0xbc 0xbd | 8, ~2.3 KB |
+| 38 | Added during play: spells' lasting effects, monsters' attacks (0x41, the stone of `7e76:069f`, a monster's touch), items | 0x1e 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x95 0xa2 0xa3 0xa6 0xa7 0xac 0xc8 0xcb 0xd6 0xd7 | 44, ~8.8 KB |
+| 39 | Event 0x0d's list (on a death) joins the clouds and the pending lists already planned for part 39: the draconians' death throes (0x9a, 0xbc, 0xbd are the pending-list stop's) | 0x98 0x99 0x9a 0x9c 0xa0 0xbc 0xbd | 7, ~2.3 KB |
 
 The sizes run from each routine to the next known handler, so they include any
 helpers in between. They are rough.
@@ -511,9 +511,23 @@ From part 35 (the undead, 2026-12-05):
   DS:bebd after its events and 849a:10f9's end clears it after a spell, so
   every melee the flows reach sees type 0. A path that leaves a type set
   before a melee's damage (none found) would add the dice count there.
-- 35c: **`0d35`'s other callers**: 0x3c (`0d8c`, need 3) and 0x7d (`210a`,
-  need 2) are rows of `COK_FX_QUEEN_NEEDS_BONUS` with their value (part 37a
-  ported them); 0xc1 (`4223`) calls `0d35(0xff)` and goes on with more (37g).
+- 35c: **`0d35`'s other callers**: 0x3c (`0d8c`, need 3) and 0x7d (`210a`, need 2)
+  are rows of `COK_FX_QUEEN_NEEDS_BONUS` with their value (part 37a ported them);
+  0xc1 (`4223`, part 37g) calls `0d35(0xff)` and then looks up the struck item again.
+- 37g: **The dissolve's freed read** (`78e4:3f30`): after 0xba removes an
+  armour (`177e:13d2`), the original reads the next item from the freed one.
+  The port stops there as undefined. A play-through that meets it should be
+  measured in the original before the stop changes. 0xba's "Disolving" and
+  "Dissolves" texts are taken from the image, as printed.
+- 37g: **0x61 (TASSLEHOFF, DAWNSHINE) is repo-tested only:** they join the
+  party by ADD NPC, which still stops (`dqk 6c70:307b`), so no flow holds it.
+- 37g: **0xcf is not reached at the DISIRs' menu after 12 E:** the original
+  has nobody crippled there: the DISIRs' four swings by then all miss
+  BALTHIR (eclplay's log), so 0xce (events 2 and 3, on a hit) never runs and
+  the DISIR case measures none of 37g's code. The flow prints this as a note,
+  not a check. The venom and the cripple stay repo-tested only (a longer
+  fight, or 0xce on BALTHIR's node as `draconians_venom` does 0xc7, was not
+  tried).
 - 35c: **Repo tests only:** a missile against 0x42, 0x67 or 0xa9 (`07d4`
   takes the ammunition first; saved game A's bows and arrows all have type
   byte 7 1 and bonus 2, so a shot looks like the melee), a cursed weapon
