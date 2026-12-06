@@ -343,8 +343,8 @@ The user chose on 2026-10-26:
 
 From part 37h (dqk-37h-sea, 2026-12-06):
 
-- **GIANT ANEMONE's turn** (flow `sea`, checks.md): in eclplay the anemone takes no turn between BALTHIR's strike at it and WALKER's menu (4 draws, not the original's 13: no blow on BALTHIR, which is 9 short). The computer's turn for the monster (5bb8's attack path, or an immobile monster's skip) is to be checked; the sting 0xd3 and the acid 0xd4 are ported and repo-tested, unexercised by a flow until then.
-- **The stun's value 6** (0x34 from the EYE OF THE DEEP, 78e4:4bec, pushed as 0xff): the original and the port both hold 6 after the add, so something rewrites it after the add; not traced.
+- **0xd4 is looked for on the attacker's target** (148f:0742): 0512's events 2 and 3 pass 0369 the address of the attacker's combat target (+0x40, then +0x0b) for 0xd4 alone, so the acid runs when a blow strikes a GIANT ANEMONE, on the striker (0369 passes DS:ad67, which 52db:18d6 sets to the attacker): BALTHIR's strike at ANEMONE 2 does 7, then "is squirted by anemone's acid!" and 3d4 = 9 "from Acid" on him (measured with traps at 78e4:4e63 and 4e97, DS:ad67 BALTHIR; the sting 0xd3 does not run there). The port's `effect.c` (`acting_holder`, under the rules' `acting_id`, which only the Dark Queen sets) now does the same; the flow `sea` agrees (13 draws). The sting 0xd3 runs on the ANEMONE's own blows, at its combat target (the flow's sting case agrees: two stings on BALTHIR).
+- **The stun's value 6** at the flow's 3 E is not the EYE's ray: it is the EYE's own Hold Person (0x17, round 1), whose node value is the caster level (849a:1e0d), as band c1's [0x34, 14, 10, 0] is BALTHIR's level 10. The ray (0xd1) never fires in that fight (its aim is not done at either EYE's turns, in both): it is repo-tested only.
 - **148f:16b4** (the unported trap routine) also writes the damage type 0x100, as the acid does: when it is ported, use `queen_cast_damage_typed` (queen_cast.c) for its text, not the byte.
 
 Things the step 4 reviews found that no part has taken yet, each with the part

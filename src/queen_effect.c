@@ -1683,16 +1683,19 @@ static bool sea_eye_ray(cok_adventure *game, cok_character *c)
     return ok;
 }
 
-/* 78e4:4def (0xd3, the GIANT ANEMONE's sting; ev 2 and 3: the attacker after its blow, no flag test). The struck target
- * (rolls.target, DS:bce3) saves by type 0 (no bonus): made, nothing, and no draw. Else 1d6 is drawn and added to the
- * damage word (DS:ae55; the blow is dealt and reported before these events, so nothing reads the sum), then 0x34 for
- * 3d6 minutes, value 0x0c, flag 0, its save of kind 1 not made: "paralyzed by poison". A NULL target is read by the
- * save: a stop, cited. */
-static bool sea_sting(cok_adventure *game)
+/* 78e4:4def (0xd3, the GIANT ANEMONE's sting; ev 2 and 3: the attacker after its blow, no flag test). The holder's
+ * combat target (+0x40, then +0x0b: the one its blow struck), kept in DS:bce3 (rolls.target), saves by type 0 (no
+ * bonus): made, nothing, and no draw. Else 1d6 is drawn and added to the damage word (DS:ae55; the blow is dealt and
+ * reported before these events, so nothing reads the sum), then 0x34 for 3d6 minutes, value 0x0c, flag 0, its save of
+ * kind 1 not made: "paralyzed by poison". No combat record, or no target (the save reads it): a stop, cited. */
+static bool sea_sting(cok_adventure *game, cok_character *c)
 {
     cok_rolls *r = &game->effects.rolls;
+    cok_combat_record *cr = hit_block(game, c, "dqk 78e4:4df5");
+    if (cr == NULL) return false;
     cok_character *t;
-    if (!hit_target(game, r->target, "dqk 78e4:4def", &t)) return false;
+    if (!hit_target(game, cr->target, "dqk 78e4:4def", &t)) return false;
+    r->target = cr->target;
     if (t == NULL) {
         cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4e10 (148f:1886) reads a NULL target's saving throw");
         return false;
@@ -1705,8 +1708,10 @@ static bool sea_sting(cok_adventure *game)
     return cok_cast_add_effect(game, t, 0x34, minutes, 0x0c, false, 1, false, "paralyzed by poison");
 }
 
-/* 78e4:4e63 (0xd4, the GIANT ANEMONE's acid; ev 2 and 3, no flag test). The selected member (DS:ad67, the turn's
- * combatant: the ANEMONE as it attacks) is the target (DS:bce3). Its combat record's target (+0x0b, through +0x40) must
+/* 78e4:4e63 (0xd4, the GIANT ANEMONE's acid; ev 2 and 3, no flag test). The event finds the node on the attacker's
+ * combat target (0512's 0xd4, effect.c's acting_holder), so it runs when a blow strikes an ANEMONE, and 0369 passes
+ * the selected record: the attacker (52db:18d6 selects it for the strike), measured (BALTHIR's strike at an ANEMONE,
+ * flow sea). The selected member (DS:ad67) is the target (DS:bce3). Its combat record's target (+0x0b, through +0x40) must
  * be within 1 (51c2:0b26, the distance in squares: 2 a straight step, 3 a diagonal, halved by the hook), else nothing.
  * A damage word above 15 (signed) is nothing. Else "is squirted by anemone's acid!" (row 10, waited) and 3d4 (counted)
  * on the selected member with the damage type as the word 0x100 (acid; the byte is 0 here, DS:bebd restored after).
@@ -1948,7 +1953,7 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     case COK_FX_QUEEN_EYE_RAY:
         return sea_eye_ray(game, c);
     case COK_FX_QUEEN_ANEMONE_STING:
-        return sea_sting(game);
+        return sea_sting(game, c);
     case COK_FX_QUEEN_ANEMONE_ACID:
         return sea_acid(game);
     case COK_FX_QUEEN_REGENERATE:
