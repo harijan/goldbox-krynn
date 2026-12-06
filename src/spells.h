@@ -425,6 +425,9 @@ typedef enum {
     /* part 36b: the dragons' breath (dqk 7e76) */
     COK_FX_QUEEN_BREATH_WIDE,       /* 0x5a, 0xcc (7e76:0ebf): the poison or steam cone, value 3 in round 0, no cap */
     COK_FX_QUEEN_BREATH_BOLT,       /* 0x5b (7e76:10ab): the lightning bolt, value 3 in round 0 or above 3 */
+    /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
+    COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
+                                       removal (148f:017d) reaches it */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

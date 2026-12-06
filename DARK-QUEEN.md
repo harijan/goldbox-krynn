@@ -272,11 +272,11 @@ helpers in between. They are rough.
   unverified. The tests reach it by removing a flag-1 node
   (`cok_effects_remove`).
 
-  Magic resistance's stop cites `dqk 02ed` and `177e:1900` as if they were one
-  routine. They are not: `02ed` is the roll, and `177e:1900` is the caster
-  level, which `queen_caster_level` already ports. 02ed has no amount test,
-  and its chance (MR + 5 * (11 - level)) is a signed 16-bit word, where COK's
-  is a byte.
+  Magic resistance (36e) cited `dqk 02ed` and `177e:1900` as one routine: the
+  stop was `02ed`'s roll, and `177e:1900` is the caster level, which
+  `queen_caster_level` already ported. Now the roll runs at the level through
+  the effects' `spell_level` hook. 02ed has no amount test, and its chance
+  (MR + 5 * (11 - level)) is a signed 16-bit word, where COK's is a byte.
 
 From part 36d (the draconians' grip and venom, 2026-12-06):
 
@@ -380,11 +380,13 @@ From part 33 (spell band d, 2026-11-24):
 
 From part 35 (the undead, 2026-12-05):
 
-- **35a: the SPECTRAL MINION is no spell fixture yet.** Its magic resistance
-  of 20 (MONCHA 21, +0xcc) stops every spell's event 6 or 9 at the unported
-  roll (dqk 02ed), and a hit runs its 0x67 (part 35c). `undead_a` puts 0x7e
-  and 0x8e on WALKER's node 0 instead. Once 02ed is ported, a save on the
-  minion is the 0x7e flow the plan meant.
+- **35a: the SPECTRAL MINION is a spell fixture now (36e).** Its magic
+  resistance of 20 (MONCHA 21, +0xcc) stopped every spell's event 6 or 9 at
+  the unported roll (dqk 02ed); 36e ports it, and the `resist` flow runs
+  band b4's Cone of Cold on it (not resisted: 92 -> 75). The 35a flow `undead_a`
+  still puts 0x7e and 0x8e on WALKER's node 0; a save on the minion (the 0x7e
+  flow the plan meant) is left to the coordinator, since it is one constant
+  in `undead_a`'s set-up.
 - **35a: repo tests only.** 0x7e's roll of 0x14 needs damage of type 0x10,
   which only 0x46 (`78e4:0fbb`), 0x72 (`1c59`) and 0x7c (`7e76:11fc`) write
   (parts 37, 38 and 35d). 0x8f's roll of 0x64 needs a save of type 0, and
@@ -502,3 +504,12 @@ From part 36b (the dragons' steam, poison and lightning breath, 2026-12-06):
 - **36b: two mutants survive the repo tests:** the lightning's missile to target 1's cell
   (missiles are not logged, and a done aim's target 1 is on the spell's cell) and the cone's
   count-0 return. Each is an observation the tests do not make, not a wrong branch.
+
+From part 36f (the AURAKs' breath and bolt, 2026-12-06):
+
+- **36f: 0x97 is ported with repo tests only; no record reaches it.** Its only
+  removals are 0xa0's and 0xa3's (`148f:017d`, parts 39 and 38), and 017d runs
+  a handler only for a flag-1 node; both AURAK holders' nodes are flag 0, and
+  nothing re-adds 0x97 with flag 1. If part 38 finds an item that carries it, or
+  DQK's timer walk turns out to remove through 017d with the handler (a node's
+  minutes running out in a battle round, not measured), a flow becomes possible.

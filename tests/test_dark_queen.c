@@ -1035,6 +1035,10 @@ static void test_magic_ids(void)
         {0x876c, "death"}, {0x877e, "paralyzed"},
         /* Part 36b's texts (7e76:0ebf's "breathes steam" and "breathes poison", 10ab's "breathes lightning"). */
         {0x871b, "breathes steam"}, {0x872a, "breathes poison"}, {0x873a, "breathes lightning"},
+        /* Part 36f's texts (78e4:259d's "Breathes!", "is blinded" and "Fires An Energy Bolt!", pushed with DS at 8412,
+         * 841c and 8427). */
+        {0x8412, "Breathes!"},   {0x841c, "is blinded"},
+        {0x8427, "Fires An Energy Bolt!"},
     };
     for (size_t i = 0; i < sizeof words / sizeof *words; ++i)
         CHECK(strcmp((const char *)exe + ds + words[i].off, words[i].text) == 0);
@@ -1129,7 +1133,8 @@ static void test_magic_ids(void)
      * stench, nauseated and the MUMMY's fear); 36c's 0x6c and 0x79 (the mages' fire touch, one routine), 0x7a (a row of
      * COK_FX_ARMOUR), 0x7b (the mind guard) and 0xc0 (the BAKALI's cold); 36d's 0xbb and 0xc7 (the draconians' grip and
      * venom); 36a's 0x49, 0x53, 0x54, 0x55, 0x60, 0xa5, 0xb4 and 0xca (the dragons' cone breath and its cancels,
-     * queen_effect.c); 36b's 0x5a, 0x5b and 0xcc (the dragons' breath, queen_effect.c). The list is in id order. */
+     * queen_effect.c); 36b's 0x5a, 0x5b and 0xcc (the dragons' breath, queen_effect.c); 36f's 0x97 (the AURAKs' breath and
+     * bolt, a flag-1 removal only). The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
         {0x06, 0x78e4, 0x0184},
@@ -1160,7 +1165,7 @@ static void test_magic_ids(void)
         {0x79, 0x7e76, 0x0ad9}, {0x7a, 0x78e4, 0x20c9}, {0x7b, 0x78e4, 0x20dd}, {0x7c, 0x7e76, 0x11d6},
         {0x7e, 0x78e4, 0x2117}, {0x84, 0x78e4, 0x213a}, {0x89, 0x78e4, 0x2391}, {0x8a, 0x78e4, 0x24a1},
         {0x8d, 0x78e4, 0x24c8}, {0x8e, 0x78e4, 0x24dd}, {0x8f, 0x78e4, 0x24ea}, {0x94, 0x78e4, 0x250b},
-        {0x9b, 0x78e4, 0x213a}, {0x9e, 0x78e4, 0x2e53},
+        {0x97, 0x78e4, 0x259d}, {0x9b, 0x78e4, 0x213a}, {0x9e, 0x78e4, 0x2e53},
         {0xa5, 0x78e4, 0x316c},
         {0xa8, 0x78e4, 0x35ca}, {0xa9, 0x78e4, 0x35e8},
         {0xaa, 0x78e4, 0x3620}, {0xab, 0x78e4, 0x36db},

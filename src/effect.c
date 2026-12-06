@@ -207,6 +207,14 @@ bool cok_effects_caster_level(cok_effects *fx, uint8_t spell, uint8_t *level)
     return finish(fx);
 }
 
+/* The caster level magic resistance rolls at (02ed's 177e:1900 for Dark Queen, through the hook;
+ * otherwise 6346:29fe). */
+static bool resist_level(cok_effects *fx, uint8_t spell, uint8_t *level)
+{
+    if (fx->spell_level == NULL) return caster_level(fx, spell, level);
+    return fx->spell_level(fx, spell, level, fx->context);
+}
+
 
 /* The nodes linked in the party's records (the effects' pool, DS:bd51, as 19c2 counts it:
  * a removed node's bit is cleared at once). */
@@ -3322,15 +3330,24 @@ static bool dispatch_event(cok_effects *fx, cok_character **target, uint8_t even
          * resist_damage: magic damage with no effect pending too): a d100
          * up to the resistance plus 5 for each caster level of the spell
          * (DS:6b33) below 11, as a byte, resists the damage and the effect
-         * (but for 0x5b and 0x52). */
+         * (but for 0x5b and 0x52). Dark Queen's 02ed (resist_word) is the
+         * other roll: no test of the amount, and a signed word's chance. */
         cok_rolls *r = &fx->rolls;
         uint8_t resistance = cok_field_u8(L, (*target)->record, COK_FIELD_MAGIC_RESISTANCE), level;
         bool magic = (r->damage_type & 8) != 0;
-        if (resistance != 0 && E->resist_unported != NULL) {
-            /* dqk 02ed: the condition has no amount test; the roll needs the caster level. */
-            if (r->pending != 0 || magic)
-                return fail(fx, "not yet ported: %s's magic resistance rolls (dqk 02ed) at the "
-                                "caster level (%s)", fx->rules->text.name, E->resist_unported);
+        if (resistance != 0 && E->resist_word) {
+            /* dqk 02ed: no test of the amount; the chance is a signed word (MR + 5 * (11 - level)),
+             * compared signed, so a level above 11 can take it below the resistance, to 0 or
+             * below (never resisted), and a resistance of 255 at level 1 is 305 (always). */
+            if (r->pending != 0 || magic) {
+                if (!resist_level(fx, r->spell, &level)) return false;
+                int chance = (int16_t)(uint16_t)((11 - (int)level) * 5 + (int)resistance);
+                if ((int)roll(fx, 1, 100) <= chance) {
+                    r->amount = 0;
+                    r->amount16 = 0;
+                    if (!listed(E->resisted_pending, r->pending)) r->pending = 0;
+                }
+            }
         } else if (resistance != 0 &&
             (r->pending != 0 || (fx->rules->casting.resist_damage && magic)) &&
             (r->amount == 0 || magic)) {

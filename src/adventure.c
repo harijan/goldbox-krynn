@@ -11,6 +11,7 @@
 #include "items.h"
 #include "magic.h"
 #include "monster.h"
+#include "queen.h"
 #include "queen_levels.h"
 #include "round.h"
 #include "treasure.h"
@@ -2739,6 +2740,14 @@ static bool effect_own(cok_effects *fx, uint8_t kind, bool removing, cok_effect 
     return cok_dark_queen_effect(game, kind, removing, effect, c) || effect_hook_failed(fx, game);
 }
 
+/* Dark Queen's 177e:1900 for the selected character, uncapped: the caster level magic resistance
+ * (02ed) rolls at (effect.h's spell_level). */
+static bool effect_spell_level(cok_effects *fx, uint8_t spell, uint8_t *level, void *context)
+{
+    cok_adventure *game = context;
+    return queen_spell_level(game, spell, false, level) || effect_hook_failed(fx, game);
+}
+
 static void effect_pause(cok_effects *fx, void *context)
 {
     (void)fx;
@@ -2858,6 +2867,7 @@ bool cok_adventure_open_display(cok_adventure *game, const cok_rules *rules, con
     game->effects.pause = effect_pause;
     game->effects.trace = effect_trace;
     game->effects.own = effect_own;
+    game->effects.spell_level = effect_spell_level;
     game->effects.context = game;
     game->vm.file = 1;
     memset(game->item_table, 0xff, sizeof game->item_table); /* dkk 4f9a:0006 */

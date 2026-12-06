@@ -1977,9 +1977,143 @@ static void test_dark_queen_constitution(void)
     cok_effects_free(&dfx);
 }
 
-/* Dark Queen's effects section (dqk 148f): the event lists (148f:0512's cases, a0512.txt), 02ed's
- * resistance (its condition, MR at +0xcc, and the caster level's stop), 2a6d's immunity after
- * event 6, and 017d's removal with no handler. */
+/* 02ed's caster level (effect.h's spell_level): a stub's level, or a failure with its error. */
+static uint8_t resist_level_value;
+static bool resist_level_fail;
+static unsigned resist_level_calls;
+static uint8_t resist_level_spell;
+
+static bool resist_level_hook(cok_effects *e, uint8_t spell, uint8_t *level, void *context)
+{
+    (void)context;
+    ++resist_level_calls;
+    resist_level_spell = spell;
+    if (resist_level_fail) {
+        snprintf(e->error, sizeof e->error, "stub caster level stop");
+        e->failed = true;
+        return false;
+    }
+    *level = resist_level_value;
+    return true;
+}
+
+/* A seed whose d100 (the one roll of 02ed's, by cok_dice) is want. */
+static uint32_t seed_d100(uint8_t want)
+{
+    for (uint32_t s = 1;; ++s) {
+        uint32_t t = s;
+        if (cok_dice(&t, 1, 100) == want) return s;
+    }
+}
+
+/* The seed after one d100 from seed. */
+static uint32_t seed_after(uint32_t seed)
+{
+    cok_dice(&seed, 1, 100);
+    return seed;
+}
+
+/* Run event 6 for c with its magic resistance, the pending effect, the damage type and the
+ * seed; the damage word and byte are 7 before. */
+static bool resist_run(cok_effects *e, cok_character *c, uint8_t resistance, uint8_t pending,
+                       uint8_t damage_type, uint32_t seed)
+{
+    c->record[0xcc] = resistance;
+    e->rolls.pending = pending;
+    e->rolls.damage_type = damage_type;
+    e->rolls.amount = 7;
+    e->rolls.amount16 = 7;
+    e->vm->seed = seed;
+    return cok_effects_dispatch(e, c, 6);
+}
+
+/* 02ed (dqk 148f:02ed, part 36e): a holder's magic resistance (+0xcc) rolls one d100 against
+ * MR + 5 * (11 - level), a signed word, whenever an effect is pending or the damage is magic, with
+ * no test of the amount. At or below the chance resists: the damage word and byte 0, and the
+ * pending effect cleared unless 0x5b or 0x52. The level is the hook's, uncapped. */
+static void test_dark_queen_resist(void)
+{
+    cok_ecl dvm;
+    cok_item_types item_types = {0};
+    cok_party dq_party = {0};
+    cok_effects dfx;
+    memset(&dvm, 0, sizeof dvm);
+    dvm.rules = &cok_rules_dark_queen;
+    dvm.mode = 5;
+    cok_effects_init(&dfx, &cok_rules_dark_queen, &dvm, &dq_party, &item_types);
+    dfx.spell_level = resist_level_hook;
+    cok_character *c = calloc(1, sizeof *c);
+    CHECK(c != NULL);
+    dq_party.members[0] = c;
+    dq_party.count = 1;
+    resist_level_value = 1;
+    resist_level_fail = false;
+    resist_level_calls = 0;
+
+    /* MR 0: no roll, the seed unmoved, no level asked. */
+    CHECK(resist_run(&dfx, c, 0, 0x33, 0, 1) && dvm.seed == 1 && resist_level_calls == 0);
+    CHECK(dfx.rolls.pending == 0x33 && dfx.rolls.amount == 7 && dfx.rolls.amount16 == 7);
+    /* MR 5 at level 1: the chance is 55. A roll of 55 (at the chance) resists: the damage 0 and
+     * the pending effect cleared; 56 is above it and keeps both. One d100 each. */
+    uint32_t s = seed_d100(55);
+    CHECK(resist_run(&dfx, c, 5, 0x33, 0, s) && dvm.seed == seed_after(s) && resist_level_calls == 1);
+    CHECK(dfx.rolls.amount == 0 && dfx.rolls.amount16 == 0 && dfx.rolls.pending == 0);
+    s = seed_d100(56);
+    CHECK(resist_run(&dfx, c, 5, 0x33, 0, s) && dvm.seed == seed_after(s) && resist_level_calls == 2);
+    CHECK(dfx.rolls.amount == 7 && dfx.rolls.amount16 == 7 && dfx.rolls.pending == 0x33);
+    /* The level asked is the spell's (DS:b2ea pushed to 177e:1900), and event 9 rolls as event 6 does. */
+    dfx.rolls.spell = 0x2a;
+    resist_level_spell = 0;
+    s = seed_d100(55);
+    c->record[0xcc] = 5;
+    dfx.rolls.pending = 0x33;
+    dfx.rolls.damage_type = 0;
+    dfx.rolls.amount = 7;
+    dfx.rolls.amount16 = 7;
+    dvm.seed = s;
+    CHECK(cok_effects_dispatch(&dfx, c, 9) && dvm.seed == seed_after(s) && resist_level_spell == 0x2a);
+    CHECK(dfx.rolls.amount == 0 && dfx.rolls.amount16 == 0 && dfx.rolls.pending == 0);
+    dfx.rolls.spell = 0;
+    /* Magic damage with no effect pending rolls too (the damage is 0; the pending stays 0). */
+    CHECK(resist_run(&dfx, c, 5, 0, 8, seed_d100(55)) && dfx.rolls.amount == 0 &&
+          dfx.rolls.amount16 == 0 && dfx.rolls.pending == 0);
+    CHECK(resist_run(&dfx, c, 5, 0, 8, seed_d100(56)) && dfx.rolls.amount == 7 &&
+          dfx.rolls.amount16 == 7);
+    /* No pending and no magic damage: no roll. */
+    CHECK(resist_run(&dfx, c, 5, 0, 0, 1) && dvm.seed == 1 && dfx.rolls.amount == 7);
+    /* The resisted effects 0x5b and 0x52 stay pending (the damage still 0). */
+    CHECK(resist_run(&dfx, c, 5, 0x5b, 0, seed_d100(55)) && dfx.rolls.amount == 0 &&
+          dfx.rolls.pending == 0x5b);
+    CHECK(resist_run(&dfx, c, 5, 0x52, 0, seed_d100(55)) && dfx.rolls.amount == 0 &&
+          dfx.rolls.pending == 0x52);
+    /* MR 255 at level 1: the chance is 305, always (a byte would wrap it to 49, and a roll of 50 would
+     * not resist). */
+    CHECK(resist_run(&dfx, c, 255, 0x33, 0, seed_d100(50)) && dfx.rolls.amount == 0 &&
+          dfx.rolls.pending == 0);
+    CHECK(resist_run(&dfx, c, 255, 0x33, 0, seed_d100(100)) && dfx.rolls.amount == 0 &&
+          dfx.rolls.pending == 0);
+    /* Level 15 with MR 10: the chance is -10, never (unsigned, a roll of 1 would resist). */
+    resist_level_value = 15;
+    CHECK(resist_run(&dfx, c, 10, 0x33, 0, seed_d100(1)) && dfx.rolls.amount == 7 &&
+          dfx.rolls.pending == 0x33);
+    resist_level_value = 1;
+    /* The hook fails: the stop passes through, with no roll drawn. */
+    resist_level_fail = true;
+    s = seed_d100(1);
+    CHECK(!resist_run(&dfx, c, 5, 0x33, 0, s) && strstr(dfx.error, "stub caster level stop") != NULL &&
+          dvm.seed == s && dfx.rolls.amount == 7);
+    resist_level_fail = false;
+    /* With no hook the effects' own caster level (6346:29fe) is read: no selected character stops. */
+    dfx.spell_level = NULL;
+    CHECK(!resist_run(&dfx, c, 5, 0x33, 0, 1) && strstr(dfx.error, "6346:29fe") != NULL);
+    dfx.spell_level = resist_level_hook;
+    cok_character_free(c);
+    free(c);
+    cok_effects_free(&dfx);
+}
+
+/* Dark Queen's effects section (dqk 148f): the event lists (148f:0512's cases, a0512.txt), 2a6d's
+ * immunity after event 6, and 017d's removal with no handler (02ed's roll: test_dark_queen_resist). */
 static void test_dark_queen(void)
 {
     static const uint8_t ev2[] = {0x56, 0x65, 0x66, 0x79, 0x41, 0x73, 0x20, 0x58, 0xaa, 0xb0,
@@ -2008,19 +2142,7 @@ static void test_dark_queen(void)
     CHECK(c != NULL);
     dq_party.members[0] = c;
     dq_party.count = 1;
-    /* 02ed: no resistance, no roll; resistance with an effect pending, the stop (177e:1900). */
-    dfx.rolls.pending = 0x33;
-    dfx.rolls.amount = 7;
-    CHECK(cok_effects_dispatch(&dfx, c, 6) && dfx.rolls.amount == 7);
-    c->record[0xcc] = 5;
-    CHECK(!cok_effects_dispatch(&dfx, c, 6) && strstr(dfx.error, "177e:1900") != NULL);
-    /* No pending, no magic: no roll. */
-    c->record[0xcc] = 5;
-    dfx.rolls.pending = 0;
-    dfx.rolls.damage_type = 0;
-    CHECK(cok_effects_dispatch(&dfx, c, 6) && dfx.rolls.amount == 7);
     /* 2a6d: the damage type 0x80 with the record's +0xc8 0x10 clears the damage and the effect. */
-    c->record[0xcc] = 0;
     c->record[0xc8] = 0x10;
     dfx.rolls.damage_type = 0x80;
     dfx.rolls.pending = 0x33;
@@ -2103,6 +2225,7 @@ int main(void)
     test_haste_aging();
     test_dkk_handlers();
     test_dark_queen();
+    test_dark_queen_resist();
     test_dark_queen_stats();
     test_dark_queen_strength_items();
     test_dark_queen_constitution();

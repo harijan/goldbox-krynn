@@ -523,7 +523,10 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x94] = {0x250b, COK_FX_QUEEN_NAUSEATED}, /* 78e4:250b: the attack roll 2 worse (queen_effect.c); no flag test */
     [0x95] = {0x2515, COK_FX_MISSING, "dqk 78e4:2515"},
     [0x96] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
-    [0x97] = {0x259d, COK_FX_MISSING, "dqk 78e4:259d"},
+    /* 78e4:259d: the AURAKs' breath and bolt (queen_effect.c). No list holds 0x97 and no code pushes it, so only a
+     * flag-1 removal (148f:017d) reaches it: repo tests only, no flow. The handler never reads its removing flag: not
+     * applied_only. */
+    [0x97] = {0x259d, COK_FX_QUEEN_AURAK},
     [0x98] = {0x287d, COK_FX_MISSING, "dqk 78e4:287d"},
     [0x99] = {0x2949, COK_FX_MISSING, "dqk 78e4:2949"},
     [0x9a] = {0x2b1e, COK_FX_MISSING, "dqk 78e4:2b1e"},
