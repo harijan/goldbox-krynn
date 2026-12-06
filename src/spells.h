@@ -428,6 +428,12 @@ typedef enum {
     /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
     COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
                                        removal (148f:017d) reaches it */
+    /* part 37a: the IRON GOLEM and the fire monsters (dqk 78e4) */
+    COK_FX_QUEEN_GOLEM,             /* 0x4f (78e4:1115): the IRON GOLEM's fire heal (a word sum), slow, always cancel */
+    COK_FX_QUEEN_COLD_DOUBLE,       /* 0x86 (78e4:2214): the FIRE MINION's cold doubled */
+    COK_FX_QUEEN_FIRE_FED,          /* 0x87 (78e4:2228): the FIRE MINION's fire heal (a byte sum), always cancel */
+    COK_FX_QUEEN_FIRE_SHIELD,       /* 0x70 (78e4:1b39): the fire shield zaps an adjacent attacker with doubled damage */
+    COK_FX_QUEEN_MINION_BURST,      /* 0x85 (78e4:2152): the FIRE MINION's burst of 1d6 fire (no event list: repo tests) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

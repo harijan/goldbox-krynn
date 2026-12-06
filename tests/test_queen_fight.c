@@ -10230,7 +10230,7 @@ static void test_undead_c_needs_bonus(void)
         CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
         CHECK(game.effects.rolls.amount16 == bare[k].want && game.effects.rolls.amount == (uint8_t)bare[k].want);
     }
-    /* The need from the row (0d8c's 3, as part 37's 0x3c will pass): bonus 2 fails, 3 passes; bare, level 8 fails, 9 passes. */
+    /* The need from the row (0d8c's 3, as part 37a's 0x3c passes): bonus 2 fails, 3 passes; bare, level 8 fails, 9 passes. */
     uc_rules = *R;
     CHECK(R->effects.count <= 0x100);
     memcpy(uc_handlers, R->effects.handlers, R->effects.count * sizeof *uc_handlers);
@@ -12028,6 +12028,283 @@ static void test_aurak_stops(void)
     battle_clear();
 }
 
+/* part 37a: the IRON GOLEM and the fire monsters (dqk 78e4): 0x3c and 0x7d (need), 0x5d (fire cancelled), 0x4c (the
+ * disease's 0x22), 0x4f (the golem), 0x86 (cold doubled), 0x87 (fire heals by a byte), 0x70 (the fire shield) and 0x85
+ * (the burst, on no event list). Each case runs through the real rows (cok_effects_dispatch, cok_effects_remove). */
+
+static void golem_add(cok_character *t, uint8_t id)
+{
+    CHECK(cok_character_add_effect(t, id, 0, 0xff, false) != NULL);
+}
+
+/* 0x3c (need 3) and 0x7d (need 2): a weapon below the need does no damage, at the need it does (event 5). */
+static void test_golem_rows(void)
+{
+    static const struct { uint8_t id, bonus; int16_t want; } need[] = {
+        {0x3c, 2, 0}, {0x3c, 3, 9}, {0x7d, 1, 0}, {0x7d, 2, 9},
+    };
+    cok_character *a, *t;
+    for (size_t k = 0; k < sizeof need / sizeof *need; ++k) {
+        uc_duel(&a, &t, need[k].id, false, 9);
+        uc_weapon(a, 0x12, need[k].bonus);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == need[k].want && game.effects.rolls.amount == (uint8_t)need[k].want);
+    }
+    uc_end();
+    /* 0x5d: fire (1) and fire with magic (9) cancelled, cold (2) kept, at events 6 and 9; no flag test: a removal too. */
+    static const struct { uint8_t type; bool cancelled; } fire[] = {{1, true}, {9, true}, {2, false}};
+    static const uint8_t events[] = {6, 9};
+    for (size_t k = 0; k < sizeof fire / sizeof *fire; ++k) {
+        duel(&a, &t);
+        golem_add(t, 0x5d);
+        for (size_t i = 0; i < sizeof events; ++i) {
+            set_rolls(300, fire[k].type, 10);
+            game.effects.rolls.pending = 0x6f;
+            CHECK(cok_effects_dispatch(&game.effects, t, events[i]) && game.vm.status == COK_ECL_OK);
+            if (fire[k].cancelled)
+                CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.pending == 0);
+            else
+                CHECK(game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == 0x6f);
+        }
+    }
+    duel(&a, &t);
+    cok_effect *e = cok_character_add_effect(t, 0x5d, 0, 0xff, true);
+    CHECK(e != NULL);
+    set_rolls(300, 1, 10);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x5d) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0);
+    /* 0x4c (00a1(0x22), applied_only): event 9 cancels a pending 0x22 with the damage, keeps 0x23; a removal does nothing. */
+    duel(&a, &t);
+    golem_add(t, 0x4c);
+    set_rolls(300, 0, 10);
+    game.effects.rolls.pending = 0x22;
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.pending == 0);
+    set_rolls(300, 0, 10);
+    game.effects.rolls.pending = 0x23;
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == 0x23);
+    e = cok_character_add_effect(t, 0x4c, 0, 0xff, true);
+    CHECK(e != NULL);
+    set_rolls(300, 0, 10);
+    game.effects.rolls.pending = 0x22;
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x4c) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == 0x22);
+    uc_end();
+}
+
+/* 0x4f with fire and magic (type 9) heals by the word sum, capped at the maximum (a byte), "Is Healed." (row 10). Type 1 alone
+ * does not heal: the damage is only cancelled. The word sum (10 + 300 at 255: 255; a byte sum would be 54) and the cap are
+ * tested. Mutants: heal on type 1 alone; a byte sum. */
+static void test_golem_heal(void)
+{
+    static const struct { uint8_t hp, max, type; int16_t amount; uint8_t want; } cases[] = {
+        {50, 80, 9, 30, 80}, {70, 80, 9, 30, 80}, {40, 80, 9, 30, 70}, {40, 80, 9, 300, 80},
+        {10, 255, 9, 300, 255}, {200, 250, 9, 100, 250}, {40, 80, 0x0d, 30, 70},
+    };
+    cok_character *a, *t;
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        duel(&a, &t);
+        golem_add(t, 0x4f);
+        set_hit_points(t, cases[k].hp, cases[k].max);
+        set_rolls(cases[k].amount, cases[k].type, 10);
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+        CHECK(hit_points_of(t) == cases[k].want && game.effects.rolls.amount16 == 0 && game.effects.rolls.amount == 0);
+        CHECK(LOGGED("Is Healed."));
+    }
+    duel(&a, &t);
+    golem_add(t, 0x4f);
+    set_hit_points(t, 40, 80);
+    set_rolls(30, 1, 10);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(hit_points_of(t) == 40 && game.effects.rolls.amount16 == 0 && !LOGGED("Is Healed."));
+    uc_end();
+}
+
+/* 0x4f with electricity (4): 0x2a added raw (3 minutes, value 0xff, flag 0; no save), "is Slowed",
+ * the damage cancelled and the hit points kept. Fire without magic (5) slows too; 0x0d heals and does not slow (the else). */
+static void test_golem_slow(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    golem_add(t, 0x4f);
+    set_hit_points(t, 50, 80);
+    set_rolls(30, 4, 10);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+    const cok_effect *s = cok_character_find_effect(t, 0x2a);
+    CHECK(s != NULL && s->duration == 3 && s->value == 0xff && !s->on_remove);
+    CHECK(effects_of(t, 0x2a) == 1);
+    CHECK(LOGGED("is Slowed") && !LOGGED("Is Healed.") && hit_points_of(t) == 50 && game.effects.rolls.amount16 == 0);
+    uc_end();
+    duel(&a, &t);
+    golem_add(t, 0x4f);
+    set_hit_points(t, 50, 80);
+    set_rolls(30, 5, 10);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(effects_of(t, 0x2a) == 1 && hit_points_of(t) == 50 && game.effects.rolls.amount16 == 0);
+    uc_end();
+    duel(&a, &t);
+    golem_add(t, 0x4f);
+    set_hit_points(t, 50, 80);
+    set_rolls(30, 0x0d, 10);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(effects_of(t, 0x2a) == 0 && hit_points_of(t) == 80 && LOGGED("Is Healed.") && !LOGGED("is Slowed"));
+    uc_end();
+}
+
+/* Event 9 runs the same code, and its type is the stale one left by the last damage: a pending 0x2a is cancelled with the
+ * damage (nothing else); a stale electricity type slows at event 9 as at 6. Mutant: the slow through event 9 kept out. */
+static void test_golem_event9(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    golem_add(t, 0x4f);
+    set_hit_points(t, 50, 80);
+    set_rolls(30, 0, 10);
+    game.effects.rolls.pending = 0x2a;
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.pending == 0);
+    CHECK(effects_of(t, 0x2a) == 0 && hit_points_of(t) == 50 && !LOGGED("Is Healed.") && !LOGGED("is Slowed"));
+    set_rolls(30, 4, 10);
+    game.effects.rolls.pending = 0x6f;
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.vm.status == COK_ECL_OK);
+    CHECK(effects_of(t, 0x2a) == 1 && game.effects.rolls.amount16 == 0 && game.effects.rolls.pending == 0);
+    uc_end();
+}
+
+/* 0x86 (the FIRE MINION's cold, event 6): the cold (2) doubles the damage word, as a word: 17 is 34, -7 is -14; fire (1) alone
+ * is unchanged. Mutant: 0x86 on type 1. */
+static void test_golem_cold_double(void)
+{
+    static const struct { int16_t amount; uint8_t type; int16_t want; } cases[] = {
+        {17, 0x0a, 34}, {-7, 2, -14}, {17, 1, 17}, {17, 0, 17},
+    };
+    cok_character *a, *t;
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        duel(&a, &t);
+        golem_add(t, 0x86);
+        set_rolls(cases[k].amount, cases[k].type, 10);
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+    }
+    uc_end();
+}
+
+/* 0x87 (the FIRE MINION's fire, event 6): fire with magic (9) adds the damage's low byte to the hit points as a byte (200 + 100
+ * wraps to 44, under the maximum 250), capped at the maximum (100 + 100 at 150 is 150), "is healed"; fire alone (1) is
+ * cancelled with no heal; no fire (2) keeps the damage. Mutants: a word add (44 becomes 300, capped at 250), no cap. */
+static void test_golem_fire_fed(void)
+{
+    static const struct { uint8_t hp, max, type; int16_t amount; uint8_t want; int16_t kept; bool healed; } cases[] = {
+        {200, 250, 9, 100, 44, 0, true},
+        {100, 150, 9, 100, 150, 0, true},
+        {40, 250, 9, 20, 60, 0, true},
+        {40, 250, 1, 20, 40, 0, false},
+        {40, 250, 2, 20, 40, 20, false},
+    };
+    cok_character *a, *t;
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        duel(&a, &t);
+        golem_add(t, 0x87);
+        set_hit_points(t, cases[k].hp, cases[k].max);
+        set_rolls(cases[k].amount, cases[k].type, 10);
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+        CHECK(hit_points_of(t) == cases[k].want && game.effects.rolls.amount16 == cases[k].kept);
+        CHECK(LOGGED("is healed") == cases[k].healed);
+    }
+    uc_end();
+}
+
+/* 0x70 (the fire shield, event 5, applied_only): an adjacent attacker (the selected record) takes double the damage (6 is 12)
+ * as magic from Fire Shield (spell 0x55: "gets zapped"), and the holder keeps its 6; the damage type and the spell are
+ * restored. At distance 2 nothing; 0 damage nothing; a negative damage is left doubled (the original's quirk); a removal
+ * nothing. Mutants: distance above 2, the old damage at the attacker, not restored. */
+static void test_golem_fire_shield(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    golem_add(t, 0x70);
+    set_hit_points(a, 100, 100);
+    game.vm.character = a->record;
+    set_rolls(6, 1, 10);
+    game.effects.rolls.spell = 0x12;
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gets zapped") && hit_points_of(a) == 88);
+    CHECK(game.effects.rolls.amount16 == 6 && game.effects.rolls.amount == 6);
+    CHECK(game.effects.rolls.damage_type == 1 && game.effects.rolls.spell == 0x12);
+    uc_end();
+    duel_at(&a, &t, 7, 5);
+    golem_add(t, 0x70);
+    set_hit_points(a, 100, 100);
+    game.vm.character = a->record;
+    set_rolls(6, 1, 10);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("gets zapped") && hit_points_of(a) == 100 && game.effects.rolls.amount16 == 6);
+    uc_end();
+    duel(&a, &t);
+    golem_add(t, 0x70);
+    set_hit_points(a, 100, 100);
+    game.vm.character = a->record;
+    set_rolls(0, 1, 10);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("gets zapped") && hit_points_of(a) == 100 && game.effects.rolls.amount16 == 0);
+    uc_end();
+    duel(&a, &t);
+    golem_add(t, 0x70);
+    set_hit_points(a, 100, 100);
+    game.vm.character = a->record;
+    set_rolls(-3, 1, 10);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("gets zapped") && hit_points_of(a) == 100 && game.effects.rolls.amount16 == -6);
+    uc_end();
+    duel(&a, &t);
+    cok_effect *e = cok_character_add_effect(t, 0x70, 0, 0xff, true);
+    CHECK(e != NULL);
+    set_hit_points(a, 100, 100);
+    game.vm.character = a->record;
+    set_rolls(6, 1, 10);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x70) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("gets zapped") && hit_points_of(a) == 100 && game.effects.rolls.amount16 == 6);
+    uc_end();
+}
+
+/* 0x85 (the FIRE MINION's burst, run directly: no event list holds it): queen_burst, then each combatant round the holder but
+ * itself (the first listed) takes 1d6 of fire, counted as one die (rolls.dice 1). A lone holder takes nothing. Mutant: the
+ * burst from the first listed (the holder too). */
+static void test_golem_minion_burst(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    set_hit_points(a, 100, 100);
+    set_hit_points(t, 100, 100);
+    cok_character *b = record('B', 0, 0), *c = record('C', 0, 0), *d = record('D', 0, 0);
+    place(b, 6, 6);
+    place(c, 7, 4);
+    place(d, 9, 9);
+    cok_character *all[] = {b, c, d};
+    for (size_t i = 0; i < sizeof all / sizeof *all; ++i) {
+        cok_field_set8(R->character, all[i]->record, COK_FIELD_ACTIVE, 1);
+        set_hit_points(all[i], 100, 100);
+    }
+    cok_effect *n = cok_character_add_effect(t, 0x85, 0, 0xff, false);
+    CHECK(n != NULL);
+    game.vm.seed = 1;
+    CHECK(cok_effects_run(&game.effects, t, 0x85, n) && game.vm.status == COK_ECL_OK);
+    CHECK(count_of("of damage") == 3 && game.effects.rolls.dice == 1);
+    CHECK(hit_points_of(t) == 100 && hit_points_of(d) == 100);
+    CHECK(hit_points_of(a) < 100 && hit_points_of(b) < 100 && hit_points_of(c) < 100);
+    CHECK(hit_points_of(a) >= 94 && hit_points_of(b) >= 94 && hit_points_of(c) >= 94);
+    battle_clear();
+    t = record('M', 1, 0);
+    place(t, 6, 5);
+    cok_field_set8(R->character, t->record, COK_FIELD_ACTIVE, 1);
+    set_hit_points(t, 100, 100);
+    n = cok_character_add_effect(t, 0x85, 0, 0xff, false);
+    log_text[0] = '\0';
+    CHECK(n != NULL && cok_effects_run(&game.effects, t, 0x85, n) && game.vm.status == COK_ECL_OK);
+    CHECK(count_of("of damage") == 0 && hit_points_of(t) == 100);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -12285,6 +12562,15 @@ int main(void)
     test_aurak_no_target();
     test_aurak_stops();
     test_aurak_size();
+    /* part 37a: the IRON GOLEM and the fire monsters */
+    test_golem_rows();
+    test_golem_heal();
+    test_golem_slow();
+    test_golem_event9();
+    test_golem_cold_double();
+    test_golem_fire_fed();
+    test_golem_fire_shield();
+    test_golem_minion_burst();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

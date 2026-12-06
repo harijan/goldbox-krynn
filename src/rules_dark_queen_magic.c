@@ -423,7 +423,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x39] = {0x0b11, COK_FX_QUEEN_GLOBE_MAGIC, .applied_only = true}, /* 78e4:0b11: level 4 or below, magic, cancelled */
     [0x3a] = {0x0b50, COK_FX_MISSING, "dqk 78e4:0b50"},
     [0x3b] = {0x0d30, COK_FX_NOTHING}, /* does nothing: retf */
-    [0x3c] = {0x0d8c, COK_FX_MISSING, "dqk 78e4:0d8c"},
+    [0x3c] = {0x0d8c, COK_FX_QUEEN_NEEDS_BONUS, .value = 3}, /* 78e4:0d8c -> 0d35(3): no damage below the bonus 3 (queen_effect.c) */
     [0x3d] = {0x0d99, COK_FX_MISSING, "dqk 78e4:0d99"},
     [0x3e] = {0x0df6, COK_FX_MISSING, "dqk 78e4:0df6"},
     [0x3f] = {0x0e3e, COK_FX_MISSING, "dqk 78e4:0e3e"},
@@ -440,10 +440,10 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x49] = {0x10c5, COK_FX_QUEEN_TYPE_CANCEL, .value = 0x20, .applied_only = true},
     [0x4a] = {0x10e0, COK_FX_MISSING, "dqk 78e4:10e0"},
     [0x4b] = {0x07c8, COK_FX_MISSING, "dqk 7e76:07c8"},
-    [0x4c] = {0x10f3, COK_FX_MISSING, "dqk 78e4:10f3"},
+    [0x4c] = {0x10f3, COK_FX_CANCEL, NULL, 0x22, .applied_only = true}, /* 78e4:10f3: 00a1(0x22) when added */
     [0x4d] = {0x081f, COK_FX_QUEEN_BERSERK}, /* 7e76:081f: the berserk turn at the listed[2] combatant */
     [0x4e] = {0x1106, COK_FX_MISSING, "dqk 78e4:1106"},
-    [0x4f] = {0x1115, COK_FX_MISSING, "dqk 78e4:1115"},
+    [0x4f] = {0x1115, COK_FX_QUEEN_GOLEM}, /* 78e4:1115: the IRON GOLEM (queen_effect.c); no flag test */
     [0x50] = {0x11d1, COK_FX_MISSING, "dqk 78e4:11d1"},
     [0x51] = {0x1214, COK_FX_MISSING, "dqk 78e4:1214"},
     [0x52] = {0x1257, COK_FX_MISSING, "dqk 78e4:1257"},
@@ -465,7 +465,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
      * 148f:19c2), so they never run removing. The cancel zeroes the damage word and its byte, as
      * 78e4:00a1 does. */
     [0x5c] = {0x1334, COK_FX_CANCEL, NULL, 0x6f, .applied_only = true}, /* 78e4:1334 cancels 0x6f (00a1) */
-    [0x5d] = {0x1347, COK_FX_MISSING, "dqk 78e4:1347"},
+    [0x5d] = {0x1347, COK_FX_QUEEN_TYPE_CANCEL, .value = 1}, /* 78e4:1347: 00f7(1), the fire cancelled; no flag test */
     [0x5e] = {0x1355, COK_FX_CONSTITUTION_SAVE, .applied_only = true}, /* 78e4:1355: saves of types 0, 2, 4 */
     [0x5f] = {0x13df, COK_FX_RESIST_CHARM_90, .applied_only = true}, /* 78e4:13df: a d100 of 90 or less, 0x0b, 0x35 */
     [0x60] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: BLACK DRAGON, acid line */
@@ -484,7 +484,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x6d] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0x6e] = {0x1b0b, COK_FX_MISSING, "dqk 78e4:1b0b"},
     [0x6f] = {0x0b3c, COK_FX_QUEEN_TERROR}, /* 7e76:0b3c: terror in battle, its block cleared on removal */
-    [0x70] = {0x1b39, COK_FX_MISSING, "dqk 78e4:1b39"},
+    [0x70] = {0x1b39, COK_FX_QUEEN_FIRE_SHIELD, .applied_only = true}, /* 78e4:1b39: the fire shield (queen_effect.c) */
     [0x71] = {0x1bd5, COK_FX_MISSING, "dqk 78e4:1bd5"},
     [0x72] = {0x1c12, COK_FX_MISSING, "dqk 78e4:1c12"},
     [0x73] = {0x0b74, COK_FX_MISSING, "dqk 7e76:0b74"},
@@ -497,7 +497,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x7a] = {0x20c9, COK_FX_ARMOUR, .value = 4}, /* 78e4:20c9: AC and AC behind 4 higher (worse), no flag test */
     [0x7b] = {0x20dd, COK_FX_QUEEN_MIND_GUARD}, /* 78e4:20dd: charm, confusion, hold, feeblemind, 0x6f cancelled when added (queen_effect.c); no flag test */
     [0x7c] = {0x11d6, COK_FX_QUEEN_GAZE}, /* 7e76:11d6: the VAMPIREs' gaze, Charm Person cast (queen_effect.c); on no list, no flag test */
-    [0x7d] = {0x210a, COK_FX_MISSING, "dqk 78e4:210a"},
+    [0x7d] = {0x210a, COK_FX_QUEEN_NEEDS_BONUS, .value = 2}, /* 78e4:210a -> 0d35(2): no damage below the bonus 2 (queen_effect.c) */
     [0x7e] = {0x2117, COK_FX_QUEEN_SAVE_20}, /* 78e4:2117: a save against type 0x10 rolls 20, no flag test (queen_effect.c) */
     [0x7f] = {0x4f34, COK_FX_MISSING, "dqk 78e4:4f34"},
     [0x80] = {0}, /* no store fills it */
@@ -505,9 +505,9 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x82] = {0x2128, COK_FX_MISSING, "dqk 78e4:2128"},
     [0x83] = {0x0c28, COK_FX_MISSING, "dqk 7e76:0c28"},
     [0x84] = {0x213a, COK_FX_QUEEN_PARALYZE}, /* 78e4:213a: the GHAST's paralysis (0000), no flag test */
-    [0x85] = {0x2152, COK_FX_MISSING, "dqk 78e4:2152"},
-    [0x86] = {0x2214, COK_FX_MISSING, "dqk 78e4:2214"},
-    [0x87] = {0x2228, COK_FX_MISSING, "dqk 78e4:2228"},
+    [0x85] = {0x2152, COK_FX_QUEEN_MINION_BURST}, /* 78e4:2152: the FIRE MINION's burst (queen_effect.c); no event list holds it */
+    [0x86] = {0x2214, COK_FX_QUEEN_COLD_DOUBLE}, /* 78e4:2214: the cold damage doubled (queen_effect.c); no flag test */
+    [0x87] = {0x2228, COK_FX_QUEEN_FIRE_FED}, /* 78e4:2228: the fire heal by a byte sum, always cancelled (queen_effect.c) */
     [0x88] = {0x227f, COK_FX_MISSING, "dqk 78e4:227f"},
     [0x89] = {0x2391, COK_FX_QUEEN_STENCH}, /* 78e4:2391: the GHAST's stench, 0x94 on itself (queen_effect.c); no flag test */
     [0x8a] = {0x24a1, COK_FX_CANCEL, NULL, 0x23}, /* 78e4:24a1 cancels 0x23 (00a1), no flag test */

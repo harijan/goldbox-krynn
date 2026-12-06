@@ -1601,6 +1601,130 @@ static bool aurak_run(cok_adventure *game, cok_character *c, cok_effect *effect)
     return aurak_bolts(game, c);
 }
 
+/* part 37a: the IRON GOLEM and the fire monsters (dqk 78e4). Their statics are golem_ named (sibling sub-parts). */
+
+/* The acting record (DS:ad67, vm.character) as its combatant's character, a monster's too (selected_member reads the
+ * party only). NULL after a stop, where the battle lists none: the original reads the record through the pointer. */
+static cok_character *golem_attacker(cok_adventure *game, unsigned cite)
+{
+    uint8_t k = game->vm.character != NULL ? cok_combat_index(&game->combat, game->vm.character) : 0;
+    cok_character *a = k != 0 ? game->combat.combatant[k].character : NULL;
+    if (a == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk %04x reads the selected character (DS:ad67) with none "
+                                                    "in the battle", cite);
+    return a;
+}
+
+/* 78e4:1115 (0x4f, the IRON GOLEM; ev 6 and 9; no flag test). With fire (1) and magic (8): "Is Healed." (row 10, waited),
+ * and the hit points (a byte) take the sum of them and the damage word, added as a word (no wrap): the maximum (a byte) if
+ * that is below the sum, else the sum's low byte. Else, with electricity (4): 0x2a (Slow) added raw (148f:19c2: 3 minutes,
+ * value 0xff, flag 0; no event 9, no save), "is Slowed" (row 10, waited). The damage and the pending effect cancelled
+ * after either (00a1(0), always). */
+static bool golem_iron(cok_adventure *game, cok_character *c)
+{
+    enum { SLOW = 0x2a };
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if ((r->damage_type & 1) != 0 && (r->damage_type & 8) != 0) {
+        if (!cok_arena_say(game, c, "Is Healed.", 10, true)) return false;
+        uint16_t sum = (uint16_t)(cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) + (uint16_t)r->amount16);
+        uint16_t max = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+        uint8_t hp = max < sum ? (uint8_t)max : (uint8_t)sum;
+        cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, hp);
+    } else if ((r->damage_type & 4) != 0) {
+        if (!add_raw(game, c, SLOW, 3, 0xff, false)) return false;
+        if (!cok_arena_say(game, c, "is Slowed", 10, true)) return false;
+    }
+    cancel(game, 0);
+    return true;
+}
+
+/* 78e4:2214 (0x86, the FIRE MINION's cold; ev 6; no flag test): with cold (2) the damage word doubles (shl, a word). */
+static void golem_cold_double(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 2) != 0) set_damage(game, (int16_t)(r->amount16 * 2));
+}
+
+/* 78e4:2228 (0x87, the FIRE MINION's fire; ev 6; no flag test). With fire (1): with magic (8) too, "is healed" (row 10,
+ * waited) and the hit points take the damage's low byte added as a byte (a sum past 255 wraps), capped at the maximum
+ * (unsigned bytes). Then any fire is cancelled (00a1(0)), and only with fire. */
+static bool golem_fire_fed(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if ((r->damage_type & 1) == 0) return true;
+    if ((r->damage_type & 8) != 0) {
+        if (!cok_arena_say(game, c, "is healed", 10, true)) return false;
+        uint8_t hp = (uint8_t)(cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) + (uint8_t)r->amount16);
+        uint8_t max = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+        if (hp > max) hp = max;
+        cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, hp);
+    }
+    cancel(game, 0);
+    return true;
+}
+
+/* 78e4:1b39 (0x70, the fire shield; ev 5: the holder's damage roll; applied_only). The attacker (the acting record) at a
+ * distance of 2 or more (51c2:0b26, from the attacker) does nothing. Else the damage word doubles, and stays doubled: above
+ * 0 (signed), the attacker takes it as magic (damage type 8, spell 0x55, Fire Shield's), "gets zapped" (row 10, waited),
+ * as 148f:2214 with kind 0 and not saved. Then the damage type, the spell and the holder's own damage (the old word) are
+ * restored, whatever the cast did. A removal does nothing (its test). */
+static bool golem_fire_shield(cok_adventure *game, cok_character *c, bool removing)
+{
+    enum { FIRE_SHIELD_SPELL = 0x55 };
+    cok_rolls *r = &game->effects.rolls;
+    if (removing) return true;
+    cok_character *a = golem_attacker(game, 0x1b39);
+    if (a == NULL) return false;
+    char why[200] = "";
+    uint8_t d;
+    if (!game->effects.distance(&game->effects, a->record, c->record, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d >= 2) return true;
+    int16_t old = r->amount16;
+    set_damage(game, (int16_t)(old * 2));
+    if (r->amount16 <= 0) return true; /* the doubled damage is left as it is (the original's quirk) */
+    uint8_t type = r->damage_type, spell = r->spell;
+    r->damage_type = 8;
+    r->spell = FIRE_SHIELD_SPELL;
+    bool ok = cok_arena_say(game, a, "gets zapped", 10, true) &&
+              queen_cast_damage(game, a, (uint16_t)r->amount16, 0, false);
+    r->damage_type = type;
+    r->spell = spell;
+    set_damage(game, old);
+    return ok;
+}
+
+/* 78e4:2152 (0x85, the FIRE MINION's burst; on no event list: reached only by a repo test's cok_effects_run or a flag-1
+ * removal). The holder's cell is the spell's (DS:bd2c, bd49); queen_burst (radius 1, slot 0x19, sound 0x0c), then the
+ * combatants round the cell (5d71:07d7: range 1, any direction, the holder's size). From the second listed to the count
+ * (read again each time) each takes 1d6 of fire (damage type 1, the dice count kept) as 148f:2214, kind 0, not saved. */
+static bool golem_minion_burst(cok_adventure *game, cok_character *c)
+{
+    cok_combat *combat = &game->combat;
+    const cok_rules *rules = cok_game_rules(game);
+    cok_rolls *r = &game->effects.rolls;
+    game->spell_x = cok_combat_x(combat, c->record);
+    game->spell_y = cok_combat_y(combat, c->record);
+    if (!queen_burst(game, 1, 0x19, 0x0c)) return false;
+    if (!cok_combat_list(combat, rules, game->spell_x, game->spell_y, 1, 0xff, cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants round the FIRE MINION (dqk 78e4:2152, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    for (uint8_t k = 2; k <= combat->listed_count; ++k) {
+        cok_character *t = listed_record(game, k, "dqk 78e4:2152");
+        if (t == NULL) return false;
+        r->damage_type = 1;
+        uint16_t amount = cok_dice_count(&game->vm.seed, 1, 6, &r->dice);
+        if (!queen_cast_damage(game, t, amount, 0, false)) return false;
+    }
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1789,6 +1913,18 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 36f: the AURAKs' breath and energy bolt (0x97, a flag-1 removal only; no flag test) */
     case COK_FX_QUEEN_AURAK:
         return aurak_run(game, c, effect);
+    /* part 37a: the IRON GOLEM 0x4f, the FIRE MINION's cold 0x86, fire 0x87, the fire shield 0x70 and the burst 0x85 */
+    case COK_FX_QUEEN_GOLEM:
+        return golem_iron(game, c);
+    case COK_FX_QUEEN_COLD_DOUBLE:
+        golem_cold_double(game);
+        return true;
+    case COK_FX_QUEEN_FIRE_FED:
+        return golem_fire_fed(game, c);
+    case COK_FX_QUEEN_FIRE_SHIELD:
+        return golem_fire_shield(game, c, removing);
+    case COK_FX_QUEEN_MINION_BURST:
+        return golem_minion_burst(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

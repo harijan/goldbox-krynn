@@ -792,7 +792,7 @@ static bool flame(cok_adventure *game, uint8_t id)
  * else "Flame type: " on the bar, Hot or Cold (Escape, or any other key, asks "Abort Spell": Yes ends the spell silently,
  * No asks the flame again). Keys running out ends the run (the next read). Hot underwater (var 0x3c) is refused with
  * "That has no effect underwater!" (row 10 of the bar) and the spell is gone. Else flame. The gets-zapped effect 0x70's
- * handler (78e4:1b39, a melee hit on the holder) is cited: part 37. */
+ * handler (78e4:1b39, a melee hit on the holder) is queen_effect.c's fire shield (part 37a). */
 static bool fire_shield(cok_adventure *game)
 {
     static const char *const flames[] = {"Hot", "Cold"};
