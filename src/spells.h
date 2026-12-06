@@ -394,9 +394,15 @@ typedef enum {
     COK_FX_QUEEN_HAMMER,            /* 0x17 (78e4:0397): c5's */
     COK_FX_QUEEN_FIRE_ABSORB,       /* 0x77 (78e4:2039): fire absorbed at 12 a point of value (d2) */
     COK_FX_QUEEN_SLOW_POISON,       /* 0x16 (78e4:0337): a poisoned holder dies, its 0x0f cured (d2) */
+    /* part 35a (the undead against spells and saves) */
     COK_FX_QUEEN_UNDEAD_MIND,       /* 0x8d (78e4:24c8): charm 0x0b and sleep 0x35 cancelled */
     COK_FX_QUEEN_UNDEAD_POISON,     /* 0x8f (78e4:24ea): poison 0x37 and hold 0x34 cancelled, a type 0 save 100 */
     COK_FX_QUEEN_SAVE_20,           /* 0x7e (78e4:2117): a save against damage of type 0x10 rolls 20 */
+    /* part 35b (the undead's hits) */
+    COK_FX_QUEEN_LEVEL_DRAIN,       /* 0x65, 0x66 (7e76:093b, 0960): the target drained of the entry's levels (17dd) */
+    COK_FX_QUEEN_PARALYZE,          /* 0x84, 0x9b (78e4:213a): the target paralyzed (0000) */
+    COK_FX_QUEEN_TOUCH_PARALYZE,    /* 0x58 (78e4:12b5): the target within a square paralyzed (0000) */
+    COK_FX_QUEEN_MUMMY_ROT,         /* 0xaa (78e4:3620): the target diseased (0xd7, 0xac) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

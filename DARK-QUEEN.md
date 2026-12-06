@@ -303,9 +303,6 @@ From part 32 (spell band c, 2026-11-22):
 
 From part 33 (spell band d, 2026-11-24):
 
-- **Energy Drain stops at the level drain** (`7e76:093b`, effect 0x65, part
-  35). When it is ported, a freed (non-combatant) target must stop as
-  undefined; a NULL target just returns.
 - **Flesh to Stone never adds 0x41** (`7e76:069f`, part 38); a member who
   starts a battle as stone hits the placement's body stop `59c7:1c0d`, so a
   Stone to Flesh flow needs a stone made during the fight.
@@ -322,7 +319,7 @@ From part 33 (spell band d, 2026-11-24):
   clear are unobserved.
 - **Iron Skin** (`7fd8:370d`): if it adds 0x77 with on_remove, removing the
   node re-runs `78e4:2039` with the stale damage; measure the original if met.
-- **Repo tests only, no DOSBox-X flow yet:** Energy Drain, Destruction
+- **Repo tests only, no DOSBox-X flow yet:** Destruction
   (computer-only), Disintegrate's kill and item strip (WALKER saves at the
   flow's seed, on the edge 11 vs 11), Flesh to Stone, Death Spell's and PW
   Kill's kills (the band_d3 flow casts both but nobody dies), Otto's hit path,
@@ -349,3 +346,22 @@ From part 35 (the undead, 2026-12-05):
   and DS:b2e7 0x64 at the tail. eclplay writes no save roll, so the port's is
   pinned by `test_undead_a_poison` alone; a type word left by an earlier
   save of another type is not measured.
+- **35b: Energy Drain's drain is repo-tested only.** 0x65's routine is the
+  WRAITH's too, which the `undead_b` flow runs; the cast (computer only)
+  has no flow. Its NULL target returns and a freed one stops as undefined
+  (part 33's finding, lifted).
+- **35b: the paralysis' failed save has no flow.** The real LICH's 0x58
+  (`78e4:12b5`, event 0x0e) fails WALKER's save only after the 15th E, and
+  the cruel blow that follows ends the battle, so no menu is compared; the
+  repo tests pin the 0x34 node and the words. The real GHAST (0x89, 0x8d,
+  0x8f) and MUMMY (0xab at the setup) wait for the pair merges with 35a and
+  35d; 0x84 and 0xaa are run from BALTHIR's node 1 in the flow.
+- **35b: the MUMMY's 0xd7 and 0xac are added raw** (`78e4:3620`, flag 1).
+  Their routines (`78e4:4ee7`, `37aa`) are part 38's; a victim stops when
+  either counts down (10 and 30 days) or is removed.
+- **35b: PROGRAM 3 still cites the drain** (`dark_queen.c`'s
+  `program_cite`, `78e4:17dd`). The drain is ported for battles; outside
+  one its say takes the camp's shape (177e:156e), as the strength drain's
+  stop notes, and 148f:00d4's kill outside combat redraws the party list.
+- **35b: a drained mage of order 0 or past 6** reads var 0x1f9 + order past
+  the named moons (`78e4:15bc`, a cited stop). Party mages have orders 1-3.
