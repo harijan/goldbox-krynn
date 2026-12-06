@@ -243,7 +243,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d", "mages", "draconians", "breath_cone", "breath_bolt", "resist")
+                 "undead_b", "undead_c", "undead_d", "mages", "draconians", "pudding", "breath_cone", "breath_bolt", "resist")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8417,6 +8417,100 @@ def draconians(v, work, opts):
     draconians_venom(v, work, opts, blocks)
 
 
+# Part 37g (the BLACK PUDDING's skin 0xc1 and dissolving touch 0xba, the DISIR's venom 0xce and hide 0xcd, crippled 0xcf), the
+# flow pudding. Three cases, each against eclplay (RandSeed, records, blocks, turn list, effect chains, the screen):
+# - skin: the real BLACK PUDDING (MONCHA 1: 0x62 0x06 0xc1 0xba) on the open ground, BALTHIR's strike at it by Aim's Target
+#   (AIM_TARGET_KEYS, draconians_venom's shape, saved game A unchanged): the struck pudding (record 7) keeps its hit points
+#   (0xc1: no weapon of bonus 0xff). The next menu (WALKER's) is measured 4 draws past BALTHIR's (RandSeed 0x1ad549da).
+# - dissolve: the same PUDDINGs with E at every menu (undead_b_original, the counts of E); a touch on a member wearing readied
+#   armour removes or lowers it (0xba). Unmeasured: the first count compared, and any removal stops eclplay (the undefined
+#   stop), which the flow reports.
+# - disir: two DISIRs (MONCHA 93: 0xcd 0xce) with E at every menu; a failed save cripples a member (0xce: 0xcf on him). The
+#   fire (0xcd) needs a fire caster and has no case here: the repo tests have it.
+PUDDING_MONSTER = 1                     # MONCHA 1, the BLACK PUDDING
+PUDDING_STRUCK = CAST_SHARKMAN_2        # record 7: BLACK PUDDING 2, struck by BALTHIR's strike
+PUDDING_STRUCK_HP = 45                  # its hit points before and after the strike (measured: no damage)
+PUDDING_SKIN_SEED = 0x1AD549DA          # WALKER's menu after BALTHIR's strike (4 draws past his, measured by the probes)
+PUDDING_DISSOLVE_COUNTS = (12,)         # E at every menu, the menus compared (measure a short run first)
+PUDDING_DISIR = 93                      # MONCHA 93, DISIR (0xcd 0xce)
+PUDDING_DISIR_COUNTS = (12,)            # E at every menu, the menus compared (measure a short run first)
+PUDDING_CRIPPLED = 0xCF
+
+
+def pudding_skin(v, work, opts, wild):
+    """0xc1 on the real BLACK PUDDING (wild, AIM_TARGET_KEYS): WALKER's menu, against eclplay's stop after the same keys."""
+    save = dqk_modify.modified({}, {})
+    o = cast_original(work, wild, save, "pudding-skin", opts.verbose, undead_b_strike_run)
+    m0, s = o["menu"]["seed"], o["next"]
+    draws = L.draws(m0, s["seed"])
+    v.check(draws == 4 and s["seed"] == PUDDING_SKIN_SEED, f"WALKER's menu after BALTHIR's strike at the PUDDING is "
+            f"{PUDDING_SKIN_SEED:#x}, 4 draws past his", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(o["menu"]["records"][PUDDING_STRUCK], HIT_POINTS), rec_byte(s["records"][PUDDING_STRUCK], HIT_POINTS))
+    v.check(hp == (PUDDING_STRUCK_HP, PUDDING_STRUCK_HP), f"BLACK PUDDING 2 (record {PUDDING_STRUCK}) keeps its hit points "
+            f"{PUDDING_STRUCK_HP} (0xc1: no damage)", f"{hp[0]:#x} -> {hp[1]:#x}")
+    v.check(any(n[0] == 0xC1 for n in s["chains"][PUDDING_STRUCK]), "BLACK PUDDING 2 holds 0xc1 in the original",
+            f"{s['chains'][PUDDING_STRUCK]}")
+    entry = saved_entry(work / "pudding-skin-save", save)
+    p = command_port(work, wild, "pudding-skin", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, "eclplay stops at WALKER's menu after the strike at the PUDDING "
+            "(out of keys)", p["last"])
+    tag = "BALTHIR's strike at a BLACK PUDDING (WALKER's menu)"
+    command_state(v, tag, s, p, m0)
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (pudding, skin) ends {p['last']!r}", flush=True)
+
+
+def pudding_counts(v, work, opts, wild, name, counts):
+    """The original's menus after the counts of E (undead_b_original) against eclplay's stops after as many E (undead_b_real's
+    shape without its drains): RandSeed, records, blocks, turn list, effect chains, the screen. Returns the original's stops."""
+    o = undead_b_original(work, wild, f"pudding-{name}", counts, opts.verbose)
+    prev = o["menu"]["seed"]
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name}'s fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, wild, f"pudding-{name}-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        prev = s["seed"]
+        print(f"eclplay ({name}, {k} E) ends {p['last']!r}", flush=True)
+    return o["stops"]
+
+
+def pudding_dissolve(v, work, opts, glb):
+    """0xba: the real BLACK PUDDINGs with E at every menu (the first count's touch is the measured one)."""
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=PUDDING_MONSTER)))
+    pudding_counts(v, work, opts, wild, "dissolve", PUDDING_DISSOLVE_COUNTS)
+
+
+def pudding_disir(v, work, opts, glb):
+    """0xce and 0xcf: two real DISIRs with E at every menu, the menus compared. Nobody is crippled by 12 E in the original,
+    so 0xcf is printed as a note, not checked (repo tests only)."""
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=PUDDING_DISIR)))
+    stops = pudding_counts(v, work, opts, wild, "disir", PUDDING_DISIR_COUNTS)
+    last = stops.get(max(PUDDING_DISIR_COUNTS))
+    if last is not None:
+        # Not a check: at 12 E nobody is crippled in the original (the 0xcf cripple is repo-tested only).
+        crippled = [i for i in range(PARTY) if any(n[0] == PUDDING_CRIPPLED for n in last["chains"][i])]
+        print(f"note: 0xcf (crippled) held at the DISIRs' menu after {max(PUDDING_DISIR_COUNTS)} E in the original: "
+              f"records {crippled} (none expected: repo tests only)", flush=True)
+
+
+def pudding(v, work, opts):
+    """Part 37g's flow pudding: the BLACK PUDDING's skin (0xc1), its dissolve (0xba) and the DISIR's venom (0xce, 0xcf)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=PUDDING_MONSTER)))
+    pudding_skin(v, work, opts, wild)
+    pudding_dissolve(v, work, opts, glb)
+    pudding_disir(v, work, opts, glb)
+
+
 # Part 36a (the dragons' cone breath, dqk 7e76:12a1 on event 0x0e), the flow breath_cone. Two cases:
 # - breath: the real RED DRAGON x2 (MONCHA 45: 0x54 on records 6 and 7) on the open ground, E typed at every party menu
 #   (undead_b_original). At the menu after 3 E RED DRAGON 2 casts a spell (25/12/12/12/25/12 off the party, no breath: the
@@ -8697,6 +8791,8 @@ def main():
         mages(v, work, opts)
     if "draconians" in flows:
         draconians(v, work, opts)
+    if "pudding" in flows:
+        pudding(v, work, opts)
     if "breath_cone" in flows:
         breath_cone(v, work, opts)
     if "breath_bolt" in flows:
