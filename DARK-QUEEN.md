@@ -278,6 +278,12 @@ helpers in between. They are rough.
   the effects' `spell_level` hook. 02ed has no amount test, and its chance
   (MR + 5 * (11 - level)) is a signed 16-bit word, where COK's is a byte.
 
+From part 36d (the draconians' grip and venom, 2026-12-06):
+
+- **The grip's loss is unmeasured in DOSBox-X.** The repo tests (`test_draconians_grip_lose`) cover it, and the flow `draconians` measures the keep (the d20 below dex - 3, TIMASALIN's weapon kept). A fixture for a real loss (ROARK's dexterity unchanged, another attacker, or the real ENCHANTED BAAZ 87 struck by BALTHIR on the open ground) was not tried.
+- **A won battle after a loss stops at `75cc:1297`** (`dark_queen.c`: "dqk 75cc:1297 (a weapon lost in combat goes back)", part 16's list). A grip that takes a weapon leaves it in `game->lost_weapons`, and the battle's end then stops; no flow reaches that end, so the stop is only seen in the repo tests (`test_monster.c`).
+- **The venom's failed save** (3d6 drawn and never read, then the holder's paralysis on its target) is in the repo tests only: the shipped fixtures' save is made.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
@@ -321,11 +327,18 @@ From part 32 (spell band c, 2026-11-22):
 - **Dispel Magic's clouds** (part 39): besides the cited `7fd8:12cc`, `10d9`
   reads `DS:c7e5` stale (Enlarge `02e8` writes it); `queen_band_c.c` keeps it
   as an unused local `stale`.
-- **Event 9's list** holds 0x3f 0x4c 0x4f 0x7b 0xa5 0x5d, but their rows are
+- **Event 9's list** holds 0x3f 0x4c 0x4f 0x5d, whose rows are
   still `COK_FX_MISSING`, so a Haste, Slow or other event-9 target holding one
   stops. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
-  35a ported 0x8a 0x8d 0x8e 0x8f 0x9e.) Part 36 ports 0x7b (36c) and 0xa5
-  (36a); 0x3f (38) and 0x4c 0x4f 0x5d (37) remain.
+  35a ported 0x8a 0x8d 0x8e 0x8f 0x9e.) Parts 36a and 36c ported 0xa5 (the
+  cancel, `78e4:316c`) and 0x7b (the mind guard, `78e4:20dd`, in the mages flow);
+  0x3f (38) and 0x4c 0x4f 0x5d (37) remain.
+- **From part 36c, unmeasured:** the source of 0x7b, Mind Blank (`7fd8:01aa`'s
+  "is protected"), is not verified (it may be what adds 0x7b to a member). The
+  fire touch's 0x6c (SALAMANDER 73) is repo-tested only: no script loads it.
+  (The armour's AC gain in the mages flow, 50 -> 61 on the struck wizard, is
+  measured and explained: its 0x11, `78e4:02b9`, raises AC to 0x39 on the same
+  event 0x0b before 0x7a adds 4.)
 - **Unreachable today, guard if that changes:** ROB with "all" on a readied
   hammer frees it twice in the original (`6c70:293c`); in the port it would
   remove the next item. The AI's weapon swap (`queen_ai.c`, `chosen`) could
@@ -449,6 +462,48 @@ From part 35 (the undead, 2026-12-05):
 - **35d: effect.c's "loses" log line** reads the first name byte as a length,
   as Champions' names are stored; Dark Queen's are C strings, so it logs
   "UMMY loses 0xab". Cosmetic (the transcript's `effect:` lines only).
+
+From part 36a (the dragons' cone breath, 2026-12-06):
+
+- **36a: the missile's endpoint is unobserved.** The breath's missile flies to
+  the first target's cell (`cok_arena_missile`, one frame, delay 0x1e); the port
+  mutant that aims it at the spell's cell survives. The drawing table is a
+  static const, the flight restores the screen, and the view recentres the same
+  for both cells, so nothing in the run tells them apart. A hook would need
+  the flight's cell coordinates from the original (a breakpoint at `7e76:12a1`'s
+  missile call, not measured).
+- **36a: the side test's cancel is repo-tested only.** A breath whose target
+  shares the holder's side is cancelled (no words, no damage, no turn end,
+  value kept); no fixture of the original puts a dragon among its own side.
+- **36a: WHITE, BLACK and DEATH dragons, and 0xca's paralysis, are unmeasured.**
+  Their ids run the same routine (`12a1`) with other widths, words and types;
+  the breath flow covers the RED DRAGON only, and the 0xca case is repo tests.
+- **36a: 0x49 on a target is repo tests only.** The protect case (WALKER's node
+  0 as 0x49 with `dqk_modify`) was not run; the cancel's type mask (type & 0x20)
+  is pinned by `test_breath_cone_protect` alone.
+- **36a: the 0x53 breath's dice amount is 16-bit (24d10 + 12, at most 252).** The brief said it can pass 255;
+  `cok_dice_count` returns a byte, so the maximum is 252. The port keeps a
+  16-bit amount, which is unreachable for 24d10 and so not measured either way.
+- **36a: the cone's unwritten side byte.** Under `7e76:12a1`, when the cone's
+  centre line meets no one, `849a:19ff` reads its unwritten bp-5 byte. Under
+  12a1 that byte would come from `52db:1f78`'s frame (bp-9, the high byte of
+  the picked record's segment), not the 0xff that `queen_cone` assumes. Not
+  reached in 228 lone-target placements x 20 seeds (0x54, 0x55, 0xca, 0x60),
+  because Hold Person's reach is inside every cone.
+
+From part 36b (the dragons' steam, poison and lightning breath, 2026-12-06):
+
+- **36b: the GREEN DRAGON's poison (0x5a, `7e76:0ebf`) and the SEA DRAGON's steam (0xcc)
+  are unmeasured in the original.** A probe of the GREEN DRAGON (MONCHA 83, counts 11 and
+  12) was refused by the permission check, so there is no flow case for them; their routine
+  is repo-tested only. The BLUE DRAGON's lightning (0x5b, `7e76:10ab`) is in flow
+  `breath_bolt`.
+- **36b: the NULL first target of Lightning Bolt (`7e76:10ab`, `5837:16dd`) is cited, not
+  tested.** A done aim lists its cell's combatant in every layout tried, so the stop is
+  unreached; the count-0 branch of the cone (`7e76:0ebf`) is unreached for the same reason.
+- **36b: two mutants survive the repo tests:** the lightning's missile to target 1's cell
+  (missiles are not logged, and a done aim's target 1 is on the spell's cell) and the cone's
+  count-0 return. Each is an observation the tests do not make, not a wrong branch.
 
 From part 36f (the AURAKs' breath and bolt, 2026-12-06):
 

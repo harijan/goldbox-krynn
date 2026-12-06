@@ -8,10 +8,13 @@
 #include "combat.h"
 #include "effect.h"
 #include "field.h"
+#include "items.h"
 #include "party.h"
 #include "queen_levels.h"
 #include "round.h"
 
+#include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 /* The Dark Queen of Krynn's own effect routines (dqk 78e4 and 7e76), the handlers the descriptor's
@@ -1078,6 +1081,404 @@ static bool gaze(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 36c: the mages' fire touch (0x79, 0x6c) and the BAKALI's cold (0xc0), and the mages' mind guard (0x7b). The fire touch's
+ * statics are mage_ named (sibling sub-parts). */
+
+/* 7e76:0ad9 (0x79, and 0x6c, which shares it; ev 2 and 3: the attacker after its hit). In a battle the target of the holder's
+ * combat record (+0x40, then +0x0b) takes 2d6 of fire and magic (damage type 9, DS:bebd) after a saving throw of type 4 and
+ * bonus 0 (148f:1886: the save is drawn first). A made save halves the damage (148f:2214's kind 2); the dice count is kept
+ * (DS:b7f4). Outside a battle nothing, and no draw. A NULL target does nothing. A NULL combat record is read through NULL
+ * (undefined). Not effect.c's h_fire_touch: that draws before its save and saves type 0. */
+static bool mage_fire_touch(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    if (c->combat == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0ad9 reads the holder's combat block (+0x40) through NULL");
+        return false;
+    }
+    cok_character *t;
+    if (!hit_target(game, c->combat->target, "dqk 7e76:0ad9", &t)) return false;
+    if (t == NULL) return true;
+    r->damage_type = 9;
+    bool made;
+    if (!queen_save(game, t, 4, 0, &made)) return false;
+    uint8_t total = cok_dice_count(&game->vm.seed, 2, 6, &r->dice);
+    return queen_cast_damage(game, t, total, 2, made);
+}
+
+/* part 36d (the draconians' living powers): the BAAZ's grip 0xbb (78e4:3f58, event 5) and the KAPAK's venom 0xc7
+ * (78e4:4830, events 2 and 3). Neither tests its removing flag, so neither is applied_only. */
+
+/* 78e4:4050 (through 4111, 4127, 4137): the item a strike took from the member a (the grip's struck item, 07d4) is
+ * unreadied (86b8:1965, the readied branch: cok_item_unready_routine), copied with its owner (+0x3d, the record) to the
+ * end of the lost weapons (DS:b415: game->lost_weapons, the list freed at a battle's set-up), removed from the member
+ * (177e:13d2: cok_character_remove_item, as the View's Drop does), the weapon slot 0 cleared and the panel drawn. The
+ * stats are not recomputed here, as COK's effect_lose_weapon does not. */
+static bool draconian_lose(cok_adventure *game, cok_character *a, const uint8_t *struck)
+{
+    size_t index = a->item_count;
+    for (size_t i = 0; i < a->item_count && index == a->item_count; ++i)
+        if (a->items[i] == struck) index = i;
+    if (index == a->item_count) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4050 loses an item the member does not hold");
+        return false;
+    }
+    uint8_t *it = a->items[index];
+    if (!cok_item_unready_routine(game, it)) return false;
+    cok_lost_weapon *more = realloc(game->lost_weapons, (game->lost_weapon_count + 1) * sizeof *more);
+    if (more == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "out of memory");
+        return false;
+    }
+    game->lost_weapons = more;
+    cok_lost_weapon *lost = &more[game->lost_weapon_count++];
+    memcpy(lost->item, it, sizeof lost->item);
+    lost->owner = a->record;
+    cok_character_remove_item(a, index);
+    a->slots[0] = 0;
+    return cok_arena_panel(game, a);
+}
+
+/* 78e4:3f58 (0xbb, the BAAZ's grip; ev 5: the holder took damage, the attacker is the selected member, DS:ad67). In order:
+ * the distance from the holder to the selected member (51c2:0b26) above 1 returns; a damage word of 0 returns; so does a
+ * word the signed remainder of 3 (idiv) leaves non-zero. The struck item (07d4, struck_item: a stop with no selected
+ * member) is looked up; then one d20 is drawn (the only draw here, and always after the three tests above) and the
+ * selected member's dexterity byte less 3 (signed) above it returns. A spell being cast (rolls.spell) returns; no item
+ * returns; a cursed item (+0x34) returns. A pending list running (DS:b257, DS:c6f2, DS:c6f3) is always empty in the
+ * port, so it is not tested. Then "loses his weapon" (row 10, waited) on the member, and a spiritual hammer (type 6,
+ * named 0x79: +0x28, +0x2b) returns after the words. Else draconian_lose. The distance with no selected member is the
+ * listing's last entry (as touch_paralyze's NULL target). */
+static bool draconian_grip(cok_adventure *game, cok_character *c)
+{
+    enum { ITEM_TYPE = 0x28, ITEM_NAME = 0x2b, ITEM_FLAG = 0x34 };
+    cok_rolls *r = &game->effects.rolls;
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_character *a = selected_member(game);
+    char why[200] = "";
+    uint8_t d = 0;
+    if (!game->effects.distance(&game->effects, c->record, a != NULL ? a->record : NULL, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d > 1) return true;
+    if (r->amount16 == 0) return true;
+    if (r->amount16 % 3 != 0) return true;
+    cok_character *s;
+    const uint8_t *m;
+    if (!struck_item(game, 0x3f58, &s, &m)) return false;
+    uint8_t roll = cok_dice(&game->vm.seed, 1, 20);
+    if ((int)roll < (int)cok_field_u8_at(L, s->record, COK_FIELD_SCORE, COK_SCORE_DEXTERITY) - 3) return true;
+    if (r->spell != 0) return true;
+    if (m == NULL) return true;
+    if (m[ITEM_FLAG] != 0) return true;
+    if (!cok_arena_say(game, s, "loses his weapon", 10, true)) return false;
+    if (m[ITEM_TYPE] == 6 && m[ITEM_NAME] == 0x79) return true;
+    return draconian_lose(game, s, m);
+}
+
+/* 78e4:4830 (0xc7, the KAPAK's venom; ev 2, 3: the holder hit someone). The holder's combat target saves (148f:1886,
+ * type 4, bonus -4); made, nothing. Else 3d6 are drawn and never read (148f:1968, the 3d6 passed to 0000 unused, as 0x84's
+ * 100 is), and the holder's paralysis (paralyze: the target's save of type 0 and 0x34 for ten minutes, "paralyzed by
+ * poison"). A NULL target is read by the save: a stop, cited. */
+static bool draconian_venom(cok_adventure *game, cok_character *c)
+{
+    cok_combat_record *cr = hit_block(game, c, "dqk 78e4:4830 (effect 0xc7)");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 78e4:4830 (effect 0xc7)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4849 (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 4, 0xfc, &made)) return false;
+    if (made) return true;
+    (void)cok_dice(&game->vm.seed, 3, 6);
+    return paralyze(game, c, "dqk 78e4:4830 (effect 0xc7)");
+}
+
+/* part 36a: the dragons' cone breath (dqk 7e76:12a1, on event 0x0e; the ids 0x53 0x54 0x55 0x60 0xb4 and 0xca, each
+ * row's own). The holder's node is the breath's count: its value is the breaths left. In round 0 (or above 3) it
+ * is set to 3 first, and each breath takes one. The aim is the computer's Hold Person (0x17, queen_targets) by the
+ * selected member, and the cone runs from the holder's cell to the spell's cell (queen_cone). Every target must be on
+ * the other side from the holder (51c2:08fd, 1 where the holder's side word is 0), else the breath is cancelled: no
+ * words, no damage, no turn end, and the value kept. */
+
+enum { BREATH_CONE_HOLD_PERSON = 0x17 };
+
+/* The breath's damage type (DS:bebd, not written by 0xca's paralysis, which leaves the stale type), its cone's width
+ * and length, and the word it says. Only the six ids point here (7e76:12a1's table); any other stops. */
+static bool breath_cone_shape(cok_adventure *game, uint8_t id, uint8_t *width, uint8_t *length, const char **word)
+{
+    cok_rolls *r = &game->effects.rolls;
+    switch (id) {
+    case 0x53:
+    case 0x54:
+        r->damage_type = 0x21;
+        *width = 3;
+        *length = 9;
+        *word = "Fire";
+        return true;
+    case 0x55:
+    case 0xca:
+        /* 0xca draws a d2 (1df9:044d); on a 1 it paralyses in a wider, shorter cone (the stale type kept). */
+        if (id == 0xca && cok_tp_random(&game->vm.seed, 2) == 1) {
+            *width = 4;
+            *length = 5;
+            *word = "paralysis";
+            return true;
+        }
+        r->damage_type = 0x22;
+        *width = 3;
+        *length = 7;
+        *word = "cold";
+        return true;
+    case 0x60:
+        r->damage_type = 0x20;
+        *width = 1;
+        *length = 6;
+        *word = "acid";
+        return true;
+    case 0xb4:
+        r->damage_type = 0x60;
+        *width = 1;
+        *length = 8;
+        *word = "death";
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The breath after its count is set (the rest of 7e76:12a1 from 12c8 on). */
+static bool breath_cone_fire(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    uint8_t width, length;
+    const char *word;
+    if (!breath_cone_shape(game, node->id, &width, &length, &word)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x%02x is not a dragon's breath (dqk 7e76:12a1)", node->id);
+        return false;
+    }
+    /* The damage is the holder's maximum hit points (+0x89), except 0x53's 24d10 + 12 (the dice count kept). */
+    uint16_t damage = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+    if (node->id == 0x53) damage = (uint16_t)(cok_dice_count(&game->vm.seed, 0x18, 10, &r->dice) + 12);
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    /* The aim: DS:c6ed (queen_targets) outside a battle is the camp's picker, a stop. */
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the dragons' cone breath outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(7e76:12a1)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, BREATH_CONE_HOLD_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, width, length)) return false;
+    /* The side test (1447): a target on the holder's own side cancels the breath. */
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    bool on_side = true;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "the breath's target is read through NULL (dqk 7e76:1447)");
+            return false;
+        }
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) on_side = false;
+    }
+    if (game->spell_target_count == 0 || !on_side) return true;
+    char text[32];
+    snprintf(text, sizeof text, "breathes %s", word);
+    if (!cok_arena_say(game, c, text, 10, true)) return false;
+    cok_character *t1 = queen_first_target(game);
+    if (t1 == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t1, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the breath's first target (dqk "
+                                                    "5837:16dd, 7e76:12a1), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    /* The missile goes to the first target's cell (not the spell's). */
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                           cok_combat_x(combat, t1->record), cok_combat_y(combat, t1->record), 1, 0x1e))
+        return false;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        bool made;
+        if (!queen_save(game, t, 3, 0, &made)) return false;
+        if (node->id == 0xca) {
+            /* 0xca's loop paralyses on either branch, the cold one too (the original's quirk, kept). */
+            if (!cok_cast_add_effect(game, t, 0x34, 10, 0x0c, false, 1, made, "paralyzed")) return false;
+        } else if (!queen_cast_damage(game, t, damage, 2, made)) {
+            return false;
+        }
+    }
+    node->value = (uint8_t)(node->value - 1);
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* 7e76:12a1 (0x53 0x54 0x55 0x60 0xb4 0xca; ev 0x0e). The images flag (DS:c280) is set for the run and cleared at its
+ * end (the aim clears it too). A value of 0 breathes nothing (no draw); 0 or above 3 in round 0 is set to 3. */
+static bool breath_cone_run(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (node == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a dragon's cone breath (dqk 7e76:12a1) is run with no effect");
+        return false;
+    }
+    r->images = 1;
+    if (r->round == 0 || node->value > 3) node->value = 3;
+    bool ok = node->value == 0 || breath_cone_fire(game, node, c);
+    r->images = 0;
+    return ok;
+}
+
+/* part 36b: the dragons' steam, poison and lightning breath (dqk 7e76:0ebf and 10ab, the events 0x0e of 0xcc and 0x5a,
+ * and of 0x5b). Each keeps its node's value as the original does: 0ebf sets it to 3 only in round 0 (no cap: a value of
+ * 0xff stays 0xff, 0xfe after a breath), 10ab sets it to 3 in round 0 or above 3. */
+
+/* The breath's caster: the selected member (DS:ad67, the aim's caster). Outside a battle the camp's targets (2d99:0fd1)
+ * are a stop; with no one selected the caster is read through NULL (52db:1f78): a stop. cite is the routine's address. */
+static cok_character *breath_caster(cok_adventure *game, unsigned cite)
+{
+    if (game->vm.mode != 5) {
+        cok_adventure_not_yet(game, "a dragon's breath outside a battle (DS:c6ed, the camp's targets)",
+                              "dqk 2d99:0fd1");
+        return NULL;
+    }
+    cok_character *caster = selected_member(game);
+    if (caster == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(dqk 7e76:%04x)", cite);
+    return caster;
+}
+
+/* 7e76:0ebf, the steam (0xcc, "breathes steam", DS:871b) and the poison (0x5a, "breathes poison", DS:872a): the flag
+ * 1 (images) is set first, then at round 0 the value is 3, and at 0 nothing happens. The computer's aim (spell 0x82)
+ * and the cone of width 0xff and length 3 (849a:19ff) from the dragon's cell to the spell's, with no side test: no
+ * target, no words, no turn end. Else the breath is said (row 10, waited), the dragon turns to the first target and
+ * the missile (slot 0x13, 1 frame, delay 0x1e) flies to its cell; each target saves by type 3 and takes the dragon's
+ * maximum hit points (+0x89) or half (save kind 2). Then the value drops and the turn ends. Every exit clears the flag. */
+static bool breath_wide_body(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    enum { SPELL_CONE_AIM = 0x82 };
+    cok_combat *combat = &game->combat;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (effect == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x5a or 0xcc (dqk 7e76:0ebf) is run with no effect");
+        return false;
+    }
+    r->images = 1;
+    if (r->round == 0) effect->value = 3;
+    if (effect->value == 0) return true;
+    cok_character *caster = breath_caster(game, 0x0ebf);
+    if (caster == NULL) return false;
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    bool done;
+    if (!queen_targets(game, caster, SPELL_CONE_AIM, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, 0xff, 3)) return false;
+    if (game->spell_target_count == 0) return true;
+    r->damage_type = 0x20;
+    bool steam = effect->id == 0xcc;
+    if (!cok_arena_say(game, c, steam ? "breathes steam" : "breathes poison", 10, true)) return false;
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the breath's first target (5837:16dd, "
+                                                    "7e76:0ebf), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, x, y, cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 1, 0x1e))
+        return false;
+    uint8_t amount = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *u = game->spell_targets[i];
+        if (u == NULL) continue;
+        bool made;
+        if (!queen_save(game, u, 3, 0, &made)) return false;
+        if (!queen_cast_damage(game, u, amount, 2, made)) return false;
+    }
+    effect->value = (uint8_t)(effect->value - 1);
+    cok_combat_end_turn(c);
+    return true;
+}
+
+static bool breath_wide_run(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    bool ok = breath_wide_body(game, c, effect);
+    game->effects.rolls.images = 0; /* 0ebf's end: every exit clears the flag */
+    return ok;
+}
+
+/* 7e76:10ab, the lightning (0x5b, "breathes lightning", DS:873a; ev 0x0e). The value is 3 in round 0 or above 3; at 0
+ * nothing happens, and the flag is not touched. Else the damage type is 0x24 and Lightning Bolt's aim (spell 0x33, the
+ * computer's, an area kind picked "as empty too") runs: no target is no words and no turn end. Else the breath is said
+ * (row 10, waited) and the dragon turns to the first target (spell_targets[1], NULL a stop: 5837:16dd reads it), sound
+ * 9, the missile (slot 0x14, 4 frames, delay 0x32) flies from its cell to the spell's, then queen_bolt (9, the
+ * dragon's maximum hit points, the walk and each hit's save are queen_bolt's). The value drops, the turn ends. */
+static bool breath_bolt_run(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    enum { SPELL_LIGHTNING_BOLT = 0x33 };
+    cok_combat *combat = &game->combat;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (effect == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x5b (dqk 7e76:10ab) is run with no effect");
+        return false;
+    }
+    if (r->round == 0 || effect->value > 3) effect->value = 3;
+    if (effect->value == 0) return true;
+    cok_character *caster = breath_caster(game, 0x10ab);
+    if (caster == NULL) return false;
+    r->damage_type = 0x24;
+    bool done;
+    if (!queen_targets(game, caster, SPELL_LIGHTNING_BOLT, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    if (!cok_arena_say(game, c, "breathes lightning", 10, true)) return false;
+    cok_character *t = game->spell_targets[1];
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 5837:16dd reads the lightning's first target through NULL "
+                                                    "(7e76:10ab)");
+        return false;
+    }
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the lightning's first target (5837:16dd, "
+                                                    "7e76:10ab), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    cok_arena_sound(game, 9);
+    if (!cok_arena_missile_frames(game, 0x14)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), game->spell_x,
+                           game->spell_y, 4, 0x32))
+        return false;
+    uint8_t amount = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+    if (!queen_bolt(game, 9, amount, false)) return false;
+    effect->value = (uint8_t)(effect->value - 1);
+    cok_combat_end_turn(c);
+    return true;
+}
+
 /* part 36f: the AURAKs' breath and energy bolt (0x97). 78e4:259d is on no event list and no code pushes 0x97 as an id
  * (the scan of every segment finds the constant only in 0xa0's and 0xa3's removals, 148f:017d(c, 0x97, NULL)), and 017d
  * runs a handler only for a node of flag 1 (the AURAKs' MONCHA nodes are flag 0). So only a flag-1 removal reaches it,
@@ -1356,6 +1757,35 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return mummy_fear(game, c);
     case COK_FX_QUEEN_GAZE:
         return gaze(game, c);
+    /* part 36c: the mages' fire touch 0x79 and 0x6c, the mind guard 0x7b, the BAKALI's cold 0xc0 */
+    case COK_FX_QUEEN_FIRE_TOUCH:
+        return mage_fire_touch(game, c);
+    case COK_FX_QUEEN_MIND_GUARD:
+        /* 78e4:20dd (0x7b; ev 9): 00a1(0x0b), 00a1(0x23), 00a1(0x34), 00a1(0x44), 00a1(0x6f): an effect being added is cancelled. */
+        cancel(game, 0x0b);
+        cancel(game, 0x23);
+        cancel(game, 0x34);
+        cancel(game, 0x44);
+        cancel(game, 0x6f);
+        return true;
+    case COK_FX_QUEEN_COLD_WEAK:
+        /* 78e4:4207 (0xc0; ev 6): with bit 2 of the damage type (DS:bebd, cold) the damage word grows by a fifth of itself (the
+         * fifth a signed word: idiv, so -7 is -8). */
+        if ((r->damage_type & 2) != 0) set_damage(game, (int16_t)(r->amount16 + (int16_t)r->amount16 / 5));
+        return true;
+    /* part 36d: the draconians' living powers 0xbb (the grip) and 0xc7 (the venom) */
+    case COK_FX_QUEEN_BAAZ_GRIP:
+        return draconian_grip(game, c);
+    case COK_FX_QUEEN_KAPAK_VENOM:
+        return draconian_venom(game, c);
+    /* part 36a: the dragons' cone breath, 0x53 0x54 0x55 0x60 0xb4 0xca (7e76:12a1) */
+    case COK_FX_QUEEN_BREATH_CONE:
+        return breath_cone_run(game, effect, c);
+    /* part 36b: the dragons' breath (7e76:0ebf, 10ab) */
+    case COK_FX_QUEEN_BREATH_WIDE:
+        return breath_wide_run(game, c, effect);
+    case COK_FX_QUEEN_BREATH_BOLT:
+        return breath_bolt_run(game, c, effect);
     /* part 36f: the AURAKs' breath and energy bolt (0x97, a flag-1 removal only; no flag test) */
     case COK_FX_QUEEN_AURAK:
         return aurak_run(game, c, effect);

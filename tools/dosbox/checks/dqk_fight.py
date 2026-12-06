@@ -243,7 +243,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d", "resist")
+                 "undead_b", "undead_c", "undead_d", "mages", "draconians", "breath_cone", "breath_bolt", "resist")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8230,6 +8230,342 @@ def undead_d(v, work, opts):
     undead_d_stench(v, work, opts)
 
 
+# Part 36c (the mages' and the BAKALI's effects: 7e76:0ad9 (0x79, 0x6c, the fire touch), 78e4:20c9 (0x7a, the armour),
+# 78e4:20dd (0x7b, the mind guard) and 78e4:4207 (0xc0, the cold weakness)), the flow mages. Four cases:
+# - fire: BALTHIR's node 1 rewritten to 0x79 (his fire touch on a hit), his strike at SHARKMAN 2 by Aim's Target on the open
+#   ground: the original's next menu (WALKER's) against eclplay's stop after the same keys (undead_b_strike's shape). The
+#   strike's hit and the fire touch's 2d6 (type 9, a type 4 save first) take SHARKMAN 2 from 78 to 68.
+# - cold: BALTHIR's Cone of Cold (cone_save, mage level 9) at BAKALI FIGHTER 2 (record 7, the real fixture, MONCHA 53), the
+#   keys and run of undead_a_cone (C, C, E, N, T): the cold's 0xc0 is a fifth worse: 66 -> 45; BAKALI FIGHTER 1 (record 6)
+#   keeps 66. The tail is compared against eclplay's turn mark 03, by number.
+# - guard: WALKER's node 0 rewritten to 0x7b and band_c1's Hold Person cast on him (undead_a's hold_8e with 0x7b for 0x8e):
+#   0x7b cancels the hold's pending 0x34 on event 9 as 0x8e does, so WALKER is not held.
+# - armour: BALTHIR's strike at THENOL WIZARD 2 (record 7, the real fixture, MONCHA 41) by Aim's Target: the wizard's event
+#   0x0b (attack.c, before the blow) runs its 0x11 (78e4:02b9: an AC below 0x39 raised to 0x39) and then its 0x7a (AC and AC
+#   behind 4 higher): AC 50 -> 61 (0x39 + 4), AC behind 48 -> 52.
+MAGES_BAKALI = 53                       # MONCHA 53, BAKALI FIGHTER (LOAD MONSTER x2)
+MAGES_THENOL = 41                       # MONCHA 41, THENOL WIZARD (LOAD MONSTER x12)
+MAGES_BAKALI_HP = 0x42                  # BAKALI FIGHTER's hit points (66) before the cold
+MAGES_COLD_TAIL = BAND_B4_TAIL          # the tail after T (Cone of Cold): 30 draws past BALTHIR's menu, as band_b4's
+MAGES_COLD_MARK = "03"                  # eclplay's turn mark of the tail (01 BALTHIR's C, C, 02 WALKER's End)
+MAGES_COLD_HP = 0x2D                    # BAKALI FIGHTER 2 (record 7) after the cone: 66 -> 45
+MAGES_FIRE_DRAWS = (12, 0xA37EB592)     # the next menu (WALKER's): 12 draws past BALTHIR's first menu (RandSeed a37eb592)
+MAGES_FIRE_HP = (0x4E, 0x44)            # SHARKMAN 2 (record 7): 78 -> 68 (the strike's hit and the fire touch's 2d6)
+MAGES_GUARD = (0x7B, 0, 0xFF, 0)        # WALKER's node 0 (his 0x5c) as the mind guard
+MAGES_GUARD_WANT = (8, 0x3CEE8796)      # the tail after E (Hold Person): 8 draws past BALTHIR's menu (undead_a's hold_8e)
+MAGES_CONE_KEYS = "CCENT"               # the keys of the cone (band_a1_run's, the Cone of Cold's): C, C, E, N, T
+MAGES_AC = 0x18E                        # a record's armour class (+0x18e); AC behind is the next byte
+MAGES_ARMOUR_AC = 11                    # the struck wizard's AC gain: 50 -> 61 (0x11 raises it to 0x39, then 0x7a's 4)
+
+
+def mages_strike(v, work, block, opts, name, changes, what):
+    """BALTHIR's node 1 (changes), his strike at the monster by Aim's Target (AIM_TARGET_KEYS), the next menu (WALKER's)
+    compared with eclplay's stop after the same keys (RandSeed, records, combat blocks, turn list, effect chains, screen).
+    Returns the original's first menu and the stop."""
+    save = dqk_modify.modified(changes, {})
+    o = cast_original(work, block, save, f"mages-{name}", opts.verbose, undead_b_strike_run)
+    entry = saved_entry(work / f"mages-{name}-save", save)
+    s = o["next"]
+    tag = f"{what} (WALKER's menu)"
+    p = command_port(work, block, f"mages-{name}", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, o["menu"]["seed"])
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (mages, {name}) ends {p['last']!r}", flush=True)
+    return o["menu"], s
+
+
+def mages_fire(v, work, sharkmen, opts):
+    """The fire touch 0x79 on BALTHIR's strike at SHARKMAN 2: the next menu's draws, and SHARKMAN 2's hit points."""
+    first, s = mages_strike(v, work, sharkmen, opts, "fire", {CAST_BALTHIR: {1: (0x79, 0, 0xFF, 0)}},
+                            "BALTHIR's strike with the fire touch 0x79")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == MAGES_FIRE_DRAWS, f"the original's RandSeed at WALKER's menu is {MAGES_FIRE_DRAWS[0]} draws "
+            f"past BALTHIR's, at {MAGES_FIRE_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp == MAGES_FIRE_HP, f"SHARKMAN 2's hit points go from {MAGES_FIRE_HP[0]:#x} to {MAGES_FIRE_HP[1]:#x} (the strike "
+            "and the fire touch) in the original", f"{hp[0]:#x} -> {hp[1]:#x}")
+
+
+def mages_cold(v, work, bakali, opts):
+    """Cone of Cold at BAKALI FIGHTER 2 (record 7): undead_a_cone's keys and save with the BAKALI fixture. The tail after T is
+    30 draws past BALTHIR's menu; the cold's 0xc0 takes BAKALI FIGHTER 2 from 66 to 45 and BAKALI FIGHTER 1 (record 6) keeps
+    66; eclplay's turn mark 03 agrees by number."""
+    save = cone_save()
+    o = cast_original(work, bakali, save, "mages-cold", opts.verbose, band_a1_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / "mages-cold-save", save)
+    tail = o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == MAGES_COLD_TAIL, f"the original's tail after T (Cone of Cold at BAKALI FIGHTER 2) is "
+            f"{MAGES_COLD_TAIL[0]} draws past BALTHIR's menu, at {MAGES_COLD_TAIL[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    v.check(tail["cell"] == BAND_B4_CELL, f"at the tail the cone's cell is {BAND_B4_CELL} (BAKALI FIGHTER 2's)", f"{tail['cell']}")
+    hp = {r: (rec_byte(o["menu"]["records"][r], HIT_POINTS), rec_byte(tail["records"][r], HIT_POINTS)) for r in (6, CAST_SHARKMAN_2)}
+    v.check(hp == {6: (MAGES_BAKALI_HP, MAGES_BAKALI_HP), CAST_SHARKMAN_2: (MAGES_BAKALI_HP, MAGES_COLD_HP)},
+            f"BAKALI FIGHTER 2's hit points go from {MAGES_BAKALI_HP} to {MAGES_COLD_HP} and BAKALI FIGHTER 1's stay "
+            f"{MAGES_BAKALI_HP} (the cold's fifth)", f"{hp}")
+    p = turn_port(work, bakali, "mages-cold", MAGES_CONE_KEYS, entry=entry)
+    mark = undead_a_mark(v, p, MAGES_COLD_MARK, "Cone of Cold's tail", MAGES_CONE_KEYS)
+    if mark is None:
+        return
+    command_state(v, f"Cone of Cold at BAKALI FIGHTER 2 (turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Cone of Cold, BAKALI, turn mark {mark['number']})")
+    print(f"eclplay (mages, cold) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def mages_armour(v, work, thenol, opts):
+    """BALTHIR's strike at THENOL WIZARD 2: on the event 0x0b of its blow the wizard's 0x11 (78e4:02b9) raises its armour class
+    (+0x18e) from 50 to 0x39, then its 0x7a adds 4 to it and to the one behind (+0x18f): 11 and 4, in the original and in
+    eclplay's port."""
+    first, s = mages_strike(v, work, thenol, opts, "armour", {}, "BALTHIR's strike at THENOL WIZARD 2 (the armour 0x7a)")
+    gained = {}
+    for r in (6, CAST_SHARKMAN_2):
+        ac = (rec_byte(first["records"][r], MAGES_AC), rec_byte(s["records"][r], MAGES_AC))
+        behind = (rec_byte(first["records"][r], MAGES_AC + 1), rec_byte(s["records"][r], MAGES_AC + 1))
+        gained[r] = (ac[1] - ac[0], behind[1] - behind[0])
+    v.check(gained == {6: (0, 0), CAST_SHARKMAN_2: (MAGES_ARMOUR_AC, 4)}, "the struck THENOL WIZARD 2 (record 7) gains "
+            f"{MAGES_ARMOUR_AC} in AC and 4 in AC behind (0x7a's 4) in the original, and THENOL WIZARD 1 (record 6) none",
+            f"{gained}")
+
+
+def mages(v, work, opts):
+    """Part 36c, the flow mages: the fire touch on BALTHIR's strike (SHARKMAN), the cold weakness on the cone (BAKALI FIGHTER),
+    the mind guard against Hold Person (WALKER), and the armour on BALTHIR's strike (THENOL WIZARD), each against eclplay."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    sharkmen = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    bakali = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=MAGES_BAKALI)))
+    thenol = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=MAGES_THENOL)))
+    mages_fire(v, work, sharkmen, opts)
+    mages_cold(v, work, bakali, opts)
+    undead_a_hold(v, work, sharkmen, opts, "guard", MAGES_GUARD, MAGES_GUARD_WANT, False)
+    mages_armour(v, work, thenol, opts)
+
+
+# Part 36d (the draconians' living powers, dqk 78e4:3f58 and 4830): the BAAZ's grip 0xbb (event 5: a strike that hits the holder
+# for a multiple of 3 may lose the attacker's weapon, after a d20 against the attacker's dexterity less 3) and the KAPAK's venom
+# 0xc7 (events 2 and 3: the holder's hit paralyses its target unless the target saves, type 4). Two cases, each the original's
+# stop against eclplay's stop taken by number (never by RandSeed):
+# - grip: the dungeon; ROARK's node 2 (his 0x2f) rewritten to 0xbb; TIMASALIN's Move into ROARK answered Yes (ALLY_YES_KEYS,
+#   undead_c's bonus keys). ROARK takes 6 (a multiple of 3, adjacent), so the grip's d20 is drawn; TIMASALIN's dexterity is 19,
+#   so the d20 falls below 16 and she keeps her weapon (the records agree with eclplay's, which a loss would break). The tail
+#   is 5 draws past the menu (RandSeed 476726e9), and ROARK's hit points fall by 6. Turn mark 01. The loss itself is not
+#   measured here (the repo tests have it).
+# - venom: BALTHIR's node 1 rewritten to 0xc7; his strike at SHARKMAN 2 by Aim's Target (AIM_TARGET_KEYS) on the open ground
+#   (undead_b_strike's shape). SHARKMAN 2 saves (no 0x34) and takes 7 (78 -> 71); WALKER's menu is 5 draws past BALTHIR's
+#   (RandSeed b1457e83). The failed save's 3d6 and paralysis are the repo tests'.
+DRACONIANS_GRIP = 0xBB
+DRACONIANS_VENOM = 0xC7
+DRACONIANS_GRIP_SEED = 0x476726E9        # the grip's stop (5 draws past TIMASALIN's menu, RandSeed 0x1756582c there)
+DRACONIANS_GRIP_FIRST = 0x1756582C
+DRACONIANS_VENOM_SEED = 0xB1457E83      # WALKER's menu after BALTHIR's strike (5 draws past his menu)
+
+
+def draconians_grip(v, work, opts, blocks):
+    """0xbb on ROARK's node 2 (dungeon, ALLY_YES_KEYS): the original's stop against eclplay's turn mark 01."""
+    save = dqk_modify.modified({UNDEAD_C_ROARK: {2: (DRACONIANS_GRIP, 0, 0xFF, 0)}}, {})
+    o = cast_original(work, blocks["dungeon"], save, "draconians-grip", opts.verbose, undead_c_run(ALLY_YES_KEYS))
+    m0, stop = o["menu"]["seed"], o["stop"]
+    draws = L.draws(m0, stop["seed"])
+    v.check(m0 == DRACONIANS_GRIP_FIRST and stop["seed"] == DRACONIANS_GRIP_SEED and draws == 5,
+            f"the original's RandSeed at TIMASALIN's menu is {DRACONIANS_GRIP_FIRST:#x}, and at the stop "
+            f"{DRACONIANS_GRIP_SEED:#x}, 5 draws past it (grip)", f"{m0:#x}, {draws} draws, {stop['seed']:#x}")
+    hp = (rec_byte(o["menu"]["records"][UNDEAD_C_ROARK], HIT_POINTS), rec_byte(stop["records"][UNDEAD_C_ROARK], HIT_POINTS))
+    v.check(hp[0] - hp[1] == 6, "ROARK's hit points fall by 6 (grip)", f"{hp[0]:#x} -> {hp[1]:#x}")
+    entry = saved_entry(work / "draconians-grip-save", save)
+    p = turn_port(work, blocks["dungeon"], "draconians-grip", ALLY_YES_KEYS, entry=entry)
+    mark = cast_mark(p, "01")
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, "eclplay writes turn mark 01 after the grip's keys", p["last"])
+        return
+    command_state(v, "part 36d's grip (turn mark 01)", stop, mark, m0)
+    chains_agree(v, stop["chains"], mark["base"].with_suffix(".effects"), " (grip, turn mark 01)")
+    print(f"eclplay (draconians, grip) ends {p['last']!r}; turn mark 01", flush=True)
+
+
+def draconians_venom(v, work, opts, blocks):
+    """0xc7 on BALTHIR's node 1 (wild, AIM_TARGET_KEYS): WALKER's menu, against eclplay's stop after the same keys."""
+    save = dqk_modify.modified({CAST_BALTHIR: {1: (DRACONIANS_VENOM, 0, 0xFF, 0)}}, {})
+    o = cast_original(work, blocks["wild"], save, "draconians-venom", opts.verbose, undead_b_strike_run)
+    m0, s = o["menu"]["seed"], o["next"]
+    draws = L.draws(m0, s["seed"])
+    v.check(s["seed"] == DRACONIANS_VENOM_SEED and draws == 5, f"WALKER's menu after BALTHIR's strike with 0xc7 is "
+            f"{DRACONIANS_VENOM_SEED:#x}, 5 draws past his", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(o["menu"]["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp[0] - hp[1] == 7, "SHARKMAN 2's hit points fall by 7 (the strike, no 0x34)", f"{hp[0]:#x} -> {hp[1]:#x}")
+    v.check(all(n[0] != UNDEAD_B_HELD_ID for n in s["chains"][CAST_SHARKMAN_2]),
+            "SHARKMAN 2 saves against 0xc7 in the original (no 0x34)", f"{s['chains'][CAST_SHARKMAN_2]}")
+    entry = saved_entry(work / "draconians-venom-save", save)
+    p = command_port(work, blocks["wild"], "draconians-venom", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, "eclplay stops at WALKER's menu after the venom (out of keys)",
+            p["last"])
+    tag = "BALTHIR's strike with 0xc7 (WALKER's menu)"
+    command_state(v, tag, s, p, m0)
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (draconians, venom) ends {p['last']!r}", flush=True)
+
+
+def draconians(v, work, opts):
+    """Part 36d's flow draconians: the BAAZ's grip (0xbb, ROARK) and the KAPAK's venom (0xc7, BALTHIR's strike), each against
+    eclplay (RandSeed, records, blocks, turn list, effect chains, the screen)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    blocks = dict(wild=hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0]))),
+                  dungeon=hlib.replace(glb, JUMP, dqkecl.assemble(fight_block())))
+    draconians_grip(v, work, opts, blocks)
+    draconians_venom(v, work, opts, blocks)
+
+
+# Part 36a (the dragons' cone breath, dqk 7e76:12a1 on event 0x0e), the flow breath_cone. Two cases:
+# - breath: the real RED DRAGON x2 (MONCHA 45: 0x54 on records 6 and 7) on the open ground, E typed at every party menu
+#   (undead_b_original). At the menu after 3 E RED DRAGON 2 casts a spell (25/12/12/12/25/12 off the party, no breath: the
+#   dragons' nodes stay 0xff). The menu after 6 E is after RED DRAGON 1's breath in round 0 (its node 0xff -> 2, the
+#   round sets 3 and one breath takes one): TIMASALIN 0 (failed, 49 -> 0), BALTHIR 50 (made, 94 -> 50), WALKER 13 (made,
+#   57 -> 13).
+#   Each menu is compared with eclplay's stop after as many E (RandSeed, records, blocks, turn list, effect chains, the
+#   screen).
+# - chromatic: ROARK's node 2 = 0xa5 (78e4:316c: cancels all) in the dungeon (fight_block), TIMASALIN's Move into ROARK,
+#   Yes (ALLY_YES_KEYS): the tail's 4 draws, RandSeed 0x6e21bac8 (as undead_c's bonus case), ROARK keeps 98 hit points.
+#   eclplay's turn mark 01, taken by number.
+# Unmeasured (checks.md): the WHITE, BLACK and DEATH dragons, 0xca, the side test's cancel, 0x49 on a target.
+BREATH_CONE_RED = 45                    # RED DRAGON (MONCHA 45), two on the open ground: records 6 and 7
+BREATH_CONE_COUNTS = (3, 6)             # E typed before the menus compared: the spell turn, the breath
+BREATH_CONE_DRAGONS = (6, 7)            # the dragons' records in the list
+BREATH_CONE_SEEDS = {3: 0x4129C848, 6: 0x9220AD5C}      # RandSeed at the menus (measured 2026-12-06)
+BREATH_CONE_DRAWS = {3: 174, 6: 250}    # RandSeed draws past the first menu at those menus
+BREATH_CONE_NODES = {3: (0xFF, 0xFF), 6: (2, 0xFF)}     # the dragons' 0x54 values (records 6, 7) at each menu
+BREATH_CONE_HP = {6: (109, 0, 66, 50, 73, 13)}          # the party's hit points at the menu after 6 E (records 0-5)
+BREATH_CONE_SPELL_DROP = (25, 12, 12, 12, 25, 12)       # the party's hit points lost at the menu after 3 E (a spell)
+BREATH_CONE_BREATH = 0x54               # RED DRAGON's node
+BREATH_CONE_ROARK_CHROMATIC = 0xA5      # ROARK's node 2 for the chromatic case (CHROMATIC DRAGN's id)
+BREATH_CONE_CHROMATIC = (4, 0x6E21BAC8) # the tail's draws past the menu and RandSeed at the stop (as undead_c's bonus)
+BREATH_CONE_ROARK_HP = 98               # ROARK keeps his hit points (the cancel): at the menu and at the stop
+
+
+def breath_cone_breath(v, work, wild, opts):
+    """The breath: the original's menus after 3 and 6 E (undead_b_original) against eclplay's stops after as many E."""
+    patched = wild[BREATH_CONE_RED]
+    o = undead_b_original(work, patched, "breath-cone", BREATH_CONE_COUNTS, opts.verbose)
+    base = o["menu"]["seed"]
+    prev = base
+    for k in BREATH_CONE_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the RED DRAGON's fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        draws = L.draws(base, s["seed"])
+        v.check(s["seed"] == BREATH_CONE_SEEDS[k] and draws == BREATH_CONE_DRAWS[k],
+                f"the original's RandSeed at {tag} is {BREATH_CONE_SEEDS[k]:#x}, {BREATH_CONE_DRAWS[k]} draws past the "
+                "first menu", f"{draws} draws, {s['seed']:#x}")
+        nodes = tuple(n[2] for i in BREATH_CONE_DRAGONS for n in s["chains"][i] if n[0] == BREATH_CONE_BREATH)
+        v.check(nodes == BREATH_CONE_NODES[k], f"the dragons' 0x54 values at {tag} are {BREATH_CONE_NODES[k]} (records "
+                f"{BREATH_CONE_DRAGONS})", f"{nodes}")
+        hp = tuple(rec_byte(s["records"][i], HIT_POINTS) for i in range(PARTY))
+        if k == BREATH_CONE_COUNTS[0]:
+            first = tuple(rec_byte(o["menu"]["records"][i], HIT_POINTS) for i in range(PARTY))
+            drops = tuple(a - b for a, b in zip(first, hp))
+            v.check(drops == BREATH_CONE_SPELL_DROP, f"at {tag} nothing breathes: RED DRAGON 2's spell takes "
+                    f"{BREATH_CONE_SPELL_DROP} off the party (ROLAND to WALKER), no breath", f"{first} -> {hp}")
+        if k in BREATH_CONE_HP:
+            v.check(hp[:6] == BREATH_CONE_HP[k], f"the party's hit points at {tag} are {BREATH_CONE_HP[k]} (ROLAND, "
+                    "TIMASALIN, CINDER, BALTHIR, ROARK, WALKER)", f"{hp}")
+        p = melee_port(work, patched, f"breath-cone-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, prev)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        print(f"eclplay (breath_cone, {k} E) ends {p['last']!r}", flush=True)
+        prev = s["seed"]
+
+
+def breath_cone_chromatic(v, work, opts):
+    """The chromatic case: ROARK's node 2 = 0xa5 in the dungeon, TIMASALIN's Move into ROARK, Yes; the tail's draws and
+    RandSeed, ROARK's hit points, and eclplay's turn mark 01 (command_state, chains_agree)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    dungeon = hlib.replace(glb, JUMP, dqkecl.assemble(fight_block()))
+    save = dqk_modify.modified({UNDEAD_C_ROARK: {2: (BREATH_CONE_ROARK_CHROMATIC, 0, 0xFF, 0)}}, {})
+    o = cast_original(work, dungeon, save, "breath-cone-chromatic", opts.verbose, undead_c_run(ALLY_YES_KEYS))
+    m0, stop = o["menu"]["seed"], o["stop"]
+    draws = L.draws(m0, stop["seed"])
+    want_draws, want_seed = BREATH_CONE_CHROMATIC
+    v.check(stop["seed"] == want_seed and draws == want_draws, f"the original's RandSeed at the stop (chromatic) is "
+            f"{want_seed:#x}, {want_draws} draws past the menu", f"{draws} draws, {stop['seed']:#x}")
+    hp = (rec_byte(o["menu"]["records"][UNDEAD_C_ROARK], HIT_POINTS), rec_byte(stop["records"][UNDEAD_C_ROARK], HIT_POINTS))
+    v.check(hp == (BREATH_CONE_ROARK_HP, BREATH_CONE_ROARK_HP), f"ROARK keeps {BREATH_CONE_ROARK_HP} hit points (chromatic)",
+            f"{hp[0]} -> {hp[1]}")
+    entry = saved_entry(work / "breath-cone-chromatic-save", save)
+    p = turn_port(work, dungeon, "breath-cone-chromatic", ALLY_YES_KEYS, entry=entry)
+    mark = cast_mark(p, "01")
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, "eclplay writes turn mark 01 after the chromatic case's keys", p["last"])
+        return
+    command_state(v, "part 36a's chromatic (turn mark 01)", stop, mark, m0)
+    chains_agree(v, stop["chains"], mark["base"].with_suffix(".effects"), " (chromatic, turn mark 01)")
+    print(f"eclplay (breath_cone, chromatic) ends {p['last']!r}; turn mark 01", flush=True)
+
+
+def breath_cone(v, work, opts):
+    """Part 36a's flow breath_cone: the RED DRAGON x2's cone breath (the menus after 3 and 6 E against eclplay's stops) and
+    the chromatic dragon's 0xa5 cancel on ROARK (the turn mark)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = {BREATH_CONE_RED: hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=BREATH_CONE_RED)))}
+    breath_cone_breath(v, work, wild, opts)
+    breath_cone_chromatic(v, work, opts)
+
+
+# Part 36b, the flow breath_bolt: the dragons' lightning (7e76:10ab, 0x5b) on the open ground, with two BLUE DRAGONs (MONCHA
+# 82, records 6 and 7). Measured in the original (the scoping probe probe36.py breath 82, 2026-12-06): the first menu's RandSeed
+# 0xce7f005e; the dragons cast in the early rounds (spells 0x37 0x21 0x22 0x0f); BLUE DRAGON 2 (record 7) breathes first in
+# round 1 (0xff -> 3 -> 2: CINDER and ROARK take 40 each, half of 80), BLUE DRAGON 1 (record 6) in round 2. Compared at the
+# menus after 6, 11 and 12 E (the first breath is at 11). The GREEN DRAGON (0x5a, 7e76:0ebf) is not in this flow: see checks.md.
+BREATH_BOLT_BLUE = 82           # the BLUE DRAGON (LOAD MONSTER 82, x7; its MONCHA node holds 0x5b at value 0xff)
+BREATH_BOLT_COUNTS = (6, 11, 12)
+BREATH_BOLT_ID = 0x5B           # the breath's node, kept by the dragon's record (the value the rule sets each round)
+BREATH_BOLT_DRAGONS = (6, 7)    # the two BLUE DRAGONs' records, in the order the probe reported them
+BREATH_BOLT_VALUES = {6: (0xFF, 0xFF), 11: (0xFF, 2), 12: (2, 2)}   # the 0x5b node's value on records 6 and 7 at each menu
+BREATH_BOLT_HP = {6: (134, 49, 69, 106, 98, 69),                     # the party's hit points (records 0-5) at each menu
+                  11: (134, 49, 29, 106, 58, 69),
+                  12: (134, 49, 29, 66, 0, 69)}
+
+
+def breath_bolt_value(chain):
+    """The 0x5b node's value in a record's chain (id, minutes, value, flag), None where it holds none."""
+    nodes = [n for n in chain if n[0] == BREATH_BOLT_ID]
+    return nodes[0][2] if nodes else None
+
+
+def breath_bolt(v, work, opts):
+    """Part 36b's flow breath_bolt: the BLUE DRAGONs' fight (undead_b_original's menus after each count of E, with the
+    original's RandSeed, records, blocks, turn list, effect chains and screen compared with eclplay's stop after the same
+    E), the 0x5b node's values on records 6 and 7 (BREATH_BOLT_VALUES), and the party's hit points (BREATH_BOLT_HP)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=BREATH_BOLT_BLUE)))
+    o = undead_b_original(work, patched, "breath-bolt", BREATH_BOLT_COUNTS, opts.verbose)
+    prev = o["menu"]["seed"]
+    for k in BREATH_BOLT_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the BLUE DRAGONs' fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"breath-bolt-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        values = tuple(breath_bolt_value(s["chains"][i]) for i in BREATH_BOLT_DRAGONS)
+        v.check(values == BREATH_BOLT_VALUES[k], f"the 0x5b node's values on the BLUE DRAGONs (records 6, 7) at {tag} "
+                f"in the original are {BREATH_BOLT_VALUES[k]}", f"{values}")
+        hp = tuple(bytes.fromhex(s["records"][i])[0x198] for i in range(PARTY))
+        v.check(hp == BREATH_BOLT_HP[k], f"the party's hit points at {tag} in the original are {BREATH_BOLT_HP[k]}",
+                f"{hp}")
+        prev = s["seed"]
+        print(f"eclplay (breath bolt, {k} E) ends {p['last']!r}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -8357,6 +8693,14 @@ def main():
         undead_c(v, work, opts)
     if "undead_d" in flows:
         undead_d(v, work, opts)
+    if "mages" in flows:
+        mages(v, work, opts)
+    if "draconians" in flows:
+        draconians(v, work, opts)
+    if "breath_cone" in flows:
+        breath_cone(v, work, opts)
+    if "breath_bolt" in flows:
+        breath_bolt(v, work, opts)
     if "resist" in flows:
         resist(v, work, opts)
     if "auto" in flows:
