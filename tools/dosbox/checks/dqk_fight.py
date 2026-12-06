@@ -242,7 +242,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "cast_auto", "cast_auto_area", "band_a1", "band_a2", "band_a3", "band_b1", "band_b2",
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
-                 "effects_4", "effects_3")
+                 "effects_4", "effects_3", "undead_b")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -7665,6 +7665,177 @@ def effects_4(v, work, opts):
     print(f"eclplay (effects 4) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
 
 
+# Part 35b (the undead's hits): the real WRAITH (MONCHA 36: 0x67 0x65 0x62 0x5c), SPECTRE (25: 0x67 0x66 0x62 0x5c) and LICH
+# (31: 0x67 0x58 0x62 0x06 0x5c) on the open ground (wild_block(1, 0)), the party ending every turn (E) so that no one hits
+# them (their 0x67 and 0x62, parts 35c and 35a, run when they are hit or damaged) and the computer takes the monsters' turns.
+# The original's party menus are counted (each computer dispatch given back at once, as melee-long's) and the state is read
+# at the menus after the counts of E listed; eclplay's run with that many E stops at the same menu (out of keys): the marks are
+# taken by number. The WRAITH and the SPECTRE hit WALKER KEYS after 24 E (0x65: one level, 0x66: two levels a hit, both blows
+# hit); the LICH's 0x58 runs at the start of its fight turn (event 0x0e) on WALKER beside it, who saves ("is Unaffected"),
+# after 12 and 14 E (its fireballs fell the others first). After the 15th E WALKER fails the save ("paralyzed") and is slain:
+# the battle is lost and no menu follows, so the failed save is the repo tests' only. The GHAST's 0x84 and the MUMMY's 0xaa ride on BALTHIR NOMOON's node 1 (dqk_modify, as effects_1_case's
+# rewrite) while he strikes SHARKMAN 2 by Aim's Target (AIM_TARGET_KEYS, aim_target_check's keys: a hit for 7): the
+# SHARKMAN saves against 0x84 ("is Unaffected") and takes 0xd7 and 0xac from 0xaa ("is Diseased"); the next menu (WALKER's)
+# is compared. The real GHAST (0x89, 0x8d, 0x8f) and MUMMY (0xab at the setup) wait for the pair merges with 35a and 35d.
+UNDEAD_B_REAL = {               # name: (MONCHA id, the counts of E typed before the menus compared)
+    "wraith": (36, (24,)),
+    "spectre": (25, (24,)),
+    "lich": (31, (12, 14)),
+}
+UNDEAD_B_DRAINED = {            # name: {record: the levels it has lost (+0x9e above +0xa5) at the last menu compared}
+    "wraith": {CAST_WALKER: 1},
+    "spectre": {CAST_WALKER: 4},
+    "lich": {},
+}
+UNDEAD_B_STRIKE = {"ghast": 0x84, "mummy": 0xAA}   # the effect on BALTHIR's node 1
+UNDEAD_B_STOPS = 80             # a cap on the original's stops (party menus and computer dispatches)
+UNDEAD_B_HELD_ID = 0x34         # the paralysis' effect (78e4:0000)
+
+
+def undead_b_wait(box, traps, where):
+    """wait_trap's hold confirmed: held over 0.6 s, then RandSeed unmoved over a second and held again (a message's
+    wait or a flash also stills the polls for a moment)."""
+    end = time.monotonic() + TAIL_SECONDS
+    while time.monotonic() < end:
+        box.settle(0.5)
+        if L.held(box, traps, seconds=0.6)[0]:
+            seed = box.ds_dword(L.DS_SEED)
+            box.settle(1.0)
+            if box.ds_dword(L.DS_SEED) == seed and L.held(box, traps, seconds=0.6)[0]:
+                return
+    raise cokbox.BoxError(f"the original's trap at {where} is not reached after {TAIL_SECONDS} s")
+
+
+def undead_b_original(work, patched, tag, counts, verbose):
+    """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
+    given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen. Returns the
+    first menu and the states by count."""
+    with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
+                    files=L.files(patched)) as box:
+        enter(box)
+        box.set_seed(SEED)
+        menu = to_menu(box)
+        handle = menu["handle"]
+        t_menu = arm(box, handle, MENU)
+        t_comp = arm(box, handle, COMPUTER)
+        box.keys("E")
+        typed, stops, out = 1, 0, {}
+        while True:
+            stops += 1
+            if stops > UNDEAD_B_STOPS:
+                raise cokbox.BoxError(f"the original's menus do not reach {max(counts)} E in {UNDEAD_B_STOPS} stops")
+            undead_b_wait(box, t_menu + t_comp, "5045:08cf or 5045:0891 (a party menu or a computer's turn)")
+            sel = selected(box)
+            seg, off = (int(x, 16) for x in sel.split(":"))
+            if box.read(seg * 16 + off + 0x18C, 1)[0]:
+                L.untrap(box, t_comp)
+                time.sleep(0.25)
+                t_comp = arm(box, handle, COMPUTER)
+                continue
+            if verbose:
+                print(f"  {tag}: menu after {typed} E, {sel}, seed {box.ds_dword(L.DS_SEED):#x}", flush=True)
+            st = stop_state(box) if typed in counts else None
+            L.untrap(box, t_menu)
+            box.settled(quiet=1.0, tolerance=0)
+            if st is not None:
+                st["screen"] = box.screenshot(path=str(work / f"{tag}-{typed}.png"))
+                out[typed] = st
+                if typed == max(counts):
+                    break
+            t_menu = arm(box, handle, MENU)
+            box.keys("E")
+            typed += 1
+        L.untrap(box, t_comp)
+    return dict(menu=menu, stops=out)
+
+
+def undead_b_lost(record_hex):
+    """The levels a record has lost to drains: its levels before a drain (+0x9e) above its levels (+0xa5), summed."""
+    raw = bytes.fromhex(record_hex)
+    return sum(raw[0x9E + k] - raw[0xA5 + k] for k in range(7) if raw[0x9E + k] > raw[0xA5 + k])
+
+
+def undead_b_real(v, work, wild, opts, name):
+    """One real undead: the original's menus after the counts of E against eclplay's stops after as many E (RandSeed, records,
+    blocks, turn list, effect chains, screen), the levels lost at the last, and no one paralysed (0x34)."""
+    monster, counts = UNDEAD_B_REAL[name]
+    patched = wild[monster]
+    o = undead_b_original(work, patched, f"undead-b-{name}", counts, opts.verbose)
+    prev = o["menu"]["seed"]
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name.upper()}'s fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"undead-b-{name}-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        held = [i for i, chain in enumerate(s["chains"]) if any(n[0] == UNDEAD_B_HELD_ID for n in chain)]
+        v.check(not held, f"no one holds 0x34 (paralysed) at {tag} in the original", f"records {held}")
+        prev = s["seed"]
+        print(f"eclplay ({name}, {k} E) ends {p['last']!r}", flush=True)
+    last = o["stops"].get(max(counts))
+    if last is not None:
+        party = range(PARTY)
+        lost = {i: undead_b_lost(last["records"][i]) for i in party if undead_b_lost(last["records"][i])}
+        v.check(lost == UNDEAD_B_DRAINED[name], f"the levels lost to drains at the {name.upper()}'s last menu in the "
+                f"original are {UNDEAD_B_DRAINED[name]} (record: levels)", f"{lost}")
+
+
+def undead_b_strike_run(box, menu, work, tag):
+    """AIM_TARGET_KEYS at BALTHIR's menu (Move's three steps, Done, Aim, Next, Target: the strike at SHARKMAN 2), then the
+    next combatant's menu (WALKER's), and its screen."""
+    out = dict(next=cast_traps(box, menu["handle"], [(MENU, "5045:08cf", AIM_TARGET_KEYS, None)])[0])
+    out["next"]["screen"] = box.screenshot(path=str(work / f"{tag}-next.png"))
+    return out
+
+
+def undead_b_strike(v, work, wild, opts, name, effect):
+    """BALTHIR's node 1 rewritten to EFFECT, his strike at SHARKMAN 2: the original's next menu against eclplay's stop after
+    the same keys (RandSeed, records, blocks, turn list, effect chains, screen), and SHARKMAN 2's chain: no 0x34 after 0x84
+    (he saves), 0xd7 (0x3840 minutes, 0xff, flag 1) and 0xac (0xa8c0 minutes, 1d6 << 5 + 0x1f, flag 1) after 0xaa."""
+    save = dqk_modify.modified({CAST_BALTHIR: {1: (effect, 0, 0xFF, 0)}}, {})
+    o = cast_original(work, wild, save, f"undead-b-{name}", opts.verbose, undead_b_strike_run)
+    entry = saved_entry(work / f"undead-b-{name}-save", save)
+    s = o["next"]
+    tag = f"BALTHIR's strike with {effect:#x} (WALKER's menu)"
+    p = command_port(work, wild, f"undead-b-{name}", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, o["menu"]["seed"])
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    chain = s["chains"][CAST_SHARKMAN_2]
+    if effect == 0x84:
+        v.check(all(n[0] != UNDEAD_B_HELD_ID for n in chain), "SHARKMAN 2 saves against 0x84 in the original (no 0x34)",
+                f"{chain}")
+    else:
+        d7 = [n for n in chain if n[0] == 0xD7]
+        ac = [n for n in chain if n[0] == 0xAC]
+        v.check(d7 == [[0xD7, 0x3840, 0xFF, 1]] and len(ac) == 1 and ac[0][1] == 0xA8C0 and ac[0][3] == 1 and
+                (ac[0][2] - 0x1F) % 0x20 == 0 and 1 <= (ac[0][2] - 0x1F) >> 5 <= 6,
+                "SHARKMAN 2 holds 0xd7 (0x3840 minutes, 0xff, flag 1) and 0xac (0xa8c0 minutes, 1d6 << 5 + 0x1f, flag 1) "
+                "in the original", f"{chain}")
+    print(f"eclplay ({name}) ends {p['last']!r}", flush=True)
+
+
+def undead_b(v, work, opts):
+    """Part 35b, the flow undead_b: the real WRAITH, SPECTRE and LICH (UNDEAD_B_REAL), then 0x84 and 0xaa on BALTHIR's strike
+    (UNDEAD_B_STRIKE), each against eclplay's stops taken by number."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = {monster: hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=monster)))
+            for monster, _ in UNDEAD_B_REAL.values()}
+    for name in UNDEAD_B_REAL:
+        undead_b_real(v, work, wild, opts, name)
+    sharkmen = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    for name, effect in UNDEAD_B_STRIKE.items():
+        undead_b_strike(v, work, sharkmen, opts, name, effect)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -7784,6 +7955,8 @@ def main():
         effects_4(v, work, opts)
     if "effects_3" in flows:
         effects_3(v, work, opts)
+    if "undead_b" in flows:
+        undead_b(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
