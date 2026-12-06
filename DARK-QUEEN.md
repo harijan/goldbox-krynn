@@ -190,7 +190,8 @@ touches only the sound files.
 Measured on 2026-12-01. After part 34, 130 rows of the effects' handler table
 (`cok_dark_queen_effect_handlers`) are still `COK_FX_MISSING`. They cover 121
 routines and about 20 KB of the original: 99 routines in 78e4, 22 in 7e76 and
-`52db:10a3`. 112 of the 130 are on an event list (`cok_dark_queen_event_lists`).
+`52db:4fd1` (0x75's, which the handler table reaches through the stub
+`2d99:10a3`). 112 of the 130 are on an event list (`cok_dark_queen_event_lists`).
 A row stops a run only when a holder has the effect, so the parts follow what
 holds each one, not the routines' addresses.
 
@@ -198,8 +199,10 @@ The holders were found by decoding all 98 MONCHA records (the 5-byte effects
 after the 0x19e-byte record) and the 679 LOAD MONSTER instructions in ECL.GLB
 whose monster is an immediate (`ecldump --game dark-queen`). Monsters carry 74
 of the missing ids. 71 of those are carried by the 83 monsters a script loads.
-0x61, 0x6c and 0xca are carried only by monsters that no script loads (115
-TASSLEHOFF, 119 DAWNSHINE, 73 SALAMANDER, 84 BALDRIC). The other 56 ids are
+0x6c and 0xca are carried only by monsters that no script loads (73
+SALAMANDER, 84 BALDRIC). 0x61 is carried by 115 TASSLEHOFF and 119 DAWNSHINE,
+whom no LOAD MONSTER loads: they join the party by ADD NPC (five and one in
+ECL.GLB), which still stops in the port (`dqk 6c70:307b`). The other 56 ids are
 added during play, by spells, attacks, items or other effects.
 
 | Part | Holders | Ids | Routines, bytes |
@@ -277,6 +280,40 @@ helpers in between. They are rough.
   `queen_caster_level` already ported. Now the roll runs at the level through
   the effects' `spell_level` hook. 02ed has no amount test, and its chance
   (MR + 5 * (11 - level)) is a signed 16-bit word, where COK's is a byte.
+- **Part 37's sub-parts** (scoped 2026-12-06). 0x6c and 0xca were ported in
+  36c and 36a, so the part has 33 ids. Six ids of parts 38 and 39 join it,
+  because only a part-37 routine adds them: 0xb1 0xb2 0xb3 (the engulf),
+  0xc4 (the green fire), 0xb9 (the spore's disease) and 0xcf (the DISIR's
+  venom). With the bite's helper `7e76:05b9` and the BEHOLDER's two helpers,
+  that is about 7 KB of original, not 5.4.
+
+  | Sub-part | Ids (event lists) | Routines, bytes | Flow's monster |
+  | --- | --- | --- | --- |
+  | 37a `dqk-37a-golem`: the IRON GOLEM and the fire monsters | 0x3c 0x7d (5), 0x5d (6, 9), 0x4c (9): rows; 0x4f (6, 9); 0x86 0x87 (6); 0x70 (5); 0x85 (none) | `78e4:0d8c` `210a` `1347` `10f3` `1115` `2214` `2228` `1b39` `2152`: 9, ~700 | IRON GOLEM, FIRE MINION, DARK WIZARD |
+  | 37b `dqk-37b-spiders`: the spiders' poison, the UMBER HULK's gaze | 0x40 (3), 0x56 (2, 3); 0x46 (0x0e) | `78e4:0e7d` `129a` `0f6b`, `7e76:05b9`: 4, ~600 | WHISPER SPIDER, UMBER HULK |
+  | 37c `dqk-37c-engulf`: the SHAMBLING MOUND and the GIANT SQUID | 0xad (6), 0xae (5, 6), 0xaf (5), 0xb0 0xd0 (2, 3); 0xb1 (0x0f), 0xb2 (0x12), 0xb3 (0x0d, 0x0e) | `78e4:3842` `386c` `38c4` `38d5` `4a8d` `3a1f` `3a4d`, `7e76:0dc6`: 8, ~1250 | SHAMBLING MOUND, GIANT SQUID |
+  | 37d `dqk-37d-shadow`: the FIRESHADOW's turn | 0xa1 (0x0f), 0xc6 (0x0e) | `78e4:2f61` `45e2`: 2, ~920 | FIRESHADOW |
+  | 37e `dqk-37e-greenfire`: the FIRESHADOW's melee | 0xc9 (4), 0xc5 (5); 0xc4 (a flag-1 removal) | `78e4:4873` `4596` `445c`: 3, ~600 | FIRESHADOW |
+  | 37f `dqk-37f-spore`: the GAS SPORE | 0xb6 (0x0d), 0xb8 (2, 3); 0xb9 (a flag-1 removal) | `78e4:3bda` `3d76` `3e15`: 3, ~600 | GAS SPORE; 0xb9 on BALTHIR |
+  | 37g `dqk-37g-pudding`: the BLACK PUDDING, the DISIR, the NPCs' save | 0xba (4), 0xc1 (5), 0xcd (6, 0x0c), 0xce (2, 3), 0xcf (0x10), 0x61 (0x0c) | `78e4:3e36` `4223` `49c2` `49e4` `4a68` `140c`: 6, ~680 | BLACK PUDDING, DISIR |
+  | 37h `dqk-37h-sea`: the EYE OF THE DEEP, the GIANT ANEMONE, regeneration | 0xd1 (0x0e), 0xd3 0xd4 (2, 3), 0xb5 (0x13) | `78e4:4bec` `4def` `4e63` `3baa`: 4, ~810 | EYE OF THE DEEP, GIANT ANEMONE, 2 HEADED TROLL |
+  | 37i `dqk-37i-beholder`: the BEHOLDER's rays | 0x75 (0x0e) | `52db:4fd1` with `4edb`, `4f32`: 3, ~1030 | BEHOLDER |
+
+  All nine run in parallel and are merged in pairs: a with b, c with d, e with
+  f, g with h. Then (a+b) with (c+d), and (e+f) with (g+h). Then those two,
+  and i last. d and e (the FIRESHADOW) are a pair: each stops on the other's
+  ids until they are merged, so the FIRESHADOW's own melee joins a flow after
+  that merge. No sub-part touches shared code (`effect.c`, `effect.h`,
+  `rules.h`, `rules_dark_queen.c`, `adventure.c`, `attack.c`, `combat.c`), so
+  none needs the golden gate, if the decisions go as recommended. 37h alone
+  touches `queen_cast.c`: a word-typed damage for the acid's type 0x100,
+  which the byte `rolls.damage_type` cannot hold.
+  0x85 (`78e4:2152`, the FIRE MINION's burst) is unreachable, as 0x97 was: no
+  event list holds it, nothing passes it to `78e4:58e5`, and its node has
+  flag 0. 37a ports it with repo tests only if the user agrees.
+  Measured in the scoping probes: curing the spore's disease kills. Cure
+  Disease and Heal remove 0xb9 with its flag-1 handler, "dies from disease",
+  which does not test the curing flag.
 
 From part 36d (the draconians' grip and venom, 2026-12-06):
 
@@ -332,7 +369,7 @@ From part 32 (spell band c, 2026-11-22):
   stops. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
   35a ported 0x8a 0x8d 0x8e 0x8f 0x9e.) Parts 36a and 36c ported 0xa5 (the
   cancel, `78e4:316c`) and 0x7b (the mind guard, `78e4:20dd`, in the mages flow);
-  0x3f (38) and 0x4c 0x4f 0x5d (37) remain.
+  0x3f (38) and 0x4c 0x4f 0x5d (37, all three in 37a) remain.
 - **From part 36c, unmeasured:** the source of 0x7b, Mind Blank (`7fd8:01aa`'s
   "is protected"), is not verified (it may be what adds 0x7b to a member). The
   fire touch's 0x6c (SALAMANDER 73) is repo-tested only: no script loads it.
@@ -388,10 +425,10 @@ From part 35 (the undead, 2026-12-05):
   flow the plan meant) is left to the coordinator, since it is one constant
   in `undead_a`'s set-up.
 - **35a: repo tests only.** 0x7e's roll of 0x14 needs damage of type 0x10,
-  which only 0x46 (`78e4:0fbb`), 0x72 (`1c59`) and 0x7c (`7e76:11fc`) write
-  (parts 37, 38 and 35d). 0x8f's roll of 0x64 needs a save of type 0, and
-  every save the port makes is of type 4 or 1. 0x8a needs Confusion's 0x23
-  (band c2's Confusion has no flow either).
+  which only 0x46 (`78e4:0fbb`, inside its routine at `0f6b`: 37b), 0x72
+  (`1c59`) and 0x7c (`7e76:11fc`) write (parts 37, 38 and 35d). 0x8f's roll
+  of 0x64 needs a save of type 0, and every save the port makes is of type 4
+  or 1. 0x8a needs Confusion's 0x23 (band c2's Confusion has no flow either).
 - **35a: the save roll is compared in the original only.** 0x8f at event 9
   reads the last save's type word (DS:c2eb), stale. `undead_a`'s sleep case
   reads the original's: 0 at the menu (as the port's `rolls.save_type` starts)
