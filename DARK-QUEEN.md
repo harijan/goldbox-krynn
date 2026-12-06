@@ -207,7 +207,7 @@ added during play, by spells, attacks, items or other effects.
 | 35 | The undead: ZOMBIE (0x62 0x8d 0x8f 0x9e), SKEL WARRIOR, MUMMY, ZOMBIE MINOTAUR, GHAST, SPECTRE, the VAMPIREs, WRAITH, LICH | 0x42 0x58 0x62 0x65 0x66 0x67 0x7c 0x7e 0x84 0x89 0x8a 0x8d 0x8e 0x8f 0x9e 0xa8 0xa9 0xaa 0xab | 19, ~1.4 KB |
 | 36 | The dragons and their heads (breath on event 0x0e: `7e76:12a1`, `0ebf`, `10ab`; the fear 0x49), the mages (THENOL, MINOTAUR, DARK WIZARD), the draconians' living powers, BAKALI | 0x49 0x54 0x55 0x5a 0x5b 0x60 0x79 0x7a 0x7b 0x97 0xa5 0xb4 0xbb 0xc0 0xc7 0xcc | 12, ~2.3 KB |
 | 37 | The other monsters: sea (worm, snake, squid, eye, anemone), fire (elemental, minion, fireshadow, giant mage), IRON GOLEM, UMBER HULK, OTYUGH, WHISPER SPIDER, BEHOLDER, SHAMBLING MOUND, BLACK PUDDING, DISIR, GAS SPORE, 2 HEADED TROLL; also the three no script loads | 0x3c 0x40 0x46 0x4c 0x4f 0x56 0x5d 0x61 0x6c 0x70 0x75 0x7d 0x85 0x86 0x87 0xa1 0xad 0xae 0xaf 0xb0 0xb5 0xb6 0xb8 0xba 0xc1 0xc5 0xc6 0xc9 0xca 0xcd 0xce 0xd0 0xd1 0xd3 0xd4 | 35, ~5.4 KB |
-| 38 | Added during play: spells' lasting effects, monsters' attacks (0x41, the stone of `7e76:069f`, a monster's touch), items | 0x1e 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x53 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x94 0x95 0xa2 0xa3 0xa6 0xa7 0xac 0xb1 0xb2 0xb9 0xc4 0xc8 0xcb 0xcf 0xd6 0xd7 | 51, ~8.8 KB |
+| 38 | Added during play: spells' lasting effects, monsters' attacks (0x41, the stone of `7e76:069f`, a monster's touch), items | 0x1e 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x53 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x95 0xa2 0xa3 0xa6 0xa7 0xac 0xb1 0xb2 0xb9 0xc4 0xc8 0xcb 0xcf 0xd6 0xd7 | 50, ~8.8 KB |
 | 39 | Event 0x0d's list (on a death) joins the clouds and the pending lists already planned for part 39: the draconians' death throes (0x9a, 0xbc, 0xbd are the pending-list stop's) | 0x98 0x99 0x9a 0x9c 0xa0 0xb3 0xbc 0xbd | 8, ~2.3 KB |
 
 The sizes run from each routine to the next known handler, so they include any
@@ -235,7 +235,7 @@ helpers in between. They are rough.
   | 35a `dqk-undead-a`: the undead against spells and saves | 0x8a 0x8d 0x8e 0x9e (9), 0x8f (9, 0x0c), 0x7e (0x0c), 0x62 (6) | 7, ~140 | ZOMBIE: a spell and a save on one; VAMPIRE for 0x7e |
   | 35b `dqk-undead-b`: the undead's hits | 0x65 0x66 0x84 0xaa (2, 3), 0x58 (2, 0x0e), 0x9b (none: 0x84's routine) | 5, ~350 | WRAITH (also Energy Drain's level drain), SPECTRE, GHAST, MUMMY, LICH |
   | 35c `dqk-undead-c`: hits on the undead | 0x42 0x67 0xa9 (5), 0xa8 (5, 6) | 4, ~270 | SKEL WARRIOR, MUMMY |
-  | 35d `dqk-undead-d`: the larger three | 0x89 (0x0f), 0xab (8, the setup), 0x7c (no list: find its caller first) | 3, ~680 | GHAST, MUMMY, VAMPIRE |
+  | 35d `dqk-undead-d`: the larger three | 0x89 (0x0f) and the 0x94 it adds (0x0a), 0xab (8, the setup), 0x7c (no list: find its caller first) | 3, ~680 | GHAST, MUMMY, VAMPIRE |
 
   0x84's routine (`78e4:213a`) is 0x9b's too, so 35b ports both rows (0x9b
   is listed under 35b, not 38).
@@ -358,3 +358,31 @@ From part 35 (the undead, 2026-12-05):
   byte 7 1 and bonus 2, so a shot looks like the melee), a cursed weapon
   (bonus 0xff passes 0x67 but not 0xa9), a monster of race 7 striking a
   holder of 0x67 bare, and an arrows' type past ITEMS (stopped).
+- **35d: 0x7c (the VAMPIREs' gaze, `7e76:11d6`) is unreachable in the shipped
+  data.** No event list holds it and no code calls it by id: `78e4:58e5` reads
+  the handler table with a variable id only for 017d's removal of a flag-1
+  node, the event lists and an item's power (`86b8:17f1`; `78e4:4f34` adds the
+  item's +0x37 with flag 1 on ready). MONCHA 32-35's 0x7c nodes are flag 0 and
+  permanent, and no MONCHA item has +0x37 0x7c. Ported with repo tests only;
+  part 40 (treasure) or 50 (item powers) should flow it if an item with 0x7c
+  turns up.
+- **35d: the GHAST's stench puts 0x94 on the GHAST**, not on the one that
+  failed the save (`78e4:247f` pushes the holder), one node per failure; only
+  the first counts at event 0x0a. Reproduced.
+- **35d: the flows that wait for the pair merges:** a real GHAST (52: 0x84
+  0x8d 0x8f, 35a/35b), a VAMPIRE (32: 0x62 0x06 0x67 0x7e 0x66 0x5c, 35a-c)
+  and the MUMMY past its first turn (0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9 0xaa).
+  `undead_d`'s stench on BALTHIR reaches only the say and an empty list (no
+  enemy within 1 at his first turn); the saves, "Affected" and 0x94 are repo
+  tests until a GHAST fight reaches a member.
+- **35d: the stench's loop counter is the global DS:ae26** (the port's is a
+  local). A routine its body reaches that stores DS:ae26 would move the loop;
+  none on event 0x0c's list does today (the 78e4 writers are 0x84's `213a` and 0xa7's
+  `3441`, on other events). Recheck if one is added to event 0x0c.
+- **35d: `load_original`'s hold can come before the first turn** where the
+  set-up's texts wait (the MUMMY's saves): the spin and a timed wait both leave
+  the polls still. `undead_d` passes `ready` (the turn list made); a flow with
+  set-up texts should do the same.
+- **35d: effect.c's "loses" log line** reads the first name byte as a length,
+  as Champions' names are stored; Dark Queen's are C strings, so it logs
+  "UMMY loses 0xab". Cosmetic (the transcript's `effect:` lines only).

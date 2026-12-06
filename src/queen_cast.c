@@ -1292,6 +1292,11 @@ static bool handle_spell(cok_adventure *game, uint8_t spell)
     return cok_combat_pending_lists(game, "dqk 849a:000c (the guard after a spell's handler)");
 }
 
+bool queen_spell_dispatch(cok_adventure *game, uint8_t spell)
+{
+    return handle_spell(game, spell);
+}
+
 /* The Fireball family's picture by the facing dir (51c2:0fc8): the odd facings take slot + 1 (image 1 for 3 and 5,
  * mirrored for 5 and 7), the even ones slot + dir % 4 (image dir / 4), one frame (0); slot 0x14 is kept. */
 bool queen_direction_picture(cok_adventure *game, uint8_t dir, uint8_t slot)

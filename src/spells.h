@@ -399,6 +399,11 @@ typedef enum {
     COK_FX_QUEEN_NEEDS_BONUS,       /* 0x67 (1a95 -> 0d35, value 1): no damage below the weapon bonus */
     COK_FX_QUEEN_FIRE_DICE,         /* 0xa8 (35ca): fire and magic damage, plus the dice count */
     COK_FX_QUEEN_BONUS_HALF,        /* 0xa9 (35e8): a weapon of bonus above 0 does half */
+    /* part 35d: the larger three of the undead */
+    COK_FX_QUEEN_STENCH,            /* 0x89 (78e4:2391): the GHAST's stench at the start of its turn */
+    COK_FX_QUEEN_MUMMY_FEAR,        /* 0xab (78e4:36db): the MUMMY's fear at the battle's set-up */
+    COK_FX_QUEEN_GAZE,              /* 0x7c (7e76:11d6): the VAMPIREs' gaze, Charm Person (0x0a) cast */
+    COK_FX_QUEEN_NAUSEATED,         /* 0x94 (78e4:250b): 0x89's on the GHAST, the attack roll 2 worse */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

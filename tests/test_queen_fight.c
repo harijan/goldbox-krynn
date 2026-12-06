@@ -9621,6 +9621,285 @@ static void test_undead_c_bonus_half(void)
     uc_end();
 }
 
+/* part 35d: the larger three of the undead (0x89 the GHAST's stench and its 0x94, 0xab the MUMMY's fear, 0x7c the
+ * VAMPIREs' gaze). */
+
+/* A seed whose first d20 (a save's) is d, then the flash's four draws (cok_arena_flash: one random(1000) a frame), and
+ * so on for n saves; *after is the seed after them all. */
+static uint32_t saves_seed(unsigned n, const unsigned *d20, const bool *flashed, uint32_t *after)
+{
+    for (uint32_t start = 1;; ++start) {
+        uint32_t s = start;
+        bool ok = true;
+        for (unsigned i = 0; i < n && ok; ++i) {
+            ok = cok_dice(&s, 1, 20) == d20[i];
+            if (flashed[i])
+                for (unsigned k = 0; k < 4; ++k) cok_tp_random(&s, 1000);
+        }
+        if (ok) {
+            *after = s;
+            return start;
+        }
+    }
+}
+
+/* 78e4:2391 (0x89, the GHAST's stench; ev 0x0f, no flag test). The GHAST t (side 1) at 6, 5 with a (side 0) beside it:
+ * "emits an evil stench", the list around t (range 1: t, then a), a's save of type 4 with bonus 0 (10 against 11 fails), no 0x76, so
+ * "Affected" flashes on a and 0x94 (0 minutes, value 0xff, flag 0) goes on t, not a; the seed is after the d20 and the
+ * flash's four draws. A natural 20 saves: nothing flashed or added. A holder of 0x76 that fails: no flash, no 0x94. One
+ * on t's side, or two cells off, is not saved for (no draw). Two that fail add two 0x94 to t. */
+static void test_undead_d_stench(void)
+{
+    const cok_character_layout *L = R->character;
+    game.vm.mode = 5;
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, 0x19));
+    cok_field_set8_at(L, a->record, COK_FIELD_SAVING_THROW, 4, 11);
+    CHECK(cok_character_add_effect(t, 0x89, 0, 0xff, false) != NULL);
+    uint32_t after;
+    game.vm.seed = saves_seed(1, (const unsigned[]){10}, (const bool[]){true}, &after);
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("emits an evil stench") && LOGGED("Affected") && game.vm.seed == after);
+    CHECK(game.effects.rolls.save_roll == 10 && game.effects.rolls.save_type == 4);
+    cok_effect *n = cok_character_find_effect(t, 0x94);
+    CHECK(n != NULL && n->duration == 0 && n->value == 0xff && !n->on_remove && effects_of(t, 0x94) == 1);
+    CHECK(cok_character_find_effect(a, 0x94) == NULL && game.combat.listed_count == 2);
+    /* A natural 20: nothing flashed or added. */
+    CHECK(cok_effects_remove(&game.effects, t, n, 0x94));
+    log_text[0] = '\0';
+    game.vm.seed = saves_seed(1, (const unsigned[]){20}, (const bool[]){false}, &after);
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("emits an evil stench") && !LOGGED("Affected") && game.vm.seed == after);
+    CHECK(cok_character_find_effect(t, 0x94) == NULL);
+    /* a holds 0x76 (the save's own 1 and one draw): no flash, no 0x94. */
+    cok_effect *ward = cok_character_add_effect(a, 0x76, 0, 0, false);
+    CHECK(ward != NULL);
+    log_text[0] = '\0';
+    game.vm.seed = 1;
+    after = after_draws(1, 1, 20);
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("Affected") && cok_character_find_effect(t, 0x94) == NULL && game.vm.seed == after);
+    CHECK(cok_effects_remove(&game.effects, a, ward, 0x76));
+    /* On t's side: no save drawn. */
+    set_side(a, 1);
+    game.vm.seed = 1;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == 1 && cok_character_find_effect(t, 0x94) == NULL);
+    battle_clear();
+    /* Two cells off (8, 5) is not listed at range 1; b at 6, 6 and c at 7, 5 fail and each adds a 0x94 to t. */
+    t = record('G', 1, 0);
+    place(t, 6, 5);
+    a = record('A', 0, 0);
+    place(a, 8, 5);
+    cok_character *b = record('B', 0, 0), *c = record('C', 0, 0);
+    place(b, 6, 6);
+    place(c, 7, 5);
+    cok_field_set8_at(L, b->record, COK_FIELD_SAVING_THROW, 4, 10);
+    cok_field_set8_at(L, c->record, COK_FIELD_SAVING_THROW, 4, 10);
+    CHECK(cok_character_add_effect(t, 0x89, 0, 0xff, false) != NULL);
+    game.vm.seed = saves_seed(2, (const unsigned[]){1, 1}, (const bool[]){true, true}, &after);
+    log_text[0] = '\0';
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(game.combat.listed_count == 3 && effects_of(t, 0x94) == 2 && count_of("Affected") == 2);
+    CHECK(game.vm.seed == after);
+    battle_clear();
+}
+
+/* 78e4:250b (0x94; ev 0x0a): the attack roll 2 worse (a byte: 1 becomes 0xff); removed with flag 1 it runs too (no flag
+ * test). 78e4:2391 runs on its removal with flag 1 as well; outside a battle it stops, cited. */
+static void test_undead_d_flags(void)
+{
+    game.vm.mode = 5;
+    cok_character *a, *t;
+    duel(&a, &t);
+    cok_effect *n = cok_character_add_effect(t, 0x94, 0, 0xff, true);
+    CHECK(n != NULL);
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0a) && game.effects.rolls.attack_roll == 8);
+    game.effects.rolls.attack_roll = 1;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0a) && game.effects.rolls.attack_roll == 0xff);
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_remove(&game.effects, t, n, 0x94) && game.effects.rolls.attack_roll == 8);
+    /* 0x89 removed with flag 1: the stench runs (a on t's side: no save). */
+    set_side(a, 1);
+    n = cok_character_add_effect(t, 0x89, 0, 0xff, true);
+    log_text[0] = '\0';
+    CHECK(cok_effects_remove(&game.effects, t, n, 0x89) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("emits an evil stench"));
+    /* Outside a battle: the camp's text and the freed list, a stop. */
+    game.vm.mode = 0;
+    n = cok_character_add_effect(t, 0x89, 0, 0xff, false);
+    CHECK(!cok_effects_run(&game.effects, t, 0x89, n) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.error, "78e4:2391") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    game.vm.mode = 5;
+    battle_clear();
+}
+
+/* 78e4:36db (0xab, the MUMMY's fear; ev 8). The MUMMY m (side 1); a (side 0, able to act) saves (type 0) at 13 with
+ * a d20 of 10: with the sides [5, ..] and race 0 the bonus is 0 and it fails: 1d4 minutes of 0x34 (value 0x0c, flag
+ * 0) and "is paralyzed with fear"; the 0xab is gone from every record (m's, a second MUMMY's, which then does
+ * nothing at its event 8, and an inactive member's, who is not saved for); one on m's side is not saved for; the seed
+ * is after the d20, the d4 and the flash's four draws.
+ * With the sides [6, ..] the bonus is 1, and race 6 adds 2: 13, a made save, "is Unaffected" and no 0x34. */
+static void test_undead_d_mummy(void)
+{
+    const cok_character_layout *L = R->character;
+    game.vm.mode = 5;
+    battle_clear();
+    cok_character *m = record('M', 1, 0), *a = record('A', 0, 0), *z = record('Z', 1, 0), *b = record('B', 0, 0),
+                  *f = record('F', 1, 0);
+    place(m, 6, 5);
+    place(a, 5, 5);
+    place(z, 9, 9);
+    place(b, 2, 2);
+    place(f, 3, 9);
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, 0x19));
+    cok_field_set8(L, m->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, a->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, z->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, f->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, b->record, COK_FIELD_ACTIVE, 0); /* not able to act */
+    cok_field_set8_at(L, a->record, COK_FIELD_SAVING_THROW, 0, 13);
+    cok_field_set8_at(L, b->record, COK_FIELD_SAVING_THROW, 0, 13); /* it would fail, were it saved for */
+    CHECK(cok_character_add_effect(m, 0xab, 0, 0xff, false) != NULL);
+    CHECK(cok_character_add_effect(z, 0xab, 0, 0xff, false) != NULL);
+    CHECK(cok_character_add_effect(b, 0xab, 0, 0xff, false) != NULL);
+    game.combat.sides[0] = 5;
+    game.combat.sides[1] = 3;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
+    uint8_t minutes = draw_number(game.vm.seed, 2, 4);
+    uint32_t after = after_draws(game.vm.seed, 2, 4); /* the d20 and the d4, one draw each */
+    for (unsigned k = 0; k < 4; ++k) cok_tp_random(&after, 1000); /* the flash's four frames */
+    log_text[0] = '\0';
+    CHECK(cok_effects_dispatch(&game.effects, m, 8) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_roll == 10 && game.vm.seed == after);
+    cok_effect *held_a = cok_character_find_effect(a, 0x34);
+    CHECK(held_a != NULL && held_a->duration == minutes && held_a->value == 0x0c && !held_a->on_remove);
+    CHECK(LOGGED("is paralyzed with fear") && count_of("is paralyzed with fear") == 1);
+    CHECK(cok_character_find_effect(m, 0xab) == NULL && cok_character_find_effect(z, 0xab) == NULL);
+    CHECK(cok_character_find_effect(b, 0xab) == NULL && cok_character_find_effect(b, 0x34) == NULL);
+    CHECK(cok_character_find_effect(f, 0x34) == NULL && cok_character_find_effect(z, 0x34) == NULL);
+    /* The second MUMMY's event 8 finds no 0xab: no draw. */
+    uint32_t seed = game.vm.seed;
+    CHECK(cok_effects_dispatch(&game.effects, z, 8) && game.vm.seed == seed);
+    CHECK(cok_effects_remove(&game.effects, a, held_a, 0x34));
+    /* The sides [6, ..]: bonus 1, 11 fails against 13; race 6 adds 2: 13 saves, "is Unaffected", no 0x34. */
+    game.combat.sides[0] = 6;
+    CHECK(cok_character_add_effect(m, 0xab, 0, 0xff, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
+    CHECK(cok_effects_dispatch(&game.effects, m, 8) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_roll == 11 && (held_a = cok_character_find_effect(a, 0x34)) != NULL);
+    CHECK(cok_effects_remove(&game.effects, a, held_a, 0x34));
+    cok_combat_set_field_word(R, a->record, COK_FIELD_RACE, 6);
+    CHECK(cok_character_add_effect(m, 0xab, 0, 0xff, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
+    log_text[0] = '\0';
+    CHECK(cok_effects_dispatch(&game.effects, m, 8) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_roll == 13 && cok_character_find_effect(a, 0x34) == NULL);
+    CHECK(LOGGED("is Unaffected") && !LOGGED("is paralyzed with fear"));
+    /* The race's word: 0x0106 is not 6. */
+    cok_combat_set_field_word(R, a->record, COK_FIELD_RACE, 0x0106);
+    CHECK(cok_character_add_effect(m, 0xab, 0, 0xff, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
+    CHECK(cok_effects_dispatch(&game.effects, m, 8) && game.effects.rolls.save_roll == 11);
+    CHECK((held_a = cok_character_find_effect(a, 0x34)) != NULL && cok_effects_remove(&game.effects, a, held_a, 0x34));
+    /* A MUMMY on side 0 (a member holding it) frightens side 1, not its own. */
+    cok_combat_set_field_word(R, a->record, COK_FIELD_RACE, 0);
+    cok_field_set8_at(L, f->record, COK_FIELD_SAVING_THROW, 0, 13);
+    CHECK(cok_character_add_effect(a, 0xab, 0, 0xff, false) != NULL);
+    game.combat.sides[1] = 3;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    CHECK(cok_effects_dispatch(&game.effects, a, 8) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(a, 0x34) == NULL && cok_character_find_effect(b, 0x34) == NULL);
+    CHECK(cok_character_find_effect(m, 0x34) != NULL || cok_character_find_effect(z, 0x34) != NULL);
+    /* No flag test: a node of flag 1 removed runs the fear, whose own removal of 0xab finds that node again (017d runs
+     * the handler before it unlinks): the original recurses until its stack wraps; the port stops 64 deep. */
+    cok_effect *own = cok_character_add_effect(m, 0xab, 0, 0xff, true);
+    CHECK(!cok_effects_remove(&game.effects, m, own, 0xab) && game.vm.status == COK_ECL_EFFECT_FAILED);
+    CHECK(strstr(game.error, "64 removals deep") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    battle_clear();
+}
+
+/* 7e76:11d6 (0x7c, the VAMPIREs' gaze; no list). Outside a battle it stops at the camp's targets (2d99:0fd1); with no
+ * one selected, 52db:1f78's caster is read through NULL. In a battle the VAMPIRE v, selected, with a of no worth to
+ * Charm Person (+0xc8 bit 2 clear) is not done: nothing said, the images flag cleared by the targets. With a worth
+ * it, v picks a by the computer's aim, "gazes", turns to it (west, 6) and Charm Person's handler (7fd8:022a, band c1)
+ * runs on a; after it the spell is left 0x0a, the damage type is 0 (849a:000c's guard) and the flag is cleared. */
+static void test_undead_d_gaze(void)
+{
+    cok_character *a, *v;
+    duel(&a, &v);
+    cok_effect *n = cok_character_add_effect(v, 0x7c, 0, 0xff, false);
+    CHECK(n != NULL);
+    game.vm.mode = 0;
+    game.vm.character = v->record;
+    CHECK(!cok_effects_run(&game.effects, v, 0x7c, n) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.error, "2d99:0fd1") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    game.vm.mode = 5;
+    game.vm.character = NULL;
+    CHECK(!cok_effects_run(&game.effects, v, 0x7c, n) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "52db:1f78") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    /* A target of no worth to Charm Person (+0xc8 bit 2 clear): not done, nothing said, no draw of the cast. */
+    game.vm.character = v->record;
+    game.vm.abort = false;
+    game.effects.rolls.damage_type = 0;
+    game.effects.rolls.spell = 0;
+    game.effects.rolls.images = 1;
+    log_text[0] = '\0';
+    CHECK(cok_effects_run(&game.effects, v, 0x7c, n) && game.vm.status == COK_ECL_OK && !LOGGED("gazes"));
+    CHECK(game.effects.rolls.damage_type == 0 && game.effects.rolls.spell == 0 && game.effects.rolls.images == 0);
+    /* Size 1 and +0xc8 bit 2: a is picked; "gazes", v faces it (west, 6), and Charm Person's handler runs. */
+    cok_field_set8_at(R->character, a->record, COK_FIELD_CREATURE_FLAGS, 1, 2);
+    cok_field_set8(R->character, a->record, COK_FIELD_SIZE, 1);
+    v->combat->facing = 2;
+    log_text[0] = '\0';
+    CHECK(cok_effects_run(&game.effects, v, 0x7c, n) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gazes") && (LOGGED("is charmed") || LOGGED("is Unaffected")));
+    CHECK(game.spell_targets[1] == a && game.spell_x == 5 && game.spell_y == 5 && v->combat->facing == 6);
+    CHECK(game.effects.rolls.damage_type == 0 && game.effects.rolls.spell == 0x0a && game.effects.rolls.images == 0);
+    /* The images flag across the cast: a target with Mirror Image (0x1c, seven images) loses none to Charm Person
+     * (its +0x13 word is 1, so 78e4:0580 keeps the image with the flag set), whatever the d8 of event 9 gives: twelve
+     * seeds at which the computer's aim picks it (the pick draws, so some seeds pick no one). */
+    unsigned gazed = 0;
+    for (uint32_t seed = 1; seed <= 400 && gazed < 12; ++seed) {
+        while (a->effects != NULL) CHECK(cok_effects_remove(&game.effects, a, a->effects, a->effects->id));
+        CHECK(cok_character_add_effect(a, 0x1c, 0, 0xe0, false) != NULL);
+        set_side(a, 0);
+        set_npc(a, 0, 0);
+        cok_field_set8_at(R->character, a->record, COK_FIELD_CREATURE_FLAGS, 1, 2); /* the charm's stats clear them */
+        cok_field_set8(R->character, a->record, COK_FIELD_SIZE, 1);
+        game.vm.seed = seed;
+        log_text[0] = '\0';
+        CHECK(cok_effects_run(&game.effects, v, 0x7c, n) && game.vm.status == COK_ECL_OK);
+        CHECK(!LOGGED("lost an image") && cok_character_find_effect(a, 0x1c)->value == 0xe0);
+        gazed += LOGGED("gazes");
+    }
+    CHECK(gazed == 12);
+    while (a->effects != NULL) CHECK(cok_effects_remove(&game.effects, a, a->effects, a->effects->id));
+    set_side(a, 0);
+    /* No flag test: a node of flag 1 removed runs the gaze too (the targets clear the images flag). */
+    cok_effect *own = cok_character_add_effect(v, 0x7c, 0, 0xff, true);
+    game.effects.rolls.images = 1;
+    CHECK(cok_effects_remove(&game.effects, v, own, 0x7c) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.images == 0);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    game.effects.rolls.images = 0;
+    game.effects.rolls.spell = 0;
+    game.effects.rolls.damage_type = 0;
+    game.vm.character = NULL;
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -9822,6 +10101,10 @@ int main(void)
     test_undead_c_needs_bonus();
     test_undead_c_fire_dice();
     test_undead_c_bonus_half();
+    test_undead_d_stench();
+    test_undead_d_flags();
+    test_undead_d_mummy();
+    test_undead_d_gaze();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
