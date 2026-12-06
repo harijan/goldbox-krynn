@@ -11,6 +11,7 @@
 #include "ecl.h"
 #include "party.h"
 #include "queen.h"
+#include "queen_levels.h"
 #include "queen_view.h"
 #include "round.h"
 #include "rules.h"
@@ -5809,6 +5810,218 @@ static void test_effects3_pool(void)
     battle_clear();
 }
 
+/* part 35a (dqk-undead-a): the undead against spells and saves, 78e4:148c (0x62), 24a1 (0x8a), 24c8 (0x8d), 24dd (0x8e),
+ * 2e53 (0x9e), 24ea (0x8f) and 2117 (0x7e). The rolls reset after each (set_rolls, the pending effect and the save's type). */
+static void undead_a_reset(void)
+{
+    set_rolls(0, 0, 0);
+    game.effects.rolls.pending = 0;
+    game.effects.rolls.save_type = 0;
+    game.effects.rolls.save_made = 0;
+}
+
+/* 0x62 (78e4:148c, the ZOMBIE's and WRAITH's cold; ev 6; applied_only): 00f7(2) inline: damage with the cold bit (type & 2)
+ * is cancelled (00a1(0): the word, its byte and the pending effect, whatever it is); fire, magic and type 0 alone keep it.
+ * The word is zeroed, not its byte alone (300 is 0x2c in the byte). Event 9 does not run it (event 6's list only), and a
+ * removed node of flag 1 changes nothing (the routine's [bp+0xe] test). */
+static void test_undead_a_cold(void)
+{
+    game.vm.mode = 5; /* the battle */
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(t, 0x62, 0, 0xff, false) != NULL);
+    static const struct { uint8_t type; bool cancelled; } cases[] = {
+        {0x02, true}, {0x03, true}, {0x0a, true}, {0x3e, true}, {0x01, false}, {0x08, false}, {0x3d, false}, {0x00, false},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        set_rolls(300, cases[i].type, 10);
+        game.effects.rolls.pending = 0x6f;
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+        if (cases[i].cancelled)
+            CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.amount == 0 && game.effects.rolls.pending == 0);
+        else
+            CHECK(game.effects.rolls.amount16 == 300 && game.effects.rolls.amount == (uint8_t)300 &&
+                  game.effects.rolls.pending == 0x6f);
+        CHECK(game.effects.rolls.save_roll == 10);
+    }
+    /* A negative word of cold is zeroed too (no sign test). */
+    set_rolls(-5, 2, 10);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.effects.rolls.amount16 == 0);
+    /* Not on event 9's list. */
+    set_rolls(300, 2, 10);
+    game.effects.rolls.pending = 0x6f;
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == 0x6f);
+    /* applied_only: a node of flag 1 removed in the cold changes nothing. */
+    cok_effect *e = cok_character_add_effect(t, 0x62, 0, 0xff, true);
+    CHECK(e != NULL);
+    set_rolls(300, 2, 10);
+    game.effects.rolls.pending = 0x6f;
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x62) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == 0x6f && cok_character_find_effect(t, 0x62) != NULL);
+    undead_a_reset();
+    battle_clear();
+}
+
+/* 0x8a (24a1: 00a1(0x23), the confusion), 0x8e (24dd) and 0x9e (2e53, the ZOMBIE's: both 00a1(0x34), the hold) and 0x8d (24c8,
+ * the ZOMBIE's: 00a1(0x0b), then 00a1(0x35): the charm and the sleep), all on event 9: a pending effect of the id is cancelled
+ * with the damage word, any other is kept, and none (pending 0) keeps the damage (00a1 of an id is not 00a1(0)). Not on
+ * event 6's list. None tests [bp+0xe]: a removed node of flag 1 runs it (not applied_only). */
+static void test_undead_a_cancels(void)
+{
+    static const struct { uint8_t id, cancels[2]; } rows[] = {
+        {0x8a, {0x23, 0}}, {0x8e, {0x34, 0}}, {0x9e, {0x34, 0}}, {0x8d, {0x0b, 0x35}},
+    };
+    static const uint8_t pendings[] = {0x0b, 0x23, 0x34, 0x35, 0x37, 0x6f, 0};
+    game.vm.mode = 5; /* the battle */
+    for (size_t k = 0; k < sizeof rows / sizeof *rows; ++k) {
+        cok_character *a, *t;
+        duel(&a, &t);
+        CHECK(cok_character_add_effect(t, rows[k].id, 0, 0xff, false) != NULL);
+        for (size_t i = 0; i < sizeof pendings / sizeof *pendings; ++i) {
+            uint8_t p = pendings[i];
+            bool cancelled = p != 0 && (p == rows[k].cancels[0] || p == rows[k].cancels[1]);
+            set_rolls(300, 0, 10);
+            game.effects.rolls.pending = p;
+            CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.vm.status == COK_ECL_OK);
+            CHECK(game.effects.rolls.amount16 == (cancelled ? 0 : 300) &&
+                  game.effects.rolls.amount == (cancelled ? 0 : (uint8_t)300) &&
+                  game.effects.rolls.pending == (cancelled ? 0 : p) && game.effects.rolls.save_roll == 10);
+        }
+        set_rolls(300, 0, 10);
+        game.effects.rolls.pending = rows[k].cancels[0];
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.effects.rolls.amount16 == 300 &&
+              game.effects.rolls.pending == rows[k].cancels[0]);
+        cok_effect *e = cok_character_add_effect(t, rows[k].id, 0, 0xff, true);
+        CHECK(e != NULL);
+        set_rolls(300, 0, 10);
+        game.effects.rolls.pending = rows[k].cancels[0];
+        CHECK(cok_effects_remove(&game.effects, t, e, rows[k].id) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.pending == 0);
+        battle_clear();
+    }
+    undead_a_reset();
+}
+
+/* 0x8f (24ea, the ZOMBIE's and SPECTRAL MINION's; ev 9 and 0x0c): 00a1(0x37) and 00a1(0x34), the poison and the hold; then
+ * while the save's type word (DS:c2eb, rolls.save_type) is 0 the save roll is 0x64, at either event: at event 9 the type is
+ * the last save's (148f:1886 writes it only past a natural 1 or 20). Through the save (148f:1886): a type 0 save against a
+ * throw of 21 is made on a d20 of 2 (roll 0x64, the bonus overwritten); a type 4 one is not; a natural 1 still fails and a
+ * natural 20 makes it without the event (roll 20, type left). A removed node of flag 1 runs it (not applied_only). */
+static void test_undead_a_poison(void)
+{
+    game.vm.mode = 5; /* the battle */
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(t, 0x8f, 0, 0xff, false) != NULL);
+    static const uint8_t pendings[] = {0x37, 0x34, 0x0b, 0x23, 0x35, 0x6f, 0};
+    for (size_t i = 0; i < sizeof pendings / sizeof *pendings; ++i) {
+        uint8_t p = pendings[i];
+        bool cancelled = p == 0x37 || p == 0x34;
+        set_rolls(300, 0, 10);
+        game.effects.rolls.pending = p;
+        game.effects.rolls.save_type = 4;
+        CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == (cancelled ? 0 : 300) && game.effects.rolls.pending == (cancelled ? 0 : p) &&
+              game.effects.rolls.save_roll == 10);
+    }
+    /* The stale type 0 at event 9: the roll is 0x64, the damage and pending effect kept. */
+    set_rolls(300, 0, 10);
+    game.effects.rolls.pending = 0x6f;
+    game.effects.rolls.save_type = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.effects.rolls.save_roll == 0x64 &&
+          game.effects.rolls.amount16 == 300 && game.effects.rolls.pending == 0x6f);
+    /* Event 0x0c by type: 0 alone. */
+    for (uint8_t type = 0; type <= 4; ++type) {
+        set_rolls(0, 0, 7);
+        game.effects.rolls.save_type = type;
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.effects.rolls.save_roll == (type == 0 ? 0x64 : 7));
+    }
+    /* Not on event 6's list. */
+    set_rolls(300, 0, 10);
+    game.effects.rolls.pending = 0x34;
+    game.effects.rolls.save_type = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.effects.rolls.pending == 0x34 && game.effects.rolls.save_roll == 10);
+    /* The save: throws of 21, a save bonus of 3 (+0xcb). */
+    for (uint8_t type = 0; type <= 4; ++type) cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, type, 21);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 3);
+    bool made = false;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 2, 2});
+    CHECK(queen_save(&game, t, 0, 0, &made) && made && game.effects.rolls.save_roll == 0x64 && game.effects.rolls.save_type == 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 2, 2});
+    CHECK(queen_save(&game, t, 4, 0, &made) && !made && game.effects.rolls.save_roll == 5 && game.effects.rolls.save_type == 4);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    CHECK(queen_save(&game, t, 0, 0, &made) && !made && game.effects.rolls.save_roll == 1 && game.effects.rolls.save_type == 4);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 20, 20});
+    CHECK(queen_save(&game, t, 0, 0, &made) && made && game.effects.rolls.save_roll == 20 && game.effects.rolls.save_type == 4);
+    /* Removed with flag 1: it runs (the hold cancelled, the stale type 4 leaves the roll). */
+    cok_effect *e = cok_character_add_effect(t, 0x8f, 0, 0xff, true);
+    CHECK(e != NULL);
+    set_rolls(300, 0, 10);
+    game.effects.rolls.pending = 0x34;
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x8f) && game.effects.rolls.pending == 0 && game.effects.rolls.amount16 == 0 &&
+          game.effects.rolls.save_roll == 10);
+    undead_a_reset();
+    battle_clear();
+}
+
+/* 0x7e (2117, the SPECTRAL MINION's; ev 0x0c): damage with bit 0x10 of its type (the byte at DS:bebd) makes the save roll
+ * 0x14, whatever it was: through the save, a throw of 20 is made on a d20 of 2, and a d20 of 19 with a bonus of 3 (22) fails a
+ * throw of 21 that it makes without the bit (the roll can go down). Natural 1s and 20s run no event. Not on events 6 and 9.
+ * On event 0x0c's list 0x7e runs before 0x8f: a holder of both at a type 0 save rolls 0x64, at type 2 0x14. A removed node of
+ * flag 1 runs it (not applied_only). (0x8b's immunity on the real row is test_band_d3_gaze's.) */
+static void test_undead_a_save_20(void)
+{
+    game.vm.mode = 5; /* the battle */
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(t, 0x7e, 0, 0xff, false) != NULL);
+    static const struct { uint8_t type; bool twenty; } cases[] = {
+        {0x10, true}, {0x18, true}, {0x1f, true}, {0xff, true}, {0x08, false}, {0xef, false}, {0x00, false}, {0x20, false},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        set_rolls(0, cases[i].type, 7);
+        game.effects.rolls.save_type = 4;
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.save_roll == (cases[i].twenty ? 0x14 : 7));
+    }
+    set_rolls(0, 0x10, 7);
+    CHECK(cok_effects_dispatch(&game.effects, t, 9) && game.effects.rolls.save_roll == 7);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.effects.rolls.save_roll == 7);
+    /* The save, type 4. */
+    bool made = false;
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 20);
+    set_rolls(0, 0x10, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 2, 2});
+    CHECK(queen_save(&game, t, 4, 0, &made) && made && game.effects.rolls.save_roll == 0x14);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 21);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 3);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 19, 19});
+    CHECK(queen_save(&game, t, 4, 0, &made) && !made && game.effects.rolls.save_roll == 0x14);
+    set_rolls(0, 0x08, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 19, 19});
+    CHECK(queen_save(&game, t, 4, 0, &made) && made && game.effects.rolls.save_roll == 22);
+    set_rolls(0, 0x10, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    CHECK(queen_save(&game, t, 4, 0, &made) && !made && game.effects.rolls.save_roll == 1);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 20, 20});
+    CHECK(queen_save(&game, t, 4, 0, &made) && made && game.effects.rolls.save_roll == 20);
+    /* With 0x8f too (the SPECTRAL MINION's pair): 0x7e's 0x14, then 0x8f's 0x64 at a type 0 save. */
+    CHECK(cok_character_add_effect(t, 0x8f, 0, 0xff, false) != NULL);
+    set_rolls(0, 0x10, 7);
+    game.effects.rolls.save_type = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.effects.rolls.save_roll == 0x64);
+    set_rolls(0, 0x10, 7);
+    game.effects.rolls.save_type = 2;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.effects.rolls.save_roll == 0x14);
+    /* Removed with flag 1: it runs. */
+    cok_effect *e = cok_character_add_effect(t, 0x7e, 0, 0xff, true);
+    CHECK(e != NULL);
+    set_rolls(0, 0x10, 7);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x7e) && game.effects.rolls.save_roll == 0x14);
+    undead_a_reset();
+    battle_clear();
+}
+
 /* c1: the holds and charms (queen_band_c.c: 849a:1e0d, and 7fd8's 06e9, 2fd4, 2396, 23c5, 022a, 2b3a, 0813). A hold
  * takes one roll of the d20 per target (the last listed first; a missile from the caster before each target but the
  * first handled, whose waits draw too), so a single target's roll is the first d20 of the seed, and a second target's
@@ -7831,9 +8044,10 @@ static bool d1_null(cok_effects *fx, void *context)
 }
 
 /* Energy Drain (0x67): the caster's combat target is the first target's record, NULL allowed (a target written as it is, a
- * freed one too: 093b reads it). Effect 0x65 runs on the caster (the hook's target), once; its real row is the cited stop
- * (7e76:093b, part 35). A caster outside its combat record is read through NULL (undefined). Mutants: the target left
- * unwritten; 0x65 run on the first target. */
+ * freed one too: 093b reads it). Effect 0x65 runs on the caster (the hook's target), once. Its real row (7e76:093b, part
+ * 35b) drains the target of a level ("gets drained", class 1's level 3 to 2); a NULL target is nothing (no text); a freed
+ * first target (&cok_arena_freed's record, in no list) is read by 17dd: undefined. A caster outside its combat record is
+ * read through NULL (undefined). Mutants: the target left unwritten; 0x65 run on the first target. */
 static void test_band_d1_drain(void)
 {
     cok_character *a, *t;
@@ -7854,10 +8068,20 @@ static void test_band_d1_drain(void)
     d1_end();
 
     duel(&a, &t);
+    game.vm.mode = 5;
     set_targets(a, 0x67, (cok_character *[]){t}, 1);
     c6_reset();
     game.vm.seed = 1;
-    CHECK(!c1_run(0x67) && strstr(game.error, "093b") != NULL && a->combat->target == t->record);
+    cok_field_set8(R->character, t->record, COK_FIELD_KNIGHT_ORDER, 1); /* a knight of the Crown: a row of experience */
+    CHECK(c1_run(0x67) && a->combat->target == t->record && LOGGED("gets drained"));
+    CHECK(cok_field_u8_at(R->character, t->record, COK_FIELD_CLASS_LEVEL, 1) == 2);
+    game.spell_targets[1] = NULL;
+    c6_reset();
+    CHECK(c1_run(0x67) && a->combat->target == NULL && !LOGGED("gets drained"));
+    game.spell_targets[1] = &cok_arena_freed;
+    c6_reset();
+    CHECK(!c1_run(0x67) && game.vm.status == COK_ECL_UNDEFINED && strstr(game.error, "093b") != NULL);
+    game.spell_targets[1] = t;
     cok_combat_record *keep = a->combat;
     a->combat = NULL;
     c6_reset();
@@ -8356,27 +8580,6 @@ static void test_band_d3_pw_slot(void)
     battle_clear();
 }
 
-/* A copy of the rules whose effects 0x7e and 0x4f do nothing (their rows are unported): the immunity tests of 0x8b. */
-static cok_rules d3_rules;
-static cok_rules_effect d3_handlers[0x100];
-
-static void d3_nothing_rules(void)
-{
-    const cok_rules_effects *E = &R->effects;
-    CHECK(0x7e < E->count && 0x4f < E->count && E->count <= 0x100);
-    d3_rules = *R;
-    memcpy(d3_handlers, E->handlers, E->count * sizeof *d3_handlers);
-    d3_handlers[0x7e] = (cok_rules_effect){.handler = COK_FX_NOTHING};
-    d3_handlers[0x4f] = (cok_rules_effect){.handler = COK_FX_NOTHING};
-    d3_rules.effects.handlers = d3_handlers;
-    game.rules = game.effects.rules = &d3_rules;
-}
-
-static void d3_end(void)
-{
-    game.rules = game.effects.rules = R;
-}
-
 /* d3: the item power 0x8b (stone_gaze, 7fd8:4250). Repo tests only (an item's Use is part 50). A d20 of 10 (seed) against a throw
  * of 10 saves (total equal), 11 is turned; a natural 1 is not used here. Type 4 at 21 is the wrong save: a type 4 mutant fails. */
 static void test_band_d3_gaze(void)
@@ -8409,25 +8612,29 @@ static void test_band_d3_gaze(void)
     CHECK(c1_run(0x8b) && !LOGGED("is turned to stone") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
     battle_clear();
 
-    /* Holding 0x7e: the save's event 0x0c lists it, and its row (78e4:2117) is unported, so the run stops there. The immunity
-     * itself is tested on a copy of the rules where that row does nothing. */
+    /* Holding 0x7e: the save's event 0x0c runs its row (78e4:2117, part 35a). With no damage type 0x10 (the type 0 here) the
+     * roll stays the d20's 10 and the save fails (throw 11): the 0x7e test leaves the holder, no stone, no text. With type 0x10
+     * the roll is 0x14 and the save is made. */
     duel(&a, &t);
     CHECK(cok_character_add_effect(t, 0x7e, 0, 0, false) != NULL);
     cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 1, 11);
     set_targets(a, 0x8b, (cok_character *[]){t}, 1);
     game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
     c6_reset();
-    CHECK(!c1_run(0x8b) && strstr(game.error, "2117") != NULL && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
+    game.effects.rolls.damage_type = 0;
+    CHECK(c1_run(0x8b) && game.effects.rolls.save_made == 0 && game.effects.rolls.save_roll == 10);
+    CHECK(!LOGGED("is turned to stone") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
     battle_clear();
-
-    d3_nothing_rules();
     duel(&a, &t);
     CHECK(cok_character_add_effect(t, 0x7e, 0, 0, false) != NULL);
     cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 1, 11);
     set_targets(a, 0x8b, (cok_character *[]){t}, 1);
     game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
-    CHECK(c1_run(0x8b) && !LOGGED("is turned to stone") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
-    d3_end();
+    c6_reset();
+    game.effects.rolls.damage_type = 0x10;
+    CHECK(c1_run(0x8b) && game.effects.rolls.save_made == 1 && game.effects.rolls.save_roll == 0x14);
+    CHECK(!LOGGED("is turned to stone") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 0);
+    game.effects.rolls.damage_type = 0;
     battle_clear();
 
     /* Holding 0x48 reflects it: "reflects it!" on the target, then the caster is the victim (its throw 21 fails the roll of 10),
@@ -9391,6 +9598,486 @@ static void test_band_d6_stone_body(void)
     battle_clear();
 }
 
+/* part 35b: the undead's hits (queen_effect.c): the level drain 0x65 and 0x66 (7e76:093b, 0960; 78e4:17dd, 158d), the
+ * paralysis 0x84 and 0x9b (78e4:213a, 0000) and 0x58 (12b5), and the MUMMY's 0xaa (3620). */
+
+static uint8_t b_level(const cok_character *c, unsigned k)
+{
+    return cok_field_u8_at(R->character, c->record, COK_FIELD_CLASS_LEVEL, k);
+}
+
+static void b_set_level(cok_character *c, unsigned k, uint8_t level)
+{
+    cok_field_set8_at(R->character, c->record, COK_FIELD_CLASS_LEVEL, k, level);
+}
+
+/* The experience level asks of class k (8bcc:0e9c). */
+static int32_t b_need(const cok_character *c, unsigned level, unsigned k)
+{
+    int32_t xp;
+    char error[200];
+    CHECK(cok_queen_experience(R, c->record, level, k, &xp, error, sizeof error));
+    return xp;
+}
+
+/* The drained target: a fighter (class 2) of level, nothing else, experience 50000, 30 of 40 hit points, constitution 15,
+ * nothing before a drain, no level changed class at; the holder a, whose combat record's target it is, holding id (flag 0). The battle's
+ * mode. */
+static void b_drain_duel(cok_character **a, cok_character **t, uint8_t id, uint8_t level)
+{
+    const cok_character_layout *L = R->character;
+    duel(a, t);
+    game.vm.mode = 5;
+    no_classes(*t);
+    b_set_level(*t, 2, level);
+    cok_field_set32(L, (*t)->record, COK_FIELD_EXPERIENCE, 50000);
+    cok_field_set32(L, (*t)->record, COK_FIELD_UNDRAINED_EXPERIENCE, 0);
+    cok_field_set8(L, (*t)->record, COK_FIELD_MAX_HIT_POINTS, 40);
+    cok_field_set8(L, (*t)->record, COK_FIELD_HIT_POINTS, 30);
+    cok_field_set8(L, (*t)->record, COK_FIELD_UNDRAINED_MAX_HIT_POINTS, 0);
+    cok_field_set8(L, (*t)->record, COK_FIELD_CHANGE_LEVEL, 0);
+    cok_field_set8_at(L, (*t)->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION, 15);
+    for (unsigned k = 0; k < 7; ++k) cok_field_set8_at(L, (*t)->record, COK_FIELD_UNDRAINED_LEVEL, k, 0);
+    (*a)->combat->target = (*t)->record;
+    if (id != 0) CHECK(cok_character_add_effect(*a, id, 0, 0, false) != NULL);
+    game.vm.seed = 77;
+}
+
+/* Every effect of c dropped with no routine run (0xd7's and 0xac's are part 38's). */
+static void b_strip(cok_character *c)
+{
+    while (c->effects != NULL) {
+        cok_effect *next = c->effects->next;
+        free(c->effects);
+        c->effects = next;
+    }
+}
+
+static void b_reset(void)
+{
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = game.effects.error[0] = '\0';
+    log_text[0] = '\0';
+}
+
+/* 7e76:093b (0x65, ev 2 and 3; no flag test): in a battle the target of the holder's combat record loses a level of its
+ * highest class (17dd): "gets drained" (no wait, no draw at speed 0); the level before (5), the experience before (50000)
+ * and the most hit points before (40) are kept; the experience is halfway into the level below (level 4's need plus half
+ * of level 5's less it); the hit points of 86b8:380e (class 2's bit, divided by the count 1, taken away: a model copy with
+ * the same seed). Outside a battle nothing; a removal (flag 1) drains too; event 3 too; a NULL target is nothing; a
+ * freed one (in no list) and no combat record are undefined. 0x66 (0960) drains two levels. Mutants: the mode test
+ * dropped; applied_only on 0x65; the levels' value 2 on 0x65. */
+static void test_undead_b_drain(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *a, *t;
+    b_drain_duel(&a, &t, 0x65, 5);
+    cok_character model = *t;
+    b_set_level(&model, 2, 4);
+    uint32_t seed = game.vm.seed;
+    cok_queen_hit_points(&model, R, &seed, cok_data_held(R->data, 0x63fa + 2), 1, false);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gets drained") && b_level(t, 2) == 4 && game.vm.seed == seed);
+    CHECK(cok_field_u8_at(L, t->record, COK_FIELD_UNDRAINED_LEVEL, 2) == 5);
+    CHECK(cok_field_u32(L, t->record, COK_FIELD_UNDRAINED_EXPERIENCE) == 50000);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_UNDRAINED_MAX_HIT_POINTS) == 40);
+    int32_t low = b_need(t, 4, 2), high = b_need(t, 5, 2);
+    CHECK((int32_t)cok_field_u32(L, t->record, COK_FIELD_EXPERIENCE) == low + (high - low) / 2);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_MAX_HIT_POINTS) == cok_field_u8(L, model.record, COK_FIELD_MAX_HIT_POINTS));
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == cok_field_u8(L, model.record, COK_FIELD_HIT_POINTS));
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_MAX_HIT_POINTS) < 40);
+    CHECK(cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 0);
+    /* Event 3 drains too: 4 -> 3. */
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK && b_level(t, 2) == 3);
+    /* Outside a battle: nothing, no text. */
+    game.vm.mode = 2;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 2) == 3);
+    CHECK(!LOGGED("gets drained"));
+    game.vm.mode = 5;
+    /* A removal (flag 1) runs it: 3 -> 2. */
+    cok_effect *e = cok_character_add_effect(a, 0x65, 1, 0, true);
+    CHECK(e != NULL);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0x65) && game.vm.status == COK_ECL_OK && b_level(t, 2) == 2);
+    /* A NULL target: nothing, no text. */
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && !LOGGED("gets drained"));
+    /* A freed target (in no list): undefined, cited. */
+    a->combat->target = cok_arena_freed.record;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "7e76:093b") != NULL && !LOGGED("gets drained"));
+    /* No combat record: undefined. */
+    a->combat->target = t->record;
+    cok_combat_record *keep = a->combat;
+    a->combat = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "0000:000b") != NULL);
+    a->combat = keep;
+    /* 0x66: two levels, 5 -> 3, the level before 5. */
+    b_drain_duel(&a, &t, 0, 5);
+    b_reset();
+    CHECK(cok_effects_run(&game.effects, a, 0x66, NULL) && game.vm.status == COK_ECL_OK);
+    CHECK(b_level(t, 2) == 3 && cok_field_u8_at(L, t->record, COK_FIELD_UNDRAINED_LEVEL, 2) == 5);
+    CHECK(count_of("gets drained") == 1);
+    battle_clear();
+}
+
+/* 17dd's class and the kept values: the highest level by unsigned bytes (0x81 above 5: class 0 drained, to 0x80); of two
+ * equal, the later is taken when the earlier's level asks more experience (8bcc:0e9c), so the one asking less is drained;
+ * the level before a drain kept where larger, unsigned (0x90 stays); the experience before replaced where not above the
+ * present, signed (0x80000000 is below). The hit points are lost only for a level now at least the level changed class
+ * at (+0x92: 9 against 4, nothing lost and no draw). Mutants: the levels compared signed; the tie's comparison turned; the
+ * level before compared signed; the experience before compared unsigned; the +0x92 gate dropped. */
+static void test_undead_b_drain_class(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *a, *t;
+    /* Unsigned levels: class 0 at 0x81 against class 2 at 5. */
+    b_drain_duel(&a, &t, 0x65, 5);
+    b_set_level(t, 0, 0x81);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(b_level(t, 0) == 0x80 && b_level(t, 2) == 5);
+    /* The tie: classes 0 and 2 at level 3; the one whose level 3 asks less experience is drained. */
+    b_drain_duel(&a, &t, 0x65, 3);
+    b_set_level(t, 0, 3);
+    int32_t xp0 = b_need(t, 3, 0), xp2 = b_need(t, 3, 2);
+    CHECK(xp0 != xp2);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    unsigned drained = xp0 > xp2 ? 2 : 0, kept = 2 - drained;
+    CHECK(b_level(t, drained) == 2 && b_level(t, kept) == 3);
+    CHECK(cok_field_u8_at(L, t->record, COK_FIELD_UNDRAINED_LEVEL, drained) == 3);
+    CHECK(cok_field_u8_at(L, t->record, COK_FIELD_UNDRAINED_LEVEL, kept) == 0);
+    /* The level before kept where larger (unsigned); the experience before replaced where not above (signed). */
+    b_drain_duel(&a, &t, 0x65, 5);
+    cok_field_set8_at(L, t->record, COK_FIELD_UNDRAINED_LEVEL, 2, 0x90);
+    cok_field_set32(L, t->record, COK_FIELD_UNDRAINED_EXPERIENCE, 0x80000000u);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8_at(L, t->record, COK_FIELD_UNDRAINED_LEVEL, 2) == 0x90);
+    CHECK(cok_field_u32(L, t->record, COK_FIELD_UNDRAINED_EXPERIENCE) == 50000);
+    /* A larger experience before is kept. */
+    b_drain_duel(&a, &t, 0x65, 5);
+    cok_field_set32(L, t->record, COK_FIELD_UNDRAINED_EXPERIENCE, 60000);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u32(L, t->record, COK_FIELD_UNDRAINED_EXPERIENCE) == 60000);
+    /* The level changed class at (9) above the new level (4): no hit points lost, no draw. */
+    b_drain_duel(&a, &t, 0x65, 5);
+    cok_field_set8(L, t->record, COK_FIELD_CHANGE_LEVEL, 9);
+    uint32_t seed = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(b_level(t, 2) == 4 && game.vm.seed == seed);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_MAX_HIT_POINTS) == 40 && cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 30);
+    /* At the new level itself (4): lost. */
+    b_drain_duel(&a, &t, 0x65, 5);
+    cok_field_set8(L, t->record, COK_FIELD_CHANGE_LEVEL, 4);
+    seed = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed != seed && cok_field_u8(L, t->record, COK_FIELD_MAX_HIT_POINTS) < 40);
+    battle_clear();
+}
+
+/* 17dd's ends: level 2 falls to halfway into level 2's need from 0; level 1 to 0 experience, and with no level left "dies
+ * from draining" (148f:00d4, status 8), also with its most hit points kept (no loss below +0x92); a level left and no hit points (1 of 40 before: the loss takes the last) "collapses
+ * from draining" (status 4). A record with no level at all drains a class never set: undefined. A knight of no order (no
+ * row of experience) is undefined. Mutants: status 6 for the death; the any-level test dropped. */
+static void test_undead_b_drain_ends(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *a, *t;
+    b_drain_duel(&a, &t, 0x65, 2);
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 40); /* unhurt: the loss to level 1's most leaves some */
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 2) == 1);
+    CHECK((int32_t)cok_field_u32(L, t->record, COK_FIELD_EXPERIENCE) == b_need(t, 2, 2) / 2);
+    CHECK(cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 2) == 0);
+    CHECK(cok_field_u32(L, t->record, COK_FIELD_EXPERIENCE) == 0);
+    CHECK(LOGGED("dies from draining") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 8);
+    /* No level left with the most hit points kept (level 1 to 0 below the level changed class at, 1: no loss): dies. */
+    b_drain_duel(&a, &t, 0x65, 1);
+    cok_field_set8(L, t->record, COK_FIELD_CHANGE_LEVEL, 1);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 2) == 0);
+    CHECK(LOGGED("dies from draining") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 8);
+    /* Collapses: a level left, 1 hit point. */
+    b_drain_duel(&a, &t, 0x65, 5);
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 1);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 2) == 4);
+    CHECK(LOGGED("collapses from draining") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 4);
+    /* No level at all: the class is never set (undefined). */
+    b_drain_duel(&a, &t, 0x65, 0);
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "78e4:18ac") != NULL);
+    /* A knight of no order: no row of experience (undefined). */
+    b_drain_duel(&a, &t, 0x65, 0);
+    b_set_level(t, 1, 3);
+    cok_field_set8(L, t->record, COK_FIELD_KNIGHT_ORDER, 0);
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "8bcc:0e9c") != NULL);
+    battle_clear();
+}
+
+/* 78e4:158d after a drain: a fighter's memorised spells all go (no spells a day: the bytes cleared in both passes, to
+ * memorise too). A mage of order 1 at level 4 drained to 3, memorising one more level-1 spell of list 2 than level 3's
+ * spells a day: with the moon's phase 1 (one extra) or 2 (two) all are kept, with phase 0 the last is cleared; one to
+ * memorise (bit 7) over the count is cleared whatever the moon (the second extra of phase 2 is not for it). A cleric (the
+ * extra unset) over the count of list 0 is cleared with no stop: the unset extra is read only for list 2. An order past the moons' days is a cited stop. Mutants: the extra not
+ * read (the last always cleared); the second pass keeping its bytes. */
+static void test_undead_b_drain_forget(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *a, *t;
+    size_t memo = cok_field_offset(L, COK_FIELD_MEMORIZED);
+    b_drain_duel(&a, &t, 0x65, 5);
+    t->record[memo] = 0x0f;
+    t->record[memo + 1] = 0x8f;
+    t->record[memo + 0x50] = 0x03; /* past the field's 0x4a, within 158d's 0x89 */
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(t->record[memo] == 0 && t->record[memo + 1] == 0 && t->record[memo + 0x50] == 0);
+    CHECK(queen_spell_word(&game, 0x0f, 0) == 2 && queen_spell_byte(&game, 0x0f, 2) == 1);
+    for (int phase = 0; phase < 3; ++phase) {
+        b_drain_duel(&a, &t, 0x65, 0);
+        b_set_level(t, 5, 4);
+        cok_field_set8(L, t->record, COK_FIELD_MAGIC_ORDER, 1);
+        cok_ecl_set_var_at(&game.vm, COK_VAR_MOONS, 0, (uint16_t)phase);
+        cok_character model = *t;
+        b_set_level(&model, 5, 3);
+        char error[300];
+        CHECK(cok_queen_levels(&model, R, &game.item_types, error, sizeof error));
+        uint8_t a_day = cok_field_u8_at2(L, model.record, COK_FIELD_SPELLS_A_DAY, 2, 1);
+        CHECK(a_day > 0 && a_day < 0x40);
+        for (unsigned i = 0; i <= a_day; ++i) t->record[memo + i] = 0x0f;
+        t->record[memo + a_day + 1] = 0x8f;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 5) == 3);
+        for (unsigned i = 0; i < a_day; ++i) CHECK(t->record[memo + i] == 0x0f);
+        CHECK(t->record[memo + a_day] == (phase != 0 ? 0x0f : 0));
+        CHECK(t->record[memo + a_day + 1] == 0);
+    }
+    cok_ecl_set_var_at(&game.vm, COK_VAR_MOONS, 0, 0);
+    /* A cleric (no mage level: the extra unset) over the count of list 0 (Bless): cleared, no stop. */
+    b_drain_duel(&a, &t, 0x65, 0);
+    b_set_level(t, 0, 5);
+    cok_field_set8_at(L, t->record, COK_FIELD_SCORE, COK_SCORE_WISDOM, 10);
+    CHECK(queen_spell_word(&game, 0x01, 0) == 0 && queen_spell_byte(&game, 0x01, 2) == 1);
+    cok_character model = *t;
+    b_set_level(&model, 0, 4);
+    char error[300];
+    CHECK(cok_queen_levels(&model, R, &game.item_types, error, sizeof error));
+    uint8_t a_day = cok_field_u8_at2(L, model.record, COK_FIELD_SPELLS_A_DAY, 0, 1);
+    CHECK(a_day > 0 && a_day < 0x40);
+    for (unsigned i = 0; i <= a_day; ++i) t->record[memo + i] = 0x01;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 0) == 4);
+    for (unsigned i = 0; i < a_day; ++i) CHECK(t->record[memo + i] == 0x01);
+    CHECK(t->record[memo + a_day] == 0);
+    /* An order past the moons' days (7): stopped, cited. */
+    b_drain_duel(&a, &t, 0x65, 0);
+    b_set_level(t, 5, 4);
+    cok_field_set8(L, t->record, COK_FIELD_MAGIC_ORDER, 7);
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.error, "78e4:15bc") != NULL);
+    battle_clear();
+}
+
+/* 78e4:213a (0x84, ev 2 and 3; 0x9b the same routine, no list; no flag test) -> 0000: the target of the holder's combat
+ * record (DS:bce3, rolls.target) saves (type 0, bonus 0: a d20 of 10 leaves the roll at its bonus + 10); failed (d20 1),
+ * effect 0x34 for ten minutes, value 0x0c, flag 0, "paralyzed by poison"; the holder holding 0x58: "paralyzed"; made (20):
+ * "is Unaffected", nothing added. A removal (flag 1) runs it. A NULL target, a freed one and no combat record are
+ * undefined. Mutants: the save of type 4; the minutes 100; the 0x58 test on the target; the save's result not passed. */
+static void test_undead_b_paralysis(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    cok_field_set8_at(L, t->record, COK_FIELD_SAVING_THROW, 0, 10);
+    CHECK(cok_character_add_effect(a, 0x84, 0, 0, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    game.effects.rolls.target = NULL;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    cok_effect *p = held(t);
+    CHECK(p != NULL && p->duration == 10 && p->value == 0x0c && !p->on_remove);
+    CHECK(LOGGED("paralyzed by poison") && game.effects.rolls.target == t->record);
+    clear_effect(t, 0x34);
+    /* The save's type and bonus: a d20 of 10 (made against 10). */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_type == 0);
+    CHECK(game.effects.rolls.save_roll == (uint8_t)(cok_field_s8(L, t->record, COK_FIELD_SAVE_BONUS) + 10));
+    CHECK(held(t) == NULL && LOGGED("is Unaffected"));
+    /* Made (20): "is Unaffected", nothing added. */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 20, 20});
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(held(t) == NULL && LOGGED("is Unaffected") && !LOGGED("paralyzed"));
+    /* The holder holds 0x58: "paralyzed" (0x84 run alone). */
+    CHECK(cok_character_add_effect(a, 0x58, 0, 0, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    b_reset();
+    CHECK(cok_effects_run(&game.effects, a, 0x84, NULL) && game.vm.status == COK_ECL_OK);
+    CHECK(held(t) != NULL && LOGGED("paralyzed") && !LOGGED("paralyzed by poison"));
+    clear_effect(t, 0x34);
+    clear_effect(a, 0x58);
+    /* The target holding 0x58 changes nothing. */
+    CHECK(cok_character_add_effect(t, 0x58, 0, 0, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    b_reset();
+    CHECK(cok_effects_run(&game.effects, a, 0x84, NULL) && game.vm.status == COK_ECL_OK);
+    CHECK(held(t) != NULL && LOGGED("paralyzed by poison"));
+    clear_effect(t, 0x34);
+    clear_effect(t, 0x58);
+    /* 0x9b: the same routine. */
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    b_reset();
+    CHECK(cok_effects_run(&game.effects, a, 0x9b, NULL) && game.vm.status == COK_ECL_OK);
+    CHECK(held(t) != NULL && LOGGED("paralyzed by poison"));
+    clear_effect(t, 0x34);
+    /* A removal (flag 1) runs it. */
+    cok_effect *e = cok_character_add_effect(a, 0x84, 1, 0, true);
+    CHECK(e != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0x84) && game.vm.status == COK_ECL_OK && held(t) != NULL);
+    clear_effect(t, 0x34);
+    /* A NULL target, a freed one, no combat record: undefined. */
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_run(&game.effects, a, 0x84, NULL) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:0024") != NULL);
+    a->combat->target = cok_arena_freed.record;
+    b_reset();
+    CHECK(!cok_effects_run(&game.effects, a, 0x84, NULL) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:0000") != NULL);
+    a->combat->target = t->record;
+    cok_combat_record *keep = a->combat;
+    a->combat = NULL;
+    b_reset();
+    CHECK(!cok_effects_run(&game.effects, a, 0x84, NULL) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:213a") != NULL);
+    a->combat = keep;
+    battle_clear();
+}
+
+/* 78e4:12b5 (0x58, ev 2 and 0x0e; applied_only): the distance to the holder's target (51c2:0b26) below 2 brings the
+ * paralysis (0000: "paralyzed", the holder holding 0x58); at 2 nothing and no draw. Removed (flag 1): nothing. A NULL target
+ * within a square is read by the save (undefined). Mutants: the distance's bound at 2 included; applied_only dropped. */
+static void test_undead_b_touch(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(a, 0x58, 0, 0, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(held(t) != NULL && LOGGED("paralyzed") && !LOGGED("by poison"));
+    clear_effect(t, 0x34);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 0x0e) && game.vm.status == COK_ECL_OK && held(t) != NULL);
+    clear_effect(t, 0x34);
+    /* Removed: nothing. */
+    cok_effect *e = cok_character_add_effect(a, 0x58, 1, 0, true);
+    CHECK(e != NULL);
+    uint32_t seed = game.vm.seed = 5;
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0x58) && game.vm.status == COK_ECL_OK);
+    CHECK(held(t) == NULL && game.vm.seed == seed && !LOGGED("paralyzed"));
+    /* A NULL target within a square: the save reads it (undefined). */
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:0024") != NULL);
+    /* Two squares off: nothing, no draw. */
+    duel_at(&a, &t, 7, 5);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(a, 0x58, 0, 0, false) != NULL);
+    seed = game.vm.seed = 5;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(held(t) == NULL && game.vm.seed == seed && !LOGGED("paralyzed") && !LOGGED("Unaffected"));
+    battle_clear();
+}
+
+/* 78e4:3620 (0xaa, ev 2 and 3; no flag test): the target (DS:bce3) gets 0xd7 for 0x3840 minutes, value 0xff, and 0xac for
+ * 0xa8c0 minutes, value 1d6 << 5 + 0x1f (6: 0xdf, 1: 0x3f), both flag 1 and no event, then "is Diseased" (row 10,
+ * waited). A target holding 0x32 or 0xd7: nothing, no draw. A removal runs it. A NULL target and a freed one are
+ * undefined. Mutants: the 0x32 test dropped; the 0xd7 test dropped; 0xac's flag 0; the value's shift 4. */
+static void test_undead_b_mummy(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(a, 0xaa, 0, 0, false) != NULL);
+    for (unsigned d = 1; d <= 6; d += 5) {
+        game.vm.seed = seed_from(1, (const unsigned[]){6, d, d});
+        game.effects.rolls.target = NULL;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, d == 1 ? 2 : 3) && game.vm.status == COK_ECL_OK);
+        cok_effect *x = cok_character_find_effect(t, 0xd7), *y = cok_character_find_effect(t, 0xac);
+        CHECK(x != NULL && x->duration == 0x3840 && x->value == 0xff && x->on_remove);
+        CHECK(y != NULL && y->duration == 0xa8c0 && y->value == (d == 1 ? 0x3f : 0xdf) && y->on_remove);
+        CHECK(LOGGED("is Diseased") && game.effects.rolls.target == t->record);
+        CHECK(effects_of(t, 0xd7) == 1 && effects_of(t, 0xac) == 1);
+        uint32_t want = after_draws(seed_from(1, (const unsigned[]){6, d, d}), 1, 6);
+        cok_tp_random(&want, 1000); /* the say's speed wait (speed 0: 10 ms, one draw) */
+        CHECK(game.vm.seed == want);
+        /* Held 0xd7: nothing more, no draw. */
+        uint32_t seed = game.vm.seed;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && game.vm.seed == seed);
+        CHECK(effects_of(t, 0xd7) == 1 && effects_of(t, 0xac) == 1 && !LOGGED("is Diseased"));
+        b_strip(t); /* 0xd7's and 0xac's routines (part 38) are not run */
+    }
+    /* Held 0x32: nothing, no draw. */
+    CHECK(cok_character_add_effect(t, 0x32, 0, 0, false) != NULL);
+    uint32_t seed = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && game.vm.seed == seed);
+    CHECK(effects_of(t, 0xd7) == 0 && effects_of(t, 0xac) == 0 && !LOGGED("is Diseased"));
+    b_strip(t);
+    /* A removal runs it. */
+    cok_effect *e = cok_character_add_effect(a, 0xaa, 1, 0, true);
+    CHECK(e != NULL);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0xaa) && game.vm.status == COK_ECL_OK && effects_of(t, 0xd7) == 1);
+    b_strip(t);
+    /* A NULL target and a freed one: undefined. */
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:3646") != NULL);
+    a->combat->target = cok_arena_freed.record;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "78e4:3620") != NULL);
+    battle_clear();
+}
+
 /* Part 35c: hits on the undead (queen_effect.c's type7_half, needs_bonus, fire_dice and bonus_half: dqk 78e4:0e98,
  * 1a95 -> 0d35, 35ca, 35e8). Event 5 runs on the holder t with a the selected member (DS:ad67), whose readied weapon
  * (07d4) the three weapon routines read. */
@@ -10021,6 +10708,10 @@ int main(void)
     test_effects3_missiles();
     test_effects3_add_invisible();
     test_effects3_pool();
+    test_undead_a_cold();
+    test_undead_a_cancels();
+    test_undead_a_poison();
+    test_undead_a_save_20();
     test_band_c1_order();
     test_band_c1_bonus();
     test_band_c1_forced();
@@ -10097,6 +10788,13 @@ int main(void)
     test_band_d6_summon_stops();
     test_band_d6_stone_refusal();
     test_band_d6_stone_body();
+    test_undead_b_drain();
+    test_undead_b_drain_class();
+    test_undead_b_drain_ends();
+    test_undead_b_drain_forget();
+    test_undead_b_paralysis();
+    test_undead_b_touch();
+    test_undead_b_mummy();
     test_undead_c_type7();
     test_undead_c_needs_bonus();
     test_undead_c_fire_dice();
