@@ -475,9 +475,12 @@ From part 35 (the undead, 2026-12-05):
 - 37g: **0x61 (TASSLEHOFF, DAWNSHINE) is repo-tested only:** they join the
   party by ADD NPC, which still stops (`dqk 6c70:307b`), so no flow holds it.
 - 37g: **0xcf is not reached at the DISIRs' menu after 12 E:** the original
-  has nobody crippled there (the venom's failed save is not made within
-  12 E with two DISIRs). The flow prints this as a note, not a check. The
-  cripple stays repo-tested only (a longer fight was not searched for).
+  has nobody crippled there: the DISIRs' four swings by then all miss
+  BALTHIR (eclplay's log), so 0xce (events 2 and 3, on a hit) never runs and
+  the DISIR case measures none of 37g's code. The flow prints this as a note,
+  not a check. The venom and the cripple stay repo-tested only (a longer
+  fight, or 0xce on BALTHIR's node as `draconians_venom` does 0xc7, was not
+  tried).
 - 35c: **Repo tests only:** a missile against 0x42, 0x67 or 0xa9 (`07d4`
   takes the ammunition first; saved game A's bows and arrows all have type
   byte 7 1 and bonus 2, so a shot looks like the melee), a cursed weapon

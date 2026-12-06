@@ -12089,6 +12089,20 @@ static void test_pudding_dissolve(void)
     CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("is Disolving") && t->item_count == 1 && t->items[0][0x30] == 1);
     CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.amount == 0 && game.vm.seed == want);
+    /* The holder (A) says it, with the target's whole name (t + 0x68, a C string: M). */
+    CHECK(LOGGED("print: A;print: is Disolving M's armor!;"));
+    battle_clear();
+    /* Every readied armour is walked: two lowered (2 to 1, and 0x24's 1 to 0), two says (two draws), the damage 0. */
+    pudding_touch(&a, &t, 9);
+    pudding_item(t, 0x1f, 2, true);
+    pudding_item(t, 0x24, 1, true);
+    want = game.vm.seed;
+    cok_tp_random(&want, 1000);
+    cok_tp_random(&want, 1000);
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(t->item_count == 2 && t->items[0][0x30] == 1 && t->items[1][0x30] == 0 && game.vm.seed == want);
+    CHECK(strstr(strstr(log_text, "is Disolving M's armor!") + 1, "is Disolving M's armor!") != NULL);
+    CHECK(game.effects.rolls.amount16 == 0);
     battle_clear();
     /* The -1 types at bonus 0 go to -1 (0xff) and are not removed. */
     static const uint8_t thin[3] = {0x23, 0x24, 0x26};
@@ -12109,7 +12123,7 @@ static void test_pudding_dissolve(void)
     pudding_touch(&a, &t, 9);
     pudding_item(t, 0x1f, 0x80, true);
     CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
-    CHECK(LOGGED("Dissolves") && t->item_count == 0);
+    CHECK(LOGGED("print: A;print: Dissolves M's armor!;") && t->item_count == 0);
     CHECK(strstr(game.effects.error, "78e4:3f30") != NULL);
     game.vm.status = COK_ECL_OK;
     battle_clear();
@@ -12246,7 +12260,7 @@ static void test_pudding_venom(void)
     uint8_t minutes = cok_dice(&want, 1, 4);
     b_reset();
     CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
-    CHECK(LOGGED("is crippled by venom.") && game.vm.seed == want);
+    CHECK(LOGGED("print: M;print: is crippled by venom.;") && game.vm.seed == want); /* said by the target */
     size_t n = 0;
     for (const cok_effect *e = t->effects; e != NULL; e = e->next)
         if (e->id == 0xcf) ++n;

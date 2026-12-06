@@ -1604,13 +1604,11 @@ static bool aurak_run(cok_adventure *game, cok_character *c, cok_effect *effect)
 /* part 37g (the BLACK PUDDING, the DISIR and the NPCs' save): the dissolving touch 0xba, the skin 0xc1, the DISIR's hide 0xcd
  * and venom 0xce, the crippled 0xcf, and the hardy save 0x61 (TASSLEHOFF, DAWNSHINE). Helpers named pudding_. */
 
-/* The name a character's record holds (its stored length, up to 15), as the arena's messages print it. */
+/* The name a character's record holds, as the original's sprintf reads it (t + 0x68, a C string in the Dark Queen's records:
+ * cok_field_name, not the stored-length form, which would drop the first letter). */
 static void pudding_name(cok_adventure *game, const cok_character *c, char name[16])
 {
-    const cok_character_layout *L = cok_game_rules(game)->character;
-    uint8_t stored = cok_field_u8_at(L, c->record, COK_FIELD_NAME, 0);
-    snprintf(name, 16, "%.*s", stored > 15 ? 15 : stored,
-             (const char *)c->record + cok_field_offset_at(L, COK_FIELD_NAME, 1));
+    cok_field_name(cok_game_rules(game)->character, c->record, name);
 }
 
 /* 78e4:3e36 (0xba, the BLACK PUDDING's dissolving touch; ev 4; no flag test). The holder's combat target t (+0x0b of its

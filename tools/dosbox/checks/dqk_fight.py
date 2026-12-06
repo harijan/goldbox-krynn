@@ -2944,14 +2944,16 @@ def stop_state(box):
     return st
 
 
-def melee_port(work, patched, name, keys):
+def melee_port(work, patched, name, keys, items=False):
     """eclplay's run of the melee flow to the stop after KEYS E keys (the first menu's "\\r\\r" first):
-    the files its state is read from (base: field, records, blocks, turns, effects, bmp) and its last line."""
+    the files its state is read from (base: field, records, blocks, turns, effects, bmp; items, with ITEMS) and its last
+    line."""
     base = work / f"port-{name}"
     variables, last = port(work, patched, name=name, typed="\\r\\r" + "E" * keys,
                            field=base.with_suffix(".field"), records=base.with_suffix(".records"),
                            blocks=base.with_suffix(".blocks"), turns=base.with_suffix(".turns"),
-                           screen=base.with_suffix(".bmp"), effects=base.with_suffix(".effects"))
+                           screen=base.with_suffix(".bmp"), effects=base.with_suffix(".effects"),
+                           items=base.with_suffix(".items") if items else None)
     return dict(base=base, vars=variables, last=last)
 
 
@@ -7932,10 +7934,10 @@ def undead_b_wait(box, traps, where):
     raise cokbox.BoxError(f"the original's trap at {where} is not reached after {TAIL_SECONDS} s")
 
 
-def undead_b_original(work, patched, tag, counts, verbose):
+def undead_b_original(work, patched, tag, counts, verbose, items=False):
     """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
-    given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen. Returns the
-    first menu and the states by count."""
+    given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen, and with ITEMS
+    each record's item list (drop_list). Returns the first menu and the states by count."""
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
                     files=L.files(patched)) as box:
         enter(box)
@@ -7961,6 +7963,8 @@ def undead_b_original(work, patched, tag, counts, verbose):
             if verbose:
                 print(f"  {tag}: menu after {typed} E, {sel}, seed {box.ds_dword(L.DS_SEED):#x}", flush=True)
             st = stop_state(box) if typed in counts else None
+            if st is not None and items:
+                st["items"] = [drop_list(box, seg * 16 + off + 8) for (seg, off), _ in L.records(box)]
             L.untrap(box, t_menu)
             box.settled(quiet=1.0, tolerance=0)
             if st is not None:
@@ -8461,10 +8465,11 @@ def pudding_skin(v, work, opts, wild):
     print(f"eclplay (pudding, skin) ends {p['last']!r}", flush=True)
 
 
-def pudding_counts(v, work, opts, wild, name, counts):
+def pudding_counts(v, work, opts, wild, name, counts, items=False):
     """The original's menus after the counts of E (undead_b_original) against eclplay's stops after as many E (undead_b_real's
-    shape without its drains): RandSeed, records, blocks, turn list, effect chains, the screen. Returns the original's stops."""
-    o = undead_b_original(work, wild, f"pudding-{name}", counts, opts.verbose)
+    shape without its drains): RandSeed, records, blocks, turn list, effect chains, the screen; with ITEMS every record's
+    items (the 17 bytes each: the dissolve's lowered bonuses). Returns the original's stops."""
+    o = undead_b_original(work, wild, f"pudding-{name}", counts, opts.verbose, items=items)
     prev = o["menu"]["seed"]
     for k in counts:
         s = o["stops"].get(k)
@@ -8472,12 +8477,20 @@ def pudding_counts(v, work, opts, wild, name, counts):
         if s is None:
             v.check(False, f"the original reaches {tag}")
             continue
-        p = melee_port(work, wild, f"pudding-{name}-{k}", k)
+        p = melee_port(work, wild, f"pudding-{name}-{k}", k, items=items)
         v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
         draws = command_state(v, tag, s, p, prev)
         v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
         chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
         command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        if items:
+            ported = [line.split()[1:] for line in p["base"].with_suffix(".items").read_text().splitlines()
+                      if line.split() and line.split()[0] != "pool"]
+            v.check(ported == s["items"], f"every record's items agree at {tag} (eclplay's --items, the 17 bytes each)",
+                    f"original {s['items']}, eclplay {ported}")
+            said = (work / f"port-pudding-{name}-{k}.txt").read_text().count("is Disolving")
+            v.check(said > 0, f"eclplay's touches lower some armour by {tag} (\"is Disolving\": the items compared are touched)",
+                    f"{said} said")
         prev = s["seed"]
         print(f"eclplay ({name}, {k} E) ends {p['last']!r}", flush=True)
     return o["stops"]
@@ -8486,7 +8499,7 @@ def pudding_counts(v, work, opts, wild, name, counts):
 def pudding_dissolve(v, work, opts, glb):
     """0xba: the real BLACK PUDDINGs with E at every menu (the first count's touch is the measured one)."""
     wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=PUDDING_MONSTER)))
-    pudding_counts(v, work, opts, wild, "dissolve", PUDDING_DISSOLVE_COUNTS)
+    pudding_counts(v, work, opts, wild, "dissolve", PUDDING_DISSOLVE_COUNTS, items=True)
 
 
 def pudding_disir(v, work, opts, glb):
