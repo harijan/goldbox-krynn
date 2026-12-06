@@ -428,6 +428,9 @@ typedef enum {
     /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
     COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
                                        removal (148f:017d) reaches it */
+    /* part 37b: the spiders' poison (0x40, 0x56) and the UMBER HULK's gaze (0x46) */
+    COK_FX_QUEEN_POISON_BITE,       /* 0x40 (78e4:0e7d), 0x56 (78e4:129a): the poisonous bite, 7e76:05b9 (queen_effect.c) */
+    COK_FX_QUEEN_HULK_GAZE,         /* 0x46 (78e4:0f6b): the UMBER HULK's gaze, confusion for a failed save (event 0x0e) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

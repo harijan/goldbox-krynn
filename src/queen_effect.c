@@ -1601,6 +1601,91 @@ static bool aurak_run(cok_adventure *game, cok_character *c, cok_effect *effect)
     return aurak_bolts(game, c);
 }
 
+/* part 37b: the spiders' poison (0x40, 0x56) and the UMBER HULK's gaze (0x46). The statics are spider_ named (sibling
+ * sub-parts). */
+
+/* 7e76:05b9 (holder, bonus: a signed byte): the poisonous bite. The holder's combat record (+0x40) NULL returns at once.
+ * Else its target (+0x0b) is kept in DS:bce3 and read by 177e:1734 for 0x92: a target holding it takes its value on the
+ * bonus (a negative bonus becomes 0 instead). The target saves of type 0 with that bonus (148f:1886), then 0x37 is added
+ * with value 0xff and no minutes, "is POISONED" (kind 1: "is Unaffected" for a made save, 148f:252c), the pause
+ * (1a62:0949), and a target holding 0x37 is killed (148f:00d4: status 6, "is killed"). A target read through NULL is
+ * undefined. 0x37 itself does nothing (COK_FX_NOTHING). */
+static bool spider_poison(cok_adventure *game, cok_character *c, int8_t bonus)
+{
+    cok_combat_record *cr = c->combat;
+    if (cr == NULL) return true;
+    cok_rolls *r = &game->effects.rolls;
+    r->target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:05b9", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:05b9 reads the target through NULL (177e:1734)");
+        return false;
+    }
+    cok_effect *node = cok_character_find_effect(t, 0x92);
+    if (node != NULL) {
+        if (bonus < 0) bonus = 0;
+        else bonus = (int8_t)((uint8_t)bonus + node->value);
+    }
+    bool made;
+    if (!queen_save(game, t, 0, (uint8_t)bonus, &made)) return false;
+    if (!cok_cast_add_effect(game, t, 0x37, 0, 0xff, false, 1, made, "is POISONED")) return false;
+    cok_arena_pause(game);
+    if (cok_character_find_effect(t, 0x37) != NULL && !cok_combat_kill(game, t, 6, "is killed")) return false;
+    return true;
+}
+
+/* 78e4:0f6b (0x46; ev 0x0e: the computer's fight turn; applied_only): the UMBER HULK's gaze. The computer's targets for
+ * Poison (queen_targets, DS:c6ed; the caster is the selected member, DS:ad67, as the gaze's) are picked; the first target
+ * (DS:c5e3, kept in DS:bce3 before the done test) is gazed at only when it is at distance 1 (51c2:0b26, below 2). The damage
+ * type 0x10 is left in DS:bebd (0x7e's save reads it, 35a), "gazes..." is said with no wait (row 10), the missile (slot 0x14,
+ * 4 frames, delay 0x2d) flies from the holder's cell to the target's. A save of type 4 (bonus 0) made ends it, and a target
+ * holding 0x7e (immune) too. Else 1d10 + 2 minutes of 0x23 (confusion) with the value the holder's byte at +0x66 and flag 1
+ * (on removal), "stares blankly". The turn is not ended here. */
+static bool spider_gaze(cok_adventure *game, cok_character *c)
+{
+    enum { POISON = 0x44 };
+    cok_rolls *r = &game->effects.rolls;
+    cok_combat *combat = &game->combat;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the UMBER HULK's gaze outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(78e4:0f6b)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, POISON, true, &done)) return false;
+    cok_character *first = game->spell_targets[1];
+    r->target = first != NULL && first != &cok_arena_freed ? first->record : NULL;
+    if (game->vm.abort || !done) return true;
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    char why[200] = "";
+    uint8_t d;
+    if (!game->effects.distance(&game->effects, c->record, t->record, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d >= 2) return true;
+    r->damage_type = 0x10;
+    if (!cok_arena_say(game, c, "gazes...", 10, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x14)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                           cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 4, 0x2d))
+        return false;
+    bool made;
+    if (!queen_save(game, t, 4, 0, &made)) return false;
+    if (made || cok_character_find_effect(t, 0x7e) != NULL) return true;
+    uint8_t dice = cok_dice(&game->vm.seed, 1, 10);
+    uint16_t minutes = (uint16_t)(dice + 2);
+    uint8_t value = cok_field_u8(L, c->record, COK_FIELD_HOSTILE);
+    return cok_cast_add_effect(game, t, 0x23, minutes, value, true, 1, false, "stares blankly");
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1789,6 +1874,11 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 36f: the AURAKs' breath and energy bolt (0x97, a flag-1 removal only; no flag test) */
     case COK_FX_QUEEN_AURAK:
         return aurak_run(game, c, effect);
+    /* part 37b: the spiders' poison (0x40, 0x56: 7e76:05b9, the value the bonus) and the UMBER HULK's gaze (0x46) */
+    case COK_FX_QUEEN_POISON_BITE:
+        return spider_poison(game, c, (int8_t)h->value);
+    case COK_FX_QUEEN_HULK_GAZE:
+        return spider_gaze(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

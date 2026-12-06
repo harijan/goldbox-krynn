@@ -427,13 +427,15 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x3d] = {0x0d99, COK_FX_MISSING, "dqk 78e4:0d99"},
     [0x3e] = {0x0df6, COK_FX_MISSING, "dqk 78e4:0df6"},
     [0x3f] = {0x0e3e, COK_FX_MISSING, "dqk 78e4:0e3e"},
-    [0x40] = {0x0e7d, COK_FX_MISSING, "dqk 78e4:0e7d"},
+    /* part 37b: the spiders' poison (7e76:05b9, the bonus 0 for 0x40 and 0xfe for 0x56), applied_only */
+    [0x40] = {0x0e7d, COK_FX_QUEEN_POISON_BITE, .value = 0, .applied_only = true}, /* 78e4:0e7d (events 3 only) */
     [0x41] = {0x069f, COK_FX_MISSING, "dqk 7e76:069f"},
     [0x42] = {0x0e98, COK_FX_QUEEN_TYPE7_HALF}, /* 78e4:0e98: a weapon of type byte 7 at 1 or below does half (queen_effect.c) */
     [0x43] = {0x0eeb, COK_FX_MISSING, "dqk 78e4:0eeb"},
     [0x44] = {0x06f6, COK_FX_QUEEN_FEEBLEMIND, .applied_only = true}, /* 7e76:06f6: intelligence and wisdom 3, the spells forgotten */
     [0x45] = {0x0f33, COK_FX_MISSING, "dqk 78e4:0f33"},
-    [0x46] = {0x0f6b, COK_FX_MISSING, "dqk 78e4:0f6b"},
+    /* part 37b: the UMBER HULK's gaze (event 0x0e; applied_only; queen_effect.c) */
+    [0x46] = {0x0f6b, COK_FX_QUEEN_HULK_GAZE, .applied_only = true}, /* 78e4:0f6b */
     [0x47] = {0x10a6, COK_FX_ARMOUR, .value = 0xfe, .applied_only = true}, /* 78e4:10a6: AC and AC behind 2 worse */
     [0x48] = {0x10c0, COK_FX_NOTHING}, /* does nothing: retf */
     /* part 36a: 0x49 cancels the breath damage (type 0x20) on event 6, applied_only (78e4:10c5) */
@@ -452,7 +454,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x53] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: Fire cone, 24d10 + 12 (queen_effect.c) */
     [0x54] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: RED DRAGON, Fire cone */
     [0x55] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: WHITE DRAGON, cold cone */
-    [0x56] = {0x129a, COK_FX_MISSING, "dqk 78e4:129a"},
+    [0x56] = {0x129a, COK_FX_QUEEN_POISON_BITE, .value = 0xfe, .applied_only = true}, /* 78e4:129a: part 37b, -2 */
     [0x57] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0x58] = {0x12b5, COK_FX_QUEEN_TOUCH_PARALYZE, .applied_only = true}, /* 78e4:12b5: the LICH's paralysis within a square (queen_effect.c) */
     [0x59] = {0x12f3, COK_FX_MISSING, "dqk 78e4:12f3"},
