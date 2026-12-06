@@ -244,7 +244,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "golem_fire", "draconians", "breath_cone", "breath_bolt",
-                 "resist")
+                 "resist", "spiders")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8697,6 +8697,72 @@ def golem_fire(v, work, opts):
     golem_minion_fire(v, work, minion, opts)
 
 
+# Part 37b (the spiders' poison and the UMBER HULK's gaze, `dqk-37b-spiders`): the real WHISPER SPIDER x2 (MONCHA 3: 0x56 on
+# its hits) and UMBER HULK x2 (MONCHA 12: 0x46 on the computer's turn) on the open ground (wild_block(*WILD_GROUNDS[0],
+# monster=...)), E typed at every party menu, each computer dispatch given back at once (undead_b_original). The state is
+# compared with eclplay's stop after as many E (the marks taken by number, as undead_b's). WALKER KEYS (record 5) is the
+# WHISPER's poisoned target at 6 E: 0x37 (0, 0xff, flag 0), hit points 0, inactive, status 6 (killed). BALTHIR holds the
+# UMBER HULK's confusion at 10 E: 0x23 for 12 minutes, value 1, flag 1 (the 1d10 + 2, the holder's side byte). Not measured
+# here: the gaze on 0x7e and the second-slot 0x40 (ENORMOUS SPIDER); repo tests cover them (test_spiders_gaze, test_spiders_bite).
+SPIDER_REAL = {                 # name: (MONCHA id, the counts of E typed before the menus compared)
+    "whisper": (3, (2, 6)),
+    "hulk": (12, (10,)),
+}
+SPIDER_POISONED = 5             # WALKER KEYS: the record whose poisoning is checked at 6 E (the list's index: CAST_WALKER)
+SPIDER_BITE = (0x37, 0, 0xFF, 0)  # the poison's node: id, minutes, value, flag (78e4:0e7d's 7e76:05b9, 148f:252c)
+SPIDER_GAZE = (0x23, 12, 1, 1)  # the gaze's node on BALTHIR at 10 E: id, minutes (1d10 + 2), value (the side byte), flag
+SPIDER_HP, SPIDER_ACTIVE, SPIDER_STATUS = 0x198, 0x18B, 0x64   # the record's byte offsets (rules_dark_queen.c)
+
+
+def spiders_check(v, name, state):
+    """The original's state at the last menu compared: the poison and the record it kills, or the confusion on BALTHIR."""
+    if name == "whisper":
+        rec = bytes.fromhex(state["records"][SPIDER_POISONED])
+        chain = [list(n) for n in state["chains"][SPIDER_POISONED]]
+        v.check(SPIDER_BITE in [tuple(n) for n in chain] and rec[SPIDER_HP] == 0 and rec[SPIDER_ACTIVE] == 0 and
+                rec[SPIDER_STATUS] == 6, "WALKER KEYS is poisoned and killed in the original (0x37, no hit points, inactive, "
+                "status 6)", f"{chain}, hit points {rec[SPIDER_HP]}, active {rec[SPIDER_ACTIVE]}, status {rec[SPIDER_STATUS]}")
+    else:
+        chain = [tuple(n) for n in state["chains"][CAST_BALTHIR]]
+        v.check(SPIDER_GAZE in chain, "BALTHIR is confused by the UMBER HULK's gaze in the original (0x23, 12 minutes, value 1, "
+                "flag 1)", f"{chain}")
+
+
+def spiders_real(v, work, wild, opts, name):
+    """One real monster: the original's menus after the counts of E against eclplay's stops after as many E (RandSeed, records,
+    blocks, turn list, effect chains, screen), and the effect checked at the last menu (spiders_check)."""
+    monster, counts = SPIDER_REAL[name]
+    patched = wild[monster]
+    o = undead_b_original(work, patched, f"spiders-{name}", counts, opts.verbose)
+    prev = o["menu"]["seed"]
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name.upper()}'s fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"spiders-{name}-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        prev = s["seed"]
+        print(f"eclplay ({name}, {k} E) ends {p['last']!r}", flush=True)
+    last = o["stops"].get(max(counts))
+    if last is not None:
+        spiders_check(v, name, last)
+
+
+def spiders(v, work, opts):
+    """Part 37b, the flow spiders: the real WHISPER SPIDER (SPIDER_REAL, 0x56) and UMBER HULK (0x46) against eclplay's stops."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = {monster: hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=monster)))
+            for monster, _ in SPIDER_REAL.values()}
+    for name in SPIDER_REAL:
+        spiders_real(v, work, wild, opts, name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -8836,6 +8902,8 @@ def main():
         breath_bolt(v, work, opts)
     if "resist" in flows:
         resist(v, work, opts)
+    if "spiders" in flows:
+        spiders(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()

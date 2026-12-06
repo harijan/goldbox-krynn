@@ -7580,9 +7580,9 @@ static void test_band_c6_slay(void)
 
 /* Poison. The caster's combat record NULL (outside combat): nothing at all, no draw. In combat the spell's apply rolls
  * its targets' saves, then event 9 runs on the caster's target (its combat record's), not the spell's target, with the
- * pending 0x40; with no handler to cancel it, 0x40 runs on the caster and stops, cited (78e4:0e7d, part 37). The seed
- * after shows the event 9 went to the caster's target: a 0x5f holder there draws its d100 once more; the spell's
- * target holding 0x5f draws nothing. */
+ * pending 0x40; with no handler to cancel it, 0x40 runs on the caster (part 37b: the bite, 7e76:05b9, on the caster's
+ * target: one save's draw). The seed after shows the event 9 went to the caster's target: a 0x5f holder there draws its
+ * d100 and then the bite's save; the spell's target holding 0x5f draws nothing but the bite's save. */
 static void test_band_c6_poison(void)
 {
     cok_character *a, *t, *x;
@@ -7604,10 +7604,12 @@ static void test_band_c6_poison(void)
     a->combat->target = x->record;
     set_targets(a, 0x44, (cok_character *[]){t}, 1);
     game.vm.seed = 1;
-    CHECK(!c1_run(0x44) && strstr(game.error, "78e4:0e7d") != NULL);
-    uint32_t control = game.vm.seed, one = 1;
-    cok_dice(&one, 1, 20); /* the apply's save of the spell's target, its only draw before the stop */
-    CHECK(control == one);
+    uint32_t one = 1;
+    cok_dice(&one, 1, 20); /* the apply's save of the spell's target */
+    uint32_t want = one;
+    cok_dice(&want, 1, 20); /* then the bite's save of the caster's target x (0x40, bonus 0): made here, so "is Unaffected" */
+    cok_dice(&want, 1, 20); /* is said with a wait: one more draw (cok_cast_add_effect's say, shared) */
+    CHECK(c1_run(0x44) && game.vm.seed == want && LOGGED("is Unaffected"));
     c6_reset();
 
     duel(&a, &t);
@@ -7620,10 +7622,13 @@ static void test_band_c6_poison(void)
     CHECK(cok_character_add_effect(x, 0x5f, 0, 0, false) != NULL);
     set_targets(a, 0x44, (cok_character *[]){t}, 1);
     game.vm.seed = 1;
-    CHECK(!c1_run(0x44) && strstr(game.error, "78e4:0e7d") != NULL);
-    uint32_t want = control;
-    (void)cok_dice(&want, 1, 100);
-    CHECK(game.vm.seed == want);
+    want = one;
+    (void)cok_dice(&want, 1, 100); /* x's event 9: the d100 (0x5f's resist; it never cancels 0x40) */
+    (void)cok_dice(&want, 1, 20);  /* then the bite's save */
+    (void)cok_dice(&want, 1, 100); /* the bite's own add of 0x37 runs event 9 on x again: its 0x5f's d100 */
+    bool ran = c1_run(0x44);
+    if (game.effects.rolls.save_made) (void)cok_dice(&want, 1, 20); /* a made save's "is Unaffected" wait */
+    CHECK(ran && game.vm.seed == want);
     battle_clear();
 
     /* The spell's target holds 0x5f and the caster's target does not: no event 9 on the spell's target, no draw. */
@@ -7636,7 +7641,11 @@ static void test_band_c6_poison(void)
     CHECK(cok_character_add_effect(t, 0x5f, 0, 0, false) != NULL);
     set_targets(a, 0x44, (cok_character *[]){t}, 1);
     game.vm.seed = 1;
-    CHECK(!c1_run(0x44) && strstr(game.error, "78e4:0e7d") != NULL && game.vm.seed == control);
+    want = one;
+    (void)cok_dice(&want, 1, 20); /* the bite's save of x; t's 0x5f draws nothing (not on the caster's target) */
+    bool ran4 = c1_run(0x44);
+    if (game.effects.rolls.save_made) (void)cok_dice(&want, 1, 20); /* a made save's "is Unaffected" wait */
+    CHECK(ran4 && game.vm.seed == want);
     battle_clear();
 
     /* The caster's target holds a minor globe (0x28: a spell below level 8 cancelled, the pending effect too): 0x40 is not
@@ -12333,6 +12342,283 @@ static void test_golem_minion_burst(void)
     battle_clear();
 }
 
+/* part 37b: the spiders' poison (78e4:0e7d for 0x40 and 78e4:129a for 0x56, both on 7e76:05b9) and the UMBER HULK's gaze
+ * (78e4:0f6b, 0x46). The statics are spiders_ named (sibling sub-parts). */
+
+/* A holder a whose target t (saving throw of type 0 at 11) holds id: the bite's set-up, in a battle. */
+static void spiders_bite_duel(cok_character **a, cok_character **t, uint8_t id)
+{
+    duel(a, t);
+    game.vm.mode = 5;
+    (*a)->combat->target = (*t)->record;
+    cok_field_set8_at(R->character, (*t)->record, COK_FIELD_SAVING_THROW, 0, 11);
+    CHECK(cok_character_add_effect(*a, id, 0, 0, false) != NULL);
+    b_reset();
+}
+
+/* 7e76:05b9 through 78e4:129a (0x56, bonus -2) and 78e4:0e7d (0x40, bonus 0), on event 2 or 3: the target's save of type 0
+ * with the bonus (148f:1886; save_roll is the save bonus plus the d20 plus the bonus), a failed save adds 0x37 (0, 0xff,
+ * flag 0) and "is POISONED", and the target holding 0x37 is killed (status 6, inactive); a made one is "is Unaffected".
+ * A target holding 0x92 adds its value to the bonus of 0x40 (0 for 0x56, a negative bonus becoming 0). A removal does
+ * nothing; a holder with no combat record does nothing; a NULL target is undefined. Mutants: 0x56's bonus 0; 0x92's
+ * value added to a negative bonus; the save type 4; no kill; the kill without 0x37; 0x40 applied on removal. */
+static void test_spiders_bite(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *a, *t;
+    /* 0x56, a d20 of 12 against 11 less 2: failed. Poisoned and killed. */
+    spiders_bite_duel(&a, &t, 0x56);
+    uint8_t sb = (uint8_t)cok_field_s8(L, t->record, COK_FIELD_SAVE_BONUS);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 12, 12});
+    uint32_t seed = game.vm.seed;
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_type == 0 && game.effects.rolls.save_roll == (uint8_t)(sb + 12 - 2));
+    CHECK(game.effects.rolls.target == t->record && LOGGED("is POISONED") && !LOGGED("is Unaffected"));
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_STATUS) == 6 && cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(seed != game.vm.seed && LOGGED("is killed"));
+    cok_effect *poisoned = cok_character_find_effect(t, 0x37); /* kept by the kill: 0 minutes, value 0xff, flag 0 */
+    CHECK(poisoned != NULL && poisoned->duration == 0 && poisoned->value == 0xff && !poisoned->on_remove);
+    battle_clear();
+
+    /* The same d20 for 0x40 (bonus 0): 12 against 11 is made. "is Unaffected", no 0x37, no kill. */
+    spiders_bite_duel(&a, &t, 0x40);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 12, 12});
+    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_roll == (uint8_t)(sb + 12) && LOGGED("is Unaffected") && !LOGGED("is POISONED"));
+    CHECK(cok_character_find_effect(t, 0x37) == NULL && cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 1);
+    battle_clear();
+
+    /* The same made save at speed 0 and 4: the save's d20 and the "is Unaffected" wait, and at speed 4 the pause (1a62:0949,
+     * one draw unless var 0x12 is 0) after the add. Mutant: no pause. */
+    for (int speed = 0; speed < 5; speed += 4) {
+        spiders_bite_duel(&a, &t, 0x40);
+        cok_ecl_set_var(&game.vm, COK_VAR_SPEED, (uint16_t)speed);
+        game.vm.seed = seed_from(1, (const unsigned[]){20, 12, 12});
+        seed = game.vm.seed;
+        CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK && LOGGED("is Unaffected"));
+        CHECK(game.vm.seed == after_draws(seed, speed != 0 ? 3 : 2, 20));
+        cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+        battle_clear();
+    }
+
+    /* 0x40 failed (a d20 of 1): poisoned and killed (the kill is on the 0x37 just added). */
+    spiders_bite_duel(&a, &t, 0x40);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is POISONED") && cok_field_u8(L, t->record, COK_FIELD_STATUS) == 6);
+    battle_clear();
+
+    /* A target holding 0x92 (value 3): 0x56's bonus is 0 (the negative bonus becomes 0), 0x40's 0 + 3. The d20 of 12
+     * made in both; the save rolls show the bonuses. */
+    spiders_bite_duel(&a, &t, 0x56);
+    CHECK(cok_character_add_effect(t, 0x92, 0, 3, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 12, 12});
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.effects.rolls.save_roll == (uint8_t)(sb + 12));
+    CHECK(LOGGED("is Unaffected"));
+    battle_clear();
+    spiders_bite_duel(&a, &t, 0x40);
+    CHECK(cok_character_add_effect(t, 0x92, 0, 3, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 12, 12});
+    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.effects.rolls.save_roll == (uint8_t)(sb + 12 + 3));
+    battle_clear();
+
+    /* Removed: nothing, no draw, no text. */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    cok_effect *e = cok_character_add_effect(a, 0x40, 1, 0, true);
+    CHECK(e != NULL);
+    uint32_t keep = game.vm.seed = 5;
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0x40) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == keep && !LOGGED("POISONED") && !LOGGED("Unaffected"));
+    battle_clear();
+
+    /* No combat record (the block NULL): nothing, no draw. */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    cok_combat_record *block = a->combat;
+    a->combat = NULL;
+    CHECK(cok_character_add_effect(a, 0x40, 0, 0, false) != NULL);
+    game.vm.seed = keep = 9;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK && game.vm.seed == keep);
+    a->combat = block;
+    battle_clear();
+
+    /* A NULL target: the 1734 read of its effects is undefined (cited). */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = NULL;
+    CHECK(cok_character_add_effect(a, 0x56, 0, 0, false) != NULL);
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "7e76:05b9") != NULL);
+    battle_clear();
+}
+
+/* 0x40 on event 3 only (the second slot's blows, 148f:0512); 0x56 on both 2 and 3. A d20 of 1 fails the save, so a run that
+ * reaches the bite draws. Mutant: 0x40 on event 2 (the list). */
+static void test_spiders_events(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(a, 0x40, 0, 0, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    uint32_t seed = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == seed && !LOGGED("POISONED"));
+    CHECK(cok_effects_dispatch(&game.effects, a, 3) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed != seed && LOGGED("POISONED"));
+    battle_clear();
+
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    CHECK(cok_character_add_effect(a, 0x56, 0, 0, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    seed = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && game.vm.seed != seed);
+    CHECK(LOGGED("POISONED"));
+    battle_clear();
+}
+
+/* The UMBER HULK's gaze (0x46, ev 0x0e): the holder h (a monster, side 1) and the victim v (side 0) at vx, vy, with the
+ * holder in its own cell at 5, 5. The holder's node is *node. */
+static cok_character *hulk, *victim;
+
+static void hulk_set(int8_t vx, int8_t vy, cok_effect **node)
+{
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    hulk = record('H', 1, 0);
+    victim = record('V', 0, 0);
+    place(hulk, 5, 5);
+    place(victim, vx, vy);
+    cok_field_set8(L, hulk->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, victim->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, hulk->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(L, victim->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(L, victim->record, COK_FIELD_HIT_POINTS, 30);
+    cok_field_set8(L, victim->record, COK_FIELD_MAX_HIT_POINTS, 30);
+    cok_field_set8_at(L, victim->record, COK_FIELD_SAVING_THROW, 4, 11);
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    game.vm.mode = 5;
+    game.vm.character = hulk->record;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    game.effects.rolls.round = 0;
+    game.effects.rolls.images = 0;
+    game.effects.rolls.damage_type = 0;
+    game.effects.rolls.amount16 = 0;
+    game.effects.rolls.pending = 0;
+    hulk->combat->initiative = 5;
+    *node = cok_character_add_effect(hulk, 0x46, 0, 0, false);
+    CHECK(*node != NULL);
+}
+
+/* The aim alone (queen_targets for Poison, as the gaze runs it first): done, and the seed after it. */
+static bool hulk_aim(uint32_t seed, uint32_t *after)
+{
+    bool done = false;
+    game.vm.seed = seed;
+    CHECK(queen_targets(&game, hulk, 0x44, true, &done));
+    *after = game.vm.seed;
+    return done;
+}
+
+/* The first seed (from 1) at which the hulk's aim is done on the victim and the save's outcome is made (or failed, as
+ * wanted): the seed then holds the aim's draws, the save's d20, and so on. */
+static uint32_t hulk_seed(int8_t vx, int8_t vy, bool made)
+{
+    for (uint32_t s = 1; s <= 2000; ++s) {
+        cok_effect *n;
+        hulk_set(vx, vy, &n);
+        uint32_t after;
+        if (!hulk_aim(s, &after) || game.spell_targets[1] != victim) continue;
+        hulk_set(vx, vy, &n);
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, hulk, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("gazes...") && game.effects.rolls.save_made == made) return s;
+    }
+    CHECK(!"no seed in 1..2000 gives the gaze's victim with that save");
+    return 0;
+}
+
+/* 78e4:0f6b (0x46, ev 0x0e; applied_only): a victim at distance 1 is gazed at: "gazes..." (no wait), the type 0x10 left in
+ * DS:bebd, the save of type 4 (bonus 0), then if failed 1d10 + 2 minutes of 0x23 with the holder's byte at +0x66 (1) and
+ * flag 1, "stares blankly". The order of the draws: the aim, the save's d20, the d10. A made save: no 0x23, no d10. A
+ * (The victim at distance 2 is not reached: see the note in the body.) A victim holding 0x7e: its save rolls 20 (made), no 0x23. A removal: nothing.
+ * Mutants: the damage type not left; 0x23's value 0xff and flag 0; no 0x7e test; the d10 before the save. */
+static void test_spiders_gaze(void)
+{
+    cok_effect *n;
+    /* The draws of the gaze after its aim (this aim draws none): three before the save (the missile's), the save's d20, the
+     * 1d10 after it (the minutes), then four for the 0x23's text and flash (the shared add's). */
+    uint32_t s = hulk_seed(4, 5, false), after = 0;
+    hulk_set(4, 5, &n);
+    CHECK(hulk_aim(s, &after));
+    uint32_t want = after;
+    for (unsigned j = 0; j < 3; ++j) (void)cok_dice(&want, 1, 20);
+    (void)cok_dice(&want, 1, 20);
+    uint8_t d10 = cok_dice(&want, 1, 10);
+    for (unsigned j = 0; j < 4; ++j) (void)cok_dice(&want, 1, 20);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, hulk, 0x0e) && game.vm.status == COK_ECL_OK);
+    cok_effect *confused = cok_character_find_effect(victim, 0x23);
+    CHECK(LOGGED("gazes...") && LOGGED("stares blankly"));
+    CHECK(game.effects.rolls.damage_type == 0x10 && game.effects.rolls.save_type == 4 && game.effects.rolls.save_made == 0);
+    CHECK(confused != NULL && confused->duration == d10 + 2 && confused->value == 1 && confused->on_remove);
+    CHECK(game.vm.seed == want);
+    battle_clear();
+
+    /* A made save: no 0x23 and no 1d10: the seed is the aim's, the missile's and the save's draws only. */
+    s = hulk_seed(4, 5, true);
+    hulk_set(4, 5, &n);
+    CHECK(hulk_aim(s, &after));
+    want = after;
+    for (unsigned j = 0; j < 4; ++j) (void)cok_dice(&want, 1, 20);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, hulk, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gazes...") && !LOGGED("stares blankly") && cok_character_find_effect(victim, 0x23) == NULL);
+    CHECK(game.vm.seed == want);
+    battle_clear();
+
+    /* The distance 2 test is not here: the aim (queen_targets for 0x44) picks no victim two squares off (300 seeds, along a
+     * row and a diagonal), so the gaze's distance test (51c2:0b26, below 2) is not reached through the aim. */
+    /* A victim holding 0x7e: its save rolls 20 (0x7e's handler, the type 0x10 left), which a saving throw of 25 fails, so
+     * only 0x7e's immunity keeps the 0x23 off: no d10, "gazes..." said, the save's draws only. */
+    s = hulk_seed(4, 5, false);
+    hulk_set(4, 5, &n);
+    cok_field_set8_at(R->character, victim->record, COK_FIELD_SAVING_THROW, 4, 25);
+    CHECK(cok_character_add_effect(victim, 0x7e, 0, 0, false) != NULL);
+    CHECK(hulk_aim(s, &after));
+    want = after;
+    for (unsigned j = 0; j < 4; ++j) (void)cok_dice(&want, 1, 20);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, hulk, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gazes...") && !LOGGED("stares blankly") && cok_character_find_effect(victim, 0x23) == NULL);
+    CHECK(game.effects.rolls.save_roll == 20 && game.effects.rolls.save_made == 0 && game.vm.seed == want);
+    battle_clear();
+
+    /* Removed: nothing, no draw. */
+    hulk_set(4, 5, &n);
+    cok_effect *e = cok_character_add_effect(hulk, 0x46, 1, 0, true);
+    CHECK(e != NULL);
+    game.vm.seed = 5;
+    uint32_t keep = game.vm.seed;
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, hulk, e, 0x46) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == keep && !LOGGED("gazes"));
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -12493,6 +12779,9 @@ int main(void)
     test_band_c6_harm();
     test_band_c6_slay();
     test_band_c6_poison();
+    test_spiders_bite();
+    test_spiders_events();
+    test_spiders_gaze();
     test_band_c6_heal_all();
     test_band_c6_cause_disease_fails();
     test_band_c7_dispel_chance();

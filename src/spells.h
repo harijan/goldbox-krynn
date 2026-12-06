@@ -434,6 +434,9 @@ typedef enum {
     COK_FX_QUEEN_FIRE_FED,          /* 0x87 (78e4:2228): the FIRE MINION's fire heal (a byte sum), always cancel */
     COK_FX_QUEEN_FIRE_SHIELD,       /* 0x70 (78e4:1b39): the fire shield zaps an adjacent attacker with doubled damage */
     COK_FX_QUEEN_MINION_BURST,      /* 0x85 (78e4:2152): the FIRE MINION's burst of 1d6 fire (no event list: repo tests) */
+    /* part 37b: the spiders' poison (0x40, 0x56) and the UMBER HULK's gaze (0x46) */
+    COK_FX_QUEEN_POISON_BITE,       /* 0x40 (78e4:0e7d), 0x56 (78e4:129a): the poisonous bite, 7e76:05b9 (queen_effect.c) */
+    COK_FX_QUEEN_HULK_GAZE,         /* 0x46 (78e4:0f6b): the UMBER HULK's gaze, confusion for a failed save (event 0x0e) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

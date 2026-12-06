@@ -477,13 +477,13 @@ static bool remove_curse(cok_adventure *game)
 enum {
     EFFECT_SNAKES = 0x03,  /* Sticks to Snakes (7e76:0009, the descriptor's row) */
     EFFECT_DISEASE = 0x22, /* Cause Disease and Harm (78e4:0696, applied only) */
-    EFFECT_POISON = 0x40,  /* Poison's (78e4:0e7d: a cited stop, part 37) */
+    EFFECT_POISON = 0x40,  /* Poison's (78e4:0e7d, the bite of 7e76:05b9: part 37b) */
 };
 
 /* c6: the cures and the four computer-only spells (part 32f). Heal (7fd8:0e9f, with the cure of disease 0dc0), Sticks to
  * Snakes (1fcb, its effect 0x03 is the descriptor's row), Cause Disease (1068), Poison (1f41), Harm (1b5c), Slay Living
  * (223e). Their effects: disease 0x22, the drain 0x2b and the wasting 0x2c (with 0x1f and 0xac removed), the cures 0xb9 and
- * 0xd7, blindness 0x21, the mind 0x44, the snakes 0x03 and Poison's 0x40 (78e4:0e7d, a cited stop: part 37). */
+ * 0xd7, blindness 0x21, the mind 0x44, the snakes 0x03 and Poison's 0x40 (78e4:0e7d, the bite: part 37b). */
 
 /* 148f:017d (c, id, NULL): the first node of id removed, with its handler if its flag asks for one. */
 static bool remove_first(cok_adventure *game, cok_character *c, uint8_t id)
@@ -605,7 +605,7 @@ static bool cause_disease(cok_adventure *game)
 /* 7fd8:1f41, Poison (0x44; computer only). The caster's combat record NULL (outside combat): nothing at all. Else the spell's
  * apply (no value, type 8: the saves of its targets, no damage), then event 9 on the caster's target (its combat record's
  * target, not the first target) with pending 0x40, and if no handler cancelled 0x40, its handler runs on the caster with no
- * node: effect 0x40 is 78e4:0e7d, a cited stop here (part 37). A NULL target is read through NULL: undefined (1f92). */
+ * node: effect 0x40 is 78e4:0e7d (the bite, part 37b), on the caster's target. A NULL target is read through NULL: undefined (1f92). */
 static bool poison(cok_adventure *game)
 {
     uint8_t *caster = caster_record(game, "the caster is read through NULL with no character selected (DS:ad67, 1f41)");
