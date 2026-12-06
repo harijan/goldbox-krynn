@@ -243,7 +243,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d")
+                 "undead_b", "undead_c", "undead_d", "draconians")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8171,6 +8171,80 @@ def undead_d(v, work, opts):
     undead_d_stench(v, work, opts)
 
 
+# Part 36d (the draconians' living powers, dqk 78e4:3f58 and 4830): the BAAZ's grip 0xbb (event 5: a strike that hits the holder
+# for a multiple of 3 may lose the attacker's weapon, after a d20 against the attacker's dexterity less 3) and the KAPAK's venom
+# 0xc7 (events 2 and 3: the holder's hit paralyses its target unless the target saves, type 4). Two cases, each the original's
+# stop against eclplay's stop taken by number (never by RandSeed):
+# - grip: the dungeon; ROARK's node 2 (his 0x2f) rewritten to 0xbb; TIMASALIN's Move into ROARK answered Yes (ALLY_YES_KEYS,
+#   undead_c's bonus keys). ROARK takes 6 (a multiple of 3, adjacent), so the grip's d20 is drawn; TIMASALIN's dexterity is 19,
+#   so the d20 falls below 16 and she keeps her weapon (the records agree with eclplay's, which a loss would break). The tail
+#   is 5 draws past the menu (RandSeed 476726e9), and ROARK's hit points fall by 6. Turn mark 01. The loss itself is not
+#   measured here (the repo tests have it).
+# - venom: BALTHIR's node 1 rewritten to 0xc7; his strike at SHARKMAN 2 by Aim's Target (AIM_TARGET_KEYS) on the open ground
+#   (undead_b_strike's shape). SHARKMAN 2 saves (no 0x34) and takes 7 (78 -> 71); WALKER's menu is 5 draws past BALTHIR's
+#   (RandSeed b1457e83). The failed save's 3d6 and paralysis are the repo tests'.
+DRACONIANS_GRIP = 0xBB
+DRACONIANS_VENOM = 0xC7
+DRACONIANS_GRIP_SEED = 0x476726E9        # the grip's stop (5 draws past TIMASALIN's menu, RandSeed 0x1756582c there)
+DRACONIANS_GRIP_FIRST = 0x1756582C
+DRACONIANS_VENOM_SEED = 0xB1457E83      # WALKER's menu after BALTHIR's strike (5 draws past his menu)
+
+
+def draconians_grip(v, work, opts, blocks):
+    """0xbb on ROARK's node 2 (dungeon, ALLY_YES_KEYS): the original's stop against eclplay's turn mark 01."""
+    save = dqk_modify.modified({UNDEAD_C_ROARK: {2: (DRACONIANS_GRIP, 0, 0xFF, 0)}}, {})
+    o = cast_original(work, blocks["dungeon"], save, "draconians-grip", opts.verbose, undead_c_run(ALLY_YES_KEYS))
+    m0, stop = o["menu"]["seed"], o["stop"]
+    draws = L.draws(m0, stop["seed"])
+    v.check(m0 == DRACONIANS_GRIP_FIRST and stop["seed"] == DRACONIANS_GRIP_SEED and draws == 5,
+            f"the original's RandSeed at TIMASALIN's menu is {DRACONIANS_GRIP_FIRST:#x}, and at the stop "
+            f"{DRACONIANS_GRIP_SEED:#x}, 5 draws past it (grip)", f"{m0:#x}, {draws} draws, {stop['seed']:#x}")
+    hp = (rec_byte(o["menu"]["records"][UNDEAD_C_ROARK], HIT_POINTS), rec_byte(stop["records"][UNDEAD_C_ROARK], HIT_POINTS))
+    v.check(hp[0] - hp[1] == 6, "ROARK's hit points fall by 6 (grip)", f"{hp[0]:#x} -> {hp[1]:#x}")
+    entry = saved_entry(work / "draconians-grip-save", save)
+    p = turn_port(work, blocks["dungeon"], "draconians-grip", ALLY_YES_KEYS, entry=entry)
+    mark = cast_mark(p, "01")
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, "eclplay writes turn mark 01 after the grip's keys", p["last"])
+        return
+    command_state(v, "part 36d's grip (turn mark 01)", stop, mark, m0)
+    chains_agree(v, stop["chains"], mark["base"].with_suffix(".effects"), " (grip, turn mark 01)")
+    print(f"eclplay (draconians, grip) ends {p['last']!r}; turn mark 01", flush=True)
+
+
+def draconians_venom(v, work, opts, blocks):
+    """0xc7 on BALTHIR's node 1 (wild, AIM_TARGET_KEYS): WALKER's menu, against eclplay's stop after the same keys."""
+    save = dqk_modify.modified({CAST_BALTHIR: {1: (DRACONIANS_VENOM, 0, 0xFF, 0)}}, {})
+    o = cast_original(work, blocks["wild"], save, "draconians-venom", opts.verbose, undead_b_strike_run)
+    m0, s = o["menu"]["seed"], o["next"]
+    draws = L.draws(m0, s["seed"])
+    v.check(s["seed"] == DRACONIANS_VENOM_SEED and draws == 5, f"WALKER's menu after BALTHIR's strike with 0xc7 is "
+            f"{DRACONIANS_VENOM_SEED:#x}, 5 draws past his", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(o["menu"]["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp[0] - hp[1] == 7, "SHARKMAN 2's hit points fall by 7 (the strike, no 0x34)", f"{hp[0]:#x} -> {hp[1]:#x}")
+    v.check(all(n[0] != UNDEAD_B_HELD_ID for n in s["chains"][CAST_SHARKMAN_2]),
+            "SHARKMAN 2 saves against 0xc7 in the original (no 0x34)", f"{s['chains'][CAST_SHARKMAN_2]}")
+    entry = saved_entry(work / "draconians-venom-save", save)
+    p = command_port(work, blocks["wild"], "draconians-venom", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, "eclplay stops at WALKER's menu after the venom (out of keys)",
+            p["last"])
+    tag = "BALTHIR's strike with 0xc7 (WALKER's menu)"
+    command_state(v, tag, s, p, m0)
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (draconians, venom) ends {p['last']!r}", flush=True)
+
+
+def draconians(v, work, opts):
+    """Part 36d's flow draconians: the BAAZ's grip (0xbb, ROARK) and the KAPAK's venom (0xc7, BALTHIR's strike), each against
+    eclplay (RandSeed, records, blocks, turn list, effect chains, the screen)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    blocks = dict(wild=hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0]))),
+                  dungeon=hlib.replace(glb, JUMP, dqkecl.assemble(fight_block())))
+    draconians_grip(v, work, opts, blocks)
+    draconians_venom(v, work, opts, blocks)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -8298,6 +8372,8 @@ def main():
         undead_c(v, work, opts)
     if "undead_d" in flows:
         undead_d(v, work, opts)
+    if "draconians" in flows:
+        draconians(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
