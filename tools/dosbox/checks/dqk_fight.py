@@ -243,7 +243,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d")
+                 "undead_b", "undead_c", "undead_d", "mages")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8171,6 +8171,117 @@ def undead_d(v, work, opts):
     undead_d_stench(v, work, opts)
 
 
+# Part 36c (the mages' and the BAKALI's effects: 7e76:0ad9 (0x79, 0x6c, the fire touch), 78e4:20c9 (0x7a, the armour),
+# 78e4:20dd (0x7b, the mind guard) and 78e4:4207 (0xc0, the cold weakness)), the flow mages. Four cases:
+# - fire: BALTHIR's node 1 rewritten to 0x79 (his fire touch on a hit), his strike at SHARKMAN 2 by Aim's Target on the open
+#   ground: the original's next menu (WALKER's) against eclplay's stop after the same keys (undead_b_strike's shape). The
+#   strike's hit and the fire touch's 2d6 (type 9, a type 4 save first) take SHARKMAN 2 from 78 to 68.
+# - cold: BALTHIR's Cone of Cold (cone_save, mage level 9) at BAKALI FIGHTER 2 (record 7, the real fixture, MONCHA 53), the
+#   keys and run of undead_a_cone (C, C, E, N, T): the cold's 0xc0 is a fifth worse: 66 -> 45; BAKALI FIGHTER 1 (record 6)
+#   keeps 66. The tail is compared against eclplay's turn mark 03, by number.
+# - guard: WALKER's node 0 rewritten to 0x7b and band_c1's Hold Person cast on him (undead_a's hold_8e with 0x7b for 0x8e):
+#   0x7b cancels the hold's pending 0x34 on event 9 as 0x8e does, so WALKER is not held.
+# - armour: BALTHIR's strike at THENOL WIZARD 2 (record 7, the real fixture, MONCHA 41) by Aim's Target: the wizard's event
+#   0x0b (attack.c, before the blow) raises its AC and AC behind by 4 (0x7a's row).
+MAGES_BAKALI = 53                       # MONCHA 53, BAKALI FIGHTER (LOAD MONSTER x2)
+MAGES_THENOL = 41                       # MONCHA 41, THENOL WIZARD (LOAD MONSTER x12)
+MAGES_BAKALI_HP = 0x42                  # BAKALI FIGHTER's hit points (66) before the cold
+MAGES_COLD_TAIL = BAND_B4_TAIL          # the tail after T (Cone of Cold): 30 draws past BALTHIR's menu, as band_b4's
+MAGES_COLD_MARK = "03"                  # eclplay's turn mark of the tail (01 BALTHIR's C, C, 02 WALKER's End)
+MAGES_COLD_HP = 0x2D                    # BAKALI FIGHTER 2 (record 7) after the cone: 66 -> 45
+MAGES_FIRE_DRAWS = (12, 0xA37EB592)     # the next menu (WALKER's): 12 draws past BALTHIR's first menu (RandSeed a37eb592)
+MAGES_FIRE_HP = (0x4E, 0x44)            # SHARKMAN 2 (record 7): 78 -> 68 (the strike's hit and the fire touch's 2d6)
+MAGES_GUARD = (0x7B, 0, 0xFF, 0)        # WALKER's node 0 (his 0x5c) as the mind guard
+MAGES_GUARD_WANT = (8, 0x3CEE8796)      # the tail after E (Hold Person): 8 draws past BALTHIR's menu (undead_a's hold_8e)
+MAGES_CONE_KEYS = "CCENT"               # the keys of the cone (band_a1_run's, the Cone of Cold's): C, C, E, N, T
+MAGES_AC = 0x18E                        # a record's armour class (+0x18e); AC behind is the next byte
+MAGES_ARMOUR_AC = 11                    # the struck wizard's AC gain: 50 -> 61 (the blow's stats recompute and 0x7a's 4)
+
+
+def mages_strike(v, work, block, opts, name, changes, what):
+    """BALTHIR's node 1 (changes), his strike at the monster by Aim's Target (AIM_TARGET_KEYS), the next menu (WALKER's)
+    compared with eclplay's stop after the same keys (RandSeed, records, combat blocks, turn list, effect chains, screen).
+    Returns the original's first menu and the stop."""
+    save = dqk_modify.modified(changes, {})
+    o = cast_original(work, block, save, f"mages-{name}", opts.verbose, undead_b_strike_run)
+    entry = saved_entry(work / f"mages-{name}-save", save)
+    s = o["next"]
+    tag = f"{what} (WALKER's menu)"
+    p = command_port(work, block, f"mages-{name}", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, o["menu"]["seed"])
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (mages, {name}) ends {p['last']!r}", flush=True)
+    return o["menu"], s
+
+
+def mages_fire(v, work, sharkmen, opts):
+    """The fire touch 0x79 on BALTHIR's strike at SHARKMAN 2: the next menu's draws, and SHARKMAN 2's hit points."""
+    first, s = mages_strike(v, work, sharkmen, opts, "fire", {CAST_BALTHIR: {1: (0x79, 0, 0xFF, 0)}},
+                            "BALTHIR's strike with the fire touch 0x79")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == MAGES_FIRE_DRAWS, f"the original's RandSeed at WALKER's menu is {MAGES_FIRE_DRAWS[0]} draws "
+            f"past BALTHIR's, at {MAGES_FIRE_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp == MAGES_FIRE_HP, f"SHARKMAN 2's hit points go from {MAGES_FIRE_HP[0]:#x} to {MAGES_FIRE_HP[1]:#x} (the strike "
+            "and the fire touch) in the original", f"{hp[0]:#x} -> {hp[1]:#x}")
+
+
+def mages_cold(v, work, bakali, opts):
+    """Cone of Cold at BAKALI FIGHTER 2 (record 7): undead_a_cone's keys and save with the BAKALI fixture. The tail after T is
+    30 draws past BALTHIR's menu; the cold's 0xc0 takes BAKALI FIGHTER 2 from 66 to 45 and BAKALI FIGHTER 1 (record 6) keeps
+    66; eclplay's turn mark 03 agrees by number."""
+    save = cone_save()
+    o = cast_original(work, bakali, save, "mages-cold", opts.verbose, band_a1_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / "mages-cold-save", save)
+    tail = o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == MAGES_COLD_TAIL, f"the original's tail after T (Cone of Cold at BAKALI FIGHTER 2) is "
+            f"{MAGES_COLD_TAIL[0]} draws past BALTHIR's menu, at {MAGES_COLD_TAIL[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    v.check(tail["cell"] == BAND_B4_CELL, f"at the tail the cone's cell is {BAND_B4_CELL} (BAKALI FIGHTER 2's)", f"{tail['cell']}")
+    hp = {r: (rec_byte(o["menu"]["records"][r], HIT_POINTS), rec_byte(tail["records"][r], HIT_POINTS)) for r in (6, CAST_SHARKMAN_2)}
+    v.check(hp == {6: (MAGES_BAKALI_HP, MAGES_BAKALI_HP), CAST_SHARKMAN_2: (MAGES_BAKALI_HP, MAGES_COLD_HP)},
+            f"BAKALI FIGHTER 2's hit points go from {MAGES_BAKALI_HP} to {MAGES_COLD_HP} and BAKALI FIGHTER 1's stay "
+            f"{MAGES_BAKALI_HP} (the cold's fifth)", f"{hp}")
+    p = turn_port(work, bakali, "mages-cold", MAGES_CONE_KEYS, entry=entry)
+    mark = undead_a_mark(v, p, MAGES_COLD_MARK, "Cone of Cold's tail", MAGES_CONE_KEYS)
+    if mark is None:
+        return
+    command_state(v, f"Cone of Cold at BAKALI FIGHTER 2 (turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Cone of Cold, BAKALI, turn mark {mark['number']})")
+    print(f"eclplay (mages, cold) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def mages_armour(v, work, thenol, opts):
+    """BALTHIR's strike at THENOL WIZARD 2: the wizard's armour class and the one behind rise by 4 (the event 0x0b of its blow,
+    the record's +0x18e and +0x18f), in the original and in eclplay's port."""
+    first, s = mages_strike(v, work, thenol, opts, "armour", {}, "BALTHIR's strike at THENOL WIZARD 2 (the armour 0x7a)")
+    gained = {}
+    for r in (6, CAST_SHARKMAN_2):
+        ac = (rec_byte(first["records"][r], MAGES_AC), rec_byte(s["records"][r], MAGES_AC))
+        behind = (rec_byte(first["records"][r], MAGES_AC + 1), rec_byte(s["records"][r], MAGES_AC + 1))
+        gained[r] = (ac[1] - ac[0], behind[1] - behind[0])
+    v.check(gained == {6: (0, 0), CAST_SHARKMAN_2: (MAGES_ARMOUR_AC, 4)}, "the struck THENOL WIZARD 2 (record 7) gains "
+            f"{MAGES_ARMOUR_AC} in AC and 4 in AC behind (0x7a's 4) in the original, and THENOL WIZARD 1 (record 6) none",
+            f"{gained}")
+
+
+def mages(v, work, opts):
+    """Part 36c, the flow mages: the fire touch on BALTHIR's strike (SHARKMAN), the cold weakness on the cone (BAKALI FIGHTER),
+    the mind guard against Hold Person (WALKER), and the armour on BALTHIR's strike (THENOL WIZARD), each against eclplay."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    sharkmen = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    bakali = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=MAGES_BAKALI)))
+    thenol = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=MAGES_THENOL)))
+    mages_fire(v, work, sharkmen, opts)
+    mages_cold(v, work, bakali, opts)
+    undead_a_hold(v, work, sharkmen, opts, "guard", MAGES_GUARD, MAGES_GUARD_WANT, False)
+    mages_armour(v, work, thenol, opts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -8298,6 +8409,8 @@ def main():
         undead_c(v, work, opts)
     if "undead_d" in flows:
         undead_d(v, work, opts)
+    if "mages" in flows:
+        mages(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
