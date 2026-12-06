@@ -242,7 +242,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "cast_auto", "cast_auto_area", "band_a1", "band_a2", "band_a3", "band_b1", "band_b2",
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
-                 "effects_4", "effects_3")
+                 "effects_4", "effects_3", "undead_d")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -596,11 +596,14 @@ def turns_agree(v, original, path, tag):
             f"eclplay {ported}, the original {original}")
 
 
-def load_original(work, patched, flow, difficulty, verbose):
+def load_original(work, patched, flow, difficulty, verbose, ready=None):
     """The original's run of a load block: where COMBAT calls the battle (trapped,
     not run on), the block's variables and the party list's records with the
     monsters' count, the next icon slot and the undead count. DIFFICULTY, if not
-    None, is var 0x27 set at the entry (var a is the byte at the far pointer plus a)."""
+    None, is var 0x27 set at the entry (var a is the byte at the far pointer plus a).
+    READY, if given, is waited for after the trap holds (ready(box) true and the spin
+    held again): a set-up whose texts wait (the MUMMY's fear) stands still between its
+    waits as the spin does, so the hold alone can come before the first turn."""
     tag = f"{flow.name}-{difficulty}"
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen",
                     verbose=verbose, timeout=900, files=L.files(patched)) as box:
@@ -614,8 +617,13 @@ def load_original(work, patched, flow, difficulty, verbose):
         dqk_ecl.wait_press_key(box, pc=load_block(flow.steps).address("monsters") + 1)
         box.keys("\\r")                 # the LOAD MONSTERs, COMBAT: appends, records, placement
         handle = at_placement(box)
+        if ready is not None:
+            end = time.monotonic() + COMBAT_SECONDS
+            while not (ready(box) and L.held(box, handle)[0]):
+                if time.monotonic() > end:
+                    raise cokbox.BoxError(f"the first turn was not ready in {COMBAT_SECONDS} s")
         records = L.records(box)
-        return dict(variables=block_vars(box),
+        return dict(variables=block_vars(box), seed=box.ds_dword(L.DS_SEED),
                     turns=L.turn_order(box, records),
                     records=[raw.hex() for _, raw in records],
                     chains=L.effect_chains(box),
@@ -852,17 +860,17 @@ def timer(v, work, opts):
                                        stats[m].items()) for m in stats))
 
 
-def load_run(v, work, opts, flow, difficulty):
-    """One run of a load block: the original's (load_original), eclplay's from the
-    same start (port, --records, --blocks), and the checks against it. Returns the original's
-    readings and eclplay's records."""
+def load_run(v, work, opts, flow, difficulty, ready=None):
+    """One run of a load block: the original's (load_original, READY passed on), eclplay's
+    from the same start (port, --records, --blocks), and the checks against it. Returns the
+    original's readings and eclplay's records."""
     glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
     patched = hlib.replace(glb, JUMP, dqkecl.assemble(load_block(flow.steps)))
     tag = "" if flow is LOAD and difficulty is None else f" ({flow.name}"
     if difficulty is not None:
         tag += f", difficulty {difficulty}"
     tag += ")" if tag else ""
-    r = load_original(work, patched, flow, difficulty, opts.verbose)
+    r = load_original(work, patched, flow, difficulty, opts.verbose, ready=ready)
     v.check(r["traps"] >= 1, f"the battle's first turn (5045:078b) is trapped{tag}",
             f"{r['traps']} copies")
     v.check(len(r["records"]) == PARTY + flow.placed and r["count"] == flow.appended and
@@ -7665,6 +7673,81 @@ def effects_4(v, work, opts):
     print(f"eclplay (effects 4) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
 
 
+# Part 35d (the larger three of the undead). The MUMMY's fear (0xab, 78e4:36db) runs at the battle's set-up (event 8):
+# two MUMMYs (MONCHA 38) loaded by the load block, up to the first turn (5045:078b), the load flow's checks there (records,
+# blocks, turn list, effect chains against eclplay's); the first MUMMY's run removes every 0xab, so no record holds one at
+# the first turn, and each party member able to act has made its save (type 0, +1 for the party's six) or holds 0x34 for
+# 1d4 minutes, value 0x0c, flag 0. The MUMMY's other ids (0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9 0xaa: parts 35a-c) run on later
+# events, so the flow stops at the first turn. The GHAST's stench (0x89, 78e4:2391, event 0x0f, the start of a turn) is put on
+# BALTHIR's node 1 (dqk_modify: the saved party only, so a member holds it, not a monster) on the open ground: his first menu
+# comes after his event 0x0f, where "emits an evil stench" is said and the combatants within 1 of him are listed; the RandSeed,
+# records, blocks, turn list, effect chains and the menu's screen agree with eclplay's stop at that menu. The VAMPIREs' gaze
+# (0x7c) has no flow: no event list holds it and the VAMPIREs' nodes are flag 0 (queen_effect.c's gaze), so no fixture reaches it.
+UNDEAD_D_MUMMY, UNDEAD_D_COUNT = 38, 2
+UNDEAD_D = Flow("undead_d", (("LOAD", UNDEAD_D_MUMMY, UNDEAD_D_COUNT),), undead=1)
+UNDEAD_D_FEAR = 0xAB
+UNDEAD_D_HELD = 0x34
+UNDEAD_D_STENCH = (0x89, 0, 0xFF, 0)    # BALTHIR's node 1 (his 0x69 rewritten)
+
+
+def undead_d_mummy(v, work, opts):
+    """The MUMMYs' set-up (load_run's checks at the first turn), then the fear's marks in the original's chains."""
+    # The first turn is ready once the turn list is made (5045:0447, after the set-up's event 8).
+    r, _ = load_run(v, work, opts, UNDEAD_D, None, ready=lambda box: bool(L.turn_order(box, L.records(box))))
+    chains = r["chains"]
+    holders = [i for i, chain in enumerate(chains) if any(n[0] == UNDEAD_D_FEAR for n in chain)]
+    v.check(not holders, "no record holds 0xab at the first turn (the first MUMMY's set-up removed them all)",
+            f"held by {holders}")
+    held = {i: [n for n in chains[i] if n[0] == UNDEAD_D_HELD] for i in range(PARTY)}
+    shape = all(all(1 <= n[1] <= 4 and n[2] == 0x0C and n[3] == 0 for n in nodes) and len(nodes) <= 1
+                for nodes in held.values())
+    v.check(shape and all(not any(n[0] == UNDEAD_D_HELD for n in chains[i]) for i in range(PARTY, len(chains))),
+            "the paralysed members hold one 0x34 each (1d4 minutes, value 0x0c, flag 0), the monsters none",
+            f"{held}")
+    # RandSeed at the first turn: eclplay's battlefield (--field) where its keys run out, at the first turn's menu (the
+    # first combatant is the party's: no draw between its turn's start and its menu).
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(load_block(UNDEAD_D.steps)))
+    field = work / "port-undead_d-seed.field"
+    _, last = port(work, patched, name="undead_d-seed", typed="\\r", field=field)
+    seed = parse_field(field)[0] if field.exists() else None
+    v.check(seed == r["seed"], f"RandSeed at the first turn is the original's ({r['seed']:#x}): the set-up's saves, 1d4 "
+            "and flash draws", f"eclplay {seed:#x} ({last})" if seed is not None else f"no field ({last})")
+    print("undead_d (MUMMY): 0x34 on members " + ", ".join(f"{i}: {n}" for i, n in held.items() if n), flush=True)
+
+
+def undead_d_stench(v, work, opts):
+    """BALTHIR's node 1 as 0x89: the original at his first menu (after his event 0x0f) against eclplay's stop there."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    save = dqk_modify.modified({CAST_BALTHIR: {1: UNDEAD_D_STENCH}}, {})
+
+    def shot(box, menu, work, tag):
+        return dict(screen=box.screenshot(path=str(work / f"{tag}-menu.png")))
+
+    o = cast_original(work, wild, save, "undead-d-stench", opts.verbose, shot)
+    menu = o["menu"]
+    m0 = menu["seed"]
+    v.check(menu["chains"][CAST_BALTHIR][1] == list(UNDEAD_D_STENCH),
+            "BALTHIR holds the rewritten 0x89 at his first menu (node 1)", f"{menu['chains'][CAST_BALTHIR]}")
+    entry = saved_entry(work / "undead-d-stench-save", save)
+    p = command_port(work, wild, "undead-d-stench", "", entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, "eclplay stops at BALTHIR's first menu (out of keys)",
+            p["last"])
+    v.check(any("emits an evil stench" in line for line in p["text"]), "eclplay says \"emits an evil stench\"",
+            "not in its transcript")
+    command_state(v, "BALTHIR's event 0x0f with 0x89 (his first menu)", menu, p, m0)
+    chains_agree(v, menu["chains"], p["base"].with_suffix(".effects"), " (0x89 on BALTHIR, his first menu)")
+    menu_screen_agrees(v, o["screen"], p["base"].with_suffix(".bmp"), "BALTHIR's first menu after the stench")
+    print(f"undead_d (stench): RandSeed {m0:#x} at BALTHIR's menu, his chain {menu['chains'][CAST_BALTHIR]}", flush=True)
+
+
+def undead_d(v, work, opts):
+    """Part 35d's flow undead_d: the MUMMYs' fear at the set-up, and the GHAST's stench on BALTHIR at his first turn."""
+    undead_d_mummy(v, work, opts)
+    undead_d_stench(v, work, opts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -7784,6 +7867,8 @@ def main():
         effects_4(v, work, opts)
     if "effects_3" in flows:
         effects_3(v, work, opts)
+    if "undead_d" in flows:
+        undead_d(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
