@@ -244,9 +244,11 @@ helpers in between. They are rough.
   is part 35, not 38. 0x41 stays part 38.
 - **Part 36's sub-parts** (scoped 2026-12-06). The part's 16 ids run 12
   routines of about 3.2 KB, not 2.3: 736 bytes of that is 0x97, which nothing
-  reaches. All five sub-parts run in parallel and are merged in pairs (a with
-  b, c with d), then the two pairs, then e on top. e touches only shared code
-  (`effect.c`, `effect.h`, `rules.h`, `rules_dark_queen.c`, `adventure.c`).
+  reaches. All six sub-parts run in parallel and are merged in pairs: a with
+  b, c with d, e with f. Then the a+b pair with the c+d pair. Then the e+f
+  pair last, so e is merged last (the user's choice). e touches only shared
+  code (`effect.c`, `effect.h`, `rules.h`, `rules_dark_queen.c`,
+  `adventure.c`), and f touches none of those files.
   Real fixtures are `wild_block(..., monster=N)`. Where the real monster
   cannot be the fixture, the id goes on a party member's node with
   `dqk_modify`.
@@ -258,13 +260,17 @@ helpers in between. They are rough.
   | 36c `dqk-36c-mages`: the mages and BAKALI | 0x79 (2, 3), with 0x6c (3); 0x7a (0x0b); 0x7b (9); 0xc0 (6) | `7e76:0ad9`, `78e4:20c9`, `20dd`, `4207`: 4, ~190 | BAKALI FIGHTER; 0x79 on BALTHIR, 0x7b on WALKER; THENOL WIZARD |
   | 36d `dqk-36d-draconians`: BAAZ and KAPAK | 0xbb (5); 0xc7 (2, 3) | `78e4:3f58`, `4830`: 2, ~560 | 0xbb on ROARK, 0xc7 on BALTHIR |
   | 36e `dqk-36e-resist`: magic resistance | none: the roll at events 6 and 9 | `148f:02ed`: 1, 124 | SPECTRAL MINION, SKEL WARRIOR |
+  | 36f `dqk-36f-aurak`: the AURAKs' breath and bolt | 0x97 (no list: only a flag-1 removal, `148f:017d`) | `78e4:259d`: 1, 736 | none: repo tests only |
 
   0x53 (part 38's) and 0xca (part 37's) share `12a1`, so 36a ports their
   rows. 0x6c (part 37's) shares `0ad9`, so 36c ports it. 0x97 (`78e4:259d`,
-  the AURAKs' breath and bolt) stays `COK_FX_MISSING`. No event list holds it,
-  and its only removals (in 0xa0's and 0xa3's routines) go through
-  `148f:017d`, which runs a handler only for a node with flag 1. The AURAKs'
-  nodes have flag 0. Item carriers are unverified.
+  the AURAKs' breath and bolt) is ported in 36f with repo tests only (the
+  user's choice), as 0x7c was in 35d. Nothing reaches it, so no flow can
+  compare it. No event list holds it, and its only removals (in 0xa0's and
+  0xa3's routines) go through `148f:017d`, which runs a handler only for a
+  node with flag 1. The AURAKs' nodes have flag 0. Item carriers are
+  unverified. The tests reach it by removing a flag-1 node
+  (`cok_effects_remove`).
 
   Magic resistance's stop cites `dqk 02ed` and `177e:1900` as if they were one
   routine. They are not: `02ed` is the roll, and `177e:1900` is the caster
