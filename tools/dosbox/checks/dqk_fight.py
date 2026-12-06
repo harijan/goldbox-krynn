@@ -8182,7 +8182,8 @@ def undead_d(v, work, opts):
 # - guard: WALKER's node 0 rewritten to 0x7b and band_c1's Hold Person cast on him (undead_a's hold_8e with 0x7b for 0x8e):
 #   0x7b cancels the hold's pending 0x34 on event 9 as 0x8e does, so WALKER is not held.
 # - armour: BALTHIR's strike at THENOL WIZARD 2 (record 7, the real fixture, MONCHA 41) by Aim's Target: the wizard's event
-#   0x0b (attack.c, before the blow) raises its AC and AC behind by 4 (0x7a's row).
+#   0x0b (attack.c, before the blow) runs its 0x11 (78e4:02b9: an AC below 0x39 raised to 0x39) and then its 0x7a (AC and AC
+#   behind 4 higher): AC 50 -> 61 (0x39 + 4), AC behind 48 -> 52.
 MAGES_BAKALI = 53                       # MONCHA 53, BAKALI FIGHTER (LOAD MONSTER x2)
 MAGES_THENOL = 41                       # MONCHA 41, THENOL WIZARD (LOAD MONSTER x12)
 MAGES_BAKALI_HP = 0x42                  # BAKALI FIGHTER's hit points (66) before the cold
@@ -8195,7 +8196,7 @@ MAGES_GUARD = (0x7B, 0, 0xFF, 0)        # WALKER's node 0 (his 0x5c) as the mind
 MAGES_GUARD_WANT = (8, 0x3CEE8796)      # the tail after E (Hold Person): 8 draws past BALTHIR's menu (undead_a's hold_8e)
 MAGES_CONE_KEYS = "CCENT"               # the keys of the cone (band_a1_run's, the Cone of Cold's): C, C, E, N, T
 MAGES_AC = 0x18E                        # a record's armour class (+0x18e); AC behind is the next byte
-MAGES_ARMOUR_AC = 11                    # the struck wizard's AC gain: 50 -> 61 (the blow's stats recompute and 0x7a's 4)
+MAGES_ARMOUR_AC = 11                    # the struck wizard's AC gain: 50 -> 61 (0x11 raises it to 0x39, then 0x7a's 4)
 
 
 def mages_strike(v, work, block, opts, name, changes, what):
@@ -8256,8 +8257,9 @@ def mages_cold(v, work, bakali, opts):
 
 
 def mages_armour(v, work, thenol, opts):
-    """BALTHIR's strike at THENOL WIZARD 2: the wizard's armour class and the one behind rise by 4 (the event 0x0b of its blow,
-    the record's +0x18e and +0x18f), in the original and in eclplay's port."""
+    """BALTHIR's strike at THENOL WIZARD 2: on the event 0x0b of its blow the wizard's 0x11 (78e4:02b9) raises its armour class
+    (+0x18e) from 50 to 0x39, then its 0x7a adds 4 to it and to the one behind (+0x18f): 11 and 4, in the original and in
+    eclplay's port."""
     first, s = mages_strike(v, work, thenol, opts, "armour", {}, "BALTHIR's strike at THENOL WIZARD 2 (the armour 0x7a)")
     gained = {}
     for r in (6, CAST_SHARKMAN_2):
