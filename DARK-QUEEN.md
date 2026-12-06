@@ -185,6 +185,64 @@ Steps 1 and 2 run one after another; inside step 2, characters and the start
 menu can run side by side. Step 5 can run beside step 3 or 4, since it
 touches only the sound files.
 
+### Step 4's remaining effects: parts 35-39
+
+Measured on 2026-12-01. After part 34, 130 rows of the effects' handler table
+(`cok_dark_queen_effect_handlers`) are still `COK_FX_MISSING`. They cover 121
+routines and about 20 KB of the original: 99 routines in 78e4, 22 in 7e76 and
+`52db:10a3`. 112 of the 130 are on an event list (`cok_dark_queen_event_lists`).
+A row stops a run only when a holder has the effect, so the parts follow what
+holds each one, not the routines' addresses.
+
+The holders were found by decoding all 98 MONCHA records (the 5-byte effects
+after the 0x19e-byte record) and the 679 LOAD MONSTER instructions in ECL.GLB
+whose monster is an immediate (`ecldump --game dark-queen`). Monsters carry 74
+of the missing ids. 71 of those are carried by the 83 monsters a script loads.
+0x61, 0x6c and 0xca are carried only by monsters that no script loads (115
+TASSLEHOFF, 119 DAWNSHINE, 73 SALAMANDER, 84 BALDRIC). The other 56 ids are
+added during play, by spells, attacks, items or other effects.
+
+| Part | Holders | Ids | Routines, bytes |
+| --- | --- | --- | --- |
+| 35 | The undead: ZOMBIE (0x62 0x8d 0x8f 0x9e), SKEL WARRIOR, MUMMY, ZOMBIE MINOTAUR, GHAST, SPECTRE, the VAMPIREs, WRAITH, LICH | 0x42 0x58 0x62 0x65 0x66 0x67 0x7c 0x7e 0x84 0x89 0x8a 0x8d 0x8e 0x8f 0x9e 0xa8 0xa9 0xaa 0xab | 19, ~1.4 KB |
+| 36 | The dragons and their heads (breath on event 0x0e: `7e76:12a1`, `0ebf`, `10ab`; the fear 0x49), the mages (THENOL, MINOTAUR, DARK WIZARD), the draconians' living powers, BAKALI | 0x49 0x54 0x55 0x5a 0x5b 0x60 0x79 0x7a 0x7b 0x97 0xa5 0xb4 0xbb 0xc0 0xc7 0xcc | 12, ~2.3 KB |
+| 37 | The other monsters: sea (worm, snake, squid, eye, anemone), fire (elemental, minion, fireshadow, giant mage), IRON GOLEM, UMBER HULK, OTYUGH, WHISPER SPIDER, BEHOLDER, SHAMBLING MOUND, BLACK PUDDING, DISIR, GAS SPORE, 2 HEADED TROLL; also the three no script loads | 0x3c 0x40 0x46 0x4c 0x4f 0x56 0x5d 0x61 0x6c 0x70 0x75 0x7d 0x85 0x86 0x87 0xa1 0xad 0xae 0xaf 0xb0 0xb5 0xb6 0xb8 0xba 0xc1 0xc5 0xc6 0xc9 0xca 0xcd 0xce 0xd0 0xd1 0xd3 0xd4 | 35, ~5.4 KB |
+| 38 | Added during play: spells' lasting effects, monsters' attacks (0x41, the stone of `7e76:069f`, a monster's touch), items | 0x1e 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x53 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x95 0xa2 0xa3 0xa6 0xa7 0xac 0xb1 0xb2 0xb9 0xc4 0xc8 0xcb 0xcf 0xd6 0xd7 | 50, ~8.8 KB |
+| 39 | Event 0x0d's list (on a death) joins the clouds and the pending lists already planned for part 39: the draconians' death throes (0x9a, 0xbc, 0xbd are the pending-list stop's) | 0x98 0x99 0x9a 0x9c 0xa0 0xb3 0xbc 0xbd | 8, ~2.3 KB |
+
+The sizes run from each routine to the next known handler, so they include any
+helpers in between. They are rough.
+
+- **The order is 35 first.** It is the smallest, and saved game A's ZOMBIEs
+  stop on the save, damage and effect-added events until it is in. (MONCHA's
+  ZOMBIE holds 0x62 0x8d 0x8f 0x9e and 0x9f, which does nothing. 0x8e is not in
+  its record but is in the same family, between 0x8d and 0x8f.) After part 35
+  the existing flows can use saved game A's real monsters.
+- **The parts run one at a time. Each splits into lettered sub-parts** on
+  parallel branches, merged in pairs after review, as parts 33 and 34 were. A
+  sub-part takes one monster family, with that monster as the DOSBox-X flow's
+  fixture where the shipped saves or `dqk_modify` can reach it.
+- **Part 38 starts by finding each id's source**: the spell, attack, item or
+  effect that adds it. That source is its flow's way in. 0x63 (`78e4:14a6`,
+  ~1.5 KB) is the largest single routine left.
+- **Part 35's sub-parts.** All four run in parallel, merged in pairs (a with
+  b, c with d). Every fixture is `dqk_fight.py`'s `fight_block(monster=N)`
+  with an undead MONCHA id: ZOMBIE 37, WRAITH 36, SKEL WARRIOR 24, MUMMY 38,
+  GHAST 52, VAMPIRE 32, LICH 31.
+
+  | Sub-part | Ids (event lists) | Routines, bytes | Flow's monster |
+  | --- | --- | --- | --- |
+  | 35a `dqk-undead-a`: the undead against spells and saves | 0x8a 0x8d 0x8e 0x9e (9), 0x8f (9, 0x0c), 0x7e (0x0c), 0x62 (6) | 7, ~140 | ZOMBIE: a spell and a save on one; VAMPIRE for 0x7e |
+  | 35b `dqk-undead-b`: the undead's hits | 0x65 0x66 0x84 0xaa (2, 3), 0x58 (2, 0x0e), 0x9b (none: 0x84's routine) | 5, ~350 | WRAITH (also Energy Drain's level drain), SPECTRE, GHAST, MUMMY, LICH |
+  | 35c `dqk-undead-c`: hits on the undead | 0x42 0x67 0xa9 (5), 0xa8 (5, 6) | 4, ~270 | SKEL WARRIOR, MUMMY |
+  | 35d `dqk-undead-d`: the larger three | 0x89 (0x0f) and the 0x94 it adds (0x0a), 0xab (8, the setup), 0x7c (no list: find its caller first) | 3, ~680 | GHAST, MUMMY, VAMPIRE |
+
+  0x84's routine (`78e4:213a`) is 0x9b's too, so 35b ports both rows (0x9b
+  is listed under 35b, not 38).
+- **Cited labels move with this split.** In the code: 0x40 (`78e4:0e7d`) is
+  part 37, not 35; 0x70 (`78e4:1b39`) is part 37, not 36; 0x65 (`7e76:093b`)
+  is part 35, not 38. 0x41 stays part 38.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
@@ -228,12 +286,9 @@ From part 32 (spell band c, 2026-11-22):
 - **Dispel Magic's clouds** (part 39): besides the cited `7fd8:12cc`, `10d9`
   reads `DS:c7e5` stale (Enlarge `02e8` writes it); `queen_band_c.c` keeps it
   as an unused local `stale`.
-- **Event 9's list** lacks 0x3f 0x4c 0x4f 0x7b 0x9e 0xa5 0x5d 0x8d 0x8f 0x8a
-  0x8e (parts 35-38): a Haste, Slow or other event-9 target holding one stops.
-- **Saved game A's ZOMBIEs** carry the undead effects 0x8d 0x8e 0x8f 0x9e,
-  which sit in the effect-added and saving-throw event lists (parts 37/38):
-  until those are ported, a spell or save on a ZOMBIE stops, so the band c
-  flows use the SHARKMEN and the party only.
+- **Event 9's list** lacks 0x3f 0x4c 0x4f 0x7b 0xa5 0x5d (parts 36-38; part
+  35a ported 0x8a 0x8d 0x8e 0x8f 0x9e): a Haste, Slow or other event-9 target
+  holding one stops.
 - **Unreachable today, guard if that changes:** ROB with "all" on a readied
   hammer frees it twice in the original (`6c70:293c`); in the port it would
   remove the next item. The AI's weapon swap (`queen_ai.c`, `chosen`) could
@@ -248,13 +303,6 @@ From part 32 (spell band c, 2026-11-22):
 
 From part 33 (spell band d, 2026-11-24):
 
-- **0x7e holders stop in any saving throw**: 0x7e is on event 0x0c's list
-  (the saves) and its row (`78e4:2117`) is unported, so a save against a
-  holder of 0x7e stops there. Whichever part ports `78e4:2117` (35-38) lifts
-  it; 0x8b's 0x7e/0x4f immunity is repo-tested on a rules copy until then.
-- **Energy Drain stops at the level drain** (`7e76:093b`, effect 0x65, part
-  38). When it is ported, a freed (non-combatant) target must stop as
-  undefined; a NULL target just returns.
 - **Flesh to Stone never adds 0x41** (`7e76:069f`, part 38); a member who
   starts a battle as stone hits the placement's body stop `59c7:1c0d`, so a
   Stone to Flesh flow needs a stone made during the fight.
@@ -271,7 +319,7 @@ From part 33 (spell band d, 2026-11-24):
   clear are unobserved.
 - **Iron Skin** (`7fd8:370d`): if it adds 0x77 with on_remove, removing the
   node re-runs `78e4:2039` with the stale damage; measure the original if met.
-- **Repo tests only, no DOSBox-X flow yet:** Energy Drain, Destruction
+- **Repo tests only, no DOSBox-X flow yet:** Destruction
   (computer-only), Disintegrate's kill and item strip (WALKER saves at the
   flow's seed, on the edge 11 vs 11), Flesh to Stone, Death Spell's and PW
   Kill's kills (the band_d3 flow casts both but nobody dies), Otto's hit path,
@@ -279,3 +327,86 @@ From part 33 (spell band d, 2026-11-24):
 - **Flow lesson:** eclplay writes a mark for every turn, the original's tail
   trap only stops at the party's command turns, and End draws nothing, so
   several marks can share a RandSeed. Take marks by number, never by seed.
+
+From part 35 (the undead, 2026-12-05):
+
+- **35a: the SPECTRAL MINION is no spell fixture yet.** Its magic resistance
+  of 20 (MONCHA 21, +0xcc) stops every spell's event 6 or 9 at the unported
+  roll (dqk 02ed), and a hit runs its 0x67 (part 35c). `undead_a` puts 0x7e
+  and 0x8e on WALKER's node 0 instead. Once 02ed is ported, a save on the
+  minion is the 0x7e flow the plan meant.
+- **35a: repo tests only.** 0x7e's roll of 0x14 needs damage of type 0x10,
+  which only 0x46 (`78e4:0fbb`), 0x72 (`1c59`) and 0x7c (`7e76:11fc`) write
+  (parts 37, 38 and 35d). 0x8f's roll of 0x64 needs a save of type 0, and
+  every save the port makes is of type 4 or 1. 0x8a needs Confusion's 0x23
+  (band c2's Confusion has no flow either).
+- **35a: the save roll is compared in the original only.** 0x8f at event 9
+  reads the last save's type word (DS:c2eb), stale. `undead_a`'s sleep case
+  reads the original's: 0 at the menu (as the port's `rolls.save_type` starts)
+  and DS:b2e7 0x64 at the tail. eclplay writes no save roll, so the port's is
+  pinned by `test_undead_a_poison` alone; a type word left by an earlier
+  save of another type is not measured.
+- **35b: Energy Drain's drain is repo-tested only.** 0x65's routine is the
+  WRAITH's too, which the `undead_b` flow runs; the cast (computer only)
+  has no flow. Its NULL target returns and a freed one stops as undefined
+  (part 33's finding, lifted).
+- **35b: the paralysis' failed save has no flow.** The real LICH's 0x58
+  (`78e4:12b5`, event 0x0e) fails WALKER's save only after the 15th E, and
+  the cruel blow that follows ends the battle, so no menu is compared; the
+  repo tests pin the 0x34 node and the words. The real GHAST (0x89, 0x8d,
+  0x8f) and MUMMY (0xab at the setup) wait for the pair merges with 35a and
+  35d; 0x84 and 0xaa are run from BALTHIR's node 1 in the flow.
+- **35b: the MUMMY's 0xd7 and 0xac are added raw** (`78e4:3620`, flag 1).
+  Their routines (`78e4:4ee7`, `37aa`) are part 38's; a victim stops when
+  either counts down (10 and 30 days) or is removed.
+- **35b: PROGRAM 3 still cites the drain** (`dark_queen.c`'s
+  `program_cite`, `78e4:17dd`). The drain is ported for battles; outside
+  one its say takes the camp's shape (177e:156e), as the strength drain's
+  stop notes, and 148f:00d4's kill outside combat redraws the party list.
+- **35b: a drained mage of order 0 or past 6** reads var 0x1f9 + order past
+  the named moons (`78e4:15bc`, a cited stop). Party mages have orders 1-3.
+- 35c: **The real MUMMY flow** (MONCHA 38: 0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9
+  0xaa 0xab) waits for parts 35a (0x62, event 6) and 35d (0xab, the battle's
+  setup). `undead_c` puts 0xa8 and 0xa9 on party members with `dqk_modify`
+  (a SHARKMAN's chain comes from MONCHA, which no flow patches); once the
+  pairs merge, a melee and a Fireball on MUMMIES can replace those cases.
+- 35c: **0xa8 at event 5 is unmeasured with a type set**: `52db:01dd` clears
+  DS:bebd after its events and 849a:10f9's end clears it after a spell, so
+  every melee the flows reach sees type 0. A path that leaves a type set
+  before a melee's damage (none found) would add the dice count there.
+- 35c: **`0d35`'s other callers** are part 37's: 0x3c (`0d8c`, need 3) and
+  0x7d (`210a`, need 2) are rows of `COK_FX_QUEEN_NEEDS_BONUS` with their
+  value; 0xc1 (`4223`) calls `0d35(0xff)` and goes on with more.
+- 35c: **Repo tests only:** a missile against 0x42, 0x67 or 0xa9 (`07d4`
+  takes the ammunition first; saved game A's bows and arrows all have type
+  byte 7 1 and bonus 2, so a shot looks like the melee), a cursed weapon
+  (bonus 0xff passes 0x67 but not 0xa9), a monster of race 7 striking a
+  holder of 0x67 bare, and an arrows' type past ITEMS (stopped).
+- **35d: 0x7c (the VAMPIREs' gaze, `7e76:11d6`) is unreachable in the shipped
+  data.** No event list holds it and no code calls it by id: `78e4:58e5` reads
+  the handler table with a variable id only for 017d's removal of a flag-1
+  node, the event lists and an item's power (`86b8:17f1`; `78e4:4f34` adds the
+  item's +0x37 with flag 1 on ready). MONCHA 32-35's 0x7c nodes are flag 0 and
+  permanent, and no MONCHA item has +0x37 0x7c. Ported with repo tests only;
+  part 40 (treasure) or 50 (item powers) should flow it if an item with 0x7c
+  turns up.
+- **35d: the GHAST's stench puts 0x94 on the GHAST**, not on the one that
+  failed the save (`78e4:247f` pushes the holder), one node per failure; only
+  the first counts at event 0x0a. Reproduced.
+- **35d: the flows that wait for the pair merges:** a real GHAST (52: 0x84
+  0x8d 0x8f, 35a/35b), a VAMPIRE (32: 0x62 0x06 0x67 0x7e 0x66 0x5c, 35a-c)
+  and the MUMMY past its first turn (0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9 0xaa).
+  `undead_d`'s stench on BALTHIR reaches only the say and an empty list (no
+  enemy within 1 at his first turn); the saves, "Affected" and 0x94 are repo
+  tests until a GHAST fight reaches a member.
+- **35d: the stench's loop counter is the global DS:ae26** (the port's is a
+  local). A routine its body reaches that stores DS:ae26 would move the loop;
+  none on event 0x0c's list does today (the 78e4 writers are 0x84's `213a` and 0xa7's
+  `3441`, on other events). Recheck if one is added to event 0x0c.
+- **35d: `load_original`'s hold can come before the first turn** where the
+  set-up's texts wait (the MUMMY's saves): the spin and a timed wait both leave
+  the polls still. `undead_d` passes `ready` (the turn list made); a flow with
+  set-up texts should do the same.
+- **35d: effect.c's "loses" log line** reads the first name byte as a length,
+  as Champions' names are stored; Dark Queen's are C strings, so it logs
+  "UMMY loses 0xab". Cosmetic (the transcript's `effect:` lines only).

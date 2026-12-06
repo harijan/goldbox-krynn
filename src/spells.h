@@ -367,7 +367,7 @@ typedef enum {
     COK_FX_PRESENCE,        /* 0x64: the low levels on the other side terrified (the entry's effect) */
     COK_FX_KIN,             /* 0xc3: the entry's effect added while one holds the id */
     COK_FX_QUEEN_RANGER,    /* 0x69: a ranger's damage on a target within a square (flag 0 bit 3) */
-    COK_FX_QUEEN_TYPE_CANCEL,       /* 0x06 (78e4:0184): the damage of the entry's type cancelled (00f7) */
+    COK_FX_QUEEN_TYPE_CANCEL,       /* 0x06 (78e4:0184), 0x62 (148c): the damage of the entry's type cancelled (00f7) */
     COK_FX_QUEEN_RESIST,            /* 0x0a, 0x14 (01f4, 0313): the type's damage halved, save 3 better */
     COK_FX_QUEEN_BARKSKIN,          /* 0x0d (021d): the save and the attack roll */
     COK_FX_QUEEN_SHIELD,            /* 0x11 (02b9): AC to 0x39, the save, Magic Missile cancelled */
@@ -394,6 +394,25 @@ typedef enum {
     COK_FX_QUEEN_HAMMER,            /* 0x17 (78e4:0397): c5's */
     COK_FX_QUEEN_FIRE_ABSORB,       /* 0x77 (78e4:2039): fire absorbed at 12 a point of value (d2) */
     COK_FX_QUEEN_SLOW_POISON,       /* 0x16 (78e4:0337): a poisoned holder dies, its 0x0f cured (d2) */
+    /* part 35a (the undead against spells and saves) */
+    COK_FX_QUEEN_UNDEAD_MIND,       /* 0x8d (78e4:24c8): charm 0x0b and sleep 0x35 cancelled */
+    COK_FX_QUEEN_UNDEAD_POISON,     /* 0x8f (78e4:24ea): poison 0x37 and hold 0x34 cancelled, a type 0 save 100 */
+    COK_FX_QUEEN_SAVE_20,           /* 0x7e (78e4:2117): a save against damage of type 0x10 rolls 20 */
+    /* part 35b (the undead's hits) */
+    COK_FX_QUEEN_LEVEL_DRAIN,       /* 0x65, 0x66 (7e76:093b, 0960): the target drained of the entry's levels (17dd) */
+    COK_FX_QUEEN_PARALYZE,          /* 0x84, 0x9b (78e4:213a): the target paralyzed (0000) */
+    COK_FX_QUEEN_TOUCH_PARALYZE,    /* 0x58 (78e4:12b5): the target within a square paralyzed (0000) */
+    COK_FX_QUEEN_MUMMY_ROT,         /* 0xaa (78e4:3620): the target diseased (0xd7, 0xac) */
+    /* part 35c: hits on the undead (dqk 78e4) */
+    COK_FX_QUEEN_TYPE7_HALF,        /* 0x42 (0e98): a weapon of type byte 7 at 1 or below does half */
+    COK_FX_QUEEN_NEEDS_BONUS,       /* 0x67 (1a95 -> 0d35, value 1): no damage below the weapon bonus */
+    COK_FX_QUEEN_FIRE_DICE,         /* 0xa8 (35ca): fire and magic damage, plus the dice count */
+    COK_FX_QUEEN_BONUS_HALF,        /* 0xa9 (35e8): a weapon of bonus above 0 does half */
+    /* part 35d: the larger three of the undead */
+    COK_FX_QUEEN_STENCH,            /* 0x89 (78e4:2391): the GHAST's stench at the start of its turn */
+    COK_FX_QUEEN_MUMMY_FEAR,        /* 0xab (78e4:36db): the MUMMY's fear at the battle's set-up */
+    COK_FX_QUEEN_GAZE,              /* 0x7c (7e76:11d6): the VAMPIREs' gaze, Charm Person (0x0a) cast */
+    COK_FX_QUEEN_NAUSEATED,         /* 0x94 (78e4:250b): 0x89's on the GHAST, the attack roll 2 worse */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

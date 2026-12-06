@@ -9,6 +9,7 @@
 #include "effect.h"
 #include "field.h"
 #include "party.h"
+#include "queen_levels.h"
 #include "round.h"
 
 #include <string.h>
@@ -619,6 +620,464 @@ static bool slow_poison(cok_adventure *game, cok_character *c)
     return ok;
 }
 
+/* part 35b (the undead's hits): the level drain 0x65 and 0x66, the paralysis 0x84 (0x9b) and 0x58, the mummy's 0xaa */
+
+/* The holder's combat record, which these routines read the target from (+0x0b) with no test: none is read through NULL
+ * (0000:000b), a stop cited by the routine. */
+static cok_combat_record *hit_block(cok_adventure *game, cok_character *c, const char *routine)
+{
+    if (c->combat != NULL) return c->combat;
+    cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s reads the combat record's target at 0000:000b with none", routine);
+    return NULL;
+}
+
+/* The character of the record a combat record's target names: *t NULL for none. A record in no list (one freed since,
+ * as &cok_arena_freed's for Energy Drain's freed first target) is read by the routine as it stands: undefined, cited. */
+static bool hit_target(cok_adventure *game, const uint8_t *record, const char *routine, cok_character **t)
+{
+    *t = NULL;
+    if (record == NULL) return true;
+    size_t i = cok_party_index(&game->party, record);
+    if (i < game->party.count) {
+        *t = game->party.members[i];
+        return true;
+    }
+    cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s reads a target record that is in no list (freed since)", routine);
+    return false;
+}
+
+/* 8bcc:0e9c for the drain: the experience level asks of class k (the level a byte); a class with no row (a knight of no
+ * order) is 177e:1f39's unset row, undefined. */
+static bool drain_experience(cok_adventure *game, const uint8_t *r, unsigned level, unsigned k, int32_t *xp)
+{
+    char error[200];
+    if (cok_queen_experience(cok_game_rules(game), r, level, k, xp, error, sizeof error)) return true;
+    cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s (dqk 78e4:17dd, 8bcc:0e9c)", error);
+    return false;
+}
+
+/* 78e4:158d (t): the memorised spells the spells a day no longer hold are forgotten. A mage (class 5 above 0) keeps one
+ * more of list 2 by its order's moon (var 0x1f9 + order: 1 for 1, 2 for 2, else 0). The 0x89 bytes from +0xce, twice:
+ * first those memorised (not 0, bit 7 clear), then those to memorise (bit 7 set). Each is counted at list * 9 + level - 1
+ * (the spell table's word at +0 and byte at +2) in 36 words zeroed (2093:0015), against the spells a day of that list and
+ * level (+0x166 + list * 9 + level): while short, counted; else, in the first pass, cleared unless the spells a day are not
+ * 0, the moon's extra is not 0 and the list is 2, when the extra goes down; in the second pass cleared. The moon is read
+ * only for a mage: one without a mage level over the count of list 2 reads the unset extra (undefined; off list 2 the byte
+ * is cleared whatever the extra), as a count outside the 36 words does (a list past 3, or level 0). An order of 0 or past
+ * the moons' days reads past the named variables: stopped, cited. */
+static bool drain_forget(cok_adventure *game, cok_character *t)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t *r = t->record;
+    int extra = -1; /* [bp-1], never set for one without a mage level */
+    if (cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, 5) > 0) {
+        uint8_t order = cok_field_u8(L, r, COK_FIELD_MAGIC_ORDER);
+        if (order == 0 || order > 6)
+            return cok_adventure_not_yet(game, "a drained mage's moon read past the named moons (var 0x1f9 + order)",
+                                         "dqk 78e4:15bc");
+        uint8_t moon = order <= 3 ? (uint8_t)cok_ecl_var_at(&game->vm, COK_VAR_MOONS, order - 1u)
+                                  : (uint8_t)cok_ecl_var_at(&game->vm, COK_VAR_MOON_DAYS, order - 4u);
+        extra = moon == 1 ? 1 : moon == 2 ? 2 : 0;
+    }
+    enum { MEMORIZED_BYTES = 0x89, LIST = 0, LEVEL = 2 };
+    int16_t counts[36] = {0};
+    size_t at = cok_field_offset(L, COK_FIELD_MEMORIZED);
+    for (int pass = 0; pass < 2; ++pass)
+        for (unsigned i = 0; i < MEMORIZED_BYTES; ++i) {
+            uint8_t s = r[at + i];
+            if (pass == 0 ? s == 0 || (s & 0x80) != 0 : (s & 0x80) == 0) continue;
+            uint8_t id = s & 0x7f;
+            uint16_t list = queen_spell_word(game, id, LIST);
+            uint8_t level = queen_spell_byte(game, id, LEVEL);
+            long index = (long)list * 9 + level - 1;
+            if (index < 0 || index >= 36) {
+                cok_adventure_fail(game, COK_ECL_UNDEFINED, "memorised spell 0x%02x (list %u, level %u) is counted "
+                                   "outside the 36 words (dqk 78e4:158d)", id, list, level);
+                return false;
+            }
+            /* +0x166 + list * 9 + level: the spells a day's first byte (+0x167) plus the count's index. */
+            uint8_t a_day = r[cok_field_offset(L, COK_FIELD_SPELLS_A_DAY) + (size_t)index];
+            if (counts[index] < a_day) {
+                ++counts[index];
+            } else if (pass == 1 || a_day == 0 || extra == 0 || list != 2) {
+                r[at + i] = 0; /* an unset extra decides nothing off list 2: 0 or not, the byte is cleared */
+            } else if (extra < 0) {
+                cok_adventure_fail(game, COK_ECL_UNDEFINED, "a list 2 spell over the count of one without a mage level "
+                                   "reads the unset moon's extra (dqk 78e4:158d, [bp-1] at 16b0)");
+                return false;
+            } else {
+                --extra;
+            }
+        }
+    return true;
+}
+
+/* 78e4:17dd (t, levels): the level drain. NULL t: nothing. Else "gets drained" (177e:156e, row 10, no wait) and the speed's
+ * pause (1a62:0949); then for each level: over the seven classes, the count of those with a level or a level before a
+ * drain (+0xa5, +0x9e: unsigned), and the class k of the highest level (a higher one takes it; an equal one above 0 takes
+ * it when k's level asks more experience than its own: 8bcc:0e9c, signed); k is kept from one level to the next (an
+ * unset k, no class with a level, is undefined). The level before a drain (+0x9e + k), the experience before (+0x48,
+ * signed) and the most hit points before (+0xbe) keep the larger of their own and the present. The experience becomes
+ * halfway into the level below (the level below's need plus half the difference, LDIV signed: 0 for level 1, from 0 for 2);
+ * the level, above 0, goes down one; a level now at least the level changed class at (+0x92) loses its hit points
+ * (86b8:380e: k's class bit, divided by the count, taken away), the levels are recomputed (8bcc:07f1) and the spells over
+ * the spells a day forgotten (158d). At the end, no level left or no most hit points: "dies from draining" (148f:00d4,
+ * status 8); else no hit points: "collapses from draining" (status 4). */
+static bool level_drain(cok_adventure *game, cok_character *t, uint8_t levels)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    if (t == NULL) return true;
+    uint8_t *r = t->record;
+    if (!cok_arena_say(game, t, "gets drained", 10, false)) return false;
+    cok_arena_pause(game);
+    int k = -1; /* [bp-0xe], set by the first walk with a level and kept */
+    for (unsigned n = 1; n <= levels; ++n) {
+        uint8_t count = 0, best = 0;
+        for (unsigned i = 0; i < 7; ++i) {
+            uint8_t level = cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, i);
+            if (level > 0 || cok_field_u8_at(L, r, COK_FIELD_UNDRAINED_LEVEL, i) > 0) ++count;
+            if (level > best) {
+                best = level;
+                k = (int)i;
+            } else if (level == best && best != 0) {
+                int32_t xp_k, xp_i;
+                if (!drain_experience(game, r, level, (unsigned)k, &xp_k) ||
+                    !drain_experience(game, r, best, i, &xp_i))
+                    return false;
+                if (xp_k > xp_i) k = (int)i;
+            }
+        }
+        if (k < 0) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "a drained record with no level drains the class of a local "
+                               "never set (dqk 78e4:18ac, [bp-0xe])");
+            return false;
+        }
+        size_t ck = (size_t)k;
+        uint8_t now = cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, ck);
+        if (cok_field_u8_at(L, r, COK_FIELD_UNDRAINED_LEVEL, ck) <= now)
+            cok_field_set8_at(L, r, COK_FIELD_UNDRAINED_LEVEL, ck, now);
+        uint32_t xp = cok_field_u32(L, r, COK_FIELD_EXPERIENCE);
+        if ((int32_t)cok_field_u32(L, r, COK_FIELD_UNDRAINED_EXPERIENCE) <= (int32_t)xp)
+            cok_field_set32(L, r, COK_FIELD_UNDRAINED_EXPERIENCE, xp);
+        uint8_t most = cok_field_u8(L, r, COK_FIELD_MAX_HIT_POINTS);
+        if (cok_field_u8(L, r, COK_FIELD_UNDRAINED_MAX_HIT_POINTS) <= most)
+            cok_field_set8(L, r, COK_FIELD_UNDRAINED_MAX_HIT_POINTS, most);
+        int32_t low = 0, high = 0;
+        if (best == 2) {
+            if (!drain_experience(game, r, best, (unsigned)k, &high)) return false;
+        } else if (best != 1) {
+            if (!drain_experience(game, r, (uint8_t)(best - 1), (unsigned)k, &low) ||
+                !drain_experience(game, r, best, (unsigned)k, &high))
+                return false;
+        }
+        int32_t half = (int32_t)((uint32_t)high - (uint32_t)low) / 2; /* 10d7:2a72, LDIV@ (signed) */
+        cok_field_set32(L, r, COK_FIELD_EXPERIENCE, (uint32_t)half + (uint32_t)low);
+        if (cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, ck) > 0) cok_field_add8_at(L, r, COK_FIELD_CLASS_LEVEL, ck, -1);
+        if (cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, ck) >= cok_field_u8(L, r, COK_FIELD_CHANGE_LEVEL))
+            cok_queen_hit_points(t, rules, &game->vm.seed, cok_data_held(rules->data, 0x63fa + (long)ck), count, false);
+        char error[300];
+        if (!cok_queen_levels(t, rules, &game->item_types, error, sizeof error)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", error);
+            return false;
+        }
+        if (!drain_forget(game, t)) return false;
+    }
+    bool any = false;
+    for (unsigned i = 0; i < 7; ++i)
+        if (cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, i) > 0) any = true;
+    if (!any || cok_field_u8(L, r, COK_FIELD_MAX_HIT_POINTS) == 0) return cok_combat_kill(game, t, 8, "dies from draining");
+    if (cok_field_u8(L, r, COK_FIELD_HIT_POINTS) == 0) return cok_combat_kill(game, t, 4, "collapses from draining");
+    return true;
+}
+
+/* 7e76:093b (0x65, the WRAITH's and Energy Drain's; ev 2, 3) and 0960 (0x66, the SPECTRE's and the VAMPIREs'): no flag
+ * test (not applied_only). In a battle (mode 5) the target of the holder's combat record is drained of the row's levels
+ * (1 or 2: 17dd). The node is not read, so a run with none (Energy Drain's) is the same. */
+static bool drain_hit(cok_adventure *game, cok_character *c, uint8_t levels, const char *routine)
+{
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, routine);
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, routine, &t)) return false;
+    return level_drain(game, t, levels);
+}
+
+/* 78e4:0000 (c, 100, 0): the paralysis of c's combat record's target (kept in DS:bce3, rolls.target): its saving throw of
+ * type 0, bonus 0 (148f:1886; the 100 is never read), then effect 0x34 (held) for ten minutes, value 0x0c, flag 0, kind
+ * 1 with the save's result (148f:252c: a save made is "is Unaffected"), said "paralyzed" when c holds 0x58 (the LICH),
+ * else "paralyzed by poison". A NULL target is read by the save (undefined). */
+static bool paralyze(cok_adventure *game, cok_character *c, const char *routine)
+{
+    cok_combat_record *cr = hit_block(game, c, routine);
+    if (cr == NULL) return false;
+    game->effects.rolls.target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 78e4:0000", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:0024 (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 0, 0, &made)) return false;
+    const char *text = cok_character_find_effect(c, 0x58) != NULL ? "paralyzed" : "paralyzed by poison";
+    return cok_cast_add_effect(game, t, 0x34, 10, 0x0c, false, 1, made, text);
+}
+
+/* 78e4:12b5 (0x58, the LICH's; ev 2, 0x0e; applied_only). The distance from the holder to its combat record's target
+ * (51c2:0b26, a NULL target too: the listing's last), and below 2 the paralysis (0000). */
+static bool touch_paralyze(cok_adventure *game, cok_character *c)
+{
+    cok_combat_record *cr = hit_block(game, c, "dqk 78e4:12b5 (effect 0x58)");
+    if (cr == NULL) return false;
+    char why[200] = "";
+    uint8_t d;
+    if (!game->effects.distance(&game->effects, c->record, cr->target, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d >= 2) return true;
+    return paralyze(game, c, "dqk 78e4:12b5 (effect 0x58)");
+}
+
+/* 78e4:3620 (0xaa, the MUMMY's; ev 2, 3; no flag test). The target of the holder's combat record (DS:bce3) holding 0x32 or
+ * 0xd7 is left. Else 0xd7 for 0x3840 minutes, value 0xff, and 0xac for 0xa8c0 minutes, value 1d6 << 5 + 0x1f (a byte),
+ * both flag 1 and with no event (148f:19c2), then "is Diseased" (177e:156e, row 10, waited). A NULL target's effects are
+ * read through NULL (177e:1734): undefined. */
+static bool mummy_rot(cok_adventure *game, cok_character *c)
+{
+    cok_combat_record *cr = hit_block(game, c, "dqk 78e4:3620 (effect 0xaa)");
+    if (cr == NULL) return false;
+    game->effects.rolls.target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 78e4:3620 (effect 0xaa)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3646 (177e:1734) reads a NULL target's effects");
+        return false;
+    }
+    if (cok_character_find_effect(t, 0x32) != NULL || cok_character_find_effect(t, 0xd7) != NULL) return true;
+    if (!add_raw(game, t, 0xd7, 0x3840, 0xff, true)) return false;
+    uint8_t d = cok_dice(&game->vm.seed, 1, 6);
+    if (!add_raw(game, t, 0xac, 0xa8c0, (uint8_t)((d << 5) + 0x1f), true)) return false;
+    return cok_arena_say(game, t, "is Diseased", 10, true);
+}
+
+/* part 35c: hits on the undead (0x42, 0x67, 0xa8, 0xa9). None of the four tests the removing flag (none reads
+ * [bp+0xe]), so none is applied_only: a removal runs them as a run does. */
+
+/* 78e4:07d4 on the selected member (DS:ad67), the item the blow is struck with (missile_item): NULL where none is
+ * readied. With no selected member 07d4 reads 0000:000c: the port stops, cited by the routine. */
+static bool struck_item(cok_adventure *game, unsigned cite, cok_character **a, const uint8_t **m)
+{
+    *a = selected_member(game);
+    *m = NULL;
+    if (*a == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:%04x reads the selected character's weapon (DS:ad67, "
+                                                    "78e4:07d4) with none selected", cite);
+        return false;
+    }
+    return missile_item(game, *a, m);
+}
+
+/* 78e4:0e98 (0x42, SKEL WARRIOR's; ev 5; not applied_only). The item struck with (07d4) whose type's byte 7
+ * (DS:ae3e + 16 * the item's type, unsigned) is 1 or below halves the damage word (idiv: signed). No item, nothing.
+ * ITEMS' byte 7 is 0, 1 or 0x80; 0x43 (78e4:0eeb, part 38) halves for bit 0x80 instead. A type past ITEMS reads past
+ * the table: the port stops, as queen_ai.c's type_of. */
+static bool type7_half(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x0e98, &a, &m)) return false;
+    if (m == NULL) return true;
+    uint8_t kind = m[cok_game_rules(game)->item_record.type];
+    if (kind >= COK_ITEM_TYPES) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (DS:ae3e, "
+                                                    "dqk 78e4:0e98)");
+        return false;
+    }
+    if (game->item_types.type[kind][7] <= 1) set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
+/* 78e4:0d35 (need), which 78e4:1a95 (0x67; ev 5; not applied_only) runs with 1: the damage word is 0 unless the item
+ * struck with (07d4) has a bonus (+0x30) of need or more, compared unsigned (jae: a cursed bonus, 0xff, passes), or,
+ * with no item, the selected member's race word (+0x58) is 7 and its highest level (+0x91, unsigned) is at least
+ * (need - 1) * 2 + 5 as a byte (5 for 1). The row's value is the need (0d8c, 0x3c's, passes 3: part 37). */
+static bool needs_bonus(cok_adventure *game, uint8_t need)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x0d35, &a, &m)) return false;
+    if (m != NULL) {
+        if (m[rules->item_record.bonus] >= need) return true;
+    } else if (cok_combat_field_word(rules, a->record, COK_FIELD_RACE) == 7 &&
+               cok_field_u8(rules->character, a->record, COK_FIELD_HIGHEST_LEVEL) >= (uint8_t)((need - 1) * 2 + 5)) {
+        return true;
+    }
+    set_damage(game, 0);
+    return true;
+}
+
+/* 78e4:35ca (0xa8, MUMMY's; ev 5, 6; not applied_only). A damage type (DS:bebd) with both fire (1) and magic (8) adds
+ * the dice count of the last roll (DS:b7f4, rolls.dice, zero-extended) to the damage word. At event 5 the type is the
+ * last one left: 52db:01dd clears it after the events (attack.c's order). */
+static void fire_dice(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 1) != 0 && (r->damage_type & 8) != 0) set_damage(game, (int16_t)(r->amount16 + r->dice));
+}
+
+/* 78e4:35e8 (0xa9, MUMMY's; ev 5; not applied_only). The item struck with (07d4) whose bonus (+0x30) is above 0,
+ * signed (jle: a cursed 0xff does not), halves the damage word (idiv: signed). No item, nothing. */
+static bool bonus_half(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x35e8, &a, &m)) return false;
+    if (m != NULL && (int8_t)m[cok_game_rules(game)->item_record.bonus] > 0)
+        set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
+/* part 35d: the larger three of the undead (0x89 the GHAST's, 0xab the MUMMY's, 0x7c the VAMPIREs'), and 0x94,
+ * which only 0x89 adds. None of the four reads its removing flag or its node: each runs alike either way. */
+
+/* The combatant listed at k (DS:c2f3 + 3k, its index into DS:b2f8): NULL, after a stop, where the index is past the
+ * combatants or names no record (the original reads +0x66 through the NULL far pointer). */
+static cok_character *listed_record(cok_adventure *game, unsigned k, const char *routine)
+{
+    const cok_combat *combat = &game->combat;
+    uint8_t n = k <= COK_COMBATANTS ? combat->listed[k].index : 0xff;
+    cok_character *t = n <= COK_COMBATANTS ? combat->combatant[n].character : NULL;
+    if (t == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a combatant listed (DS:c2f3 + 3 * %u) is past the combatants "
+                                                    "or has no record, read through NULL (%s)", k, routine);
+    return t;
+}
+
+/* 78e4:2391 (0x89, the GHAST's stench; ev 0x0f, the start of a turn). "emits an evil stench" (row 10, not waited, the
+ * text through DS:3ad2), then the combatants around it are listed (5d71:07d7 at its cell, range 1, any direction, its
+ * size). Each listed from the second to the count (DS:ae26 from 2 while not above DS:c2dd, both read again each time:
+ * a save's shared effect lists again, 0369, and leaves its count) on another side (the words +0x66) makes a save of
+ * type 4, bonus 0 (148f:1886); one failed by a target without 0x76 (177e:1734) flashes "Affected" on it (51c2:0731,
+ * kind 1, through DS:3ace; no clear after) and adds 0x94 to the GHAST, not the target (148f:19c2: 0 minutes, value
+ * 0xff, flag 0; one node for each failed save, reproduced). Outside a battle the say is the camp's (177e:156e) and the
+ * list reads the battle's freed tables: a stop. */
+static bool stench(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the GHAST's stench outside a battle (the camp's text, then the battle's "
+                                           "list)", "dqk 78e4:2391 outside combat (177e:156e, 5d71:07d7)");
+    if (!cok_arena_say(game, c, "emits an evil stench", 10, false)) return false;
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 1, 0xff,
+                         cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around the GHAST (dqk 78e4:2391, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    for (uint8_t k = 2; k <= combat->listed_count; ++k) {
+        cok_character *t = listed_record(game, k, "dqk 78e4:23f4");
+        if (t == NULL) return false;
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) ==
+            cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE))
+            continue;
+        bool made;
+        if (!queen_save(game, t, 4, 0, &made)) return false;
+        if (made || cok_character_find_effect(t, 0x76) != NULL) continue;
+        if (!cok_arena_flash(game, t, 1, "Affected")) return false;
+        if (!add_raw(game, c, 0x94, 0, 0xff, false)) return false;
+    }
+    return true;
+}
+
+/* 78e4:250b (0x94, 0x89's on the GHAST; ev 0x0a): the attack roll (DS:bec5) 2 worse. */
+static void nauseated(cok_adventure *game)
+{
+    game->effects.rolls.attack_roll = (uint8_t)(game->effects.rolls.attack_roll - 2);
+}
+
+/* 78e4:36db (0xab, the MUMMY's fear; ev 8, the battle's set-up). For each record of the whole list (DS:c6e5, in its
+ * order) 0xab is removed first (017d, no node: the first; the holder's own too, so a second MUMMY's event 8 finds
+ * none), then one that can act (+0x18b) on the side 51c2:08fd gives (1 where the holder's word +0x66 is 0, else 0)
+ * makes a save of type 0 (148f:1886) with bonus 1 where its side counts 6 or more (DS:b7f2 by its word +0x66, the
+ * sides as last counted, at the placement here) and 2 more for the race word (+0x58) 6. Then 1d4 (148f:1968) minutes
+ * of 0x34 (paralysis), value 0x0c, flag 0, its save of kind 1 with the save's result (148f:252c, the cast's add: a
+ * made save "is Unaffected"), "is paralyzed with fear" (DS:84b9). */
+static bool mummy_fear(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        cok_character *r = game->party.members[i];
+        if (!cok_effects_remove(&game->effects, r, NULL, 0xab)) return cok_adventure_effect_failed(game);
+        if (cok_field_u8(L, r->record, COK_FIELD_ACTIVE) == 0) continue;
+        unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+        unsigned side = cok_combat_field_word(rules, r->record, COK_FIELD_HOSTILE);
+        if (side != other) continue;
+        uint8_t bonus = game->combat.sides[side] >= 6 ? 1 : 0;
+        if (cok_combat_field_word(rules, r->record, COK_FIELD_RACE) == 6) bonus = (uint8_t)(bonus + 2);
+        bool made;
+        if (!queen_save(game, r, 0, bonus, &made)) return false;
+        uint8_t minutes = cok_dice(&game->vm.seed, 1, 4);
+        if (!cok_cast_add_effect(game, r, 0x34, minutes, 0x0c, false, 1, made, "is paralyzed with fear"))
+            return false;
+    }
+    return true;
+}
+
+/* 7e76:11d6 (0x7c, the VAMPIREs' gaze; on no event list). It is reached only through 78e4:58e5 with an id not fixed in
+ * the code: 148f:017d's removal of a node with flag 1, or an item power (86b8:17f1, and 78e4:4f34's add on ready) with
+ * +0x37 0x7c; the VAMPIREs' own nodes (MONCHA 32-35) have flag 0 and 0 minutes, so none of their records ever runs it.
+ * The targets of Charm Person (0x0a) by the computer's aim (DS:c6ed: 52db:1f78 in a battle, its caster the selected
+ * character, DS:ad67); done, the images flag (DS:c280) is set, the damage type is 0x10, "gazes" (row 10, waited),
+ * the holder turns to the first target (5837:16dd, 09ab with image 1) and the missile (slot 0x13, 4 frames, delay
+ * 0x32) flies from its cell to the spell's (DS:bd2c, bd49); the spell is 0x0a (DS:b2ea, left set) and its handler
+ * runs (849a:21b5), then the flag is cleared. Outside a battle DS:c6ed is the camp's picker (2d99:0fd1): a stop. */
+static bool gaze(cok_adventure *game, cok_character *c)
+{
+    enum { CHARM_PERSON = 0x0a };
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the VAMPIREs' gaze outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(7e76:11d6)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, CHARM_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    r->images = 1;
+    r->damage_type = 0x10;
+    if (!cok_arena_say(game, c, "gazes", 10, true)) return false;
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the gaze's target (5837:16dd, "
+                                                    "7e76:11d6), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), game->spell_x,
+                           game->spell_y, 4, 0x32))
+        return false;
+    r->spell = CHARM_PERSON;
+    if (!queen_spell_dispatch(game, CHARM_PERSON)) return false;
+    r->images = 0;
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -630,7 +1089,8 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     switch (kind) {
     /* effects-2: damage and rolls */
     case COK_FX_QUEEN_TYPE_CANCEL:
-        /* 78e4:0184 -> 00f7(4): the damage of the entry's type (DS:bebd & the value) cancelled. */
+        /* 78e4:0184 -> 00f7(4): the damage of the entry's type (DS:bebd & the value) cancelled; 148c (0x62) is 00f7(2)
+         * inline. */
         if ((r->damage_type & h->value) != 0) cancel(game, 0);
         return true;
     case COK_FX_QUEEN_RESIST: {
@@ -727,6 +1187,53 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return fire_absorb(game, c, effect);
     case COK_FX_QUEEN_SLOW_POISON:
         return slow_poison(game, c);
+    /* part 35a: the undead against spells and saves (0x8d, 0x8f, 0x7e; 0x62, 0x8a, 0x8e and 0x9e are rows of shared
+     * kinds). None tests its removing flag ([bp+0xe]), so none is applied_only. */
+    case COK_FX_QUEEN_UNDEAD_MIND:
+        /* 78e4:24c8 (0x8d; ev 9): 00a1(0x0b), then 00a1(0x35): a charm or a sleep being added is cancelled. */
+        cancel(game, 0x0b);
+        cancel(game, 0x35);
+        return true;
+    case COK_FX_QUEEN_UNDEAD_POISON:
+        /* 78e4:24ea (0x8f; ev 9, 0x0c): 00a1(0x37), 00a1(0x34), then while the save's type word (DS:c2eb, written by
+         * 148f:1886 before event 0x0c and stale at any other event) is 0, the save roll (DS:b2e7) is 0x64. */
+        cancel(game, 0x37);
+        cancel(game, 0x34);
+        if (r->save_type == 0) r->save_roll = 0x64;
+        return true;
+    case COK_FX_QUEEN_SAVE_20:
+        /* 78e4:2117 (0x7e; ev 0x0c): damage with bit 0x10 of its type (DS:bebd, the byte) makes the save roll 0x14. */
+        if ((r->damage_type & 0x10) != 0) r->save_roll = 0x14;
+        return true;
+    /* part 35b (the undead's hits): 0x65 0x66, 0x84 0x9b, 0x58, 0xaa */
+    case COK_FX_QUEEN_LEVEL_DRAIN:
+        return drain_hit(game, c, h->value, h->value == 1 ? "dqk 7e76:093b (effect 0x65)" : "dqk 7e76:0960 (effect 0x66)");
+    case COK_FX_QUEEN_PARALYZE:
+        return paralyze(game, c, "dqk 78e4:213a");
+    case COK_FX_QUEEN_TOUCH_PARALYZE:
+        return touch_paralyze(game, c);
+    case COK_FX_QUEEN_MUMMY_ROT:
+        return mummy_rot(game, c);
+    /* part 35c: hits on the undead */
+    case COK_FX_QUEEN_TYPE7_HALF:
+        return type7_half(game);
+    case COK_FX_QUEEN_NEEDS_BONUS:
+        return needs_bonus(game, h->value);
+    case COK_FX_QUEEN_FIRE_DICE:
+        fire_dice(game);
+        return true;
+    case COK_FX_QUEEN_BONUS_HALF:
+        return bonus_half(game);
+    /* part 35d: the GHAST's stench 0x89 and its 0x94, the MUMMY's fear 0xab, the VAMPIREs' gaze 0x7c */
+    case COK_FX_QUEEN_STENCH:
+        return stench(game, c);
+    case COK_FX_QUEEN_NAUSEATED:
+        nauseated(game);
+        return true;
+    case COK_FX_QUEEN_MUMMY_FEAR:
+        return mummy_fear(game, c);
+    case COK_FX_QUEEN_GAZE:
+        return gaze(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

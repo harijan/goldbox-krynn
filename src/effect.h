@@ -56,8 +56,8 @@ typedef struct {
     /* Dark Queen's damage (DS:ae55, 52db:01dd): the amount as a signed word, which the strike deals
      * and reports. Its byte (amount) is the low byte, which the shared handlers still read. The
      * other readers of DS:ae55: 148f:2214 (queen_cast_damage), Dark Queen's own effect routines
-     * (queen_effect.c: 78e4:01f4, 0313, 0654, 0a22, 0a7e, through set_damage), and 0d99, 0e98, 0eeb
-     * and 11d1, the later effect parts'. */
+     * (queen_effect.c: 78e4:01f4, 0313, 0654, 0a22, 0a7e, and part 35c's 0e98, 0d35, 35ca, 35e8, through
+     * set_damage), and 0d99, 0eeb and 11d1, the later effect parts'. */
     int16_t amount16;
     /* Dark Queen's critical (DS:c6b9, 148f:1771): a natural 17-20 that hits, read by 148f:16e0
      * (an effect's handler, part 27). */
