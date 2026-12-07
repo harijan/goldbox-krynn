@@ -181,7 +181,7 @@ DQK_SPLIT = {
                   "effects_4", "effects_3", "undead_a", "undead_b", "undead_c", "undead_d", "mages",
                   "engulf", "golem_fire", "draconians", "greenfire", "breath_cone", "breath_bolt", "resist", "spiders",
                   "spore", "shadow", "pudding", "sea", "beholder", "worn",
-                  "weapons", "timers", "gorgon",
+                  "weapons", "timers", "gorgon", "aurak",
                   "blast"],
     "dqk_treasure": ["won", "fled", "lost", "pool", "bonus", "zero", "negative", "rest", "gentle",
                      "fledmix", "enemy", "enemyout", "enemyhigh", "take", "share", "gather", "overload",

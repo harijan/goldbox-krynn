@@ -3722,6 +3722,79 @@ static bool claws_blade(cok_adventure *game, cok_character *c, unsigned form, ch
     return cok_arena_report(game, text, (cok_text_window){0x17, 7, 0x26, 9});
 }
 
+/* part 39b: the AURAK's revivals (78e4:287d, 2e60, 30a9, 30c2). A node's removal (148f:017d) runs its handler first when the
+ * node's flag is 1, and unlinks it after; a NULL node is the holder's first effect of the id. */
+static bool aurak_add(cok_adventure *game, cok_character *c, uint8_t id, uint16_t minutes, bool on_remove)
+{
+    return add_raw(game, c, id, minutes, 0xff, on_remove);
+}
+
+static bool aurak_remove(cok_adventure *game, cok_character *c, cok_effect *node, uint8_t id)
+{
+    return cok_effects_remove(&game->effects, c, node, id) || cok_adventure_effect_failed(game);
+}
+
+/* 78e4:287d (0x98, ev 0x0d and 0x0e) and 78e4:2e60 (0xa0, ev 0x0d): the AURAK put back, one routine for both. A holder whose
+ * status is 0 is left alone; at 0x0e any other status revives it (a quirk, kept). The status becomes 0 and the active byte 1,
+ * before the placement (148f:26c1, which places the record at its cell and, if placed, sets the hit points to 20). Not placed,
+ * that is all (status 0, active 1, the hit points as they were). Placed, 0x98 adds 0xa0, 0xa1 and 0xa2 (0 minutes, flag 0)
+ * and 0xa3 (6 minutes, flag 1), removes its own node (flag 0: no handler) and clears the memorised spells (+0xce, 0x89 bytes);
+ * the text is "goes mad!". 0xa0 adds 0xa5, 0xd2, 0xa6 (3 minutes, flag 0) and 0xa7, then removes 0xa0, 0x97, 0xa1, 0xa2 and
+ * 0xa3 (NULL nodes, in that order; 0xa3's flag-1 handler runs at its removal), and clears nothing; the text is "rises in a
+ * new form". The revived holder's own 0xa0 finds status 0 on the same walk, so it does not run again. */
+static bool aurak_rises(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t *r = c->record;
+    if (cok_field_u8(L, r, COK_FIELD_STATUS) == 0) return true;
+    bool form = effect->id == 0xa0;
+    cok_field_set8(L, r, COK_FIELD_STATUS, 0);
+    cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
+    bool placed;
+    if (!cok_combat_revive(game, c, 0x14, form ? "rises in a new form" : "goes mad!", &placed)) return false;
+    if (!placed) return true;
+    if (!form) {
+        if (!aurak_add(game, c, 0xa0, 0, false) || !aurak_add(game, c, 0xa1, 0, false) ||
+            !aurak_add(game, c, 0xa2, 0, false) || !aurak_add(game, c, 0xa3, 6, true) ||
+            !aurak_remove(game, c, effect, 0x98))
+            return false;
+        enum { AURAK_MEMORIZED_BYTES = 0x89 };
+        memset(r + cok_field_offset(L, COK_FIELD_MEMORIZED), 0, AURAK_MEMORIZED_BYTES);
+        return true;
+    }
+    if (!aurak_add(game, c, 0xa5, 0, false) || !aurak_add(game, c, 0xd2, 0, false) ||
+        !aurak_add(game, c, 0xa6, 3, false) || !aurak_add(game, c, 0xa7, 0, false))
+        return false;
+    return aurak_remove(game, c, NULL, 0xa0) && aurak_remove(game, c, NULL, 0x97) &&
+           aurak_remove(game, c, NULL, 0xa1) && aurak_remove(game, c, NULL, 0xa2) &&
+           aurak_remove(game, c, NULL, 0xa3);
+}
+
+/* 78e4:30a9 (0xa2, ev 0x0a; no flag test): the attack roll (DS:bec5) 2 more, and the holder's armour bytes (+0x18e, +0x18f)
+ * 2 more each, at every attack roll: they grow for as long as the node lasts. */
+static bool aurak_rage(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_rolls *r = &game->effects.rolls;
+    r->attack_roll = (uint8_t)(r->attack_roll + 2);
+    uint8_t ac = cok_field_u8(L, c->record, COK_FIELD_AC), behind = cok_field_u8(L, c->record, COK_FIELD_AC_BEHIND);
+    cok_field_set8(L, c->record, COK_FIELD_AC, (uint8_t)(ac + 2));
+    cok_field_set8(L, c->record, COK_FIELD_AC_BEHIND, (uint8_t)(behind + 2));
+    return true;
+}
+
+/* 78e4:30c2 (0xa3; runs only when removing): the spent AURAK's adds (0xa5, 0xa6 for 3 minutes with flag 1, 0xd5) and removals
+ * (0x97, 0xa0, 0xa1 and 0xa2, NULL nodes). */
+static bool aurak_spent(cok_adventure *game, cok_character *c, bool removing)
+{
+    if (!removing) return true;
+    if (!aurak_add(game, c, 0xa5, 0, false) || !aurak_add(game, c, 0xa6, 3, true) ||
+        !aurak_add(game, c, 0xd5, 0, false))
+        return false;
+    return aurak_remove(game, c, NULL, 0x97) && aurak_remove(game, c, NULL, 0xa0) &&
+           aurak_remove(game, c, NULL, 0xa1) && aurak_remove(game, c, NULL, 0xa2);
+}
+
 /* The tests' entry to claws_blade (dark_queen.h): the form given, and the text out. */
 bool cok_dark_queen_claws_for_test(cok_adventure *game, cok_character *c, unsigned form, char text[41])
 {
@@ -4184,6 +4257,13 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return sides_turncoat(game, c, effect, removing);
     case COK_FX_QUEEN_BERSERK_SIDE:
         return sides_berserk(game, c, removing);
+    /* part 39b: the AURAK's revivals (0x98 and 0xa0, the rising; 0xa2, the rage; 0xa3, the spent) */
+    case COK_FX_QUEEN_AURAK_RISES:
+        return aurak_rises(game, c, effect);
+    case COK_FX_QUEEN_AURAK_RAGE:
+        return aurak_rage(game, c);
+    case COK_FX_QUEEN_AURAK_SPENT:
+        return aurak_spent(game, c, removing);
     /* part 39c: the AURAK's blast 0xa6 (a flag-1 removal only) and zap 0xa7 (the start of the holder's turn) */
     case COK_FX_QUEEN_AURAK_BLAST:
         return !removing || blast_explode(game, c);
