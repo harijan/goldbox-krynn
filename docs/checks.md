@@ -1099,6 +1099,8 @@ ROARK): the "ATTACK ALLY?" screen is compared with eclplay's last shot (the shie
 
 `spore` (`spore`, last in `main`'s flows after `resist`; `spore_burst`, `spore_cure`) is part 37f's GAS SPORE. The burst: BALTHIR's strike at GAS SPORE 2 (record 7, 1 hit point; `wild_block(..., monster=6)`, saved game A unchanged) by Aim's Target (AIM_TARGET_KEYS, `undead_b_strike_run`): WALKER's menu is 37 draws past BALTHIR's (RandSeed bbe9a2e3); GAS SPORE 2 goes 1 -> 0, status 6, inactive; BALTHIR 106 -> 95; only those two change hit points. eclplay's stop after the same keys agrees (RandSeed, records, blocks, turn list, effect chains, screen). The cure: 0xb9 (0x5a0 minutes, value 0xff, flag 1) on BALTHIR's node 1 with Heal memorised and his hit points at 0x50 (band c6's save), C, C, T on the open ground (`band_c4_enlarge_run`): the tail is 14 draws past the menu (RandSeed 5a5d8ae8), BALTHIR at 0 hit points, status 6, inactive, no 0xb9; eclplay's turn mark 01 agrees. The touch (0xb8) is covered by the repo tests only: no short run reaches a spore's blow.
 
+Repo only, no flow: part 38h (`dqk-38h-claws`) adds 0x74, the blade by form (`78e4:1df6`, event 4), which no shipped source adds (games.md, part 38h). Its repo tests are `test_claws_forms`, `_default`, `_row` and `_strike` in `tests/test_queen_fight.c`.
+
 `view` (`view_check`, last in `commands`) is V at TIMASALIN's first menu (`view_original`: the menu trapped at `5045:0cd7`
 for the rebuilt menu, Escape typed on the sheet). Checked: the sheet's bar is "Items Drop Exit" (TIMASALIN has items and
 steel, so no Trade in combat), eclplay out of keys there, and the sheet's screen agrees with the original's (its mouse
@@ -1573,3 +1575,5 @@ checked list's #27, #29, #38, #70, #90, #123 and #124):
   record agrees; at the round's end (the strike and 5 E, BALTHIR's next menu) RandSeed 0xd15b3857 agrees and TROLL 2 is back at 29
   in both (0xb5 measured).
 - Repo tests only, no DOSBox-X flow (part 38e, `dqk-38e-gazes`): the stoning and paralysing gazes, 0x3a and 0x72. No shipped source adds either id: no call of the add routines pushes it, no spell record, power-0 item or MONCHA record holds it, and no `again` re-adds it, so no flow can reach them; the DKK import maps no source id to either. The tests pin the aim, the side test, the reflection, the stone and the paralysis (`test_gazes_*` in `tests/test_queen_fight.c`).
+
+Part 38g (`dqk-38g-struck`) has no flow: its rows (0x43, 0x50, 0x51, 0x52, 0x63, 0x71 and 0x7f, `games.md`) are repo tests only (`test_queen_fight.c`'s `test_guard_*`). No shipped source adds 0x43, 0x50, 0x51, 0x52 or 0x63, and 0x71 is Potion of Frost's effect (spell 0x80, unported); no DOSBox-X flow reaches them, and no flow cites their stops. Row 0x7f's stop is precise and unreached (the item power is `queen_item_power`).

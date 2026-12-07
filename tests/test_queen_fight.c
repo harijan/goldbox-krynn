@@ -12643,6 +12643,226 @@ static void test_sea_regenerate(void)
     battle_clear();
 }
 
+/* Part 38g (queen_effect.c's guard_*): the struck defences 0x43, 0x50, 0x51 and 0x52, the second slot's attacks 0x63, the gains
+ * 0x71 and effect 0x7f's node read as an item. The struck items are uc_weapon's, as part 35c's tests (uc_duel). */
+
+/* 0x43 (78e4:0eeb, guard_type80; ev 5; no flag test): the weapon whose type's byte 7 has 0x80 halves the damage word (signed: 9
+ * is 4, -9 is -4, 301 is 150); 1 and 0 do not, and 0x81 does (the bit). No weapon does nothing; a type past ITEMS stops
+ * (DS:ae3e, 0eeb); no selected member stops (07d4 through DS:ad67); a removal runs it. Mutants: the bit tested as 1, the
+ * damage not halved, the removal not run. */
+static void test_guard_type80(void)
+{
+    enum { K = 3 }; /* an item type whose row is borrowed (restored at the end) */
+    uint8_t row[16];
+    memcpy(row, game.item_types.type[K], sizeof row);
+    static const struct { uint8_t b7; int16_t amount, want; } cases[] = {
+        {0x80, 9, 4}, {0x80, -9, -4}, {0x80, 301, 150}, {0x81, 9, 4}, {1, 9, 9}, {0, 9, 9},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_character *a, *t;
+        uc_duel(&a, &t, 0x43, false, cases[k].amount);
+        memcpy(game.item_types.type[K], row, sizeof row);
+        game.item_types.type[K][7] = cases[k].b7;
+        game.item_types.type[K][14] = 0; /* no ammunition */
+        uc_weapon(a, K, 0);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+    }
+    /* No weapon readied (slot 0 empty, an item carried): nothing. */
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x43, false, 9);
+    game.item_types.type[K][7] = 0x80;
+    game.item_types.type[K][14] = 0;
+    uc_weapon(a, K, 0);
+    a->slots[0] = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.effects.rolls.amount16 == 9);
+    /* Ammunition of a type past ITEMS (the bow's arrows, slot 11): the table is read past, a stop. */
+    uc_duel(&a, &t, 0x43, false, 9);
+    game.item_types.type[K][14] = 9;
+    uc_weapon(a, 200, 0);
+    uc_weapon(a, K, 0);
+    a->slots[11] = 1;
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && strstr(game.error, "ae3e") != NULL &&
+          strstr(game.error, "0eeb") != NULL);
+    game.item_types.type[K][14] = 0;
+    /* No selected member: 07d4 reads through DS:ad67, a stop. */
+    uc_duel(&a, &t, 0x43, false, 9);
+    game.vm.character = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && strstr(game.error, "ad67") != NULL &&
+          strstr(game.error, "0eeb") != NULL);
+    /* A removal runs it (no flag test): halved. */
+    uc_duel(&a, &t, 0x43, true, 9);
+    game.item_types.type[K][7] = 0x80;
+    game.item_types.type[K][14] = 0;
+    uc_weapon(a, K, 0);
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0x43), 0x43) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 4 && cok_character_find_effect(t, 0x43) == NULL);
+    memcpy(game.item_types.type[K], row, sizeof row);
+    uc_end();
+}
+
+/* 0x50 (78e4:11d1, need 3) and 0x51 (78e4:1214, need 4); ev 5; no flag test: the weapon whose bonus is below the need, signed,
+ * halves the damage word. 0x50: a bonus of 2, 0 and a cursed 0xff (-1) and 0x80 do; 3 and 0x7f do not. 0x51: 3 and a cursed 0xff
+ * do; 4 and 0x7f do not. No weapon does nothing; no selected member stops (the routine's cite); a removal runs it. Mutants: the
+ * bonus compared unsigned, the need of 0x50 at 4, the need of 0x51 at 3, `<=` for `<`. */
+static void test_guard_bonus(void)
+{
+    static const struct { uint8_t id, bonus; int16_t want; } cases[] = {
+        {0x50, 2, 4}, {0x50, 3, 9}, {0x50, 0, 4}, {0x50, 0xff, 4}, {0x50, 0x80, 4}, {0x50, 0x7f, 9},
+        {0x51, 3, 4}, {0x51, 4, 9}, {0x51, 0xff, 4}, {0x51, 0x7f, 9},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_character *a, *t;
+        uc_duel(&a, &t, cases[k].id, false, 9);
+        uc_weapon(a, 0x12, cases[k].bonus);
+        CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+    }
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x50, false, 9);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.effects.rolls.amount16 == 9); /* no weapon */
+    uc_duel(&a, &t, 0x51, false, 9);
+    game.vm.character = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && strstr(game.error, "ad67") != NULL &&
+          strstr(game.error, "1214") != NULL);
+    uc_duel(&a, &t, 0x50, true, 9);
+    uc_weapon(a, 0x12, 2);
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0x50), 0x50) && game.effects.rolls.amount16 == 4);
+    uc_end();
+}
+
+/* 0x52 (78e4:1257, guard_slain; ev 5 and 0x0f; no flag test): the weapon of type 0x4a (the quarrels' second type, rules.characters.
+ * quarrels_also) struck with kills its holder t: "is slain" (row 10), status 6; the selected a is not killed. Another type and
+ * no weapon do nothing; no selected member stops (1257); a removal runs it. Mutants: the selected killed for the holder, the
+ * type's test inverted, the status not 6. */
+static void test_guard_slain(void)
+{
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x52, false, 9);
+    uc_weapon(a, 0x4a, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is slain") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_STATUS) != 6);
+    uc_duel(&a, &t, 0x52, false, 9);
+    uc_weapon(a, 0x12, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is slain") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) != 6);
+    uc_duel(&a, &t, 0x52, false, 9);
+    CHECK(cok_effects_dispatch(&game.effects, t, 5) && !LOGGED("is slain"));
+    uc_duel(&a, &t, 0x52, false, 9);
+    game.vm.character = NULL;
+    CHECK(!cok_effects_dispatch(&game.effects, t, 5) && strstr(game.error, "ad67") != NULL &&
+          strstr(game.error, "1257") != NULL);
+    uc_duel(&a, &t, 0x52, true, 9);
+    uc_weapon(a, 0x4a, 0);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0x52), 0x52) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is slain") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 6);
+    /* 0x52 is on event 0x0f's list too (148f:0512's case 0x0f, 148f:1112): at the start of the holder's turn the selected
+     * member is the holder (round.c's cok_combat_turn), so its own weapon of type 0x4a slays it; another type does not. */
+    uc_duel(&a, &t, 0x52, false, 9);
+    uc_weapon(t, 0x4a, 0);
+    game.vm.character = t->record;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is slain") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 6);
+    uc_duel(&a, &t, 0x52, false, 9);
+    uc_weapon(t, 0x12, 0);
+    game.vm.character = t->record;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && !LOGGED("is slain") &&
+          cok_field_u8(R->character, t->record, COK_FIELD_STATUS) != 6);
+    uc_end();
+}
+
+/* 0x63 (78e4:14a6, guard_attacks; ev 0x12, the round's start, per record; no flag test): one d4 a round; a 1 gives the holder's
+ * second slot (+0x191: COK_FIELD_ATTACKS_LEFT index 2) 8 attacks, a 2, 3 or 4 gives 4; the slot 1 (+0x190) is not written, and
+ * one draw is made. Mutants: 4 for 8, `d <= 2` for `d == 1`, the first slot written, a second draw. */
+static void test_guard_attacks(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(t, 0x63, 0, 0, false) != NULL);
+    static const struct { unsigned d; uint8_t want; } cases[] = {{1, 8}, {2, 4}, {3, 4}, {4, 4}};
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_field_set8_at(R->character, t->record, COK_FIELD_ATTACKS_LEFT, 1, 0x55);
+        cok_field_set8_at(R->character, t->record, COK_FIELD_ATTACKS_LEFT, 2, 0);
+        uint32_t s = seed_from(1, (const unsigned[]){4, cases[k].d, cases[k].d}), after = s;
+        cok_dice(&after, 1, 4);
+        game.vm.seed = s;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x12) && game.vm.status == COK_ECL_OK);
+        CHECK(cok_field_u8_at(R->character, t->record, COK_FIELD_ATTACKS_LEFT, 2) == cases[k].want);
+        CHECK(cok_field_u8_at(R->character, t->record, COK_FIELD_ATTACKS_LEFT, 1) == 0x55 && game.vm.seed == after);
+    }
+    /* The die is a d4 (148f:1968 (1, 4)): over 200 spread seeds the slot is 8 exactly when that d4 is 1 (a d6 or a d3
+     * differs; small seeds all roll 1). */
+    for (uint32_t i = 1; i <= 200; ++i) {
+        uint32_t s = i * 0x9e3779b9u, after = s;
+        uint8_t want = cok_dice(&after, 1, 4) == 1 ? 8 : 4;
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x12) && game.vm.status == COK_ECL_OK);
+        CHECK(cok_field_u8_at(R->character, t->record, COK_FIELD_ATTACKS_LEFT, 2) == want && game.vm.seed == after);
+    }
+    battle_clear();
+}
+
+/* 0x71 (78e4:1bd5, guard_gains; applied_only): run as added (a flag-0 node), "gains Giant Strength" (row 10, waited) and no
+ * other effect. A removal (flag 1) says nothing: the routine tests the removing flag first. Mutant: the text on the removal
+ * (the row's applied_only and the case's guard both dropped). */
+static void test_guard_gains(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    cok_effect *n = cok_character_add_effect(t, 0x71, 0, 0, false);
+    CHECK(n != NULL);
+    b_reset();
+    uint32_t waited = game.vm.seed;
+    cok_tp_random(&waited, 1000); /* the say's wait (177e:156e with wait 1), the only draw */
+    CHECK(cok_effects_run(&game.effects, t, 0x71, n) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gains Giant Strength") && game.vm.seed == waited);
+    cok_effect *m = cok_character_add_effect(t, 0x71, 0, 0, true);
+    CHECK(m != NULL);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, t, m, 0x71) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("gains") && cok_character_find_effect(t, 0x71) == n);
+    battle_clear();
+}
+
+/* 0x7f (78e4:4f34, guard_power_node): a node of id 0x7f read as an item (its +0x37, past its five bytes) is undefined: a
+ * flag-1 node removed stops, cited 4f34; so does a flag-0 node run as added. A flag-0 node removed runs nothing (remove_effect
+ * runs a handler only for flag 1): it is taken off, and the status is OK. The item power itself (queen_item_power) is not this
+ * row. Mutant: the flag-0 removal calling the hook. */
+static void test_guard_power_node(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    cok_effect *n = cok_character_add_effect(t, 0x7f, 0, 0xff, true);
+    CHECK(n != NULL);
+    b_reset();
+    CHECK(!cok_effects_remove(&game.effects, t, n, 0x7f) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "4f34") != NULL);
+    duel(&a, &t);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(t, 0x7f, 0, 0xff, false) != NULL);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0x7f), 0x7f) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(t, 0x7f) == NULL);
+    duel(&a, &t);
+    game.vm.mode = 5;
+    n = cok_character_add_effect(t, 0x7f, 0, 0xff, false);
+    CHECK(n != NULL);
+    b_reset();
+    CHECK(!cok_effects_run(&game.effects, t, 0x7f, n) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "4f34") != NULL);
+    battle_clear();
+}
+
 /* The stops: outside a battle the breath's list (dqk 78e4:259d outside combat, 5d71:07d7) and the bolts' aim (dqk
  * 2d99:0fd1, the camp's picker); with no one selected the aim reads 52db:1f78's caster through NULL (undefined). */
 static void test_aurak_stops(void)
@@ -15516,6 +15736,126 @@ static void test_touch_plus3(void)
     battle_clear();
 }
 
+/* part 38h: the blade by form (dqk 78e4:1df6, 0x74; ev 4, the attacker's damage roll; no flag test). The strength is 3
+ * (the damage bonus -1, the hit bonus -3, so a read of the hit's is seen), with the strength bonuses flag set. The form
+ * (DS:b2ef, the swings of attack slot 1: combat.swings[1]) is driven through queen_effect.c's claws_blade
+ * (cok_dark_queen_claws_for_test): the dice drawn, the word and the text "<name>+4" in the window (cells 0x17-0x26 by
+ * rows 7-9: the cursor is left after the text, within them). */
+static void claws_strength(cok_character *a)
+{
+    cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 3);
+    cok_field_set8(R->character, a->record, COK_FIELD_STRENGTH_BONUSES, 1);
+}
+
+static void test_claws_forms(void)
+{
+    static const struct { uint8_t count, sides; const char *text; } forms[6] = {
+        {1, 10, "Two-Handed Sword+4"}, {2, 4, "Bastard Sword+4"}, {1, 8, "Long Sword+4"},
+        {1, 8, "Scimitar+4"},          {1, 4, "Dagger+4"},        {1, 6, "Spear+4"},
+    };
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    claws_strength(a);
+    for (unsigned f = 1; f <= 6; ++f) {
+        unsigned top = 0;
+        /* Enough seeds that each die's sides are seen at their top (a wrong sides count is caught). */
+        for (uint32_t k = 0; k < 200; ++k) {
+            const uint32_t s = k * 2654435761u + f;
+            char text[41] = "junk";
+            uint32_t p = s;
+            const uint8_t d = cok_dice(&p, forms[f - 1].count, forms[f - 1].sides);
+            if (d > top) top = d;
+            game.vm.seed = s;
+            game.vm.cursor = (cok_text_cursor){0, 0};
+            game.effects.rolls.amount16 = 0;
+            CHECK(cok_dark_queen_claws_for_test(&game, a, f, text) && game.vm.status == COK_ECL_OK);
+            CHECK(game.vm.seed == after_draws(s, forms[f - 1].count, forms[f - 1].sides));
+            CHECK((int)game.effects.rolls.amount16 == d - 1 + 4 && game.effects.rolls.amount == (uint8_t)(d + 3));
+            CHECK(strcmp(text, forms[f - 1].text) == 0);
+            CHECK(game.vm.cursor.x > 0x17 && game.vm.cursor.x <= 0x27 && game.vm.cursor.y >= 7 &&
+                  game.vm.cursor.y <= 9);
+        }
+        CHECK(top == (unsigned)forms[f - 1].count * forms[f - 1].sides);
+    }
+    battle_clear();
+}
+
+/* Form 0 (a swing of slot 2) and 7: no draw, the word unchanged, the empty text (the window still drawn, cleared: the
+ * cursor homed to its corner). */
+static void test_claws_default(void)
+{
+    static const unsigned forms[] = {0, 7};
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    claws_strength(a);
+    for (unsigned i = 0; i < 2; ++i) {
+        const uint32_t s = 0x2000 + i;
+        char text[41] = "junk";
+        game.vm.seed = s;
+        game.vm.cursor = (cok_text_cursor){0, 0};
+        game.effects.rolls.amount16 = 77;
+        game.effects.rolls.amount = 77;
+        CHECK(cok_dark_queen_claws_for_test(&game, a, forms[i], text) && game.vm.status == COK_ECL_OK);
+        CHECK(game.vm.seed == s && game.effects.rolls.amount16 == 77 && game.effects.rolls.amount == 77);
+        CHECK(text[0] == '\0' && game.vm.cursor.x == 0x17 && game.vm.cursor.y == 7);
+    }
+    battle_clear();
+}
+
+/* The row (0x74 on the attacker, event 4): the kind is COK_FX_QUEEN_FORM_BLADE with no flag test, and the form is
+ * combat.swings[1]: 1 draws the Two-Handed Sword's 1d10, 0 (a swing of slot 2) and 7 draw nothing. */
+static void test_claws_row(void)
+{
+    static const struct { uint8_t swings; bool draws; } cases[] = {{1, true}, {0, false}, {7, false}};
+    cok_character *a, *t;
+    CHECK(R->effects.handlers[0x74].handler == COK_FX_QUEEN_FORM_BLADE && !R->effects.handlers[0x74].applied_only);
+    for (unsigned i = 0; i < 3; ++i) {
+        duel(&a, &t);
+        game.vm.mode = 5;
+        claws_strength(a);
+        CHECK(cok_character_add_effect(a, 0x74, 0, 0xff, false) != NULL);
+        game.combat.swings[1] = cases[i].swings;
+        game.vm.seed = 0x3000;
+        uint32_t p = 0x3000;
+        const uint8_t d = cok_dice(&p, 1, 10);
+        game.effects.rolls.amount16 = 77;
+        game.effects.rolls.amount = 77;
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        if (cases[i].draws)
+            CHECK(game.vm.seed == p && game.effects.rolls.amount16 == d + 3 && game.effects.rolls.amount == d + 3);
+        else
+            CHECK(game.vm.seed == 0x3000 && game.effects.rolls.amount16 == 77 && game.effects.rolls.amount == 77);
+    }
+    battle_clear();
+}
+
+/* A strike (dqk 52db:1417) by a holder of 0x74 with one attack in slot 1: its swing is slot 1's first (DS:b2ef 1 at the
+ * damage roll's event 4), so the weapon's 1d4 is replaced by the Two-Handed Sword's 1d10 - 1 + 4: the seed is after the
+ * hit's d20, the 1d4 and the 1d10, and the target takes the 1d10's word. */
+static void test_claws_strike(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    claws_strength(a);
+    CHECK(cok_character_add_effect(a, 0x74, 0, 0xff, false) != NULL);
+    cok_field_set8_at(R->character, a->record, COK_FIELD_ATTACKS_LEFT, 1, 1);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 40);
+    a->combat->target = t->record;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 20, 20});
+    uint32_t p = game.vm.seed;
+    cok_dice(&p, 1, 20);
+    cok_dice(&p, 1, 4);
+    const uint8_t d = cok_dice(&p, 1, 10);
+    bool over = false;
+    CHECK(cok_combat_strike(&game, a, t, false, false, &over) && game.vm.status == COK_ECL_OK);
+    CHECK(game.combat.swings[1] == 1 && game.vm.seed == p);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) == 40 - (d + 3));
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -15819,6 +16159,12 @@ int main(void)
     test_sea_acid();
     test_sea_damage_text();
     test_sea_regenerate();
+    test_guard_type80();
+    test_guard_bonus();
+    test_guard_slain();
+    test_guard_attacks();
+    test_guard_gains();
+    test_guard_power_node();
     /* part 37i: the BEHOLDER's rays and spells */
     test_beholder_rays();
     test_beholder_bands();
@@ -15844,6 +16190,11 @@ int main(void)
     test_touch_shock();
     test_touch_giant();
     test_touch_plus3();
+    /* part 38h: the blade by form */
+    test_claws_forms();
+    test_claws_default();
+    test_claws_row();
+    test_claws_strike();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
