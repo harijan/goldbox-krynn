@@ -14698,6 +14698,179 @@ static void test_beholder_kept(void)
     battle_clear();
 }
 
+/* part 38c: the GORGON's stone breath (dqk 78e4:425b, 0xcb; ev 0x0e). The holder d (breath_set: side 1 at 6, 5, the
+ * selected member) and the party members b (4, 5) and c (3, 5). A save is made by gorgon_made (type 1 at 0, type 0 at
+ * 21: a save of the wrong type fails) or forced to fail (sea_fail, effect 0x76). The aim draws, so the seeds are searched
+ * where the aim finds both b and c, as breath_seed does. */
+
+/* A type-1 save that is made (any roll but 1), with the type-0 and type-4 saves at 21 so no other type is made. */
+static void gorgon_made(cok_character *x)
+{
+    cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 1, 0);
+    cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 0, 21);
+    cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 4, 21);
+    cok_field_set8(R->character, x->record, COK_FIELD_SAVE_BONUS, 0);
+}
+
+/* The first seed (from 1) at which the breath of value 4 (round 0, the GORGON's 0xcb) says "breathes" with both b and c
+ * found, c's save failed (sea_fail) and b's made (gorgon_made) or failed (sea_fail) as want_b_made says. */
+static uint32_t gorgon_seed(bool want_b_made)
+{
+    for (uint32_t s = 1; s <= 2000; ++s) {
+        cok_character *b, *c;
+        cok_effect *n;
+        cok_character *d = breath_set(&b, &c, 0xcb, 4, &n);
+        if (want_b_made) gorgon_made(b);
+        else sea_fail(b);
+        sea_fail(c);
+        game.vm.seed = s;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("breathes") && game.spell_target_count == 2) return s;
+    }
+    CHECK(!"no seed in 1..2000 finds both targets under the breath");
+    return 0;
+}
+
+/* The breath (value 4, round 0): the value is spent to 3, "breathes" (the aim finds both), the turn ends (initiative 0),
+ * the images flag is clear, the damage type is 0. b's type-1 save is made: nothing happens to b. c's save fails: c is
+ * petrified ("is petrified by the gorgon's breath"), status 7, hit points 0. */
+/* The seed after the aim's draws and the two saves' (seed gorgon_seed(true) finds). */
+#define GORGON_SEED_AFTER 0xfdffd289u
+static void test_gorgon_breath(void)
+{
+    uint32_t s = gorgon_seed(true);
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0xcb, 4, &n);
+    gorgon_made(b);
+    sea_fail(c);
+    game.vm.seed = s;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("breathes") && game.spell_target_count == 2 && n->value == 3);
+    CHECK(LOGGED("is petrified by the gorgon's breath") && !LOGGED("is Unaffected"));
+    CHECK(cok_combat_field_word(R, c->record, COK_FIELD_STATUS) == 7 && hp_of(c) == 0);
+    CHECK(cok_combat_field_word(R, b->record, COK_FIELD_STATUS) != 7 && hp_of(b) == 10);
+    CHECK(d->combat->initiative == 0 && game.effects.rolls.images == 0 && game.effects.rolls.damage_type == 0);
+    CHECK(game.vm.seed == GORGON_SEED_AFTER);
+    /* b's save failed as well: both are petrified (status 7). */
+    s = gorgon_seed(false);
+    d = breath_set(&b, &c, 0xcb, 4, &n);
+    sea_fail(b);
+    sea_fail(c);
+    game.vm.seed = s;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(count_of("is petrified by the gorgon's breath") == 2);
+    CHECK(cok_combat_field_word(R, b->record, COK_FIELD_STATUS) == 7 && cok_combat_field_word(R, c->record, COK_FIELD_STATUS) == 7);
+    CHECK(d->combat->initiative == 0 && game.effects.rolls.images == 0);
+    battle_clear();
+}
+
+/* The cone's reach: a fourth party member E five cells along the line (1, 5), beyond b and c, is in the breath's cone
+ * (width 2, length 6), and stoned by its failed save. The seed is the first at which the aim finds all three with its
+ * spell cell off E (the aim on E walks the cone to E whatever the length: the cone's reach is then not tested). */
+static void test_gorgon_cone(void)
+{
+    cok_character *b, *c, *e = NULL;
+    cok_effect *n;
+    uint32_t s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        cok_character *d = breath_set(&b, &c, 0xcb, 4, &n);
+        e = record('E', 0, 0);
+        place(e, 1, 5);
+        cok_field_set8(R->character, e->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(R->character, e->record, COK_FIELD_ICON, ICON_SLOT);
+        cok_field_set8_at(R->character, e->record, COK_FIELD_CREATURE_FLAGS, 1, 2);
+        cok_field_set8_at(R->character, e->record, COK_FIELD_SAVING_THROW, 3, 10);
+        cok_field_set8(R->character, e->record, COK_FIELD_HIT_POINTS, 10);
+        gorgon_made(b);
+        sea_fail(c);
+        sea_fail(e);
+        game.vm.seed = t;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("breathes") && game.spell_target_count == 3 && game.spell_x != 1) s = t;
+    }
+    CHECK(s != 0);
+    cok_character *d = breath_set(&b, &c, 0xcb, 4, &n);
+    e = record('E', 0, 0);
+    place(e, 1, 5);
+    cok_field_set8(R->character, e->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, e->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8_at(R->character, e->record, COK_FIELD_CREATURE_FLAGS, 1, 2);
+    cok_field_set8_at(R->character, e->record, COK_FIELD_SAVING_THROW, 3, 10);
+    cok_field_set8(R->character, e->record, COK_FIELD_HIT_POINTS, 10);
+    gorgon_made(b);
+    sea_fail(c);
+    sea_fail(e);
+    game.vm.seed = s;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(game.spell_target_count == 3 && cok_combat_field_word(R, e->record, COK_FIELD_STATUS) == 7);
+    CHECK(cok_combat_field_word(R, b->record, COK_FIELD_STATUS) != 7 && d->combat->initiative == 0);
+    battle_clear();
+}
+
+/* The value 0 breathes nothing: no draw, no words, the images flag never set, the turn kept. */
+static void test_gorgon_spent(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0xcb, 0, &n);
+    game.vm.seed = 77;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == 77 && !LOGGED("breathes") && n->value == 0);
+    CHECK(d->combat->initiative == 5 && game.effects.rolls.images == 0);
+    battle_clear();
+}
+
+/* A combatant of the GORGON's own side in the cone (c, side 1) cancels the breath: the value is spent (4 to 3), no words, no
+ * save, the turn kept, the images flag clear. */
+static void test_gorgon_ally(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    uint32_t s = 0;
+    for (uint32_t t = 1; t <= 2000 && s == 0; ++t) {
+        cok_character *d = breath_set(&b, &c, 0xcb, 4, &n);
+        set_side(c, 1);
+        game.vm.seed = t;
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (game.spell_target_count == 2) s = t;
+    }
+    CHECK(s != 0);
+    cok_character *d = breath_set(&b, &c, 0xcb, 4, &n);
+    set_side(c, 1);
+    sea_fail(c);
+    game.vm.seed = s;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("breathes") && !LOGGED("petrified") && n->value == 3);
+    CHECK(cok_combat_field_word(R, c->record, COK_FIELD_STATUS) != 7 && d->combat->initiative == 5);
+    CHECK(game.effects.rolls.images == 0);
+    battle_clear();
+}
+
+/* The aim finds no enemy (b and c on the GORGON's side): the value is spent (4 to 3) before the aim, nothing else is said, the
+ * turn kept, the images flag clear. */
+static void test_gorgon_no_aim(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0xcb, 4, &n);
+    set_side(b, 1);
+    set_side(c, 1);
+    game.vm.seed = 77;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("breathes") && n->value == 3 && d->combat->initiative == 5);
+    CHECK(game.effects.rolls.images == 0);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -15012,6 +15185,12 @@ int main(void)
     test_beholder_walled();
     test_beholder_columns();
     test_beholder_kept();
+    /* part 38c: the GORGON's stone breath */
+    test_gorgon_breath();
+    test_gorgon_spent();
+    test_gorgon_ally();
+    test_gorgon_no_aim();
+    test_gorgon_cone();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

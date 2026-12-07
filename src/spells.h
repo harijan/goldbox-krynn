@@ -472,6 +472,8 @@ typedef enum {
     /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
     COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
                                        (event 0x0e); no flag test */
+    /* part 38c: the GORGON's stone breath (dqk 78e4:425b) */
+    COK_FX_QUEEN_GORGON_BREATH,     /* 0xcb (78e4:425b): the GORGON's cone at each fight turn, a failed save kills (ev 0x0e) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
