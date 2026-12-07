@@ -14784,6 +14784,38 @@ static void test_gazes_stone(void)
         CHECK(cok_combat_field_word(R, gazes_v->record, COK_FIELD_STATUS) != 7);
         battle_clear();
     }
+
+    /* The save's type 1 and bonus 0: a seed whose first save has a d20 of 2 to 19 (drawn after the aim's draws and the
+     * missile's three). The victim's type 1 value is that d20 plus 1, every other type's 0: a bonus of 3, or any other
+     * type, would make the save; type 1 with bonus 0 fails it, and the victim is stoned. */
+    uint32_t s = 0;
+    uint8_t roll = 0;
+    for (uint32_t k = 1; k <= 2000 && roll == 0; ++k) {
+        cok_effect *n;
+        bool done;
+        gazes_set(4, 5, 0x3a, &n);
+        game.vm.seed = k;
+        CHECK(queen_targets(&game, gazes_g, 0x82, true, &done));
+        if (!done || game.spell_targets[1] != gazes_v) continue;
+        uint32_t want = game.vm.seed;
+        for (unsigned j = 0; j < 3; ++j) (void)cok_dice(&want, 1, 20);
+        uint8_t d = cok_dice(&want, 1, 20);
+        if (d < 2 || d >= 19) continue;
+        s = k;
+        roll = d;
+    }
+    CHECK(roll != 0);
+    battle_clear();
+    cok_effect *n;
+    gazes_set(4, 5, 0x3a, &n);
+    for (unsigned type = 0; type < 5; ++type)
+        cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_SAVING_THROW, type, type == 1 ? roll + 1 : 0);
+    game.vm.seed = s;
+    CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gazes...") && game.effects.rolls.save_roll == roll && game.effects.rolls.save_type == 1);
+    CHECK(!game.effects.rolls.save_made && LOGGED("is turned to stone"));
+    CHECK(cok_combat_field_word(R, gazes_v->record, COK_FIELD_STATUS) == 7);
+    battle_clear();
 }
 
 /* 78e4:0b50's reflection: the holder with 0x3b and the victim with 0x48 ("reflects it!", said by the victim; the missile back),
@@ -14828,6 +14860,8 @@ static void test_gazes_paralyse(void)
     (void)gazes_seed(0x72, 0, 0x7e, 4, 5, false);
     CHECK(LOGGED("Unaffected") && cok_character_find_effect(gazes_v, 0x34) == NULL && game.effects.rolls.save_roll != 0);
     CHECK(cok_character_find_effect(gazes_v, 0x7e) != NULL);
+    /* 0x7e's save (78e4:2117, event 0x0c) sees the type 0x10 written at 1c59 before the save: its roll is 0x14. */
+    CHECK(game.effects.rolls.save_roll == 0x14);
     battle_clear();
 
     /* The bonus: a seed whose first save fails with a roll of 2 to 19 (the d20 of the save, drawn after the aim's draws and the
@@ -14929,6 +14963,45 @@ static void test_gazes_ally(void)
         game.vm.seed = keep;
         CHECK(cok_effects_remove(&game.effects, gazes_g, n, cases[k].id) && game.vm.status == COK_ECL_OK);
         CHECK(game.vm.seed == keep && !LOGGED("gazes..."));
+        battle_clear();
+    }
+}
+
+/* The side test itself (78e4:0b77, 1c39): the aim's caster is the selected member (DS:ad67), the side test the holder's.
+ * With the victim selected, its aim picks the holder (on the other side from the victim); target 1 is then on the
+ * holder's own side, so nothing is done: nothing said, no draw past the aim's, no save. */
+static void test_gazes_side(void)
+{
+    static const struct { uint8_t id, spell; } cases[] = {{0x3a, 0x82}, {0x72, 0x0a}};
+    for (unsigned k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_effect *n;
+        uint32_t s = 0, after = 0;
+        for (uint32_t q = 1; q <= 2000 && s == 0; ++q) {
+            bool done;
+            gazes_set(4, 5, cases[k].id, &n);
+            cok_field_set8_at(R->character, gazes_g->record, COK_FIELD_CREATURE_FLAGS, 1, 2);
+            cok_field_set8(R->character, gazes_g->record, COK_FIELD_SIZE, 1);
+            game.vm.character = gazes_v->record;
+            game.vm.seed = q;
+            CHECK(queen_targets(&game, gazes_v, cases[k].spell, true, &done));
+            if (done && game.spell_targets[1] == gazes_g) {
+                s = q;
+                after = game.vm.seed;
+            }
+        }
+        CHECK(s != 0);
+        battle_clear();
+        gazes_set(4, 5, cases[k].id, &n);
+        cok_field_set8_at(R->character, gazes_g->record, COK_FIELD_CREATURE_FLAGS, 1, 2);
+        cok_field_set8(R->character, gazes_g->record, COK_FIELD_SIZE, 1);
+        game.vm.character = gazes_v->record;
+        game.vm.seed = s;
+        game.effects.rolls.save_roll = 0;
+        CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
+        CHECK(game.spell_targets[1] == gazes_g && !LOGGED("gazes...") && game.vm.seed == after);
+        CHECK(game.effects.rolls.save_roll == 0 && game.effects.rolls.damage_type == 0);
+        CHECK(cok_character_find_effect(gazes_g, 0x34) == NULL);
+        CHECK(cok_combat_field_word(R, gazes_g->record, COK_FIELD_STATUS) != 7);
         battle_clear();
     }
 }
@@ -15252,6 +15325,7 @@ int main(void)
     test_gazes_mirror();
     test_gazes_paralyse();
     test_gazes_ally();
+    test_gazes_side();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
