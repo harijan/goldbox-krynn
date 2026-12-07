@@ -482,6 +482,12 @@ typedef enum {
     COK_FX_QUEEN_MINOR_GLOBE,       /* 0x3f (78e4:0e3e): a spell of level 3 or below with magic cancelled */
     COK_FX_QUEEN_TERRIFIED,         /* 0x78 (78e4:20ab): the damage 2 less (floored at 0), the attack roll 2 less; no flag test */
     COK_FX_QUEEN_DISPEL_EVIL,       /* 0x20 (7e76:028c): dispels an evil target that fails a type 4 save (queen_effect.c) */
+    /* part 38a: the power-0 weapons (their items' effects, readied: queen_view.c's queen_item_power) */
+    COK_FX_QUEEN_HOOPAK,            /* 0x83 (7e76:0c28): the Hoopak's bonus and range (events 4 and 0x0a); no flag test */
+    COK_FX_QUEEN_DISRUPT,           /* 0x93 (7e76:0d36): the Mace of Disruption's doubling and kill (event 4; applied_only) */
+    COK_FX_QUEEN_DRAGONLANCE,       /* 0xc8 (7e76:0ded): the Footman's Dragonlance's damage on a dragon (event 4) */
+    COK_FX_QUEEN_DRAGON_SLAYER,     /* 0xd6 (7e76:0e24): the Dragon Slayer's damage and roll (events 4 and 0x0b) */
+    COK_FX_QUEEN_VORPAL,            /* 0x73 (7e76:0b74): the vorpal blade's beheading on a critical (event 2; applied_only) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

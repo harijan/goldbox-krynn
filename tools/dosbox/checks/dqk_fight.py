@@ -244,7 +244,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
-                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder", "worn")
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
+                 "worn", "weapons")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -9597,6 +9598,63 @@ def worn(v, work, opts):
     worn_speed(v, work, sharkmen, plain, opts)
 
 
+# Part 38a (the power-0 weapons: 7e76:0c28 (0x83, the Hoopak), 0d36 (0x93, the Mace of Disruption), 0ded (0xc8, the Dragonlance),
+# 0e24 (0xd6, the Dragon Slayer), with 0b74 (0x73, the vorpal blade) only if a strike is a critical), the flow weapons. Each case
+# is an item's effect on BALTHIR's node 1 (what readying the item adds: queen_view's queen_item_power), his strike at the second
+# monster by Aim's Target (mages_strike), and the next menu (WALKER's) against eclplay's stop after the same keys. The draws
+# past BALTHIR's menu and the RandSeed there, the second monster's hit points before and after the strike (record 7), and a
+# kill's status and inactivity, are the original's (measured 2026-12-07, the scoping probes). The undead case's baseline is the
+# same strike with no effect (node 1 unchanged, measured 60 -> 57): with the mace the strike takes 60 -> 53, seven, not the
+# baseline's three doubled. That fits the doubled word (14) halved by SKEL WARRIOR's own 0x42 for a struck item of type 7 <= 1
+# (type7_half, ported): the halving is inferred from the numbers, not measured on its own. The vorpal (0x73) strike at SKEL
+# WARRIOR matched the baseline (60 -> 57, not killed): no critical there, so 0x73 is left to the repo tests.
+WEAPON_SECOND = 7                       # the second monster's record (SHARKMAN 2's place)
+WEAPON_ACTIVE = 0x18B                   # a record's active byte (0 for one who is down)
+WEAPON_STATUS = 0x64                    # a record's status byte (6 killed, 8 disrupted)
+WEAPON_SHARKMAN, WEAPON_FIRESHADOW, WEAPON_SKEL, WEAPON_RED, WEAPON_BLACK = 64, 40, 24, 45, 46
+# name, node 1's effect (0: none), the monster, the draws past BALTHIR's menu and the RandSeed there, the hit points before
+# and after the strike, the status after a kill (None: not killed)
+WEAPON_CASES = (
+    ("hoopak", 0x83, WEAPON_SHARKMAN, (6, 0x35E90FF0), (78, 66), None),
+    ("slayer_fire", 0xD6, WEAPON_RED, (4, 0x1AD549DA), (88, 75), None),
+    ("slayer", 0xD6, WEAPON_BLACK, (7, 0x06787DB1), (64, 28), None),
+    ("lance", 0xC8, WEAPON_RED, (14, 0x5A5D8AE8), (88, 0), 6),
+    ("disrupt", 0x93, WEAPON_FIRESHADOW, (15, 0xE3A9DB89), (62, 0), 8),
+    ("undead", 0x93, WEAPON_SKEL, (4, 0x1AD549DA), (60, 53), None),
+    ("undead_none", 0, WEAPON_SKEL, (4, 0x1AD549DA), (60, 57), None),
+)
+
+
+def weapons_strike(v, work, glb, opts, case):
+    """One case: BALTHIR's node 1 rewritten to the case's effect (none: unchanged), his strike at the second monster, and the
+    next menu's draws, RandSeed, the second monster's hit points (and its status and activity after a kill) in the original."""
+    name, effect, monster, draws, hp, status = case
+    block = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=monster)))
+    changes = {CAST_BALTHIR: {1: (effect, 0, 0xFF, 0)}} if effect else {}
+    first, s = mages_strike(v, work, block, opts, f"weapons-{name}", changes,
+                            f"BALTHIR's strike at the second monster ({name})")
+    got = L.draws(first["seed"], s["seed"])
+    before = rec_byte(first["records"][WEAPON_SECOND], HIT_POINTS)
+    after = rec_byte(s["records"][WEAPON_SECOND], HIT_POINTS)
+    print(f"measured (weapons, {name}): {got} draws, RandSeed {s['seed']:#x}; hit points {before} -> {after}", flush=True)
+    v.check((got, s["seed"]) == draws, f"the original's RandSeed at WALKER's menu after BALTHIR's strike ({name}) is "
+            f"{draws[0]} draws past his, at {draws[1]:#x}", f"{got} draws, {s['seed']:#x}")
+    v.check((before, after) == hp, f"the second monster (record {WEAPON_SECOND}) goes {hp[0]} -> {hp[1]} at the strike ({name}) "
+            "in the original", f"{before} -> {after}")
+    if status is not None:
+        st, act = rec_byte(s["records"][WEAPON_SECOND], WEAPON_STATUS), rec_byte(s["records"][WEAPON_SECOND], WEAPON_ACTIVE)
+        v.check(st == status and act == 0, f"the second monster is killed ({name}: status {status}, inactive) in the original",
+                f"status {st}, active {act}")
+
+
+def weapons(v, work, opts):
+    """Part 38a's flow weapons: the Hoopak, the Dragon Slayer (a dragon holding 0x54 and one without), the Dragonlance, the Mace
+    of Disruption (against FIRESHADOW, and an undead SKEL WARRIOR) against eclplay's stops after BALTHIR's strikes."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    for case in WEAPON_CASES:
+        weapons_strike(v, work, glb, opts, case)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -9754,6 +9812,8 @@ def main():
         beholder(v, work, opts)
     if "worn" in flows:
         worn(v, work, opts)
+    if "weapons" in flows:
+        weapons(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()

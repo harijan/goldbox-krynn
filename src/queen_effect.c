@@ -2916,6 +2916,185 @@ static bool worn_dispel(cok_adventure *game, cok_character *c)
     return cok_arena_say(game, t, "resists dispel evil", 10, true);
 }
 
+/* part 38a: the power-0 weapons: the Hoopak (0x83), the Mace of Disruption (0x93), the Footman's Dragonlance (0xc8), the
+ * Long Sword +3 Dragon Slayer (0xd6) and the vorpal Long Sword (0x73). The statics are weapons_ named (sibling sub-parts).
+ * Each is an item's effect (+0x37) with power 0 (queen_view.c's queen_item_power): the item adds it when readied. */
+
+/* The holder's readied weapon (+0x0c, the slot 0 item, not its ammunition): NULL where none is readied. */
+static const uint8_t *weapons_readied(const cok_character *c)
+{
+    size_t weapon = c->slots[0];
+    if (weapon == 0 || weapon > c->item_count) return NULL;
+    return c->items[weapon - 1];
+}
+
+/* 7e76:0c28 (0x83, the Hoopak; ev 4 and 0x0a: the attacker's damage roll and its attack roll; no flag test). In a battle the
+ * holder's target is measured (51c2:0b26, from the holder) and the holder's THAC0 (+0x18d) is set to its base (+0x87). Within
+ * 1 square: 1d6 (counted) plus the strength damage bonus, the readied weapon's bonus (+0x30, unsigned: a cursed 0xff adds
+ * 255) and 2 go into the damage word, and the strength hit bonus is added to the THAC0; else 1d4 plus the bonus and 1, and
+ * the dexterity missile bonus is added to the THAC0. No readied weapon: the bonus is the routine's uninitialised local
+ * ([bp-1], read at both branches), undefined: a stop, cited. A NULL target goes to the measure as it is (the hook takes it). */
+static bool weapons_hoopak(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0c28");
+    if (cr == NULL) return false;
+    char why[200] = "";
+    uint8_t d = 0;
+    if (!game->effects.distance(&game->effects, c->record, cr->target, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    cok_field_set8(L, c->record, COK_FIELD_THAC0, cok_field_u8(L, c->record, COK_FIELD_BASE_THAC0));
+    const uint8_t *weapon = weapons_readied(c);
+    if (weapon == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0c28 adds the readied weapon's bonus, an uninitialised "
+                                                    "local, with none readied");
+        return false;
+    }
+    int bonus = weapon[rules->item_record.bonus];
+    int8_t strength = 0, hit = 0;
+    if (d < 2) {
+        if (!cok_character_strength_bonus(c->record, rules, true, &strength, why, sizeof why)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+            return false;
+        }
+        int dice = cok_dice_count(&game->vm.seed, 1, 6, &r->dice);
+        set_damage(game, (int16_t)(uint16_t)(dice + strength + bonus + 2));
+        if (!cok_character_strength_bonus(c->record, rules, false, &hit, why, sizeof why)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+            return false;
+        }
+        cok_field_add8(L, c->record, COK_FIELD_THAC0, hit);
+    } else {
+        int dice = cok_dice_count(&game->vm.seed, 1, 4, &r->dice);
+        set_damage(game, (int16_t)(uint16_t)(dice + bonus + 1));
+        cok_field_add8(L, c->record, COK_FIELD_THAC0, cok_character_dexterity_missile(c->record, rules));
+    }
+    return true;
+}
+
+/* 7e76:0d36 (0x93, the Mace of Disruption; ev 4; applied_only). In a battle, the target (the holder's combat record's, read
+ * with no test). An undead target (+0xc7 & 0x20) takes the damage word doubled, no draw. Else the kill (148f:00d4, status 8,
+ * "is disrupted") when its +0x5c word is not 0, or when the target holds 0xc6 (the FIRESHADOW's ray) and a d2 (drawn only
+ * then) comes up 1; a 2 leaves the word test. No kill, no word. The NULL target is read through NULL: a stop. */
+static bool weapons_disrupt(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0d36");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0d4f", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0d60 reads the target's creature flags through NULL");
+        return false;
+    }
+    if ((cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 0) & 0x20) != 0) {
+        set_damage(game, (int16_t)(uint16_t)((uint16_t)r->amount16 << 1));
+        return true;
+    }
+    /* The +0x5c word (COK_FIELD_UNDEAD, an int in Dark Queen's records). */
+    bool kill = cok_combat_field_word(rules, t->record, COK_FIELD_UNDEAD) != 0;
+    if (cok_character_find_effect(t, 0xc6) != NULL) {
+        uint8_t d = cok_dice(&game->vm.seed, 1, 2);
+        kill = d == 1 || kill;
+    }
+    if (!kill) return true;
+    return cok_combat_kill(game, t, 8, "is disrupted");
+}
+
+/* 7e76:0ded (0xc8, the Footman's Dragonlance; ev 4; no flag test). In a battle, a target with the dragon flag (+0xc8 & 0x80)
+ * takes the holder's hit points (+0x198, a byte) as the damage word. A NULL target is read through NULL: a stop. */
+static bool weapons_lance(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0df0");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0df0", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0df9 reads the target's creature flags through NULL");
+        return false;
+    }
+    if ((cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x80) != 0)
+        set_damage(game, (int16_t)cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS));
+    return true;
+}
+
+/* 7e76:0e24 (0xd6, the Long Sword +3 Dragon Slayer; events 4 and 0x0b; no flag test). In a battle. If the holder is the
+ * selected member (DS:ad67: the attacker at event 4) and its target is a dragon (+0xc8 & 0x80): a target holding 0x54 (the RED
+ * DRAGON's breath) takes 6 more on the damage word, and any other takes 3d12 (counted) plus the holder's strength damage
+ * bonus plus 6 in place of it. Else, the selected member (the attacker, at event 0x0b) being a dragon adds 3 to the attack
+ * roll (DS:bec5). That write has no effect: every caller of event 0x0b (52db:1588, 7fd8:38cc, 849a:123f; attack.c's
+ * event 0x0b before cok_combat_hit) then calls 148f:1771, whose d20 overwrites DS:bec5 (148f:1799). Ported as read. With the
+ * holder selected, a NULL target is read through NULL; with none selected the other branch reads 0000:00c8. */
+static bool weapons_slayer(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    cok_character *sel = selected_member(game);
+    if (sel == c) {
+        cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0e31");
+        if (cr == NULL) return false;
+        cok_character *t;
+        if (!hit_target(game, cr->target, "dqk 7e76:0e31", &t)) return false;
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0e57 reads the target's creature flags through NULL");
+            return false;
+        }
+        if ((cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x80) == 0) return true;
+        if (cok_character_find_effect(t, 0x54) != NULL) {
+            set_damage(game, (int16_t)(r->amount16 + 6));
+            return true;
+        }
+        int dice = cok_dice_count(&game->vm.seed, 3, 12, &r->dice);
+        int8_t strength = 0;
+        char why[200] = "";
+        if (!cok_character_strength_bonus(c->record, rules, true, &strength, why, sizeof why)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+            return false;
+        }
+        set_damage(game, (int16_t)(uint16_t)(dice + strength + 6));
+        return true;
+    }
+    if (sel == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0eaa reads the selected member's creature flags (DS:ad67) "
+                                                    "with none selected (0000:00c8)");
+        return false;
+    }
+    if ((cok_field_u8_at(L, sel->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x80) != 0)
+        r->attack_roll = (uint8_t)(r->attack_roll + 3);
+    return true;
+}
+
+/* 7e76:0b74 (0x73, the vorpal Long Sword; ev 2: the attacker after its blow; applied_only). In a battle, on a critical
+ * (rolls.critical, DS:c6b9), a target without +0xc8 & 0x20 is beheaded: "is beheaded", status 6 (148f:00d4). A NULL target
+ * is read through NULL: a stop. */
+static bool weapons_vorpal(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (game->vm.mode != 5 || !game->effects.rolls.critical) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0b8e");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0b8e", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0b9f reads the target's creature flags through NULL");
+        return false;
+    }
+    if ((cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x20) != 0) return true;
+    return cok_combat_kill(game, t, 6, "is beheaded");
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -3202,6 +3381,18 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return worn_terrified(game);
     case COK_FX_QUEEN_DISPEL_EVIL:
         return worn_dispel(game, c);
+    /* part 38a: the power-0 weapons: the Hoopak 0x83, the Mace of Disruption 0x93, the Footman's Dragonlance 0xc8, the
+     * Long Sword +3 Dragon Slayer 0xd6 and the vorpal Long Sword 0x73 */
+    case COK_FX_QUEEN_HOOPAK:
+        return weapons_hoopak(game, c);
+    case COK_FX_QUEEN_DISRUPT:
+        return weapons_disrupt(game, c);
+    case COK_FX_QUEEN_DRAGONLANCE:
+        return weapons_lance(game, c);
+    case COK_FX_QUEEN_DRAGON_SLAYER:
+        return weapons_slayer(game, c);
+    case COK_FX_QUEEN_VORPAL:
+        return weapons_vorpal(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

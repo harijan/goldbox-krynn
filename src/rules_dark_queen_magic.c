@@ -489,7 +489,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x70] = {0x1b39, COK_FX_QUEEN_FIRE_SHIELD, .applied_only = true}, /* 78e4:1b39: the fire shield (queen_effect.c) */
     [0x71] = {0x1bd5, COK_FX_MISSING, "dqk 78e4:1bd5"},
     [0x72] = {0x1c12, COK_FX_MISSING, "dqk 78e4:1c12"},
-    [0x73] = {0x0b74, COK_FX_MISSING, "dqk 7e76:0b74"},
+    [0x73] = {0x0b74, COK_FX_QUEEN_VORPAL, .applied_only = true}, /* 7e76:0b74: the vorpal blade's beheading (queen_effect.c) */
     [0x74] = {0x1df6, COK_FX_MISSING, "dqk 78e4:1df6"},
     [0x75] = {0x10a3, COK_FX_QUEEN_BEHOLDER}, /* 52db:4fd1 through 2d99:10a3: the BEHOLDER's rays (part 37i) */
     [0x76] = {0x2025, COK_FX_ARMOUR, .value = 0xfc}, /* 78e4:2025: AC and AC behind 4 worse, no flag test (not applied_only) */
@@ -505,7 +505,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x80] = {0}, /* no store fills it */
     [0x81] = {0x0bc0, COK_FX_MISSING, "dqk 7e76:0bc0"},
     [0x82] = {0x2128, COK_FX_MISSING, "dqk 78e4:2128"},
-    [0x83] = {0x0c28, COK_FX_MISSING, "dqk 7e76:0c28"},
+    [0x83] = {0x0c28, COK_FX_QUEEN_HOOPAK}, /* 7e76:0c28: the Hoopak's bonus and range (queen_effect.c); no flag test */
     [0x84] = {0x213a, COK_FX_QUEEN_PARALYZE}, /* 78e4:213a: the GHAST's paralysis (0000), no flag test */
     [0x85] = {0x2152, COK_FX_QUEEN_MINION_BURST}, /* 78e4:2152: the FIRE MINION's burst (queen_effect.c); no event list holds it */
     [0x86] = {0x2214, COK_FX_QUEEN_COLD_DOUBLE}, /* 78e4:2214: the cold damage doubled (queen_effect.c); no flag test */
@@ -521,7 +521,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x90] = {0}, /* no store fills it */
     [0x91] = {0x0d07, COK_FX_MISSING, "dqk 7e76:0d07"},
     [0x92] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
-    [0x93] = {0x0d36, COK_FX_MISSING, "dqk 7e76:0d36"},
+    [0x93] = {0x0d36, COK_FX_QUEEN_DISRUPT, .applied_only = true}, /* 7e76:0d36: the Mace of Disruption (queen_effect.c) */
     [0x94] = {0x250b, COK_FX_QUEEN_NAUSEATED}, /* 78e4:250b: the attack roll 2 worse (queen_effect.c); no flag test */
     [0x95] = {0x2515, COK_FX_MISSING, "dqk 78e4:2515"},
     [0x96] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
@@ -580,7 +580,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xc5] = {0x4596, COK_FX_QUEEN_SHADOW_SKIN}, /* 78e4:4596: the shadow's skin (queen_effect.c); no flag test */
     [0xc6] = {0x45e2, COK_FX_QUEEN_SHADOW_RAY}, /* 78e4:45e2: the FIRESHADOW's ray (queen_effect.c); no flag test */
     [0xc7] = {0x4830, COK_FX_QUEEN_KAPAK_VENOM}, /* 78e4:4830: the KAPAK's venom (queen_effect.c); no flag test */
-    [0xc8] = {0x0ded, COK_FX_MISSING, "dqk 7e76:0ded"},
+    [0xc8] = {0x0ded, COK_FX_QUEEN_DRAGONLANCE}, /* 7e76:0ded: the Footman's Dragonlance (queen_effect.c); no flag test */
     [0xc9] = {0x4873, COK_FX_QUEEN_GREEN_TOUCH}, /* 78e4:4873: the green touch (queen_effect.c); no flag test */
     [0xca] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: BALDRIC, paralysis or cold cone (part 37's id, ported here) */
     [0xcb] = {0x425b, COK_FX_MISSING, "dqk 78e4:425b"},
@@ -594,7 +594,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xd3] = {0x4def, COK_FX_QUEEN_ANEMONE_STING}, /* 78e4:4def: the ANEMONE's sting (queen_effect.c); no flag test */
     [0xd4] = {0x4e63, COK_FX_QUEEN_ANEMONE_ACID}, /* 78e4:4e63: the acid on the ANEMONE's striker (queen_effect.c, effect.c); no flag test */
     [0xd5] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
-    [0xd6] = {0x0e24, COK_FX_MISSING, "dqk 7e76:0e24"},
+    [0xd6] = {0x0e24, COK_FX_QUEEN_DRAGON_SLAYER}, /* 7e76:0e24: the Long Sword +3 Dragon Slayer (queen_effect.c); no flag test */
     [0xd7] = {0x4ee7, COK_FX_MISSING, "dqk 78e4:4ee7"},
     [0xd8] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xd9] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
