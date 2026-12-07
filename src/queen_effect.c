@@ -2893,7 +2893,9 @@ static bool weapons_lance(cok_adventure *game, cok_character *c)
  * selected member (DS:ad67: the attacker at event 4) and its target is a dragon (+0xc8 & 0x80): a target holding 0x54 (the RED
  * DRAGON's breath) takes 6 more on the damage word, and any other takes 3d12 (counted) plus the holder's strength damage
  * bonus plus 6 in place of it. Else, the selected member (the attacker, at event 0x0b) being a dragon adds 3 to the attack
- * roll. With the holder selected, a NULL target is read through NULL; with none selected the other branch reads 0000:00c8. */
+ * roll (DS:bec5). That write has no effect: every caller of event 0x0b (52db:1588, 7fd8:38cc, 849a:123f; attack.c's
+ * event 0x0b before cok_combat_hit) then calls 148f:1771, whose d20 overwrites DS:bec5 (148f:1799). Ported as read. With the
+ * holder selected, a NULL target is read through NULL; with none selected the other branch reads 0000:00c8. */
 static bool weapons_slayer(cok_adventure *game, cok_character *c)
 {
     const cok_rules *rules = cok_game_rules(game);

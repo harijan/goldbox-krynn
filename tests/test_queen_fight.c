@@ -14765,6 +14765,16 @@ static void test_weapons_hoopak(void)
         CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
         CHECK(game.effects.rolls.amount16 == die + sdam + 255 + 2 && game.vm.seed == x);
     }
+    /* Many seeds a square off: the die is a d6 (one seed alone cannot tell it from a d4). */
+    weapons_ready(a, 2);
+    for (uint32_t s = 1; s <= 64; ++s) {
+        uint32_t x = s * 0x9e3779b9u;
+        uint8_t die = cok_dice(&x, 1, 6);
+        game.vm.seed = s * 0x9e3779b9u;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == die + sdam + 2 + 2 && game.vm.seed == x);
+    }
     battle_clear();
     /* Two squares off (the target at 7, 5): 1d4 + the bonus + 1, the THAC0 the base plus the dexterity bonus. */
     weapons_holder(&a, &t, 7, 0x83);
@@ -14778,6 +14788,15 @@ static void test_weapons_hoopak(void)
         CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
         CHECK(game.effects.rolls.amount16 == die + 2 + 1 && game.vm.seed == x);
         CHECK(cok_field_u8(R->character, a->record, COK_FIELD_THAC0) == (uint8_t)(10 + dex));
+    }
+    /* Many seeds two squares off: the die is a d4. */
+    for (uint32_t s = 1; s <= 64; ++s) {
+        uint32_t x = s * 0x9e3779b9u;
+        uint8_t die = cok_dice(&x, 1, 4);
+        game.vm.seed = s * 0x9e3779b9u;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == die + 2 + 1 && game.vm.seed == x);
     }
     /* No readied weapon: a stop, cited. */
     weapons_holder(&a, &t, 6, 0x83);
@@ -14845,6 +14864,12 @@ static void test_weapons_disrupt(void)
     cok_combat_set_field_word(R, t->record, COK_FIELD_UNDEAD, 1);
     game.effects.rolls.amount16 = 7;
     game.vm.seed = 99;
+    /* Outside a battle first: nothing. */
+    game.vm.mode = 0;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is disrupted") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) != 8);
+    game.vm.mode = 5;
     b_reset();
     CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("is disrupted") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 8);
@@ -14953,6 +14978,14 @@ static void test_weapons_slayer(void)
     CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.amount16 == three + sdam + 6 && game.vm.seed == x);
     CHECK(game.effects.rolls.attack_roll == 10);
+    /* Outside a battle: nothing, no draw. */
+    game.vm.mode = 0;
+    game.effects.rolls.amount16 = 5;
+    game.vm.seed = 1234;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 5 && game.vm.seed == 1234);
+    game.vm.mode = 5;
     /* With 0x54 on the dragon: 6 more on the word, no draw. */
     CHECK(cok_character_add_effect(t, 0x54, 0, 0, false) != NULL);
     game.effects.rolls.amount16 = 5;
