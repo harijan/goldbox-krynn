@@ -17316,6 +17316,45 @@ static void test_blast_zap(void)
     battle_clear();
 }
 
+/* 78e4:317f and 3441's dice pinned by the seed (the values eclplay gives from RandSeed 0x1234567 and 0x7654321: the blast flow
+ * checks the same routines' draws against the original), the stun's immunity by 0x98 and by 0xa0 (each on its own fixture: B
+ * beside H with C, inactive, both saves failed), and the pending guard last (849a:000c clears DS:bebd, the damage type, with its lists
+ * empty). */
+enum { BLAST_EXACT_HP = 48, BLAST_EXACT_ZAP_HP = 56 };
+
+static void test_blast_exact(void)
+{
+    const uint8_t immune[] = {0, 0x98, 0xa0};
+    for (size_t k = 0; k < sizeof immune; ++k) {
+        battle_clear();
+        game.vm.mode = 5;
+        cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+        cok_character *h = spore_member('H', 5, 5, 0);
+        cok_character *b = spore_member('B', 4, 5, 1);
+        cok_character *c = spore_member('C', 5, 6, 1); /* inactive: skipped before its dice (78e4:326c) */
+        cok_field_set8(R->character, c->record, COK_FIELD_ACTIVE, 0);
+        sea_fail(b);
+        sea_fail(c);
+        if (immune[k] != 0) CHECK(cok_character_add_effect(b, immune[k], 0, 0xff, false) != NULL);
+        cok_effect *e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+        game.vm.status = COK_ECL_OK;
+        game.vm.seed = 0x1234567u;
+        game.effects.rolls.damage_type = 0x33;
+        log_text[0] = '\0';
+        CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+        CHECK(blast_hp(b) == BLAST_EXACT_HP && blast_hp(c) == 60 && cok_character_find_effect(c, 0x35) == NULL);
+        CHECK((cok_character_find_effect(b, 0x35) == NULL) == (immune[k] != 0));
+        CHECK(LOGGED("is stunned") == (immune[k] == 0));
+        CHECK(game.effects.rolls.damage_type == 0);
+    }
+    cok_character *h, *a, *b;
+    zap_fight(&h, &a, &b);
+    game.vm.seed = 0x7654321u;
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(blast_hp(b) == BLAST_EXACT_ZAP_HP && h->combat->initiative == 0);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -17689,6 +17728,7 @@ int main(void)
     test_blast_explodes();
     test_blast_flag0();
     test_blast_zap();
+    test_blast_exact();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
