@@ -472,6 +472,16 @@ typedef enum {
     /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
     COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
                                        (event 0x0e); no flag test */
+    /* part 38b: the worn items (0x3d, 0x59, 0x4a, 0x4e, 0x45) and the spells' guards (0x25, 0x3f, 0x78, 0x20) */
+    COK_FX_QUEEN_FIRE_RESIST,       /* 0x3d (78e4:0d99): the fire damage less 2 a pass, floored at the dice; cancelled unless magic */
+    COK_FX_QUEEN_DISPLACED,         /* 0x59 (78e4:12f3): the first attack in a battle misses (the attack roll 0xff) */
+    COK_FX_QUEEN_SPEED,             /* 0x4a (78e4:10e0): the movement doubled at the round's start */
+    COK_FX_QUEEN_LUCK,              /* 0x4e (78e4:1106): the save roll 1 better (no list holds it; only its removal runs) */
+    COK_FX_QUEEN_ANIMAL_HIDE,       /* 0x45 (78e4:0f33): the attack roll 4 less when the holder's flags hold 0x45 and no 0x18 */
+    COK_FX_QUEEN_BLINK,             /* 0x25 (7e76:058c): untargetable and the attack roll 0xff, when the combat block's word +3 is 0 */
+    COK_FX_QUEEN_MINOR_GLOBE,       /* 0x3f (78e4:0e3e): a spell of level 3 or below with magic cancelled */
+    COK_FX_QUEEN_TERRIFIED,         /* 0x78 (78e4:20ab): the damage 2 less (floored at 0), the attack roll 2 less; no flag test */
+    COK_FX_QUEEN_DISPEL_EVIL,       /* 0x20 (7e76:028c): dispels an evil target that fails a type 4 save (queen_effect.c) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

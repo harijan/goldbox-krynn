@@ -14698,6 +14698,301 @@ static void test_beholder_kept(void)
     battle_clear();
 }
 
+/* A spell (1 to 0x7f) of the given level (queen_spell_byte's level byte), 0 for none. */
+static unsigned spell_at_level(unsigned level)
+{
+    for (unsigned s = 1; s < 0x80; ++s)
+        if (queen_spell_byte(&game, (uint8_t)s, 2) == level) return s;
+    return 0;
+}
+
+/* part 38b: 0x3d (78e4:0d99, fire resistance; ev 6; applied_only). A fire damage (bit 1) above 0 is worn down 2 a pass for the
+ * dice, floored at the dice count; the save roll 4 more; a damage with no magic (8) is then cancelled (pending too). Cold, a
+ * removal and no dice: nothing (dice 0 runs no pass). Mutants: the floor at 0, the cancel on type & 8, the pass count. */
+static void test_worn_fire(void)
+{
+    cok_character *a, *t;
+    static const struct { uint8_t type, dice; int16_t amount, want; uint8_t save; } cases[] = {
+        {9, 3, 10, 4, 4}, {9, 3, 5, 3, 4}, {9, 0, 10, 10, 4}, {1, 3, 10, 0, 4}, {2, 3, 10, 10, 0}, {0, 3, 10, 10, 0},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        uc_duel(&a, &t, 0x3d, false, 0);
+        game.effects.rolls.dice = cases[k].dice;
+        set_rolls(cases[k].amount, cases[k].type, 0);
+        game.effects.rolls.pending = 0x34;
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.save_roll == cases[k].save);
+        CHECK(game.effects.rolls.pending == (cases[k].type == 1 ? 0 : 0x34));
+        uc_end();
+    }
+    /* The fire cancel on event 0x0c: the save 4 more, and the pending effect cleared with the damage. */
+    uc_duel(&a, &t, 0x3d, false, 0);
+    game.effects.rolls.dice = 1;
+    set_rolls(6, 1, 0);
+    game.effects.rolls.pending = 0x34;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0c) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0 && game.effects.rolls.pending == 0 && game.effects.rolls.save_roll == 4);
+    uc_end();
+    /* A removal: nothing (applied_only). */
+    uc_duel(&a, &t, 0x3d, true, 0);
+    game.effects.rolls.dice = 3;
+    set_rolls(10, 9, 0);
+    CHECK(cok_effects_remove(&game.effects, t, NULL, 0x3d) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 10 && game.effects.rolls.save_roll == 0);
+    uc_end();
+}
+
+/* part 38b: 0x59 (78e4:12f3, displacement; ev 8 and 0x10; applied_only). Round 0 with no attack roll (the set-up) clears the
+ * node's 0x10 (the high nibble). Else, a node without 0x10 makes the attack roll 0xff and sets 0x10: the first attack misses;
+ * a second leaves the roll alone. Mutants: the reset without the roll test, the roll without the 0x10 test. */
+static void test_worn_displaced(void)
+{
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x59, false, 0);
+    cok_effect *node = cok_character_find_effect(t, 0x59);
+    CHECK(node != NULL);
+    node->value = 0x1f;
+    game.effects.rolls.round = 0;
+    game.effects.rolls.attack_roll = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 8) && game.vm.status == COK_ECL_OK);
+    CHECK(node->value == 0x0f && game.effects.rolls.attack_roll == 0);
+    game.effects.rolls.round = 1;
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x10) && game.vm.status == COK_ECL_OK);
+    CHECK(node->value == 0x1f && game.effects.rolls.attack_roll == 0xff);
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x10) && game.vm.status == COK_ECL_OK);
+    CHECK(node->value == 0x1f && game.effects.rolls.attack_roll == 10);
+    /* Round 1 and a roll of 0 with no 0x10: the roll is still 0xff (the reset needs round 0). */
+    node->value = 0x0f;
+    game.effects.rolls.attack_roll = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x10) && game.vm.status == COK_ECL_OK);
+    CHECK(node->value == 0x1f && game.effects.rolls.attack_roll == 0xff);
+    uc_end();
+}
+
+/* part 38b: 0x4a (78e4:10e0, speed; ev 0x12; applied_only): the movement byte doubled at the round's start; 0x4e (78e4:1106,
+ * luck; no list holds it): the save roll 1 more when run directly, and its removal is a no-op. Mutants: the movement once only,
+ * luck's removal running. */
+static void test_worn_speed(void)
+{
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x4a, false, 0);
+    game.effects.rolls.movement = 3;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x12) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.movement == 6);
+    uc_end();
+    uc_duel(&a, &t, 0x4a, true, 0);
+    game.effects.rolls.movement = 3;
+    CHECK(cok_effects_remove(&game.effects, t, NULL, 0x4a) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.movement == 3);
+    uc_end();
+    uc_duel(&a, &t, 0x4e, false, 0);
+    cok_effect *node = cok_character_find_effect(t, 0x4e);
+    CHECK(node != NULL);
+    set_rolls(0, 0, 7);
+    CHECK(cok_dark_queen_effect(&game, COK_FX_QUEEN_LUCK, false, node, t) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_roll == 8);
+    uc_end();
+    uc_duel(&a, &t, 0x4e, true, 0);
+    set_rolls(0, 0, 7);
+    CHECK(cok_effects_remove(&game.effects, t, NULL, 0x4e) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_roll == 7 && cok_character_find_effect(t, 0x4e) == NULL);
+    uc_end();
+}
+
+/* part 38b: 0x45 (78e4:0f33, invisible to animals; ev 1 and 0x10; applied_only). The holder's creature flags (+0xc7) hold 0x40
+ * and it has no 0x18: the attack roll 4 less; with 0x18: unchanged; a party member's flags are 0, so holding 0x45 changes
+ * nothing. Mutants: the attacker's flags tested, the 0x18 test dropped. */
+static void test_worn_animal(void)
+{
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x45, false, 0);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 0, 0x40);
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.attack_roll == 6);
+    CHECK(cok_character_add_effect(t, 0x18, 0, 0, false) != NULL);
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.attack_roll == 10);
+    clear_effect(t, 0x18);
+    uc_end();
+    /* A party member (flags 0) holding 0x45: nothing. */
+    uc_duel(&a, &t, 0x45, false, 0);
+    CHECK(cok_character_add_effect(a, 0x45, 0, 0, false) != NULL);
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, a, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.attack_roll == 10);
+    uc_end();
+}
+
+/* part 38b: 0x25 (7e76:058c, blink; ev 1 and 0x10; applied_only). In a battle, a block whose word +3 (initiative, then attack
+ * slot) is 0 makes the holder untargetable (DS:ae66 1) and its attack roll 0xff. A block with an initiative or an attack slot
+ * does nothing; no block does nothing; a removal does nothing. Mutants: the block test dropped, the initiative alone. */
+static void test_worn_blink(void)
+{
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x25, false, 0);
+    cok_combat_record *keep = t->combat;
+    CHECK(keep != NULL);
+    keep->initiative = 0;
+    keep->attack_slot = 0;
+    game.effects.rolls.untargetable = 0;
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.untargetable == 1 && game.effects.rolls.attack_roll == 0xff);
+    game.effects.rolls.untargetable = 0;
+    keep->initiative = 1;
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.untargetable == 0 && game.effects.rolls.attack_roll == 10);
+    keep->initiative = 0;
+    keep->attack_slot = 1;
+    CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.untargetable == 0 && game.effects.rolls.attack_roll == 10);
+    keep->attack_slot = 0;
+    t->combat = NULL;
+    CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.untargetable == 0 && game.effects.rolls.attack_roll == 10);
+    t->combat = keep;
+    uc_end();
+    uc_duel(&a, &t, 0x25, true, 0);
+    CHECK(t->combat != NULL);
+    t->combat->initiative = 0;
+    t->combat->attack_slot = 0;
+    game.effects.rolls.untargetable = 0;
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_remove(&game.effects, t, NULL, 0x25) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.untargetable == 0 && game.effects.rolls.attack_roll == 10);
+    uc_end();
+}
+
+/* part 38b: 0x3f (78e4:0e3e, minor globe; ev 6 and 9; applied_only). A spell of level 3 or below with the magic bit (8) is
+ * cancelled; level 4 is not; the fire-type damage (1) of a level 3 spell is not; no spell is not. Mutants: the level test at
+ * 4, the magic test dropped. */
+static void test_worn_globe(void)
+{
+    cok_character *a, *t;
+    unsigned three = spell_at_level(3), four = spell_at_level(4);
+    CHECK(three != 0 && four != 0);
+    uc_duel(&a, &t, 0x3f, false, 0);
+    game.effects.rolls.spell = (uint8_t)three;
+    set_rolls(5, 8, 0);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0);
+    set_rolls(5, 8, 0);
+    game.effects.rolls.spell = (uint8_t)four;
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 5);
+    set_rolls(5, 1, 0);
+    game.effects.rolls.spell = (uint8_t)three;
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 5);
+    set_rolls(5, 8, 0);
+    game.effects.rolls.spell = 0;
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 5);
+    uc_end();
+}
+
+/* part 38b: 0x78 (78e4:20ab, terrified; ev 4 and 0x0a; no flag test). The damage word 2 less (0 at 2 or below, a negative word
+ * too), the attack roll 2 less; a removal runs it too (cok_effects_remove). Mutants: the floor at 3, the roll 2 more. */
+static void test_worn_terrified(void)
+{
+    cok_character *a, *t;
+    uc_duel(&a, &t, 0x78, false, 5);
+    CHECK(cok_effects_dispatch(&game.effects, t, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 3);
+    set_rolls(2, 0, 0);
+    CHECK(cok_effects_dispatch(&game.effects, t, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0);
+    set_rolls(-3, 0, 0);
+    CHECK(cok_effects_dispatch(&game.effects, t, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 0);
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0a) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.attack_roll == 8);
+    uc_end();
+    uc_duel(&a, &t, 0x78, true, 5);
+    CHECK(cok_effects_remove(&game.effects, t, NULL, 0x78) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 3);
+    uc_end();
+}
+
+/* part 38b: 0x20 (7e76:028c, dispel evil; ev 2 and 3; applied_only). The holder's block (none: nothing) names its target (+0x0b:
+ * none is a stop, 0000:00c7). The target's save by type 4 is always rolled. An evil target (flags bit 1) that fails is
+ * "is dispelled" (status 8) and the holder loses 0x04 and 0x20; a target that saves, or is not evil, "resists dispel evil"
+ * after its save. Mutants: the save skipped for a target not evil, the evil test inverted, the holder's removals dropped. */
+static void test_worn_dispel(void)
+{
+    cok_character *a, *t;
+    /* Evil and failed: a d20 of 5 under the type 4 throw of 10. */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 0, 1);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 10);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 0);
+    CHECK(cok_character_add_effect(a, 0x20, 0, 0, false) != NULL);
+    CHECK(cok_character_add_effect(a, 0x04, 0, 0, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 5, 5});
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is dispelled") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 8);
+    CHECK(cok_character_find_effect(a, 0x20) == NULL && cok_character_find_effect(a, 0x04) == NULL);
+    battle_clear();
+    /* Evil and saved: a d20 of 15 (at the throw of 10): "resists dispel evil", the holder keeps both. */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 0, 1);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 10);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 0);
+    CHECK(cok_character_add_effect(a, 0x20, 0, 0, false) != NULL);
+    CHECK(cok_character_add_effect(a, 0x04, 0, 0, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 15, 15});
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("resists dispel evil") && !LOGGED("is dispelled"));
+    CHECK(cok_character_find_effect(a, 0x20) != NULL && cok_character_find_effect(a, 0x04) != NULL);
+    battle_clear();
+    /* Not evil, failed: "resists dispel evil" after its save (one d20 drawn, then the say's wait as in the venom case). */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, 4, 10);
+    cok_field_set8(R->character, t->record, COK_FIELD_SAVE_BONUS, 0);
+    CHECK(cok_character_add_effect(a, 0x20, 0, 0, false) != NULL);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 5, 5});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&want, 1000);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("resists dispel evil") && !LOGGED("is dispelled") && game.vm.seed == want);
+    CHECK(cok_character_find_effect(a, 0x20) != NULL);
+    battle_clear();
+    /* A NULL target (the block's, +0x0b): read through 0000:00c7, a stop. A NULL block: nothing. */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(a, 0x20, 0, 0, false) != NULL);
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "02b8") != NULL);
+    game.vm.status = COK_ECL_OK;
+    a->combat->target = t->record;
+    cok_combat_record *keep = a->combat;
+    a->combat = NULL;
+    b_reset();
+    /* The dispatcher itself looks for 0xd4 on the attacker's target (no record here), so the handler runs directly. */
+    cok_effect *guard = cok_character_find_effect(a, 0x20);
+    CHECK(guard != NULL && cok_dark_queen_effect(&game, COK_FX_QUEEN_DISPEL_EVIL, false, guard, a) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("dispelled"));
+    a->combat = keep;
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -15012,6 +15307,15 @@ int main(void)
     test_beholder_walled();
     test_beholder_columns();
     test_beholder_kept();
+    /* part 38b: the worn items and the spells' guards */
+    test_worn_fire();
+    test_worn_displaced();
+    test_worn_speed();
+    test_worn_animal();
+    test_worn_blink();
+    test_worn_globe();
+    test_worn_terrified();
+    test_worn_dispel();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

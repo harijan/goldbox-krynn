@@ -2777,6 +2777,141 @@ static bool beholder_run(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 38b: the worn items' and the spells' guards (dqk 78e4:0d99, 12f3, 10e0, 1106, 0f33, 20ab, 0e3e, 7e76:058c, 028c). */
+
+/* 78e4:0d99 (0x3d, fire resistance; ev 6 and 0x0c; applied_only). A fire damage (type bit 1) above 0 is worn down: for each
+ * of the dice (DS:b7f4, a byte) the word is 2 less, and floored at the dice count (as a signed word). The save roll gets 4
+ * more (DS:b2e7 is a byte). A damage with no magic bit (type 8) is then cancelled (78e4:00a1(0)), so a fire attack without
+ * it does nothing to the holder: that is what the original does, kept. The byte counter wraps at 255 and never ends there
+ * (the dice come from 199e: at most the dice asked for, so no stop); at event 0x0c the damage may be stale, both run it. */
+static bool worn_fire(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 1) == 0 || (int16_t)r->amount16 <= 0) return true;
+    for (uint8_t i = 1; i <= r->dice; ++i) {
+        int16_t v = (int16_t)(r->amount16 - 2);
+        if ((int16_t)r->dice > v) v = (int16_t)r->dice;
+        set_damage(game, v);
+    }
+    r->save_roll = (uint8_t)(r->save_roll + 4);
+    if ((r->damage_type & 8) == 0) cancel(game, 0);
+    return true;
+}
+
+/* 78e4:12f3 (0x59, displacement; ev 8 and 0x10; applied_only). Round 0 with no attack roll yet (the battle's set-up): the
+ * node's high nibble (value bit 0x10, "has missed") clears. Else, while the node lacks 0x10, the attack roll is 0xff (the
+ * first attack in a battle misses) and 0x10 is set. The node is the real one (its value, +3): none is a stop. */
+static bool worn_displaced(cok_adventure *game, cok_effect *effect)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (effect == NULL) return no_node(game, 0x59, 0x12f3);
+    if (r->round == 0 && r->attack_roll == 0) {
+        effect->value &= 0x0f;
+    } else if ((effect->value & 0x10) == 0) {
+        r->attack_roll = 0xff;
+        effect->value |= 0x10;
+    }
+    return true;
+}
+
+/* 78e4:10e0 (0x4a, speed; ev 0x12; applied_only). The movement word's byte (DS:b1c6, rolls.movement) doubled again, on top of
+ * the movement the record's recompute (dark_queen_movement) already doubles: the original does both, as haste's 0x27 does. */
+static bool worn_speed(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    r->movement = (uint8_t)(r->movement * 2u);
+    return true;
+}
+
+/* 78e4:1106 (0x4e, luck; no list holds it, applied_only). The save roll one more (DS:b2e7 a byte). Reached only by a direct run:
+ * nothing runs it, and its removal is a no-op (applied_only). */
+static bool worn_luck(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    r->save_roll = (uint8_t)(r->save_roll + 1);
+    return true;
+}
+
+/* 78e4:0f33 (0x45, invisible to animals; ev 1 and 0x10; applied_only). The test is on the HOLDER's creature flags (+0xc7, the
+ * hook's [bp+6]), not the attacker's, as the original reads it: a party member's +0xc7 is 0, so for one holding 0x45 nothing
+ * happens; a monster with 0x45 in its flags does. Unless the holder has 0x18 (cok_character_find_effect, 177e:1734), the attack
+ * roll is 4 less. */
+static bool worn_animal(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_rolls *r = &game->effects.rolls;
+    if ((cok_field_u8_at(L, c->record, COK_FIELD_CREATURE_FLAGS, 0) & 0x45) == 0) return true;
+    if (cok_character_find_effect(c, 0x18) == NULL) r->attack_roll = (uint8_t)(r->attack_roll - 4);
+    return true;
+}
+
+/* 7e76:058c (0x25, blink; ev 1 and 0x10; applied_only). The holder's combat block (+0x40; none is nothing) whose word at +3
+ * is 0 (the block's initiative (+3, a byte) and attack slot (+4): both 0 is the word 0) makes the holder untargetable
+ * (rolls.untargetable, DS:ae66 = 1) and its attack roll 0xff (a miss). A block that has had its turn is not blinked. */
+static bool worn_blink(cok_adventure *game, cok_character *c)
+{
+    cok_combat_record *cr = block(c);
+    cok_rolls *r = &game->effects.rolls;
+    if (cr == NULL) return true;
+    if (cr->initiative != 0 || cr->attack_slot != 0) return true;
+    r->untargetable = 1;
+    r->attack_roll = 0xff;
+    return true;
+}
+
+/* 78e4:0e3e (0x3f, minor globe; ev 6 and 9; applied_only). A spell being cast (DS:b2ea) of level 3 or below (the level byte,
+ * unsigned) with the magic bit (type 8) is cancelled (78e4:00a1(0)); no spell, or a higher level, nothing. */
+static bool worn_globe(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (r->spell == 0 || spell_level(game) > 3) return true;
+    if ((r->damage_type & 8) != 0) cancel(game, 0);
+    return true;
+}
+
+/* 78e4:20ab (0x78, terrified; ev 4 and 0x0a; no flag test: a removal runs it too, as the original does). The damage word is 2
+ * less (floored at 0: a word at 2 or below becomes 0), and the attack roll 2 less. */
+static bool worn_terrified(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((int16_t)r->amount16 > 2) set_damage(game, (int16_t)(r->amount16 - 2));
+    else set_damage(game, 0);
+    r->attack_roll = (uint8_t)(r->attack_roll - 2);
+    return true;
+}
+
+/* 7e76:028c (0x20, dispel evil; ev 2, on the attacker after its blow, and ev 3, on the target; applied_only). The holder's
+ * combat block (none is nothing); its target (+0x0b, kept in rolls.target) is the one to dispel: a NULL target reads the
+ * target's creature flags at 0000:00c7, undefined, a stop. The target is evil by its flags' bit 1 (read before the save). It
+ * saves by type 4 with no bonus, and is always saved for (the save is rolled whatever it is). An evil target that failed
+ * the save is "dispelled" (cok_combat_kill, status 8), and the holder loses effects 4 and 0x20 (this one: nothing after the
+ * removal); any other target, evil or not, "resists dispel evil" (row 10, waited). */
+static bool worn_dispel(cok_adventure *game, cok_character *c)
+{
+    enum { DISPEL = 0x20 };
+    cok_rolls *r = &game->effects.rolls;
+    cok_combat_record *cr = block(c);
+    if (cr == NULL) return true;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:028c", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:02b8 reads the target's creature flags (+0xc7) at 0000:00c7 "
+                                                    "with no target");
+        return false;
+    }
+    r->target = cr->target;
+    bool evil = (cok_field_u8_at(cok_game_rules(game)->character, t->record, COK_FIELD_CREATURE_FLAGS, 0) & 1) != 0;
+    bool made;
+    if (!queen_save(game, t, 4, 0, &made)) return false;
+    if (evil && !made) {
+        if (!cok_combat_kill(game, t, 8, "is dispelled")) return false;
+        if (!cok_effects_remove(&game->effects, c, NULL, 4)) return cok_adventure_effect_failed(game);
+        /* This node is freed by the removal: nothing after it. */
+        return cok_effects_remove(&game->effects, c, NULL, DISPEL) || cok_adventure_effect_failed(game);
+    }
+    return cok_arena_say(game, t, "resists dispel evil", 10, true);
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -2784,7 +2919,7 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     const cok_rules_effect *h = &cok_game_rules(game)->effects.handlers[fx->running];
     cok_rolls *r = &fx->rolls;
     const cok_character_layout *L = cok_game_rules(game)->character;
-    (void)removing, (void)effect;
+    (void)removing;
     switch (kind) {
     /* effects-2: damage and rolls */
     case COK_FX_QUEEN_TYPE_CANCEL:
@@ -3044,6 +3179,25 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
     case COK_FX_QUEEN_BEHOLDER:
         return beholder_run(game, c);
+    /* part 38b: the worn items 0x3d, 0x59, 0x4a, 0x4e, 0x45 and the spells' guards 0x25, 0x3f, 0x78, 0x20 */
+    case COK_FX_QUEEN_FIRE_RESIST:
+        return worn_fire(game);
+    case COK_FX_QUEEN_DISPLACED:
+        return worn_displaced(game, effect);
+    case COK_FX_QUEEN_SPEED:
+        return worn_speed(game);
+    case COK_FX_QUEEN_LUCK:
+        return worn_luck(game);
+    case COK_FX_QUEEN_ANIMAL_HIDE:
+        return worn_animal(game, c);
+    case COK_FX_QUEEN_BLINK:
+        return worn_blink(game, c);
+    case COK_FX_QUEEN_MINOR_GLOBE:
+        return worn_globe(game);
+    case COK_FX_QUEEN_TERRIFIED:
+        return worn_terrified(game);
+    case COK_FX_QUEEN_DISPEL_EVIL:
+        return worn_dispel(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
