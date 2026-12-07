@@ -2814,8 +2814,10 @@ static bool worn_displaced(cok_adventure *game, cok_effect *effect)
     return true;
 }
 
-/* 78e4:10e0 (0x4a, speed; ev 0x12; applied_only). The movement word's byte (DS:b1c6, rolls.movement) doubled again, on top of
- * the movement the record's recompute (dark_queen_movement) already doubles: the original does both, as haste's 0x27 does. */
+/* 78e4:10e0 (0x4a, speed; ev 0x12; applied_only). The movement byte (DS:b1c6, rolls.movement) doubled. Nothing reads it after:
+ * every event 0x12 (52db:010b, the round's start) is followed by 177e:0a5f (52db:01c7), which computes DS:b1c6 afresh (its own
+ * 0x4a test doubles the record's movement, dark_queen_movement) and stores it in the block's movement. So the write is lost
+ * in the original too; ported as read. */
 static bool worn_speed(cok_adventure *game)
 {
     cok_rolls *r = &game->effects.rolls;
@@ -2846,14 +2848,16 @@ static bool worn_animal(cok_adventure *game, cok_character *c)
 }
 
 /* 7e76:058c (0x25, blink; ev 1 and 0x10; applied_only). The holder's combat block (+0x40; none is nothing) whose word at +3
- * is 0 (the block's initiative (+3, a byte) and attack slot (+4): both 0 is the word 0) makes the holder untargetable
- * (rolls.untargetable, DS:ae66 = 1) and its attack roll 0xff (a miss). A block that has had its turn is not blinked. */
+ * is 0 makes the holder untargetable (rolls.untargetable, DS:ae66 = 1) and its attack roll 0xff (a miss). Dark Queen's block
+ * word +3 is the initiative (52db:0156 writes it as a word; +4 is its high byte, 0 or 0xff by its sign: rules_dark_queen.c's
+ * initiative_high), so the word is 0 when the port's initiative is 0: a holder that has had its turn (or cannot act). The
+ * attack slot is +5 there (52db:00e1 sets it to 2 at every round's start), not part of the word. */
 static bool worn_blink(cok_adventure *game, cok_character *c)
 {
     cok_combat_record *cr = block(c);
     cok_rolls *r = &game->effects.rolls;
     if (cr == NULL) return true;
-    if (cr->initiative != 0 || cr->attack_slot != 0) return true;
+    if (cr->initiative != 0) return true;
     r->untargetable = 1;
     r->attack_roll = 0xff;
     return true;

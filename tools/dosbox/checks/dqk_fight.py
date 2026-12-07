@@ -9538,12 +9538,18 @@ def sea(v, work, opts):
 #   strike is 4 draws (0x1ad549da): the two more are the save.
 # - terrified (0x78, 78e4:20ab): BALTHIR's node 1 = 0x78, his strike at SHARKMAN 2 (record 7): the damage 2 less than the plain
 #   strike's 7, so SHARKMAN 2 loses 5 (the roll 2 worse). Measured here against the original (WORN_TERRIFIED_HP).
-# The speed (0x4a), displacement (0x59), blink (0x25) and the guards 0x3d, 0x45, 0x4e, 0x3f have no cheap fixture: repo tests only.
+# - speed (0x4a, Boots of Speed, 78e4:10e0): BALTHIR's node 1 = 0x4a, his strike at SHARKMAN 2. The routine doubles DS:b1c6 at the
+#   round's start (event 0x12, 52db:010b), but 177e:0a5f (52db:01c7) then computes DS:b1c6 afresh and stores it in the block's
+#   movement (+7): the routine's write is lost, and only 0a5f's own 0x4a test doubles the movement. So BALTHIR's block movement at
+#   his first menu is twice the terrified case's (the same fixture; 0x78 leaves the movement alone), not four times, and the rest
+#   is compared with eclplay at WALKER's menu (mages_strike). Measured here against the original (WORN_SPEED_MOVEMENT).
+# The displacement (0x59), blink (0x25) and the guards 0x3d, 0x45, 0x4e, 0x3f have no cheap fixture: repo tests only.
 WORN_MINION = 70                     # MONCHA 70, FIRE MINION (LOAD MONSTER x5), as the golem flows
 WORN_MINION_2 = 7                    # the record of FIRE MINION 2 (the second monster: CAST_SHARKMAN_2's record)
 WORN_DISPEL_DRAWS = (6, 0x35E90FF0)  # WALKER's menu: 6 draws past BALTHIR's first menu, at RandSeed 0x35e90ff0
 WORN_DISPEL_HP = (0x1B, 0x14)        # FIRE MINION 2: 27 -> 20 (the strike; nothing dispelled)
 WORN_TERRIFIED_HP = (0x4E, 0x49)     # SHARKMAN 2 (record 7): measured 0x4e -> 0x49 in the original (the strike, 5 less)
+WORN_SPEED_MOVEMENT = (24, 48)       # BALTHIR's block movement (+7) at his first menu: plain (the terrified case) 24, with 0x4a 48 (measured)
 
 
 def worn_dispel(v, work, minion, opts):
@@ -9566,16 +9572,29 @@ def worn_terrified(v, work, sharkmen, opts):
     hp = (rec_byte(first["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
     v.check(hp == WORN_TERRIFIED_HP, f"SHARKMAN 2's hit points go from {WORN_TERRIFIED_HP[0]:#x} to {WORN_TERRIFIED_HP[1]:#x} "
             "while BALTHIR is terrified, in the original", f"{hp[0]:#x} -> {hp[1]:#x}")
+    return first
+
+
+def worn_speed(v, work, sharkmen, plain, opts):
+    """BALTHIR's strike at SHARKMAN 2 with Boots of Speed (0x4a on his node 1): his block movement at his first menu is twice
+    PLAIN's (the terrified case's first menu), as 177e:0a5f doubles it; 78e4:10e0's own doubling of DS:b1c6 is overwritten."""
+    first, _ = mages_strike(v, work, sharkmen, opts, "speed", {CAST_BALTHIR: {1: (0x4A, 0, 0xFF, 0)}},
+                            "BALTHIR's strike with Boots of Speed (0x4a, SHARKMAN 2)")
+    moves = (rec_byte(plain["blocks"][CAST_BALTHIR], BLOCK_MOVEMENT), rec_byte(first["blocks"][CAST_BALTHIR], BLOCK_MOVEMENT))
+    v.check(moves == WORN_SPEED_MOVEMENT and moves[1] == 2 * moves[0], f"BALTHIR's block movement at his first menu is "
+            f"{WORN_SPEED_MOVEMENT[1]} with 0x4a, twice the plain {WORN_SPEED_MOVEMENT[0]} (once, by 177e:0a5f), in the original",
+            f"{moves[0]} -> {moves[1]}")
 
 
 def worn(v, work, opts):
     """Part 38b's flow worn: Dispel Evil on a strike at FIRE MINION 2 (worn_dispel), terrified on a strike at SHARKMAN 2
-    (worn_terrified), each against eclplay."""
+    (worn_terrified), Boots of Speed on the same strike (worn_speed), each against eclplay."""
     glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
     sharkmen = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
     minion = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=WORN_MINION)))
     worn_dispel(v, work, minion, opts)
-    worn_terrified(v, work, sharkmen, opts)
+    plain = worn_terrified(v, work, sharkmen, opts)
+    worn_speed(v, work, sharkmen, plain, opts)
 
 
 def main():

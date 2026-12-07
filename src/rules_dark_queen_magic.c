@@ -440,7 +440,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x48] = {0x10c0, COK_FX_NOTHING}, /* does nothing: retf */
     /* part 36a: 0x49 cancels the breath damage (type 0x20) on event 6, applied_only (78e4:10c5) */
     [0x49] = {0x10c5, COK_FX_QUEEN_TYPE_CANCEL, .value = 0x20, .applied_only = true},
-    [0x4a] = {0x10e0, COK_FX_QUEEN_SPEED, .applied_only = true}, /* 78e4:10e0: the movement doubled at the round's start (part 38b) */
+    [0x4a] = {0x10e0, COK_FX_QUEEN_SPEED, .applied_only = true}, /* 78e4:10e0: DS:b1c6 doubled at the round's start, overwritten by 177e:0a5f (part 38b) */
     [0x4b] = {0x07c8, COK_FX_MISSING, "dqk 7e76:07c8"},
     [0x4c] = {0x10f3, COK_FX_CANCEL, NULL, 0x22, .applied_only = true}, /* 78e4:10f3: 00a1(0x22) when added */
     [0x4d] = {0x081f, COK_FX_QUEEN_BERSERK}, /* 7e76:081f: the berserk turn at the listed[2] combatant */

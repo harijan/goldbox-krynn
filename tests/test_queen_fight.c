@@ -14699,7 +14699,7 @@ static void test_beholder_kept(void)
 }
 
 /* A spell (1 to 0x7f) of the given level (queen_spell_byte's level byte), 0 for none. */
-static unsigned spell_at_level(unsigned level)
+static unsigned worn_spell_at_level(unsigned level)
 {
     for (unsigned s = 1; s < 0x80; ++s)
         if (queen_spell_byte(&game, (uint8_t)s, 2) == level) return s;
@@ -14833,9 +14833,10 @@ static void test_worn_animal(void)
     uc_end();
 }
 
-/* part 38b: 0x25 (7e76:058c, blink; ev 1 and 0x10; applied_only). In a battle, a block whose word +3 (initiative, then attack
- * slot) is 0 makes the holder untargetable (DS:ae66 1) and its attack roll 0xff. A block with an initiative or an attack slot
- * does nothing; no block does nothing; a removal does nothing. Mutants: the block test dropped, the initiative alone. */
+/* part 38b: 0x25 (7e76:058c, blink; ev 1 and 0x10; applied_only). In a battle, a block whose word +3 (Dark Queen's initiative
+ * word; the attack slot is +5) is 0 makes the holder untargetable (DS:ae66 1) and its attack roll 0xff, whatever its attack
+ * slot (2 from every round's start, 52db:00e1). A block with an initiative (or a negative one, the word 0xffff) does nothing;
+ * no block does nothing; a removal does nothing. Mutants: the block test dropped, the attack slot tested too. */
 static void test_worn_blink(void)
 {
     cok_character *a, *t;
@@ -14853,10 +14854,16 @@ static void test_worn_blink(void)
     game.effects.rolls.attack_roll = 10;
     CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.untargetable == 0 && game.effects.rolls.attack_roll == 10);
-    keep->initiative = 0;
-    keep->attack_slot = 1;
+    keep->initiative = -1;
     CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.untargetable == 0 && game.effects.rolls.attack_roll == 10);
+    /* The attack slot (+5 in the block, 2 after the round's start) is not in the word: still blinked. */
+    keep->initiative = 0;
+    keep->attack_slot = 2;
+    CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.untargetable == 1 && game.effects.rolls.attack_roll == 0xff);
+    game.effects.rolls.untargetable = 0;
+    game.effects.rolls.attack_roll = 10;
     keep->attack_slot = 0;
     t->combat = NULL;
     CHECK(cok_effects_dispatch(&game.effects, t, 1) && game.vm.status == COK_ECL_OK);
@@ -14880,7 +14887,7 @@ static void test_worn_blink(void)
 static void test_worn_globe(void)
 {
     cok_character *a, *t;
-    unsigned three = spell_at_level(3), four = spell_at_level(4);
+    unsigned three = worn_spell_at_level(3), four = worn_spell_at_level(4);
     CHECK(three != 0 && four != 0);
     uc_duel(&a, &t, 0x3f, false, 0);
     game.effects.rolls.spell = (uint8_t)three;
@@ -14903,13 +14910,16 @@ static void test_worn_globe(void)
 }
 
 /* part 38b: 0x78 (78e4:20ab, terrified; ev 4 and 0x0a; no flag test). The damage word 2 less (0 at 2 or below, a negative word
- * too), the attack roll 2 less; a removal runs it too (cok_effects_remove). Mutants: the floor at 3, the roll 2 more. */
+ * too; 3 gives 1), the attack roll 2 less; a removal runs it too (cok_effects_remove). Mutants: the floor at 3, the roll 2 more. */
 static void test_worn_terrified(void)
 {
     cok_character *a, *t;
     uc_duel(&a, &t, 0x78, false, 5);
     CHECK(cok_effects_dispatch(&game.effects, t, 4) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.amount16 == 3);
+    set_rolls(3, 0, 0);
+    CHECK(cok_effects_dispatch(&game.effects, t, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 1);
     set_rolls(2, 0, 0);
     CHECK(cok_effects_dispatch(&game.effects, t, 4) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.amount16 == 0);
