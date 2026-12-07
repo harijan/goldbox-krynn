@@ -405,4 +405,10 @@ bool queen_throes_add(cok_adventure *game, cok_character *holder, const cok_effe
 bool queen_round_clouds(cok_adventure *game);
 bool queen_square(cok_adventure *game, cok_character *c, bool save, bool round_end);
 
+/* part 39d, the cloud spells' lay (queen_cloud.c, 7fd8:09c4: Stinking Cloud 0x22, Cloud Kill 0x5b, Blade Barrier 0x65, the
+ * handler of queen_area_handler) and the aging of the clouds (148f:2817: dispelled false at the round's end, true from Dispel
+ * Magic's clouds, 39f). False where the run stopped. */
+bool queen_cloud_lay(cok_adventure *game);
+bool queen_clouds_age(cok_adventure *game, bool dispelled);
+
 #endif

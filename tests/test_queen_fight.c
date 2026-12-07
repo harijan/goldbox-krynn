@@ -1566,6 +1566,260 @@ static void test_under_cloud(void)
     battle_clear();
 }
 
+/* battle_clear with the clouds freed (the lists are the battle's; battle_clear leaves them). */
+static void qcloud_reset(void)
+{
+    cok_cloud_free(&game.combat);
+    battle_clear();
+}
+
+/* Part 39d (queen_cloud.c): the cloud spells' lay (queen_cloud_lay, 7fd8:09c4) and the aging of combat->clouds
+ * (queen_clouds_age, 148f:2817 and its 2766 re-lay), with Dark Queen's kinds (0x1d, 0x1c, 0x1b). The map is the battle's floor;
+ * the caster is not a combatant unless a test places it (a combatant on a cell goes to the square test, which stops). */
+static uint8_t qcloud_wall(void)
+{
+    for (unsigned v = 1; v < cok_data_count(R->data, COK_DATA_TERRAIN, 0); ++v)
+        if (cok_combat_terrain(R, (uint8_t)v).cost == 0xff) return (uint8_t)v;
+    CHECK(!"no wall terrain in the table");
+    return 0;
+}
+
+/* The cell of node p's k (1-9), by the table DS:6341 and the steps. */
+static int qcloud_x(const cok_combat_cloud *p, unsigned k)
+{
+    return p->x + cok_step_x[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, k)];
+}
+
+static int qcloud_y(const cok_combat_cloud *p, unsigned k)
+{
+    return p->y + cok_step_y[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, k)];
+}
+
+static bool qcloud_on_map(int x, int y)
+{
+    return x >= 0 && x < COK_COMBAT_WIDTH && y >= 0 && y < COK_COMBAT_HEIGHT;
+}
+
+/* A caster record (not a combatant) with the spell's cell at x, y and the spell cast. */
+static cok_character *qcloud_caster(int8_t x, int8_t y, uint8_t spell)
+{
+    cok_character *a = record('A', 0, 0);
+    game.vm.character = a->record;
+    game.spell_x = x;
+    game.spell_y = y;
+    game.effects.rolls.spell = spell;
+    return a;
+}
+
+static unsigned qcloud_count(const char *text)
+{
+    unsigned n = 0;
+    for (const char *p = log_text; (p = strstr(p, text)) != NULL; p += strlen(text)) ++n;
+    return n;
+}
+
+/* 7fd8:09c4 for Stinking Cloud (4 cells, 0x1d), Cloud Kill (9, 0x1c) and Blade Barrier (4, 0x1b, rounds three times the level):
+ * the node first in the list, its caster, cell, level and rounds; each cell on the map covered and laid, the terrain under it
+ * kept (floor), the cells 5-9 of the others not; off the map (x 50 or -1) not covered; a wall kept, not covered; a body's cell
+ * kept as the body's cell says; a second cloud over the first keeps the terrain under the first (not its kind) and goes first. */
+static void test_qcloud_lay(void)
+{
+    const uint8_t wall = qcloud_wall();
+    static const struct {
+        uint8_t spell, tile, cells;
+    } kinds[] = {{0x22, 0x1d, 4}, {0x5b, 0x1c, 9}, {0x65, 0x1b, 4}};
+    for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; ++i) {
+        qcloud_reset();
+        game.combat.active = true;
+        cok_character *a = qcloud_caster(10, 10, kinds[i].spell);
+        uint8_t lv = 0;
+        CHECK(queen_spell_level(&game, kinds[i].spell, true, &lv));
+        CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+        cok_combat_cloud *p = game.combat.clouds;
+        CHECK(p != NULL && p->next == NULL && p->caster == a->record && p->x == 10 && p->y == 10);
+        CHECK(p->level == lv && p->tile == kinds[i].tile);
+        CHECK(p->age == (kinds[i].spell == 0x65 ? (uint8_t)(lv * 3) : lv));
+        for (unsigned k = 1; k <= 9; ++k) {
+            int x = qcloud_x(p, k), y = qcloud_y(p, k);
+            bool laid = k <= kinds[i].cells && qcloud_on_map(x, y);
+            CHECK(p->covered[k] == laid);
+            if (k <= kinds[i].cells && qcloud_on_map(x, y)) {
+                CHECK(p->saved[k] == COK_COMBAT_FLOOR && game.combat.cells[y][x] == kinds[i].tile);
+            } else if (qcloud_on_map(x, y)) {
+                CHECK(game.combat.cells[y][x] == COK_COMBAT_FLOOR); /* not laid */
+            }
+        }
+        qcloud_reset();
+    }
+    /* The edge: Cloud Kill at x 49 (the east cells are past the map's 50 columns) and at x 0 (the west cells are -1). */
+    qcloud_reset();
+    game.combat.active = true;
+    qcloud_caster(49, 10, 0x5b);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *p = game.combat.clouds;
+    CHECK(p != NULL && p->x == 49);
+    for (unsigned k = 1; k <= 9; ++k)
+        CHECK(p->covered[k] == qcloud_on_map(qcloud_x(p, k), qcloud_y(p, k)));
+    CHECK(!p->covered[2] && !p->covered[3] && p->covered[1]);
+    qcloud_reset();
+    game.combat.active = true;
+    qcloud_caster(0, 10, 0x5b);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    p = game.combat.clouds;
+    for (unsigned k = 1; k <= 9; ++k)
+        CHECK(p->covered[k] == qcloud_on_map(qcloud_x(p, k), qcloud_y(p, k)));
+    qcloud_reset();
+    /* A wall (cost 0xff) on cell 2 (Stinking Cloud's east cell): kept, not covered, the map keeps the wall. */
+    game.combat.active = true;
+    game.combat.cells[10][11] = wall;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    p = game.combat.clouds;
+    CHECK(!p->covered[2] && p->saved[2] == wall && game.combat.cells[10][11] == wall && p->covered[1]);
+    qcloud_reset();
+    /* A body's cell (cell 4, south: 10, 11) with the body's cell floor: the terrain kept is the body's (cok_cloud_under). */
+    game.combat.active = true;
+    game.combat.cells[11][10] = COK_COMBAT_BODY;
+    game.combat.body[0].character = game.party.count > 0 ? game.party.members[0] : NULL;
+    game.combat.body[0].x = 10;
+    game.combat.body[0].y = 11;
+    game.combat.body[0].cell = COK_COMBAT_FLOOR;
+    game.combat.bodies = 1;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    p = game.combat.clouds;
+    CHECK(p->covered[4] && p->saved[4] == COK_COMBAT_FLOOR && game.combat.cells[11][10] == 0x1d);
+    qcloud_reset();
+    /* Over the first: the second's saved terrain for the shared cells is the first's kept floor, and the second is the head. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *first = game.combat.clouds;
+    qcloud_caster(11, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *second = game.combat.clouds;
+    CHECK(second != first && second->next == first && first->next == NULL);
+    CHECK(second->saved[1] == COK_COMBAT_FLOOR && second->covered[1]);
+    CHECK(game.combat.cells[10][11] == 0x1d);
+    qcloud_reset();
+}
+
+/* A party member on the spell's centre (cell 1 of Stinking Cloud) is an occupant: the cloud is laid, then the square test
+ * runs at a step (round_end false) and the square's cloud kind 0x1d stops it, cited (148f:12ab, not yet ported). */
+static void test_qcloud_occupant(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    cok_character *a = record('A', 0, 0);
+    place(a, 10, 10);
+    cok_field_set8(R->character, a->record, COK_FIELD_ACTIVE, 1);
+    game.vm.character = a->record;
+    game.spell_x = 10;
+    game.spell_y = 10;
+    game.effects.rolls.spell = 0x22;
+    game.error[0] = '\0';
+    CHECK(!queen_cloud_lay(&game) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.error, "148f:12ab") != NULL && strstr(game.error, "the step's square") != NULL);
+    CHECK(game.combat.clouds != NULL && game.combat.clouds->covered[1]);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    qcloud_reset();
+}
+
+/* 148f:2817 (not dispelled) on a node of 3 rounds: 2, then 1, then gone at the third round's end: its cells back to the terrain
+ * kept, "The air clears a little..." once. A Blade Barrier: "The blade barrier is gone" then "The air clears a little...". A
+ * body (not taken back) on a cell takes the body's tile (0x1f). Two overlapping clouds, the first going: the second's cells are
+ * laid again (2766); the first's own cells that the second does not cover are the floor. A node of rounds 0x80 keeps and
+ * counts down to 0x7f (unsigned). */
+static void test_qcloud_age(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *p = game.combat.clouds;
+    p->age = 3;
+    log_text[0] = '\0';
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == p && p->age == 2);
+    CHECK(game.combat.pools == NULL && game.combat.cells[10][10] == 0x1d && !LOGGED("The air clears"));
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == p && p->age == 1);
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && game.combat.cells[10][11] == COK_COMBAT_FLOOR);
+    CHECK(qcloud_count("The air clears a little...") == 1 && !LOGGED("blade barrier"));
+    qcloud_reset();
+
+    /* A body on the centre when it goes: its tile (0x1f) on the cell, the others' floor. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    p = game.combat.clouds;
+    p->age = 1;
+    game.combat.body[0].character = game.party.count > 0 ? game.party.members[0] : NULL;
+    game.combat.body[0].x = 10;
+    game.combat.body[0].y = 10;
+    game.combat.body[0].cell = COK_COMBAT_FLOOR;
+    game.combat.bodies = 1;
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_BODY && game.combat.cells[10][11] == COK_COMBAT_FLOOR);
+    qcloud_reset();
+
+    /* A Blade Barrier: the blade's text first, then the air's. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x65);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    game.combat.clouds->age = 1;
+    log_text[0] = '\0';
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == NULL);
+    const char *blade = strstr(log_text, "The blade barrier is gone");
+    const char *air = strstr(log_text, "The air clears a little...");
+    CHECK(blade != NULL && air != NULL && blade < air);
+    qcloud_reset();
+
+    /* Two overlapping clouds: (10, 10) with age 1 goes; the second at (11, 10) (age 5) keeps its cells, laid again. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *first = game.combat.clouds;
+    first->age = 1;
+    qcloud_caster(11, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *second = game.combat.clouds;
+    second->age = 5;
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == second && second->next == NULL);
+    /* map rows are y: (10, 10) and (10, 11) are the first's alone (floor); (11, 10) and (11, 11) are the second's again */
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && game.combat.cells[11][10] == COK_COMBAT_FLOOR);
+    CHECK(game.combat.cells[10][11] == 0x1d && game.combat.cells[11][11] == 0x1d);
+    qcloud_reset();
+
+    /* An unsigned count: a node of 0x80 rounds keeps (no signed test) and counts down. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    game.combat.clouds->age = 0x80;
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds != NULL && game.combat.clouds->age == 0x7f);
+    qcloud_reset();
+}
+
+/* queen_clouds_age (dispelled true, Dispel Magic's, 39f's): a node marked 0xff goes, its cells back; the others keep their
+ * rounds (no count down). */
+static void test_qcloud_dispel(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *gone = game.combat.clouds;
+    gone->age = 0xff;
+    qcloud_caster(20, 10, 0x5b);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *kept = game.combat.clouds;
+    kept->age = 4;
+    CHECK(queen_clouds_age(&game, true) && game.combat.clouds == kept && kept->next == NULL && kept->age == 4);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && game.combat.cells[10][20] == 0x1c);
+    CHECK(queen_clouds_age(&game, true) && game.combat.clouds == kept && kept->age == 4);
+    qcloud_reset();
+}
+
 /* Battle-only effects (148f:1b66 = cok_combat_battle_only): the list's effect goes, and berserk
  * with the NPC's byte 0xb3 turns the record back to the party (hostile word 0); not without. Leaving
  * (148f:1a69 = cok_combat_leave): inactive, its status, hit points 0 (unless it runs, 3), it leaves
@@ -2144,9 +2398,10 @@ static void test_plain_apply(void)
         bool d4 = id == 0x6d || id == 0x75 || id == 0x7b; /* queen_band_d.c's d4 */
         bool d5 = id == 0x78 || id == 0x79; /* queen_band_d.c's d5 */
         bool d6 = id == 0x7e || id == 0x71; /* queen_band_d.c's d6 */
+        bool cl = id == 0x22 || id == 0x5b || id == 0x65; /* part 39d: queen_cloud.c's lay (queen_area.c's switch) */
         CHECK((queen_spell_handler((uint8_t)id) != NULL) ==
               (plain || a2 || id == 0x03 || id == 0x0f || a3 || b2 || b3 || id == 0x5c || id == 0x7c || c1 || c2 || c3 ||
-               c4 || c5 || c6 || c7 || d1 || d2 || d3 || d4 || d5 || d6)); /* 0x5c: band b4, 0x7c: b5 */
+               c4 || c5 || c6 || c7 || d1 || d2 || d3 || d4 || d5 || d6 || cl)); /* 0x5c: band b4, 0x7c: b5 */
     }
     CHECK(queen_spell_handler(0x4b) == NULL); /* Raise Dead: 7fd8:219f, unported (the tests' stand-in for Monster Summoning) */
     cok_character *a, *t;
@@ -17854,6 +18109,10 @@ int main(void)
     test_kill_dqk();
     test_kill_off_view();
     test_under_cloud();
+    test_qcloud_lay();
+    test_qcloud_occupant();
+    test_qcloud_age();
+    test_qcloud_dispel();
     test_battle_only_leave_place();
     test_flash_draws();
     test_caster_level();

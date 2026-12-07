@@ -488,15 +488,15 @@ static void test_round_end(void)
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
 
-    /* The round's end: a cloud stops it (148f:2817), before the count of rounds. */
+    /* The round's end: a cloud of one round goes there (148f:2817, part 39d's aging through the drawing's round_clouds, the
+     * hook cok_combat_end_round calls before the count of rounds). The rest of the round needs the arena's map (the centring),
+     * which this fixture does not build, so the aging is checked alone here: the node is freed, its text is the bar's. */
     cok_combat_cloud *cloud = calloc(1, sizeof *cloud);
     CHECK(cloud != NULL);
+    cloud->age = 1;
     k->clouds = cloud;
-    bool done = false;
-    CHECK(!cok_combat_end_round(&game, &done) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "148f:2817") != NULL && !done);
-    k->clouds = NULL;
-    free(cloud);
+    CHECK(cok_adventure_drawing(&game)->round_clouds(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(k->clouds == NULL);
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
 
@@ -4772,8 +4772,9 @@ static void test_flight_bursts(void)
         {0x57, 0, 1, 10, 0x1a, "3;12;", NULL, false},
         {0x33, 0, 0, 0, 0, "9;", NULL, true}, /* band b3: Lightning at a foe (the own cell's, below) */
         {0x33, 0, 1, 7, 0x14, "9;9;", NULL, false}, /* underwater: queen_fireball's area, the spell kept */
-        {0x22, 0, 0, 4, 0x1b, "3;12;", "7fd8:09c4", false},
-        {0x5b, 0, 0, 4, 0x1c, "3;12;", "7fd8:09c4", false},
+        /* the clouds (part 39d's lay, 7fd8:09c4) lay their cells, then the caster's square (on the centre) stops at 12ab */
+        {0x22, 0, 0, 4, 0x1b, "3;12;", "148f:12ab", false},
+        {0x5b, 0, 0, 4, 0x1c, "3;12;", "148f:12ab", false},
     };
     const uint32_t start = 0x2468ace1u;
     const uint32_t base = own_cell_flight(start); /* the flight's draws at the own cell, the same for each spell */
