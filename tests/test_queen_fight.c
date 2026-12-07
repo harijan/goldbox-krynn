@@ -1584,6 +1584,16 @@ static uint8_t qcloud_wall(void)
     return 0;
 }
 
+/* A terrain value whose cost is cost, its tile in the dungeon's set (below 0x1a: the arena draws it; 26's tile 0x26 is not
+ * loaded in the tests' battle, and 44 (tile 0x0c) is the first that is). */
+static uint8_t qcloud_cost(uint8_t cost)
+{
+    for (unsigned v = 1; v < cok_data_count(R->data, COK_DATA_TERRAIN, 0); ++v)
+        if (cok_combat_terrain(R, (uint8_t)v).cost == cost && cok_combat_terrain(R, (uint8_t)v).tile < 0x1a) return (uint8_t)v;
+    CHECK(!"no terrain of that cost in the table");
+    return 0;
+}
+
 /* The cell of node p's k (1-9), by the table DS:6341 and the steps. */
 static int qcloud_x(const cok_combat_cloud *p, unsigned k)
 {
@@ -11488,6 +11498,9 @@ static void test_acid_pools(void)
             /* a wall beside the holder, on the cell (9, 9) or (x + 1, y) where the map allows: the cost test skips it */
             int wx = holders[i].x == 0 ? 1 : holders[i].x - 1, wy = holders[i].y == 0 ? 1 : holders[i].y - 1;
             game.combat.cells[wy][wx] = qcloud_wall();
+            /* a cost-2 cell (rough ground, not open: the test is cost == 1, not < 0xff) beside it, on the other side */
+            int cx = holders[i].x + 1 < COK_COMBAT_WIDTH ? holders[i].x + 1 : holders[i].x - 1;
+            game.combat.cells[holders[i].y][cx] = qcloud_cost(2);
             game.vm.seed = s;
             struct acid_cell want[9];
             uint32_t after = 0;
@@ -11496,7 +11509,7 @@ static void test_acid_pools(void)
             CHECK(acid_count() == n && game.vm.seed == after && LOGGED("dissolves into acid!"));
             CHECK(acid_node(holders[i].x, holders[i].y) != NULL); /* the centre: always */
             CHECK(cok_character_find_effect(h, 0x9c) != NULL);
-            CHECK(game.combat.cells[wy][wx] != 0x46); /* the wall is not a pool */
+            CHECK(game.combat.cells[wy][wx] != 0x46 && game.combat.cells[holders[i].y][cx] != 0x46);
             for (unsigned k = 0; k < n; ++k) {
                 cok_combat_cloud *p = acid_node(want[k].x, want[k].y);
                 CHECK(p != NULL && p->caster == h->record && p->level == 0 && p->age == want[k].age);
