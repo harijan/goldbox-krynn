@@ -14752,6 +14752,7 @@ static uint32_t gazes_seed(uint8_t id, uint8_t extra_g, uint8_t extra_v, int8_t 
         cok_field_set8_at(R->character, gazes_g->record, COK_FIELD_SAVING_THROW, 1, made ? 0 : 0xff);
         cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_SAVING_THROW, 1, made ? 0 : 0xff);
         game.vm.seed = s;
+        game.effects.rolls.save_roll = 0; /* a save that runs sets its roll, never 0 */
         CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
         if (LOGGED("gazes...") && game.effects.rolls.save_made == made) return s;
     }
@@ -14778,7 +14779,7 @@ static void test_gazes_stone(void)
     static const uint8_t immune[] = {0x7e, 0x4f};
     for (unsigned k = 0; k < sizeof immune; ++k) {
         (void)gazes_seed(0x3a, 0, immune[k], 4, 5, false);
-        CHECK(LOGGED("gazes...") && !LOGGED("is turned to stone"));
+        CHECK(LOGGED("gazes...") && !LOGGED("is turned to stone") && game.effects.rolls.save_roll != 0);
         CHECK(cok_character_find_effect(gazes_v, immune[k]) != NULL);
         CHECK(cok_combat_field_word(R, gazes_v->record, COK_FIELD_STATUS) != 7);
         battle_clear();
@@ -14825,27 +14826,40 @@ static void test_gazes_paralyse(void)
     battle_clear();
 
     (void)gazes_seed(0x72, 0, 0x7e, 4, 5, false);
-    CHECK(LOGGED("Unaffected") && cok_character_find_effect(gazes_v, 0x34) == NULL);
+    CHECK(LOGGED("Unaffected") && cok_character_find_effect(gazes_v, 0x34) == NULL && game.effects.rolls.save_roll != 0);
     CHECK(cok_character_find_effect(gazes_v, 0x7e) != NULL);
     battle_clear();
 
-    /* The bonus: the first seed (from 1) whose failed save has a roll above 1 (the save roll is the d20 plus 3). Its save roll
-     * as the victim's value makes the save: the bonus counts (a bonus of 0 would fail it, and 0x34 would be added). */
-    uint32_t s;
-    uint8_t base = 0;
-    for (s = 1; s <= 2000 && base == 0; ++s) {
+    /* The bonus: a seed whose first save fails with a roll of 2 to 19 (the d20 of the save, drawn after the aim's draws and the
+     * missile's three, as test_spiders_gaze counts them). The save roll is that d20 plus 3, so a victim whose value is the save
+     * roll plus 3 saves ("is Unaffected", no 0x34); a bonus of 0 would fail it. */
+    uint32_t s = 0;
+    uint8_t roll = 0;
+    for (uint32_t k = 1; k <= 2000 && roll == 0; ++k) {
+        bool done;
+        gazes_set(4, 5, 0x72, &n);
+        game.vm.seed = k;
+        CHECK(queen_targets(&game, gazes_g, 0x0a, true, &done));
+        if (!done || game.spell_targets[1] != gazes_v) continue;
+        uint32_t want = game.vm.seed;
+        for (unsigned j = 0; j < 3; ++j) (void)cok_dice(&want, 1, 20);
+        uint8_t d = cok_dice(&want, 1, 20);
+        if (d < 2 || d == 20) continue;
         gazes_set(4, 5, 0x72, &n);
         cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_SAVING_THROW, 1, 0xff);
-        game.vm.seed = s;
+        game.vm.seed = k;
+        game.effects.rolls.save_roll = 0;
         CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
-        if (LOGGED("gazes...") && !game.effects.rolls.save_made && game.effects.rolls.save_roll >= 4)
-            base = game.effects.rolls.save_roll;
+        if (LOGGED("gazes...") && !game.effects.rolls.save_made && game.effects.rolls.save_roll == d + 3) {
+            s = k;
+            roll = d;
+        }
     }
-    CHECK(base != 0);
+    CHECK(roll != 0);
     battle_clear();
     gazes_set(4, 5, 0x72, &n);
-    cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_SAVING_THROW, 1, base);
-    game.vm.seed = s - 1;
+    cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_SAVING_THROW, 1, roll + 3);
+    game.vm.seed = s;
     CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.save_made && LOGGED("Unaffected") && cok_character_find_effect(gazes_v, 0x34) == NULL);
     battle_clear();
