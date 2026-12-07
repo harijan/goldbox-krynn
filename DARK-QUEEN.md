@@ -545,8 +545,11 @@ From part 35 (the undead, 2026-12-05):
   0x8f) and MUMMY (0xab at the setup) wait for the pair merges with 35a and
   35d; 0x84 and 0xaa are run from BALTHIR's node 1 in the flow.
 - **35b: the MUMMY's 0xd7 and 0xac are added raw** (`78e4:3620`, flag 1).
-  Their routines (`78e4:4ee7`, `37aa`) are part 38's (38d); a victim stops when
-  either counts down (10 and 30 days) or is removed.
+  Ported in part 38d (`78e4:4ee7` the mending, `37aa` the rot, queen_effect.c): each re-adds itself when it counts down (10 and 30 days).
+- **38d: the camp's rot draws RandSeed in the original, not in eclplay** (flow `timers`, checks.md). With the MUMMY's 0xac
+  counting down in camp (WALKER's node, value 0x7f), RandSeed after ECL_CLOCK 1 2 is 0xed699511 in the original and unchanged in
+  eclplay; the chains, records and variables agree. Without the 0xac, RandSeed agrees. Cause not yet found: the camp's "Rots..."
+  text (177e:156e's camp branch) or the 0xac's re-add. Open.
 - **35b: PROGRAM 3 still cites the drain** (`dark_queen.c`'s
   `program_cite`, `78e4:17dd`). The drain is ported for battles; outside
   one its say takes the camp's shape (177e:156e), as the strength drain's

@@ -1570,3 +1570,13 @@ checked list's #27, #29, #38, #70, #90, #123 and #124):
   TROLL (MONCHA 42): BALTHIR's strike at TROLL 2 (record 7): the next menu is 4 draws past (0x1ad549da), TROLL 2 45 -> 28, every
   record agrees; at the round's end (the strike and 5 E, BALTHIR's next menu) RandSeed 0xd15b3857 agrees and TROLL 2 is back at 29
   in both (0xb5 measured).
+- `timers` (`dqk_fight.py`, part 38d, `make dqk-checks ARGS="--only dqk_fight-timers --jobs 2"`, COKBOX_DISPLAYS=184-187): the camp's
+  clock (ECL_CLOCK 1 2) with four timers set on the members: ROARK's nodes 0 and 1 are 0x3e and 0xd7 (flag 1, one minute), WALKER's
+  0xac (the rot, value 0x7f) and 0x6e (the paladin's cures); WALKER's charisma 12. The original's chains agree with eclplay's (ROARK's
+  0x3e and 0xd7 added again for 50 and 14390 minutes, WALKER's 0xac for 43190 with value 0x5f, 0x6e gone, ROARK's 0x2f stays), the
+  records of members 4 and 5 agree, WALKER's charisma is 10 (the rot's 2 less) and his +0x88 is 1, the clock's variables agree.
+  DIFFERS (recorded in DARK-QUEEN.md's open findings): RandSeed after the clock is 0xed699511 in the original and 0x3039 (unchanged)
+  in eclplay. With WALKER's rot removed (ROARK's nodes only, or WALKER's 0x6e only) RandSeed agrees, so the rot is the cause. Not
+  yet pinned: the original's camp say of "Rots..." (177e:156e's camp branch, 1a62:0960 and the calls after it) or the re-add of
+  0xac for 0xa8c0 minutes draws, and the port draws nothing. The underwater case (0x95) has no flow: its set-up (SAVE 1 [003c]
+  before COMBAT, then BALTHIR's strike) was not run on the box, so it is repo-tested only.
