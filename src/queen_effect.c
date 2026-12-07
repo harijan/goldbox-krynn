@@ -10,6 +10,7 @@
 #include "field.h"
 #include "items.h"
 #include "party.h"
+#include "queen_items.h"
 #include "queen_levels.h"
 #include "round.h"
 
@@ -83,7 +84,7 @@ bool queen_add_raw(cok_adventure *game, cok_character *c, uint8_t id, uint16_t m
 
 /* 78e4:00bf (c, id, value, minutes), "again": while the curing flag (DS:b184) is set, nothing is added
  * (*added false); otherwise the effect is added with flag 1 (add_raw). */
-static bool __attribute__((unused)) again(cok_adventure *game, cok_character *c, uint8_t id,
+static bool again(cok_adventure *game, cok_character *c, uint8_t id,
                                           uint8_t value, uint16_t minutes, bool *added)
 {
     *added = false;
@@ -649,6 +650,94 @@ static bool hit_target(cok_adventure *game, const uint8_t *record, const char *r
     return false;
 }
 
+/* part 38i: the side changes, 7e76:09e8 (0x6b, turncoat) and 78e4:227f (0x88, the berserk side). Both turn the holder to
+ * the other side: the colour (+0x9b: 0xb3, or 0xb2 for bit 7 set and not 0xb3; the same test in both). In a battle the
+ * target is NULL, the combatants are listed around the holder (cok_combat_list at range and direction 0xff, its cell and
+ * its size: 5837:0aea, 0b19 and 0b49), and the target is the list's pick, DS:b2f8[DS:c2f9] (listed[2]); the side word is
+ * the target's ^ 1. The pick reads the listed[2] record, stale past the list's end: undefined past the combatants or with
+ * no record, and undefined with an empty list (sides_turn). */
+static void sides_colour(const cok_character_layout *L, cok_character *c)
+{
+    uint8_t npc = cok_field_u8(L, c->record, COK_FIELD_NPC);
+    cok_field_set8(L, c->record, COK_FIELD_NPC, (npc & 0x80) == 0 || npc == 0xb3 ? 0xb3 : 0xb2);
+}
+
+static bool sides_turn(cok_adventure *game, cok_character *c, cok_combat_record *cr, const char *routine,
+                       const char *pick)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    cr->target = NULL;
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 0xff, 0xff,
+                         cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around a turned one (%s) reads past its "
+                                                    "tables", routine);
+        return false;
+    }
+    if (combat->listed_count == 0) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list around a turned one is empty: its pick (DS:c2f9, %s) "
+                                                    "reads DS:b2f8 stale", pick);
+        return false;
+    }
+    uint8_t n = combat->listed[2].index;
+    if (n > COK_COMBATANTS || combat->combatant[n].character == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a turned one's target (DS:b2f8[DS:c2f9], %s) is past the "
+                                                    "combatants or has no record", pick);
+        return false;
+    }
+    cok_character *tgt = combat->combatant[n].character;
+    cr->target = tgt->record;
+    cok_combat_set_field_word(rules, c->record, COK_FIELD_HOSTILE,
+                              cok_combat_field_word(rules, tgt->record, COK_FIELD_HOSTILE) ^ 1);
+    return true;
+}
+
+/* 7e76:09e8 (0x6b, turncoat; not applied_only). With no block nothing, removing or not (the block test is first). A
+ * removal: an NPC 0xb3 goes back to 0, and the side word is the node's value (its byte, 0 extended); the computer flag is
+ * kept. Else the holder is computer controlled, its colour set, and (the block being the battle's) the turn: its target
+ * NULL, the list's pick the target, the side the target's ^ 1. No mode test, and no text. */
+static bool sides_turncoat(cok_adventure *game, cok_character *c, cok_effect *effect, bool removing)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_combat_record *cr = block(c);
+    if (cr == NULL) return true;
+    if (removing) {
+        if (cok_field_u8(L, c->record, COK_FIELD_NPC) == 0xb3) cok_field_set8(L, c->record, COK_FIELD_NPC, 0);
+        cok_combat_set_field_word(rules, c->record, COK_FIELD_HOSTILE, effect->value);
+        return true;
+    }
+    cok_field_set8(L, c->record, COK_FIELD_COMPUTER, 1);
+    sides_colour(L, c);
+    return sides_turn(game, c, cr, "dqk 7e76:09e8", "dqk 7e76:0a79");
+}
+
+/* 78e4:227f (0x88, the berserk side; not applied_only). Not removing: the holder is computer controlled and its colour set,
+ * outside a battle (DS:ae57 not 5) that is all; in a battle the turn (sides_turn, on the block: hit_block stops where
+ * there is none), its may cast 0 (+0x01) and "goes berserk" (row 10, waited). A removal, with no block test: an
+ * NPC 0xb3 goes back to 0 with computer 0 (a colour 0xb2 keeps the computer flag), and the side word is 0. */
+static bool sides_berserk(cok_adventure *game, cok_character *c, bool removing)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    if (removing) {
+        if (cok_field_u8(L, c->record, COK_FIELD_NPC) == 0xb3) {
+            cok_field_set8(L, c->record, COK_FIELD_NPC, 0);
+            cok_field_set8(L, c->record, COK_FIELD_COMPUTER, 0);
+        }
+        cok_combat_set_field_word(rules, c->record, COK_FIELD_HOSTILE, 0);
+        return true;
+    }
+    cok_field_set8(L, c->record, COK_FIELD_COMPUTER, 1);
+    sides_colour(L, c);
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 78e4:22c2");
+    if (cr == NULL) return false;
+    if (!sides_turn(game, c, cr, "dqk 78e4:227f", "dqk 78e4:230d")) return false;
+    cr->may_cast = 0;
+    return cok_arena_say(game, c, "goes berserk", 10, true);
+}
+
 /* 8bcc:0e9c for the drain: the experience level asks of class k (the level a byte); a class with no row (a knight of no
  * order) is 177e:1f39's unset row, undefined. */
 static bool drain_experience(cok_adventure *game, const uint8_t *r, unsigned level, unsigned k, int32_t *xp)
@@ -885,7 +974,8 @@ static bool struck_item(cok_adventure *game, unsigned cite, cok_character **a, c
 
 /* 78e4:0e98 (0x42, SKEL WARRIOR's; ev 5; not applied_only). The item struck with (07d4) whose type's byte 7
  * (DS:ae3e + 16 * the item's type, unsigned) is 1 or below halves the damage word (idiv: signed). No item, nothing.
- * ITEMS' byte 7 is 0, 1 or 0x80; 0x43 (78e4:0eeb, part 38) halves for bit 0x80 instead. A type past ITEMS reads past
+ * ITEMS' byte 7 is 0, 1 or 0x80; 0x43 (78e4:0eeb, part 38g's guard_type80) halves for bit 0x80 instead. A type past
+ * ITEMS reads past
  * the table: the port stops, as queen_ai.c's type_of. */
 static bool type7_half(cok_adventure *game)
 {
@@ -1808,6 +1898,105 @@ static bool spider_gaze(cok_adventure *game, cok_character *c)
     uint16_t minutes = (uint16_t)(dice + 2);
     uint8_t value = cok_field_u8(L, c->record, COK_FIELD_HOSTILE);
     return cok_cast_add_effect(game, t, 0x23, minutes, value, true, 1, false, "stares blankly");
+}
+
+/* part 38e: the stoning and paralysing gazes (0x3a, 0x72). The statics are gazes_ named (sibling sub-parts). */
+
+/* 78e4:0b50 and 78e4:1c12's shared look (0x3a with spell 0x82, 0x72 with spell 0x0a, Charm Person): the computer's aim
+ * (queen_targets, DS:c6ed; the caster the selected member, DS:ad67), then the side test on target 1 (DS:c5e3), which
+ * the original reads whether or not the aim found one: a NULL or freed target 1 is read through NULL (a stop, cited
+ * `side`). The target must be on the other side from the holder (51c2:08fd: 1 where the holder's side word is 0), else
+ * the aim is not done. Done: 0x72 sets the damage type 0x10 (DS:bebd, 1c59), "gazes..." is said by the holder with no
+ * wait (row 10), and the missile (slot 0x14, 4 frames, delay 0x2d) flies from the holder's cell to the target's. Then,
+ * if the holder has 0x3b and the victim 0x48, "reflects it!" (row 0x0c, said by the victim), the missile flies back, and
+ * the victim is the holder. *victim is the target the end works on; *go is false where the routine ends. */
+static bool gazes_look(cok_adventure *game, cok_character *c, uint8_t spell, bool type10, const char *routine,
+                       const char *side, cok_character **victim, bool *go)
+{
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    const cok_rules *rules = cok_game_rules(game);
+    *go = false;
+    *victim = NULL;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "a stoning or paralysing gaze outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected (%s)",
+                           routine);
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, spell, true, &done)) return false;
+    if (game->vm.abort) return true;
+    cok_character *t = game->spell_targets[1];
+    if (t == NULL || t == &cok_arena_freed) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s reads target 1 %s (DS:c5e3)", side,
+                           t == NULL ? "through NULL" : "freed since");
+        return false;
+    }
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) done = false;
+    if (!done) return true;
+    r->target = t->record;
+    if (type10) r->damage_type = 0x10;
+    if (!cok_arena_say(game, c, "gazes...", 10, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x14)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                           cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 4, 0x2d))
+        return false;
+    if (cok_character_find_effect(c, 0x3b) != NULL && cok_character_find_effect(t, 0x48) != NULL) {
+        if (!cok_arena_say(game, t, "reflects it!", 0x0c, false)) return false;
+        if (!cok_arena_missile(game, cok_combat_x(combat, t->record), cok_combat_y(combat, t->record),
+                               cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 4, 0x2d))
+            return false;
+        t = c;
+        r->target = c->record;
+    }
+    *victim = t;
+    *go = true;
+    return true;
+}
+
+/* 78e4:0cc0-0d2c (0x3a's end): the victim's save of type 1 (bonus 0, 148f:1886); made, nothing. Else a victim holding 0x7e
+ * or 0x4f is immune, nothing; else status 7 with "is turned to stone" (148f:00d4: the say, the status, event 0x0d). */
+static bool gazes_stone(cok_adventure *game, cok_character *t)
+{
+    bool made;
+    if (!queen_save(game, t, 1, 0, &made)) return false;
+    if (made) return true;
+    if (cok_character_find_effect(t, 0x7e) != NULL || cok_character_find_effect(t, 0x4f) != NULL) return true;
+    return cok_combat_kill(game, t, 7, "is turned to stone");
+}
+
+/* 78e4:1d88-1df2 (0x72's end): the victim's save of type 1 with bonus 3 (148f:1886). Saved: made, or the victim holding 0x7e
+ * (read after a failed save only). Then 0x34 for 10 minutes, value 0x0c, flag 0, kind 1 (a saved victim "is Unaffected",
+ * 148f:252c), "paralyzed". */
+static bool gazes_paralyse(cok_adventure *game, cok_character *t)
+{
+    bool made;
+    if (!queen_save(game, t, 1, 3, &made)) return false;
+    bool saved = made || cok_character_find_effect(t, 0x7e) != NULL;
+    return cok_cast_add_effect(game, t, 0x34, 10, 0x0c, false, 1, saved, "paralyzed");
+}
+
+/* 78e4:0b50 (0x3a; ev 0x0e, applied_only): the stoning gaze, its aim by spell 0x82 (Wand Of Paralyzation's, gazes_look). */
+static bool gazes_stone_gaze(cok_adventure *game, cok_character *c)
+{
+    cok_character *t;
+    bool go;
+    if (!gazes_look(game, c, 0x82, false, "dqk 78e4:0b50", "dqk 78e4:0b77", &t, &go)) return false;
+    return !go || gazes_stone(game, t);
+}
+
+/* 78e4:1c12 (0x72; ev 0x0e, applied_only): the paralysing gaze, its aim by Charm Person (0x0a, gazes_look). */
+static bool gazes_paralyse_gaze(cok_adventure *game, cok_character *c)
+{
+    cok_character *t;
+    bool go;
+    if (!gazes_look(game, c, 0x0a, true, "dqk 78e4:1c12", "dqk 78e4:1c39", &t, &go)) return false;
+    return !go || gazes_paralyse(game, t);
 }
 
 /* part 37c: the SHAMBLING MOUND's and the GIANT SQUID's engulf (0xb0, 0xd0), the mound's damage (0xad, 0xae, 0xaf), the
@@ -2777,6 +2966,768 @@ static bool beholder_run(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 38b: the worn items' and the spells' guards (dqk 78e4:0d99, 12f3, 10e0, 1106, 0f33, 20ab, 0e3e, 7e76:058c, 028c). */
+
+/* 78e4:0d99 (0x3d, fire resistance; ev 6 and 0x0c; applied_only). A fire damage (type bit 1) above 0 is worn down: for each
+ * of the dice (DS:b7f4, a byte) the word is 2 less, and floored at the dice count (as a signed word). The save roll gets 4
+ * more (DS:b2e7 is a byte). A damage with no magic bit (type 8) is then cancelled (78e4:00a1(0)), so a fire attack without
+ * it does nothing to the holder: that is what the original does, kept. The byte counter wraps at 255 and never ends there
+ * (the dice come from 199e: at most the dice asked for, so no stop); at event 0x0c the damage may be stale, both run it. */
+static bool worn_fire(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 1) == 0 || (int16_t)r->amount16 <= 0) return true;
+    for (uint8_t i = 1; i <= r->dice; ++i) {
+        int16_t v = (int16_t)(r->amount16 - 2);
+        if ((int16_t)r->dice > v) v = (int16_t)r->dice;
+        set_damage(game, v);
+    }
+    r->save_roll = (uint8_t)(r->save_roll + 4);
+    if ((r->damage_type & 8) == 0) cancel(game, 0);
+    return true;
+}
+
+/* 78e4:12f3 (0x59, displacement; ev 8 and 0x10; applied_only). Round 0 with no attack roll yet (the battle's set-up): the
+ * node's high nibble (value bit 0x10, "has missed") clears. Else, while the node lacks 0x10, the attack roll is 0xff (the
+ * first attack in a battle misses) and 0x10 is set. The node is the real one (its value, +3): none is a stop. */
+static bool worn_displaced(cok_adventure *game, cok_effect *effect)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (effect == NULL) return no_node(game, 0x59, 0x12f3);
+    if (r->round == 0 && r->attack_roll == 0) {
+        effect->value &= 0x0f;
+    } else if ((effect->value & 0x10) == 0) {
+        r->attack_roll = 0xff;
+        effect->value |= 0x10;
+    }
+    return true;
+}
+
+/* 78e4:10e0 (0x4a, speed; ev 0x12; applied_only). The movement byte (DS:b1c6, rolls.movement) doubled. Nothing reads it after:
+ * every event 0x12 (52db:010b, the round's start) is followed by 177e:0a5f (52db:01c7), which computes DS:b1c6 afresh (its own
+ * 0x4a test doubles the record's movement, dark_queen_movement) and stores it in the block's movement. So the write is lost
+ * in the original too; ported as read. */
+static bool worn_speed(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    r->movement = (uint8_t)(r->movement * 2u);
+    return true;
+}
+
+/* 78e4:1106 (0x4e, luck; no list holds it, applied_only). The save roll one more (DS:b2e7 a byte). Reached only by a direct run:
+ * nothing runs it, and its removal is a no-op (applied_only). */
+static bool worn_luck(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    r->save_roll = (uint8_t)(r->save_roll + 1);
+    return true;
+}
+
+/* 78e4:0f33 (0x45, invisible to animals; ev 1 and 0x10; applied_only). The test is on the HOLDER's creature flags (+0xc7, the
+ * hook's [bp+6]), not the attacker's, as the original reads it: a party member's +0xc7 is 0, so for one holding 0x45 nothing
+ * happens; a monster with 0x45 in its flags does. Unless the holder has 0x18 (cok_character_find_effect, 177e:1734), the attack
+ * roll is 4 less. */
+static bool worn_animal(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_rolls *r = &game->effects.rolls;
+    if ((cok_field_u8_at(L, c->record, COK_FIELD_CREATURE_FLAGS, 0) & 0x45) == 0) return true;
+    if (cok_character_find_effect(c, 0x18) == NULL) r->attack_roll = (uint8_t)(r->attack_roll - 4);
+    return true;
+}
+
+/* 7e76:058c (0x25, blink; ev 1 and 0x10; applied_only). The holder's combat block (+0x40; none is nothing) whose word at +3
+ * is 0 makes the holder untargetable (rolls.untargetable, DS:ae66 = 1) and its attack roll 0xff (a miss). Dark Queen's block
+ * word +3 is the initiative (52db:0156 writes it as a word; +4 is its high byte, 0 or 0xff by its sign: rules_dark_queen.c's
+ * initiative_high), so the word is 0 when the port's initiative is 0: a holder that has had its turn (or cannot act). The
+ * attack slot is +5 there (52db:00e1 sets it to 2 at every round's start), not part of the word. */
+static bool worn_blink(cok_adventure *game, cok_character *c)
+{
+    cok_combat_record *cr = block(c);
+    cok_rolls *r = &game->effects.rolls;
+    if (cr == NULL) return true;
+    if (cr->initiative != 0) return true;
+    r->untargetable = 1;
+    r->attack_roll = 0xff;
+    return true;
+}
+
+/* 78e4:0e3e (0x3f, minor globe; ev 6 and 9; applied_only). A spell being cast (DS:b2ea) of level 3 or below (the level byte,
+ * unsigned) with the magic bit (type 8) is cancelled (78e4:00a1(0)); no spell, or a higher level, nothing. */
+static bool worn_globe(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (r->spell == 0 || spell_level(game) > 3) return true;
+    if ((r->damage_type & 8) != 0) cancel(game, 0);
+    return true;
+}
+
+/* 78e4:20ab (0x78, terrified; ev 4 and 0x0a; no flag test: a removal runs it too, as the original does). The damage word is 2
+ * less (floored at 0: a word at 2 or below becomes 0), and the attack roll 2 less. */
+static bool worn_terrified(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((int16_t)r->amount16 > 2) set_damage(game, (int16_t)(r->amount16 - 2));
+    else set_damage(game, 0);
+    r->attack_roll = (uint8_t)(r->attack_roll - 2);
+    return true;
+}
+
+/* 7e76:028c (0x20, dispel evil; ev 2, on the attacker after its blow, and ev 3, on the target; applied_only). The holder's
+ * combat block (none is nothing); its target (+0x0b, kept in rolls.target) is the one to dispel: a NULL target reads the
+ * target's creature flags at 0000:00c7, undefined, a stop. The target is evil by its flags' bit 1 (read before the save). It
+ * saves by type 4 with no bonus, and is always saved for (the save is rolled whatever it is). An evil target that failed
+ * the save is "dispelled" (cok_combat_kill, status 8), and the holder loses effects 4 and 0x20 (this one: nothing after the
+ * removal); any other target, evil or not, "resists dispel evil" (row 10, waited). */
+static bool worn_dispel(cok_adventure *game, cok_character *c)
+{
+    enum { DISPEL = 0x20 };
+    cok_rolls *r = &game->effects.rolls;
+    cok_combat_record *cr = block(c);
+    if (cr == NULL) return true;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:028c", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:02b8 reads the target's creature flags (+0xc7) at 0000:00c7 "
+                                                    "with no target");
+        return false;
+    }
+    r->target = cr->target;
+    bool evil = (cok_field_u8_at(cok_game_rules(game)->character, t->record, COK_FIELD_CREATURE_FLAGS, 0) & 1) != 0;
+    bool made;
+    if (!queen_save(game, t, 4, 0, &made)) return false;
+    if (evil && !made) {
+        if (!cok_combat_kill(game, t, 8, "is dispelled")) return false;
+        if (!cok_effects_remove(&game->effects, c, NULL, 4)) return cok_adventure_effect_failed(game);
+        /* This node is freed by the removal: nothing after it. */
+        return cok_effects_remove(&game->effects, c, NULL, DISPEL) || cok_adventure_effect_failed(game);
+    }
+    return cok_arena_say(game, t, "resists dispel evil", 10, true);
+}
+
+/* part 38a: the power-0 weapons: the Hoopak (0x83), the Mace of Disruption (0x93), the Footman's Dragonlance (0xc8), the
+ * Long Sword +3 Dragon Slayer (0xd6) and the vorpal Long Sword (0x73). The statics are weapons_ named (sibling sub-parts).
+ * Each is an item's effect (+0x37) with power 0 (queen_view.c's queen_item_power): the item adds it when readied. */
+
+/* The holder's readied weapon (+0x0c, the slot 0 item, not its ammunition): NULL where none is readied. */
+static const uint8_t *weapons_readied(const cok_character *c)
+{
+    size_t weapon = c->slots[0];
+    if (weapon == 0 || weapon > c->item_count) return NULL;
+    return c->items[weapon - 1];
+}
+
+/* 7e76:0c28 (0x83, the Hoopak; ev 4 and 0x0a: the attacker's damage roll and its attack roll; no flag test). In a battle the
+ * holder's target is measured (51c2:0b26, from the holder) and the holder's THAC0 (+0x18d) is set to its base (+0x87). Within
+ * 1 square: 1d6 (counted) plus the strength damage bonus, the readied weapon's bonus (+0x30, unsigned: a cursed 0xff adds
+ * 255) and 2 go into the damage word, and the strength hit bonus is added to the THAC0; else 1d4 plus the bonus and 1, and
+ * the dexterity missile bonus is added to the THAC0. No readied weapon: the bonus is the routine's uninitialised local
+ * ([bp-1], read at both branches), undefined: a stop, cited. A NULL target goes to the measure as it is (the hook takes it). */
+static bool weapons_hoopak(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0c28");
+    if (cr == NULL) return false;
+    char why[200] = "";
+    uint8_t d = 0;
+    if (!game->effects.distance(&game->effects, c->record, cr->target, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    cok_field_set8(L, c->record, COK_FIELD_THAC0, cok_field_u8(L, c->record, COK_FIELD_BASE_THAC0));
+    const uint8_t *weapon = weapons_readied(c);
+    if (weapon == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0c28 adds the readied weapon's bonus, an uninitialised "
+                                                    "local, with none readied");
+        return false;
+    }
+    int bonus = weapon[rules->item_record.bonus];
+    int8_t strength = 0, hit = 0;
+    if (d < 2) {
+        if (!cok_character_strength_bonus(c->record, rules, true, &strength, why, sizeof why)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+            return false;
+        }
+        int dice = cok_dice_count(&game->vm.seed, 1, 6, &r->dice);
+        set_damage(game, (int16_t)(uint16_t)(dice + strength + bonus + 2));
+        if (!cok_character_strength_bonus(c->record, rules, false, &hit, why, sizeof why)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+            return false;
+        }
+        cok_field_add8(L, c->record, COK_FIELD_THAC0, hit);
+    } else {
+        int dice = cok_dice_count(&game->vm.seed, 1, 4, &r->dice);
+        set_damage(game, (int16_t)(uint16_t)(dice + bonus + 1));
+        cok_field_add8(L, c->record, COK_FIELD_THAC0, cok_character_dexterity_missile(c->record, rules));
+    }
+    return true;
+}
+
+/* 7e76:0d36 (0x93, the Mace of Disruption; ev 4; applied_only). In a battle, the target (the holder's combat record's, read
+ * with no test). An undead target (+0xc7 & 0x20) takes the damage word doubled, no draw. Else the kill (148f:00d4, status 8,
+ * "is disrupted") when its +0x5c word is not 0, or when the target holds 0xc6 (the FIRESHADOW's ray) and a d2 (drawn only
+ * then) comes up 1; a 2 leaves the word test. No kill, no word. The NULL target is read through NULL: a stop. */
+static bool weapons_disrupt(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0d36");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0d4f", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0d60 reads the target's creature flags through NULL");
+        return false;
+    }
+    if ((cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 0) & 0x20) != 0) {
+        set_damage(game, (int16_t)(uint16_t)((uint16_t)r->amount16 << 1));
+        return true;
+    }
+    /* The +0x5c word (COK_FIELD_UNDEAD, an int in Dark Queen's records). */
+    bool kill = cok_combat_field_word(rules, t->record, COK_FIELD_UNDEAD) != 0;
+    if (cok_character_find_effect(t, 0xc6) != NULL) {
+        uint8_t d = cok_dice(&game->vm.seed, 1, 2);
+        kill = d == 1 || kill;
+    }
+    if (!kill) return true;
+    return cok_combat_kill(game, t, 8, "is disrupted");
+}
+
+/* 7e76:0ded (0xc8, the Footman's Dragonlance; ev 4; no flag test). In a battle, a target with the dragon flag (+0xc8 & 0x80)
+ * takes the holder's hit points (+0x198, a byte) as the damage word. A NULL target is read through NULL: a stop. */
+static bool weapons_lance(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0df0");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0df0", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0df9 reads the target's creature flags through NULL");
+        return false;
+    }
+    if ((cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x80) != 0)
+        set_damage(game, (int16_t)cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS));
+    return true;
+}
+
+/* 7e76:0e24 (0xd6, the Long Sword +3 Dragon Slayer; events 4 and 0x0b; no flag test). In a battle. If the holder is the
+ * selected member (DS:ad67: the attacker at event 4) and its target is a dragon (+0xc8 & 0x80): a target holding 0x54 (the RED
+ * DRAGON's breath) takes 6 more on the damage word, and any other takes 3d12 (counted) plus the holder's strength damage
+ * bonus plus 6 in place of it. Else, the selected member (the attacker, at event 0x0b) being a dragon adds 3 to the attack
+ * roll (DS:bec5). That write has no effect: every caller of event 0x0b (52db:1588, 7fd8:38cc, 849a:123f; attack.c's
+ * event 0x0b before cok_combat_hit) then calls 148f:1771, whose d20 overwrites DS:bec5 (148f:1799). Ported as read. With the
+ * holder selected, a NULL target is read through NULL; with none selected the other branch reads 0000:00c8. */
+static bool weapons_slayer(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    cok_character *sel = selected_member(game);
+    if (sel == c) {
+        cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0e31");
+        if (cr == NULL) return false;
+        cok_character *t;
+        if (!hit_target(game, cr->target, "dqk 7e76:0e31", &t)) return false;
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0e57 reads the target's creature flags through NULL");
+            return false;
+        }
+        if ((cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x80) == 0) return true;
+        if (cok_character_find_effect(t, 0x54) != NULL) {
+            set_damage(game, (int16_t)(r->amount16 + 6));
+            return true;
+        }
+        int dice = cok_dice_count(&game->vm.seed, 3, 12, &r->dice);
+        int8_t strength = 0;
+        char why[200] = "";
+        if (!cok_character_strength_bonus(c->record, rules, true, &strength, why, sizeof why)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+            return false;
+        }
+        set_damage(game, (int16_t)(uint16_t)(dice + strength + 6));
+        return true;
+    }
+    if (sel == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0eaa reads the selected member's creature flags (DS:ad67) "
+                                                    "with none selected (0000:00c8)");
+        return false;
+    }
+    if ((cok_field_u8_at(L, sel->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x80) != 0)
+        r->attack_roll = (uint8_t)(r->attack_roll + 3);
+    return true;
+}
+
+/* 7e76:0b74 (0x73, the vorpal Long Sword; ev 2: the attacker after its blow; applied_only). In a battle, on a critical
+ * (rolls.critical, DS:c6b9), a target without +0xc8 & 0x20 is beheaded: "is beheaded", status 6 (148f:00d4). A NULL target
+ * is read through NULL: a stop. */
+static bool weapons_vorpal(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (game->vm.mode != 5 || !game->effects.rolls.critical) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0b8e");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0b8e", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0b9f reads the target's creature flags through NULL");
+        return false;
+    }
+    if ((cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x20) != 0) return true;
+    return cok_combat_kill(game, t, 6, "is beheaded");
+}
+
+/* part 38d: the timers and the water. The four timers run when their node (flag 1) is removed: by the timer walk when its
+ * minutes run out (1396:019f, dark_queen.c's pass_time), by a cure, or by the battle's end. A removal by a cure sets the
+ * curing flag (DS:b184), so again adds nothing then. */
+
+/* 78e4:0df6 (0x3e, the constitution's effect) and 78e4:4ee7 (0xd7, the MUMMY's disease): the mending, no flag test. The node
+ * is re-added with its own id and value (again, flag 1) for its minutes: 60 for 0x3e, 0x3840 for 0xd7. The minutes are
+ * picked here by the id, not passed as the row's value (a uint8_t, where 0x3840 does not fit). Then one hit point is
+ * healed (148f:25f7 with flag 1: only below the maximum) and "is fully/partially healed" said (177e:187a) if it was.
+ * Outside a battle queen_healed stops, cited (dqk 5e22:0065), so a hurt holder whose node runs out in camp stops there.
+ * Any other id is not this routine's: a stop. No node: a stop. */
+static bool timers_mending(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    uint16_t minutes;
+    if (effect == NULL) return no_node(game, 0x3e, 0x0df6);
+    if (effect->id == 0x3e) minutes = 60;
+    else if (effect->id == 0xd7) minutes = 0x3840;
+    else {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x%02x runs the mending (dqk 78e4:0df6, 78e4:4ee7) "
+                                                    "with no minutes", effect->id);
+        return false;
+    }
+    bool added;
+    if (!again(game, c, effect->id, effect->value, minutes, &added)) return false;
+    if (!added) return true;
+    bool healed = false;
+    if (!cok_effects_heal(&game->effects, c, 1, true, &healed)) return cok_adventure_effect_failed(game);
+    return !healed || queen_healed(game, c);
+}
+
+/* 78e4:37aa (0xac, the MUMMY's rot; no flag test). While curing (DS:b184) nothing. Else "Rots..." (row 10, waited), the
+ * charisma (+0x83, unsigned) down by 2 above 3, then at least 3. Then the node's value (the rot's rounds: 0x20 a round)
+ * above 1 in rounds (unsigned idiv: value / 0x20 > 1) takes 0x20 off the node and re-adds it for 30 days (0xa8c0) with that
+ * value, else the holder dies: "Dies rots away" (148f:00d4, status 8). The node is the one being removed (017d runs its
+ * handler first), so its value written here is what again passes on. No node: a stop. */
+static bool timers_rot(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    enum { ROT_MINUTES = 0xa8c0, ROT_ROUND = 0x20, ROT_STATUS_DEAD = 8 };
+    if (effect == NULL) return no_node(game, 0xac, 0x37aa);
+    if (game->effects.rolls.curing != 0) return true;
+    /* 177e:156e: in a battle the arena's say; outside one (the usual case: the node lasts 30 days) the camp's shape, whose
+     * text and wait draw (one per character while the text is slow, one for the wait: 8 for "Rots..."), measured by the
+     * flow timers. cok_arena_say outside a battle is COK's camp say, which draws none. */
+    if (game->vm.mode == 5) {
+        if (!cok_arena_say(game, c, "Rots...", 10, true)) return false;
+    } else {
+        cok_dark_queen_camp_say(game, c->record, "Rots...", true);
+    }
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t charisma = cok_field_u8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA);
+    if (charisma > 3) charisma = (uint8_t)(charisma - 2);
+    if (charisma < 3) charisma = 3;
+    cok_field_set8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA, charisma);
+    if (effect->value / ROT_ROUND > 1) {
+        effect->value = (uint8_t)(effect->value - ROT_ROUND);
+        bool added;
+        return again(game, c, 0xac, effect->value, ROT_MINUTES, &added);
+    }
+    /* The death outside a battle: 148f:00d4's say is 177e:156e's camp shape (its slow text's draws), which cok_combat_kill
+     * (cok_arena_say outside a battle: COK's camp say) does not draw: a stop, cited, until the kill's camp text is ported. */
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the rot's death outside a battle (the kill's camp text and its draws)",
+                                     "dqk 78e4:382a outside combat (148f:00d4, 177e:156e)");
+    return cok_combat_kill(game, c, ROT_STATUS_DEAD, "Dies rots away");
+}
+
+/* 78e4:1b0b (0x6e, the paladin's cures back; no flag test but its own): runs only when the node is removed (flag 1, the
+ * removing flag [bp+0xe] nonzero). The class 3 (paladin) level (177e:2234: the byte, unsigned) divided by 5, plus 1,
+ * is the holder's cures (+0x88, COK_FIELD_KNIGHT_TIER: the field that names the byte, field.h). */
+static bool timers_cures(cok_adventure *game, cok_character *c, bool removing)
+{
+    if (!removing) return true;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    unsigned level = cok_field_u8_at(L, c->record, COK_FIELD_CLASS_LEVEL, 3);
+    cok_field_set8(L, c->record, COK_FIELD_KNIGHT_TIER, (uint8_t)(level / 5 + 1));
+    return true;
+}
+
+/* 78e4:2515 (0x95, underwater; event 4, the attacker's damage roll; no flag test). With the 0x96 effect on the holder (free
+ * action: 177e:1734), nothing. The item struck with (07d4, the selected member's weapon or ammunition) is NULL: nothing. A
+ * missile weapon of the holder (51c2:0cbf, its readied weapon's range above 1) makes the damage word 0. Else, an item whose
+ * type's byte 7 is not 0 (1 or 0x80: slashing and blunt) caps the damage word at the holder's damage bonus (+0x196, signed)
+ * plus 1, by the signed minimum (10d7:263c). The piercing type (byte 7 0) is untouched. A type past ITEMS reads past the
+ * table: a stop, cited, as type7_half does. */
+static bool timers_water(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (cok_character_find_effect(c, 0x96) != NULL) return true;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x2515, &a, &m)) return false;
+    if (m == NULL) return true;
+    bool missile;
+    if (!cok_combat_missile_weapon(&game->item_types, c, &missile)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (dqk 51c2:0cbf, "
+                                                    "78e4:2515)");
+        return false;
+    }
+    if (missile) {
+        set_damage(game, 0);
+        return true;
+    }
+    uint8_t kind = m[cok_game_rules(game)->item_record.type];
+    if (kind >= COK_ITEM_TYPES) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (DS:ae3e, "
+                                                    "dqk 78e4:2515)");
+        return false;
+    }
+    if (game->item_types.type[kind][7] == 0) return true;
+    int16_t cap = (int16_t)(cok_field_s8_at(L, c->record, COK_FIELD_DAMAGE_BONUS, 1) + 1);
+    if (game->effects.rolls.amount16 > cap) set_damage(game, cap);
+    return true;
+}
+
+/* 78e4:425b after the value is spent: the aim is the computer's Hold Person (queen_targets, as the EYE's): outside a
+ * battle the camp's targets are a stop (2d99:0fd1); with no one selected the caster is read through NULL: a stop. Not
+ * done, nothing more. The cone of width 2 and length 6 (queen_cone) from the GORGON's cell to the spell's. Each target
+ * must be on the other side (the breath's side test; a NULL target there is read through NULL, a stop, cited), else the
+ * turn is kept with no words. Else "breathes" (row 10, waited), the GORGON turns to the first target, the panel, the
+ * pose, and the missile (slot 0x13, 1 frame, delay 0x1e) flies from its cell to the first target's. Each target (a NULL
+ * one is skipped) saves by type 1 (no bonus); a failed save kills it with status 7 (cok_combat_kill: "is petrified by the
+ * gorgon's breath", then event 0x0d, before the next target). The turn ends. */
+static bool gorgon_fire(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    enum { HOLD_PERSON = 0x17, STONE = 7 };
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    (void)node;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the GORGON's stone breath outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(dqk 78e4:425b)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, HOLD_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, 2, 6)) return false;
+    /* The side test (78e4:42dd): every target on the other side from the GORGON (as the EYE's). */
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "the breath's target is read through NULL (dqk 78e4:42e3)");
+            return false;
+        }
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) done = false;
+    }
+    if (game->spell_target_count == 0 || !done) return true;
+    if (!cok_arena_say(game, c, "breathes", 10, true)) return false;
+    cok_character *t1 = queen_first_target(game);
+    if (t1 == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t1, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the breath's first target (dqk "
+                                                    "5837:16dd, 78e4:425b), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, x, y, cok_combat_x(combat, t1->record), cok_combat_y(combat, t1->record), 1, 0x1e))
+        return false;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) continue;
+        bool made;
+        if (!queen_save(game, t, 1, 0, &made)) return false;
+        if (!made && !cok_combat_kill(game, t, STONE, "is petrified by the gorgon's breath")) return false;
+    }
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* part 38c: the GORGON's stone breath (dqk 78e4:425b, 0xcb; ev 0x0e: the computer's fight turn, no flag test). A value
+ * of 0 does nothing (no draw, the flag never set). Else the value is spent (node->value - 1) before the aim, whether or not
+ * the breath fires. The damage type is 0 (DS:bebd) and the images flag (DS:c280) is set for the run, cleared at its end. */
+static bool gorgon_breath(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (node == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the GORGON's stone breath (dqk 78e4:425b) is run with no effect");
+        return false;
+    }
+    if (node->value == 0) return true;
+    node->value = (uint8_t)(node->value - 1);
+    r->images = 1;
+    r->damage_type = 0;
+    bool ok = gorgon_fire(game, node, c);
+    r->images = 0;
+    return ok;
+}
+
+/* part 38f: the touches and blows (dqk 7e76 and 78e4): the stone touch 0x41, the stun touch 0x81, stunned 0x82, the shock
+ * 0x68, the giant bane 0x4b and plus three 0x91. The statics are touch_ named (sibling sub-parts); touch_paralyze (35b) is the
+ * LICH's. The 0x8b bite is spider_poison's (COK_FX_QUEEN_POISON_BITE, its row's value 0xfe). */
+
+/* The creature flags' second byte (+0xc8) of t: the flags of a monster (a giant: bit 1, a reptile: bit 4). */
+static uint8_t touch_flags(cok_adventure *game, cok_character *t)
+{
+    return cok_field_u8_at(cok_game_rules(game)->character, t->record, COK_FIELD_CREATURE_FLAGS, 1);
+}
+
+/* 7e76:069f (0x41, the stone touch; ev 2, 3; applied_only). The holder's combat record (+0x40) NULL returns; else its target
+ * (+0x0b, DS:bce3, read with no test) saves of type 1 with no bonus: made, nothing; else "is turned to stone" (status 7,
+ * 148f:00d4). A NULL target is read through NULL by the save: a stop, cited. */
+static bool touch_stone(cok_adventure *game, cok_character *c)
+{
+    cok_combat_record *cr = block(c);
+    if (cr == NULL) return true;
+    game->effects.rolls.target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:06b9", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:06d1 (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 1, 0, &made)) return false;
+    if (made) return true;
+    return cok_combat_kill(game, t, 7, "is turned to stone");
+}
+
+/* 7e76:0bc0 (0x81, the stunning touch; ev 2; applied_only). In a battle (DS:ae57 5) the holder's combat record (+0x40, read
+ * with no test) gives its target (+0x0b, DS:bce3); a type 1 save with no bonus made ends it; else 0x82 is added for 3
+ * minutes, value 0, flag 0, kind 0, not saved, "is stunned" (148f:252c). A NULL record or target is read through NULL: a
+ * stop, cited. */
+static bool touch_stun(cok_adventure *game, cok_character *c)
+{
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0bd6 (effect 0x81)");
+    if (cr == NULL) return false;
+    game->effects.rolls.target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0bda (effect 0x81)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0bef (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 1, 0, &made)) return false;
+    if (made) return true;
+    return cok_cast_add_effect(game, t, 0x82, 3, 0, false, 0, false, "is stunned");
+}
+
+/* 78e4:2128 (0x82, stunned; ev 7, the holder's turn at the menu or the computer's; no flag test): 51c2:0c11 ends the holder's
+ * turn (initiative, spell, guard and movement cleared, cok_combat_end_turn, which a NULL record leaves alone). */
+static bool touch_stunned(cok_character *c)
+{
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* 7e76:0985 (0x68, the shock; ev 3; no flag test). In a battle (DS:ae57 5) the holder's combat record (+0x40) and its target
+ * (+0x0b) are read with no test: a NULL record is read through NULL (a stop), a NULL target is nothing. Else the damage type
+ * is 9 (fire and magic; DS:bebd, left so), a type 4 save with no bonus (148f:1886) is made, then 148f:199e counts 4d6 and
+ * 148f:2214 does the damage, halved by a made save (kind 2). */
+static bool touch_shock(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0995 (effect 0x68)");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0999 (effect 0x68)", &t)) return false;
+    if (t == NULL) return true;
+    r->damage_type = 9;
+    bool made;
+    if (!queen_save(game, t, 4, 0, &made)) return false;
+    uint16_t amount = cok_dice_count(&game->vm.seed, 4, 6, &r->dice);
+    return queen_cast_damage(game, t, amount, 2, made);
+}
+
+/* 7e76:07c8 (0x4b, the giant bane; ev 4; applied_only). The holder's combat record (+0x40) NULL returns; else its target
+ * (+0x0b, DS:bce3, read with no test) must be a giant (creature flags bit 1, +0xc8; a NULL target is read through NULL, a
+ * stop). A giant takes the damage word 6d6 counted (148f:199e) plus the holder's strength damage bonus (177e:11f9, signed),
+ * and the attack roll goes up by one. */
+static bool touch_giant(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_combat_record *cr = block(c);
+    if (cr == NULL) return true;
+    r->target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:07e2 (effect 0x4b)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:07ee reads a NULL target's creature flags (+0xc8)");
+        return false;
+    }
+    if ((touch_flags(game, t) & 1) == 0) return true;
+    uint8_t sum = cok_dice_count(&game->vm.seed, 6, 6, &r->dice);
+    int8_t bonus = 0;
+    char why[200] = "";
+    if (!cok_character_strength_bonus(c->record, cok_game_rules(game), true, &bonus, why, sizeof why)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    set_damage(game, (int16_t)(sum + bonus));
+    r->attack_roll = (uint8_t)(r->attack_roll + 1);
+    return true;
+}
+
+/* 7e76:0d07 (0x91, plus three; ev 4; no flag test). In a battle (DS:ae57 5) the holder's combat record (+0x40) and its target
+ * (+0x0b) are read with no test: a NULL one is read through NULL (a stop). A target whose creature flags have bit 4 (a
+ * reptile) takes +3 on the damage word. */
+static bool touch_plus3(cok_adventure *game, cok_character *c)
+{
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0d17 (effect 0x91)");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0d1b (effect 0x91)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0d25 reads a NULL target's creature flags (+0xc8)");
+        return false;
+    }
+    if ((touch_flags(game, t) & 4) != 0) set_damage(game, (int16_t)(game->effects.rolls.amount16 + 3));
+    return true;
+}
+
+/* part 38g: the struck defences (0x43, 0x50, 0x51, 0x52), the second slot's attacks (0x63), the gains (0x71) and effect
+ * 0x7f's node read as an item. The statics are guard_ named (sibling sub-parts). */
+
+/* 78e4:0eeb (0x43; ev 5; not applied_only). The item struck with (07d4) whose type's byte 7 has 0x80 halves the damage word
+ * (idiv: signed; type7_half's shape, with the bit test in place of 1 or below). No item, nothing. A type past ITEMS stops, as
+ * type7_half does. */
+static bool guard_type80(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x0eeb, &a, &m)) return false;
+    if (m == NULL) return true;
+    uint8_t kind = m[cok_game_rules(game)->item_record.type];
+    if (kind >= COK_ITEM_TYPES) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (DS:ae3e, "
+                                                    "dqk 78e4:0eeb)");
+        return false;
+    }
+    if ((game->item_types.type[kind][7] & 0x80) != 0) set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
+/* 78e4:11d1 (0x50, need 3) and 78e4:1214 (0x51, need 4); ev 5; not applied_only. The item struck with (07d4) whose bonus (+0x30)
+ * is below need, signed (jnl: a cursed 0xff is -1, below, and halves), halves the damage word (idiv). No item, nothing. The
+ * unsigned test of 0d35 (needs_bonus) is not this one. cite is the routine's offset (h->address, 78e4). */
+static bool guard_bonus(cok_adventure *game, int8_t need, unsigned cite)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, cite, &a, &m)) return false;
+    if (m != NULL && (int8_t)m[cok_game_rules(game)->item_record.bonus] < need)
+        set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
+/* 78e4:1257 (0x52; ev 5 and 0x0f; not applied_only). The item struck with (07d4) whose type (+0x28) is 0x4a, the quarrels'
+ * second type (rules.characters.quarrels_also, rules_dark_queen.c's 177e:0be2), kills its holder: "is slain" (148f:00d4 with
+ * status 6). No item, or another type, nothing. At event 0x0f (the start of the holder's turn, 148f:1112) the selected member is
+ * the holder itself, so its own weapon or ammunition of that type slays it. */
+static bool guard_slain(cok_adventure *game, cok_character *c)
+{
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x1257, &a, &m)) return false;
+    if (m == NULL || m[cok_game_rules(game)->item_record.type] != 0x4a) return true;
+    return cok_combat_kill(game, c, 6, "is slain");
+}
+
+/* 78e4:14a6 (0x63; ev 0x12, the round's start, per record; no flag test): a d4 each round (148f:1968 (1, 4)); a 1 gives the
+ * holder's second slot 8 attacks, else 4. The slot's byte is the holder's +0x191, which COK_FIELD_ATTACKS_LEFT names at index 2
+ * (its first index is 1, at +0x190, so index 2 is +0x191). */
+static void guard_attacks(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t d = cok_dice(&game->vm.seed, 1, 4);
+    cok_field_set8_at(L, c->record, COK_FIELD_ATTACKS_LEFT, 2, d == 1 ? 8 : 4);
+}
+
+/* 78e4:1bd5 (0x71; applied_only: the routine tests the removing flag first, [bp+0xe]): "gains Giant Strength" (row 10, waited).
+ * The routine sprintf's "%s%s" of "gains " (DS:3c3a) and the far pointer at DS:66e8, which is 322e:6d11, "Giant Strength"
+ * (1df9:04f3); nothing in the disassembly writes DS:66e8, so the text is fixed. */
+static bool guard_gains(cok_adventure *game, cok_character *c)
+{
+    return cok_arena_say(game, c, "gains Giant Strength", 10, true);
+}
+
+/* 78e4:4f34 (effect 0x7f; the item power 0's routine, which the runner 78e4:58e5 calls for any id while DS:bd91 is set, and
+ * which queen_item_power ports for the items). The row runs only for a node of id 0x7f, which no shipped data or code adds: a
+ * flag-1 node being removed (017d runs the handler only for flag 1, so a flag-0 removal does not get here), or a run of the
+ * node. Both read the node's +0x37 past its five bytes (undefined): the port stops, cited. */
+static bool guard_power_node(cok_adventure *game)
+{
+    cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x7f's node is read as an item (dqk 78e4:4f34, the item power 0, "
+                                                "ported as queen_item_power)");
+    return false;
+}
+
+/* part 38h: the blade by form (78e4:1df6, 0x74; ev 4, the attacker's damage roll; no flag test). The form is DS:b2ef,
+ * the swings made with attack slot 1 in this strike (DS:b2ee + slot: 52db:1417 clears it at 1434 and adds one per swing
+ * of slot 1 at 1694's inc byte [bx+b2ee], before the hit roll and the damage roll's event 4; the port's
+ * combat.swings[1], attack.c's ++combat->swings[slot]). It is 0 for a swing of slot 2 (made first). Forms 1-6 (the
+ * case is form - 1) draw their dice (count, sides): Two-Handed Sword 1d10, Bastard Sword 2d4, Long Sword 1d8, Scimitar
+ * 1d8, Dagger 1d4, Spear 1d6. The damage word is the dice plus the holder's strength damage bonus (177e:11f9) plus 4,
+ * and the text "<name>+4" (the name's words, DS:3fa5 and the rest, which are item words 20, 16, 18, 13, 4 and 14) is
+ * in the battle's window (1a62:0311 from cells 0x17-0x26, rows 7-9: arguments 0x17, 7, 0x26, 9, grey, bg 0, clear 1,
+ * the text). Any other form (0, 7 and up) prints the empty text, the window cleared. */
+static bool claws_blade(cok_adventure *game, cok_character *c, unsigned form, char text[41])
+{
+    enum { CLAWS_NAMES = 6 };
+    static const struct { uint8_t count, sides, name; } blades[CLAWS_NAMES] = {
+        {1, 10, 20}, /* 1: Two-Handed Sword, DS:3fa5 */
+        {2, 4, 16},  /* 2: Bastard Sword, DS:3f95 */
+        {1, 8, 18},  /* 3: Long Sword, DS:3f9d */
+        {1, 8, 13},  /* 4: Scimitar, DS:3f89 */
+        {1, 4, 4},   /* 5: Dagger, DS:3f65 */
+        {1, 6, 14},  /* 6: Spear, DS:3f8d */
+    };
+    char why[200] = "";
+    int8_t bonus;
+    text[0] = '\0';
+    if (!cok_character_strength_bonus(c->record, cok_game_rules(game), true, &bonus, why, sizeof why)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s (dqk 78e4:1df6, 177e:11f9)", why);
+        return false;
+    }
+    if (form >= 1 && form <= CLAWS_NAMES) {
+        const unsigned k = form - 1;
+        uint8_t d = cok_dice(&game->vm.seed, blades[k].count, blades[k].sides);
+        set_damage(game, (int16_t)(d + bonus + 4));
+        snprintf(text, 41, "%s+4", queen_item_word(blades[k].name));
+    }
+    return cok_arena_report(game, text, (cok_text_window){0x17, 7, 0x26, 9});
+}
+
+/* The tests' entry to claws_blade (dark_queen.h): the form given, and the text out. */
+bool cok_dark_queen_claws_for_test(cok_adventure *game, cok_character *c, unsigned form, char text[41])
+{
+    return claws_blade(game, c, form, text);
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -2784,7 +3735,7 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     const cok_rules_effect *h = &cok_game_rules(game)->effects.handlers[fx->running];
     cok_rolls *r = &fx->rolls;
     const cok_character_layout *L = cok_game_rules(game)->character;
-    (void)removing, (void)effect;
+    (void)removing;
     switch (kind) {
     /* effects-2: damage and rolls */
     case COK_FX_QUEEN_TYPE_CANCEL:
@@ -3044,6 +3995,91 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
     case COK_FX_QUEEN_BEHOLDER:
         return beholder_run(game, c);
+    /* part 38b: the worn items 0x3d, 0x59, 0x4a, 0x4e, 0x45 and the spells' guards 0x25, 0x3f, 0x78, 0x20 */
+    case COK_FX_QUEEN_FIRE_RESIST:
+        return worn_fire(game);
+    case COK_FX_QUEEN_DISPLACED:
+        return worn_displaced(game, effect);
+    case COK_FX_QUEEN_SPEED:
+        return worn_speed(game);
+    case COK_FX_QUEEN_LUCK:
+        return worn_luck(game);
+    case COK_FX_QUEEN_ANIMAL_HIDE:
+        return worn_animal(game, c);
+    case COK_FX_QUEEN_BLINK:
+        return worn_blink(game, c);
+    case COK_FX_QUEEN_MINOR_GLOBE:
+        return worn_globe(game);
+    case COK_FX_QUEEN_TERRIFIED:
+        return worn_terrified(game);
+    case COK_FX_QUEEN_DISPEL_EVIL:
+        return worn_dispel(game, c);
+    /* part 38a: the power-0 weapons: the Hoopak 0x83, the Mace of Disruption 0x93, the Footman's Dragonlance 0xc8, the
+     * Long Sword +3 Dragon Slayer 0xd6 and the vorpal Long Sword 0x73 */
+    case COK_FX_QUEEN_HOOPAK:
+        return weapons_hoopak(game, c);
+    case COK_FX_QUEEN_DISRUPT:
+        return weapons_disrupt(game, c);
+    case COK_FX_QUEEN_DRAGONLANCE:
+        return weapons_lance(game, c);
+    case COK_FX_QUEEN_DRAGON_SLAYER:
+        return weapons_slayer(game, c);
+    case COK_FX_QUEEN_VORPAL:
+        return weapons_vorpal(game, c);
+    /* part 38d: the mending 0x3e and 0xd7, the rot 0xac, the cures back 0x6e, the water 0x95 */
+    case COK_FX_QUEEN_MENDING:
+        return timers_mending(game, c, effect);
+    case COK_FX_QUEEN_ROT:
+        return timers_rot(game, c, effect);
+    case COK_FX_QUEEN_CURES_BACK:
+        return timers_cures(game, c, removing);
+    case COK_FX_QUEEN_UNDERWATER:
+        return timers_water(game, c);
+    /* part 38c: the GORGON's stone breath (0xcb, 78e4:425b; event 0x0e) */
+    case COK_FX_QUEEN_GORGON_BREATH:
+        return gorgon_breath(game, effect, c);
+    /* part 38e: the stoning and paralysing gazes (0x3a, 0x72; repo tests only) */
+    case COK_FX_QUEEN_STONE_GAZE:
+        return gazes_stone_gaze(game, c);
+    case COK_FX_QUEEN_PARALYSE_GAZE:
+        return gazes_paralyse_gaze(game, c);
+    /* part 38f: the stone touch 0x41, the stun touch 0x81, stunned 0x82, the shock 0x68, the giant bane 0x4b, plus three 0x91 */
+    case COK_FX_QUEEN_STONE_TOUCH:
+        return touch_stone(game, c);
+    case COK_FX_QUEEN_STUN_TOUCH:
+        return touch_stun(game, c);
+    case COK_FX_QUEEN_STUNNED:
+        return touch_stunned(c);
+    case COK_FX_QUEEN_SHOCK_TOUCH:
+        return touch_shock(game, c);
+    case COK_FX_QUEEN_GIANT_BANE:
+        return touch_giant(game, c);
+    case COK_FX_QUEEN_BANE_PLUS3:
+        return touch_plus3(game, c);
+    /* part 38g: the struck defences 0x43, 0x50 and 0x51, 0x52, the second slot's attacks 0x63, the gains 0x71, and 0x7f's node */
+    case COK_FX_QUEEN_HALF_TYPE80:
+        return guard_type80(game);
+    case COK_FX_QUEEN_HALF_BONUS:
+        return guard_bonus(game, (int8_t)h->value, h->address);
+    case COK_FX_QUEEN_SLAIN_BY_TYPE:
+        return guard_slain(game, c);
+    case COK_FX_QUEEN_SECOND_ATTACKS:
+        guard_attacks(game, c);
+        return true;
+    case COK_FX_QUEEN_GAINS:
+        return removing || guard_gains(game, c);
+    case COK_FX_QUEEN_POWER_NODE:
+        return guard_power_node(game);
+    /* part 38h: the natural attacks by form (0x74, 78e4:1df6; ev 4) */
+    case COK_FX_QUEEN_FORM_BLADE: {
+        char text[41];
+        return claws_blade(game, c, game->combat.swings[1], text); /* DS:b2ef */
+    }
+    /* part 38i: the side changes (7e76:09e8 and 78e4:227f) */
+    case COK_FX_QUEEN_TURNCOAT:
+        return sides_turncoat(game, c, effect, removing);
+    case COK_FX_QUEEN_BERSERK_SIDE:
+        return sides_berserk(game, c, removing);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

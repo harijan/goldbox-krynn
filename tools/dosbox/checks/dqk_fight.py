@@ -244,7 +244,9 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
-                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder")
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
+                 "worn", "weapons",
+                 "timers", "gorgon")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -860,6 +862,62 @@ def timer(v, work, opts):
             "the original's stats after ten minutes: ROARK strength 18/99, WALKER intelligence 12 "
             "and wisdom 16", " ".join(f"{m}: " + " ".join(f"{k:#x} {val:#x}" for k, val in
                                        stats[m].items()) for m in stats))
+
+
+
+# The timers flow (part 38d, camp): ROARK's nodes 0 and 1 and WALKER's 0 and 1 rewritten to the four timers, one minute each:
+# ROARK 0x3e (value 0xff, flag 1: the constitution's) and 0xd7 (0xff, 1: the MUMMY's disease), WALKER 0xac (value 0x7f, 1: the
+# rot) and 0x6e (value 0, 1: the paladin's cures). Their members at full hit points (TIMERS_CHANGES: no heal text, which a
+# camp stops at), WALKER's charisma 12. ECL_CLOCK 1 2 (ten minutes) removes ROARK's 0x26 (5 minutes) and the four timers:
+# 0x3e and 0xd7 are re-added (60 minutes and 0x3840), WALKER's 0xac is said and re-added (value 0x5f, 0xa8c0), 0x6e goes with
+# no re-add (WALKER is no paladin: +0x88 1). Measured by the implementer (2026-12-07): see the flow's checks.md entry.
+TIMERS_REWRITE = {4: {0: (0x3E, 1, 0xFF, 1), 1: (0xD7, 1, 0xFF, 1)},
+                  5: {0: (0xAC, 1, 0x7F, 1), 1: (0x6E, 1, 0, 1)}}
+TIMERS_CHANGES = {4: {}, 5: {0x83: 12}}
+TIMERS_BEFORE = {4: [0x3E, 0xD7, 0x2F], 5: [0xAC, 0x6E]}   # the chains the rewrite leaves (ROARK's node 2 is 0x2F)
+TIMERS_AFTER = {4: [0x2F, 0x3E, 0xD7], 5: [0xAC]}           # after ten minutes (the re-added nodes; 0x2F stays)
+TIMERS_CHARISMA = 10                                         # WALKER's charisma after the rot's 2 less
+TIMERS_CURES = 1                                             # WALKER's +0x88: not a paladin, 0 / 5 + 1
+
+
+def timers(v, work, opts):
+    """The timers' flow, part 38d: the camp's clock (ECL_CLOCK 1 2) with the four timers of TIMERS_REWRITE set on the
+    members. The original's chains before and after (ids and the nodes), WALKER's charisma and cures, and eclplay's run
+    of the same block against them: the chains (--effects), the records (members 4 and 5, pointers masked), the clock's
+    variables and RandSeed."""
+    import dqk_modify  # noqa: E402
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(timer_block()))
+    qsv = dqk_modify.modified(TIMERS_REWRITE, TIMERS_CHANGES)
+    o = timer_original(work, patched, qsv, opts.verbose)
+    before = {m: [node[0] for node in o["before"][m]] for m in (4, 5)}
+    after = {m: [node[0] for node in o["chains"][m]] for m in (4, 5)}
+    v.check(before == TIMERS_BEFORE, "the timers' chains before the clock: ROARK 3E D7 2F, WALKER AC 6E",
+            f"original {before}")
+    v.check(after == TIMERS_AFTER, "the original's chains after ten minutes: ROARK 3E and D7 re-added (2F stays), WALKER "
+            "AC re-added and 6E gone", f"original {after}")
+    orig = [bytes.fromhex(raw) for raw in o["records"]]
+    v.check(orig[5][0x83] == TIMERS_CHARISMA and orig[5][0x88] == TIMERS_CURES,
+            "WALKER's charisma after ten minutes is 10 (the rot) and his cures +0x88 are 1 (no paladin level) in the original",
+            f"charisma {orig[5][0x83]}, cures {orig[5][0x88]}")
+    base = work / "port-timers"
+    variables, last = port(work, patched, name="timers", typed="\\r", entry=saved_entry(work, qsv),
+                           records=base.with_suffix(".records"), state=base.with_suffix(".state"),
+                           effects=base.with_suffix(".effects"))
+    chains_agree(v, o["chains"], base.with_suffix(".effects"), " (timers)")
+    v.check(len(variables) == dqk_ecl.VARIABLES and variables[4:11] == o["variables"][4:11],
+            "the clock's variables (5-11) agree after ECL_CLOCK 1 2 (timers)",
+            f"eclplay {list(variables[4:11])} the original {list(o['variables'][4:11])}")
+    state = base.with_suffix(".state").read_text().splitlines() \
+        if base.with_suffix(".state").exists() else []
+    v.check(state[1:2] == [f"seed {o['seed']:08x}"], "RandSeed after the clock is the original's (timers)",
+            f"original {o['seed']:#x}, eclplay {state[1:2]}")
+    data = base.with_suffix(".records").read_bytes() if base.with_suffix(".records").exists() else b""
+    ported = [data[i:i + L.RECORD].hex() for i in range(0, len(data) - 3, L.RECORD)]
+    for m in (4, 5):
+        v.check(len(ported) == len(o["records"]) and masked(ported[m]) == masked(o["records"][m]),
+                f"member {m}'s record after the clock agrees with the original's (pointers masked, timers)",
+                f"{len(ported)} records against {len(o['records'])}")
 
 
 def load_run(v, work, opts, flow, difficulty, ready=None):
@@ -9521,6 +9579,55 @@ def sea_sting(v, work, glb, opts):
         print(f"eclplay (sea sting, {k} keys) ends {p['last']!r}", flush=True)
 
 
+# Part 38c's flow gorgon: two GORGONs (MONCHA 20, seven LOAD MONSTERs in ECL.GLB) on the open ground, E at every party menu
+# (undead_b_original). The breath's values (0xcb of records 6 and 7, GORGON 1 and 2) and the stoned members (status 7, 0 hit
+# points) at 2, 5 and 7 E, measured in the original (DOSBox-X, 2026-12-07, probe breath 20 8; RandSeed draws past the first
+# menu). At 2 E GORGON 2 breathes first (its value 4 to 3) and stones TIMASALIN (1) and BALTHIR (3); at 5 E GORGON 1 breathes
+# (4 to 3) and stones WALKER (5) too; at 7 E GORGON 1's value drops to 2 with no new victim: GORGON 1's aim found no target
+# (the exit at 78e4:42b7; shown by an eclplay trace with the flow's keys, where the original agrees at that stop; not trapped
+# directly). The 0xcb node's minutes run 255, 254, 253 with the rounds (not compared: the chains agree).
+GORGON_MONCHA = 20                        # MONCHA 20, GORGON (LOAD MONSTER x7 in the scripts)
+GORGON_COUNTS = (2, 5, 7)                 # E typed before the menus compared
+GORGON_DRAWS = {2: (47, 0xB84994E9), 5: (98, 0x4F150F74), 7: (113, 0x53EF25E7)}    # RandSeed draws and seed there
+GORGON_BREATH = 0xCB                      # the stone breath's effect (value: the uses left)
+GORGON_RECORDS = (6, 7)                   # GORGON 1 and 2's records
+GORGON_VALUES = {2: (4, 3), 5: (3, 3), 7: (2, 3)}                                   # the breath's values by GORGON
+GORGON_STONED = {2: (1, 3), 5: (1, 3, 5), 7: (1, 3, 5)}                             # the party's stoned members
+GORGON_STATUS_STONE = 7                   # the status word of a member killed by the breath (cok_combat_kill's 7)
+
+
+def gorgon(v, work, opts):
+    """Part 38c's flow gorgon: the original's menus after 2, 5 and 7 E (undead_b_original, E at each party menu) against
+    eclplay's stops after the same E (melee_port): RandSeed, records, blocks, turn list, effect chains and screen; the
+    breath's values (GORGON_VALUES) and the stoned members (GORGON_STONED) in the original."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GORGON_MONCHA)))
+    o = undead_b_original(work, patched, "gorgon", GORGON_COUNTS, opts.verbose)
+    first = o["menu"]
+    for k in GORGON_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the GORGONs' fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"gorgon-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, first["seed"])
+        want_draws, want_seed = GORGON_DRAWS[k]
+        v.check((draws, s["seed"]) == (want_draws, want_seed), f"the original's RandSeed at {tag} is {want_draws} draws "
+                f"past the first menu, at {want_seed:#x}", f"{draws} draws, {s['seed']:#x}")
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        stoned = tuple(i for i in range(PARTY) if rec_byte(s["records"][i], HIT_POINTS) == 0
+                       and int.from_bytes(bytes.fromhex(s["records"][i])[STATUS_AT:STATUS_AT + 2], "little") == GORGON_STATUS_STONE)
+        v.check(stoned == GORGON_STONED[k], f"the members stoned by the breath at {tag} in the original are "
+                f"{GORGON_STONED[k]}", f"{stoned}")
+        values = tuple(n[2] for r in GORGON_RECORDS for n in s["chains"][r] if n[0] == GORGON_BREATH)
+        v.check(values == GORGON_VALUES[k], f"the breath's values (records {GORGON_RECORDS}) at {tag} in the original are "
+                f"{GORGON_VALUES[k]}", f"{values}")
+        print(f"eclplay (gorgon, {k} E) ends {p['last']!r}", flush=True)
+
+
 def sea(v, work, opts):
     """Part 37h's flow sea: the eye's fight (sea_eye), the acid on a strike at the anemone (sea_anemone), the anemone's own
     blow (sea_sting) and the troll's regeneration (sea_troll), each against eclplay."""
@@ -9529,6 +9636,129 @@ def sea(v, work, opts):
     sea_anemone(v, work, glb, opts)
     sea_sting(v, work, glb, opts)
     sea_troll(v, work, glb, opts)
+
+
+# Part 38b, the flow worn: the worn items' and the spells' guards that a BALTHIR strike can reach, against the original:
+# - dispel (0x20, Dispel Evil, 7e76:028c): BALTHIR's node 1 = (0x20, 0, 0xff, 0), his strike at FIRE MINION 2 (MONCHA 70, record
+#   7) by Aim's Target. Measured 2026-12-07 (probe38.py): WALKER's menu 6 draws past BALTHIR's (RandSeed 0x35e90ff0), FIRE MINION 2
+#   27 -> 20 (its blow), nothing dispelled: the save made or the target not evil; both say "resists dispel evil". Without 0x20 the
+#   strike is 4 draws (0x1ad549da): the two more are the save.
+# - terrified (0x78, 78e4:20ab): BALTHIR's node 1 = 0x78, his strike at SHARKMAN 2 (record 7): the damage 2 less than the plain
+#   strike's 7, so SHARKMAN 2 loses 5 (the roll 2 worse). Measured here against the original (WORN_TERRIFIED_HP).
+# - speed (0x4a, Boots of Speed, 78e4:10e0): BALTHIR's node 1 = 0x4a, his strike at SHARKMAN 2. The routine doubles DS:b1c6 at the
+#   round's start (event 0x12, 52db:010b), but 177e:0a5f (52db:01c7) then computes DS:b1c6 afresh and stores it in the block's
+#   movement (+7): the routine's write is lost, and only 0a5f's own 0x4a test doubles the movement. So BALTHIR's block movement at
+#   his first menu is twice the terrified case's (the same fixture; 0x78 leaves the movement alone), not four times, and the rest
+#   is compared with eclplay at WALKER's menu (mages_strike). Measured here against the original (WORN_SPEED_MOVEMENT).
+# The displacement (0x59), blink (0x25) and the guards 0x3d, 0x45, 0x4e, 0x3f have no cheap fixture: repo tests only.
+WORN_MINION = 70                     # MONCHA 70, FIRE MINION (LOAD MONSTER x5), as the golem flows
+WORN_MINION_2 = 7                    # the record of FIRE MINION 2 (the second monster: CAST_SHARKMAN_2's record)
+WORN_DISPEL_DRAWS = (6, 0x35E90FF0)  # WALKER's menu: 6 draws past BALTHIR's first menu, at RandSeed 0x35e90ff0
+WORN_DISPEL_HP = (0x1B, 0x14)        # FIRE MINION 2: 27 -> 20 (the strike; nothing dispelled)
+WORN_TERRIFIED_HP = (0x4E, 0x49)     # SHARKMAN 2 (record 7): measured 0x4e -> 0x49 in the original (the strike, 5 less)
+WORN_SPEED_MOVEMENT = (24, 48)       # BALTHIR's block movement (+7) at his first menu: plain (the terrified case) 24, with 0x4a 48 (measured)
+
+
+def worn_dispel(v, work, minion, opts):
+    """BALTHIR's strike with Dispel Evil (0x20) at FIRE MINION 2: the next menu's draws and FIRE MINION 2's hit points
+    (checked in the original and against eclplay by mages_strike)."""
+    first, s = mages_strike(v, work, minion, opts, "dispel", {CAST_BALTHIR: {1: (0x20, 0, 0xFF, 0)}},
+                            "BALTHIR's strike with Dispel Evil 0x20 (FIRE MINION 2)")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == WORN_DISPEL_DRAWS, f"the original's RandSeed at WALKER's menu is {WORN_DISPEL_DRAWS[0]} draws "
+            f"past BALTHIR's, at {WORN_DISPEL_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][WORN_MINION_2], HIT_POINTS), rec_byte(s["records"][WORN_MINION_2], HIT_POINTS))
+    v.check(hp == WORN_DISPEL_HP, f"FIRE MINION 2's hit points go from {WORN_DISPEL_HP[0]:#x} to {WORN_DISPEL_HP[1]:#x} (the "
+            "strike; nothing dispelled) in the original", f"{hp[0]:#x} -> {hp[1]:#x}")
+
+
+def worn_terrified(v, work, sharkmen, opts):
+    """BALTHIR's strike at SHARKMAN 2 while terrified (0x78 on his node 1): SHARKMAN 2's hit points after the strike."""
+    first, s = mages_strike(v, work, sharkmen, opts, "terrified", {CAST_BALTHIR: {1: (0x78, 0, 0xFF, 0)}},
+                            "BALTHIR's strike while terrified (0x78, SHARKMAN 2)")
+    hp = (rec_byte(first["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp == WORN_TERRIFIED_HP, f"SHARKMAN 2's hit points go from {WORN_TERRIFIED_HP[0]:#x} to {WORN_TERRIFIED_HP[1]:#x} "
+            "while BALTHIR is terrified, in the original", f"{hp[0]:#x} -> {hp[1]:#x}")
+    return first
+
+
+def worn_speed(v, work, sharkmen, plain, opts):
+    """BALTHIR's strike at SHARKMAN 2 with Boots of Speed (0x4a on his node 1): his block movement at his first menu is twice
+    PLAIN's (the terrified case's first menu), as 177e:0a5f doubles it; 78e4:10e0's own doubling of DS:b1c6 is overwritten."""
+    first, _ = mages_strike(v, work, sharkmen, opts, "speed", {CAST_BALTHIR: {1: (0x4A, 0, 0xFF, 0)}},
+                            "BALTHIR's strike with Boots of Speed (0x4a, SHARKMAN 2)")
+    moves = (rec_byte(plain["blocks"][CAST_BALTHIR], BLOCK_MOVEMENT), rec_byte(first["blocks"][CAST_BALTHIR], BLOCK_MOVEMENT))
+    v.check(moves == WORN_SPEED_MOVEMENT and moves[1] == 2 * moves[0], f"BALTHIR's block movement at his first menu is "
+            f"{WORN_SPEED_MOVEMENT[1]} with 0x4a, twice the plain {WORN_SPEED_MOVEMENT[0]} (once, by 177e:0a5f), in the original",
+            f"{moves[0]} -> {moves[1]}")
+
+
+def worn(v, work, opts):
+    """Part 38b's flow worn: Dispel Evil on a strike at FIRE MINION 2 (worn_dispel), terrified on a strike at SHARKMAN 2
+    (worn_terrified), Boots of Speed on the same strike (worn_speed), each against eclplay."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    sharkmen = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    minion = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=WORN_MINION)))
+    worn_dispel(v, work, minion, opts)
+    plain = worn_terrified(v, work, sharkmen, opts)
+    worn_speed(v, work, sharkmen, plain, opts)
+
+
+# Part 38a (the power-0 weapons: 7e76:0c28 (0x83, the Hoopak), 0d36 (0x93, the Mace of Disruption), 0ded (0xc8, the Dragonlance),
+# 0e24 (0xd6, the Dragon Slayer), with 0b74 (0x73, the vorpal blade) only if a strike is a critical), the flow weapons. Each case
+# is an item's effect on BALTHIR's node 1 (what readying the item adds: queen_view's queen_item_power), his strike at the second
+# monster by Aim's Target (mages_strike), and the next menu (WALKER's) against eclplay's stop after the same keys. The draws
+# past BALTHIR's menu and the RandSeed there, the second monster's hit points before and after the strike (record 7), and a
+# kill's status and inactivity, are the original's (measured 2026-12-07, the scoping probes). The undead case's baseline is the
+# same strike with no effect (node 1 unchanged, measured 60 -> 57): with the mace the strike takes 60 -> 53, seven, not the
+# baseline's three doubled. That fits the doubled word (14) halved by SKEL WARRIOR's own 0x42 for a struck item of type 7 <= 1
+# (type7_half, ported): the halving is inferred from the numbers, not measured on its own. The vorpal (0x73) strike at SKEL
+# WARRIOR matched the baseline (60 -> 57, not killed): no critical there, so 0x73 is left to the repo tests.
+WEAPON_SECOND = 7                       # the second monster's record (SHARKMAN 2's place)
+WEAPON_ACTIVE = 0x18B                   # a record's active byte (0 for one who is down)
+WEAPON_STATUS = 0x64                    # a record's status byte (6 killed, 8 disrupted)
+WEAPON_SHARKMAN, WEAPON_FIRESHADOW, WEAPON_SKEL, WEAPON_RED, WEAPON_BLACK = 64, 40, 24, 45, 46
+# name, node 1's effect (0: none), the monster, the draws past BALTHIR's menu and the RandSeed there, the hit points before
+# and after the strike, the status after a kill (None: not killed)
+WEAPON_CASES = (
+    ("hoopak", 0x83, WEAPON_SHARKMAN, (6, 0x35E90FF0), (78, 66), None),
+    ("slayer_fire", 0xD6, WEAPON_RED, (4, 0x1AD549DA), (88, 75), None),
+    ("slayer", 0xD6, WEAPON_BLACK, (7, 0x06787DB1), (64, 28), None),
+    ("lance", 0xC8, WEAPON_RED, (14, 0x5A5D8AE8), (88, 0), 6),
+    ("disrupt", 0x93, WEAPON_FIRESHADOW, (15, 0xE3A9DB89), (62, 0), 8),
+    ("undead", 0x93, WEAPON_SKEL, (4, 0x1AD549DA), (60, 53), None),
+    ("undead_none", 0, WEAPON_SKEL, (4, 0x1AD549DA), (60, 57), None),
+)
+
+
+def weapons_strike(v, work, glb, opts, case):
+    """One case: BALTHIR's node 1 rewritten to the case's effect (none: unchanged), his strike at the second monster, and the
+    next menu's draws, RandSeed, the second monster's hit points (and its status and activity after a kill) in the original."""
+    name, effect, monster, draws, hp, status = case
+    block = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=monster)))
+    changes = {CAST_BALTHIR: {1: (effect, 0, 0xFF, 0)}} if effect else {}
+    first, s = mages_strike(v, work, block, opts, f"weapons-{name}", changes,
+                            f"BALTHIR's strike at the second monster ({name})")
+    got = L.draws(first["seed"], s["seed"])
+    before = rec_byte(first["records"][WEAPON_SECOND], HIT_POINTS)
+    after = rec_byte(s["records"][WEAPON_SECOND], HIT_POINTS)
+    print(f"measured (weapons, {name}): {got} draws, RandSeed {s['seed']:#x}; hit points {before} -> {after}", flush=True)
+    v.check((got, s["seed"]) == draws, f"the original's RandSeed at WALKER's menu after BALTHIR's strike ({name}) is "
+            f"{draws[0]} draws past his, at {draws[1]:#x}", f"{got} draws, {s['seed']:#x}")
+    v.check((before, after) == hp, f"the second monster (record {WEAPON_SECOND}) goes {hp[0]} -> {hp[1]} at the strike ({name}) "
+            "in the original", f"{before} -> {after}")
+    if status is not None:
+        st, act = rec_byte(s["records"][WEAPON_SECOND], WEAPON_STATUS), rec_byte(s["records"][WEAPON_SECOND], WEAPON_ACTIVE)
+        v.check(st == status and act == 0, f"the second monster is killed ({name}: status {status}, inactive) in the original",
+                f"status {st}, active {act}")
+
+
+def weapons(v, work, opts):
+    """Part 38a's flow weapons: the Hoopak, the Dragon Slayer (a dragon holding 0x54 and one without), the Dragonlance, the Mace
+    of Disruption (against FIRESHADOW, and an undead SKEL WARRIOR) against eclplay's stops after BALTHIR's strikes."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    for case in WEAPON_CASES:
+        weapons_strike(v, work, glb, opts, case)
 
 
 def main():
@@ -9564,6 +9794,8 @@ def main():
         icons(v, work, opts)
     if "timer" in flows:
         timer(v, work, opts)
+    if "timers" in flows:
+        timers(v, work, opts)
     if "dispatch" in flows:
         dispatch(v, work, opts)
     if "keys" in flows:
@@ -9686,6 +9918,12 @@ def main():
         sea(v, work, opts)
     if "beholder" in flows:
         beholder(v, work, opts)
+    if "worn" in flows:
+        worn(v, work, opts)
+    if "weapons" in flows:
+        weapons(v, work, opts)
+    if "gorgon" in flows:
+        gorgon(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()

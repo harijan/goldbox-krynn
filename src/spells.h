@@ -472,6 +472,53 @@ typedef enum {
     /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
     COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
                                        (event 0x0e); no flag test */
+    /* part 38a: the power-0 weapons (their items' effects, readied: queen_view.c's queen_item_power) */
+    COK_FX_QUEEN_HOOPAK,            /* 0x83 (7e76:0c28): the Hoopak's bonus and range (events 4 and 0x0a); no flag test */
+    COK_FX_QUEEN_DISRUPT,           /* 0x93 (7e76:0d36): the Mace of Disruption's doubling and kill (event 4; applied_only) */
+    COK_FX_QUEEN_DRAGONLANCE,       /* 0xc8 (7e76:0ded): the Footman's Dragonlance's damage on a dragon (event 4) */
+    COK_FX_QUEEN_DRAGON_SLAYER,     /* 0xd6 (7e76:0e24): the Dragon Slayer's damage and roll (events 4 and 0x0b) */
+    COK_FX_QUEEN_VORPAL,            /* 0x73 (7e76:0b74): the vorpal blade's beheading on a critical (event 2; applied_only) */
+    /* part 38b: the worn items (0x3d, 0x59, 0x4a, 0x4e, 0x45) and the spells' guards (0x25, 0x3f, 0x78, 0x20) */
+    COK_FX_QUEEN_FIRE_RESIST,       /* 0x3d (78e4:0d99): the fire damage less 2 a pass, floored at the dice; cancelled unless magic */
+    COK_FX_QUEEN_DISPLACED,         /* 0x59 (78e4:12f3): the first attack in a battle misses (the attack roll 0xff) */
+    COK_FX_QUEEN_SPEED,             /* 0x4a (78e4:10e0): DS:b1c6 doubled at the round's start (177e:0a5f then overwrites it) */
+    COK_FX_QUEEN_LUCK,              /* 0x4e (78e4:1106): the save roll 1 better (no list holds it; only its removal runs) */
+    COK_FX_QUEEN_ANIMAL_HIDE,       /* 0x45 (78e4:0f33): the attack roll 4 less when the holder's flags hold 0x45 and no 0x18 */
+    COK_FX_QUEEN_BLINK,             /* 0x25 (7e76:058c): untargetable and the attack roll 0xff, when the block's initiative word (+3) is 0 */
+    COK_FX_QUEEN_MINOR_GLOBE,       /* 0x3f (78e4:0e3e): a spell of level 3 or below with magic cancelled */
+    COK_FX_QUEEN_TERRIFIED,         /* 0x78 (78e4:20ab): the damage 2 less (floored at 0), the attack roll 2 less; no flag test */
+    COK_FX_QUEEN_DISPEL_EVIL,       /* 0x20 (7e76:028c): dispels an evil target that fails a type 4 save (queen_effect.c) */
+    /* part 38c: the GORGON's stone breath (dqk 78e4:425b) */
+    COK_FX_QUEEN_GORGON_BREATH,     /* 0xcb (78e4:425b): the GORGON's cone at each fight turn, a failed save kills (ev 0x0e) */
+    /* part 38d: the timers (0x3e, 0xd7, 0xac, 0x6e: flag-1 removals) and the underwater blow (0x95) */
+    COK_FX_QUEEN_MENDING,           /* 0x3e (78e4:0df6), 0xd7 (78e4:4ee7): re-added by its id's minutes, a hit point healed */
+    COK_FX_QUEEN_ROT,               /* 0xac (78e4:37aa): the rot's charisma loss, re-added while the value counts down */
+    COK_FX_QUEEN_CURES_BACK,        /* 0x6e (78e4:1b0b): the paladin's cures on a flag-1 removal only */
+    COK_FX_QUEEN_UNDERWATER,        /* 0x95 (78e4:2515): the blow's damage underwater (event 4, no flag test) */
+    /* part 38e: the stoning and paralysing gazes (event 0x0e, applied_only; repo tests only) */
+    COK_FX_QUEEN_STONE_GAZE,        /* 0x3a (78e4:0b50): the aim, the gaze's missile, a type 1 save, then status 7 */
+    COK_FX_QUEEN_PARALYSE_GAZE,     /* 0x72 (78e4:1c12): the aim, the gaze's missile, the type 0x10, a type 1 save
+                                       (bonus 3), then 0x34 for 10 minutes */
+    /* part 38f: the touches and blows (queen_effect.c; the 0x8b bite is COK_FX_QUEEN_POISON_BITE's row) */
+    COK_FX_QUEEN_STONE_TOUCH,       /* 0x41 (7e76:069f): a failed type 1 save turns the target to stone (events 2, 3) */
+    COK_FX_QUEEN_STUN_TOUCH,        /* 0x81 (7e76:0bc0): a failed type 1 save stuns the target with 0x82 (event 2) */
+    COK_FX_QUEEN_STUNNED,           /* 0x82 (78e4:2128): the stunned holder's turn ends (event 7); no flag test */
+    COK_FX_QUEEN_SHOCK_TOUCH,       /* 0x68 (7e76:0985): 4d6 of type 9 (fire and magic), a type 4 save halves (event 3); no flag test */
+    COK_FX_QUEEN_GIANT_BANE,        /* 0x4b (7e76:07c8): 6d6 and the strength bonus on a giant target (event 4) */
+    COK_FX_QUEEN_BANE_PLUS3,        /* 0x91 (7e76:0d07): +3 to the damage on a reptile target (event 4); no flag test */
+    /* part 38g: the struck defences (0x43, 0x50, 0x51, 0x52), the second slot's attacks (0x63), the gains (0x71) and
+     * effect 0x7f's node, read as an item (a stop) */
+    COK_FX_QUEEN_HALF_TYPE80,       /* 0x43 (78e4:0eeb): a struck item of type byte 7 with 0x80 does half (type7_half's bit) */
+    COK_FX_QUEEN_HALF_BONUS,        /* 0x50 (value 3), 0x51 (value 4) (78e4:11d1, 1214): a struck item of bonus below the value does half */
+    COK_FX_QUEEN_SLAIN_BY_TYPE,     /* 0x52 (78e4:1257): a struck item of type 0x4a kills its holder ("is slain") */
+    COK_FX_QUEEN_SECOND_ATTACKS,    /* 0x63 (78e4:14a6): the second slot's attacks at the round's start, 8 or 4 (a d4) */
+    COK_FX_QUEEN_GAINS,             /* 0x71 (78e4:1bd5): "gains Giant Strength" when added (applied_only) */
+    COK_FX_QUEEN_POWER_NODE,        /* 0x7f (78e4:4f34): the item power's routine, read on a node: an undefined stop */
+    /* part 38h: the natural attacks by form */
+    COK_FX_QUEEN_FORM_BLADE,        /* 0x74 (78e4:1df6): the blade by form, the damage roll and its text (event 4; no flag test) */
+    /* part 38i: the side changes (dqk 7e76:09e8 and 78e4:227f, queen_effect.c's sides_*; no event lists hold them) */
+    COK_FX_QUEEN_TURNCOAT,          /* 0x6b (7e76:09e8): the holder turns to the other side, both ways */
+    COK_FX_QUEEN_BERSERK_SIDE,      /* 0x88 (78e4:227f): the turn to the other side in a battle, the removal clears it */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

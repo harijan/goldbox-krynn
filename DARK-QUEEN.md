@@ -210,8 +210,8 @@ added during play, by spells, attacks, items or other effects.
 | 35 | The undead: ZOMBIE (0x62 0x8d 0x8f 0x9e), SKEL WARRIOR, MUMMY, ZOMBIE MINOTAUR, GHAST, SPECTRE, the VAMPIREs, WRAITH, LICH | 0x42 0x58 0x62 0x65 0x66 0x67 0x7c 0x7e 0x84 0x89 0x8a 0x8d 0x8e 0x8f 0x9e 0xa8 0xa9 0xaa 0xab | 19, ~1.4 KB |
 | 36 | The dragons and their heads (breath on event 0x0e: `7e76:12a1`, `0ebf`, `10ab`; the fear 0x49), the mages (THENOL, MINOTAUR, DARK WIZARD), the draconians' living powers, BAKALI | 0x49 0x54 0x55 0x5a 0x5b 0x60 0x79 0x7a 0x7b 0x97 0xa5 0xb4 0xbb 0xc0 0xc7 0xcc | 12, ~2.3 KB |
 | 37 | The other monsters: sea (worm, snake, squid, eye, anemone), fire (elemental, minion, fireshadow, giant mage), IRON GOLEM, UMBER HULK, OTYUGH, WHISPER SPIDER, BEHOLDER, SHAMBLING MOUND, BLACK PUDDING, DISIR, GAS SPORE, 2 HEADED TROLL; also the three no script loads | 0x3c 0x40 0x46 0x4c 0x4f 0x56 0x5d 0x61 0x6c 0x70 0x75 0x7d 0x85 0x86 0x87 0xa1 0xad 0xae 0xaf 0xb0 0xb5 0xb6 0xb8 0xba 0xc1 0xc5 0xc6 0xc9 0xca 0xcd 0xce 0xd0 0xd1 0xd3 0xd4 | 35, ~5.4 KB |
-| 38 | Added during play: spells' lasting effects, monsters' attacks (0x41, the stone of `7e76:069f`, a monster's touch), items | 0x1e 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x95 0xa2 0xa3 0xa6 0xa7 0xac 0xc8 0xcb 0xd6 0xd7 | 44, ~8.8 KB |
-| 39 | Event 0x0d's list (on a death) joins the clouds and the pending lists already planned for part 39: the draconians' death throes (0x9a, 0xbc, 0xbd are the pending-list stop's) | 0x98 0x99 0x9a 0x9c 0xa0 0xbc 0xbd | 7, ~2.3 KB |
+| 38 | Added during play: spells' lasting effects (Blink, Minor Globe, Invisibility to Animals, Dispel Evil), the power-0 items' effects (Hoopak, Dragonlance, Dragon Slayer, vorpal blade, Mace of Disruption, cloak, boots, stone, ring), the GORGON's breath (added by its 0xc3), the timers (constitution, the MUMMY's rot, the paladin's cure), the water (0x95); 18 ids no shipped data adds | 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x95 0xac 0xc8 0xcb 0xd6 0xd7 | 39, ~5.2 KB (0x7f's 126 bytes already ported as the item power) |
+| 39 | Event 0x0d's list (on a death) joins the clouds and the pending lists already planned for part 39: the draconians' death throes (0x9a, 0xbc, 0xbd are the pending-list stop's), the AURAK's death chain (0x98 and 0xa0 add 0xa2 0xa3 0xa6 0xa7), the stinking cloud's 0x1e (added only by the cloud square `148f:12ab`) | 0x1e 0x98 0x99 0x9a 0x9c 0xa0 0xa2 0xa3 0xa6 0xa7 0xbc 0xbd | 12, ~3.7 KB |
 
 The sizes run from each routine to the next known handler, so they include any
 helpers in between. They are rough.
@@ -226,8 +226,10 @@ helpers in between. They are rough.
   sub-part takes one monster family, with that monster as the DOSBox-X flow's
   fixture where the shipped saves or `dqk_modify` can reach it.
 - **Part 38 starts by finding each id's source**: the spell, attack, item or
-  effect that adds it. That source is its flow's way in. 0x63 (`78e4:14a6`,
-  ~1.5 KB) is the largest single routine left.
+  effect that adds it. That source is its flow's way in. 0x63's routine
+  (`78e4:14a6`) is 43 bytes, not ~1.5 KB: the size ran to the next handler
+  over 0x64's presence (`14d1`) and the two drain helpers (`158d`, `17dd`),
+  all ported. The largest left in part 38 is 0x74's (`78e4:1df6`, 559).
 - **Part 35's sub-parts.** All four run in parallel, merged in pairs (a with
   b, c with d). Every fixture is `dqk_fight.py`'s `fight_block(monster=N)`
   with an undead MONCHA id: ZOMBIE 37, WRAITH 36, SKEL WARRIOR 24, MUMMY 38,
@@ -317,6 +319,45 @@ helpers in between. They are rough.
   Disease and Heal remove 0xb9 with its flag-1 handler, "dies from disease",
   which does not test the curing flag.
 
+- **Part 38's sub-parts** (scoped 2026-12-07). Each id's source was found
+  first (the 79 calls of `148f:19c2` and `252c`, the spell records' effect at
+  +0x0e, ITEM.DAT's +0x37 with power 0, MONCHA, the shipped saves). Five ids
+  move to part 39, because only a part-39 routine adds them: 0x1e (the
+  stinking cloud's square, `148f:12ab`, adds it and runs its handler) and
+  0xa2 0xa3 0xa6 0xa7 (the AURAK's death, 0x98 `78e4:287d` and 0xa0 `2e60`).
+  0x7f's routine `78e4:4f34` is the item power 0, already ported as
+  `queen_item_power` (part 32e); the runner calls it through row 0x7f's
+  pointer whatever the id (DS:bd91), and no node of id 0x7f is ever added, so
+  38g only makes its stop precise. 18 ids have no source in the shipped data
+  (0x3a 0x41 0x43 0x4b 0x50 0x51 0x52 0x63 0x68 0x6b 0x71 0x72 0x74 0x81 0x82
+  0x88 0x8b 0x91): 38e-38i port them with repo tests only, if the user
+  agrees, as for 0x7c, 0x97 and 0x85. That leaves 39
+  ids, about 5.2 KB of original, in nine sub-parts.
+
+  | Sub-part | Ids (event lists) | Routines, bytes | Flow's fixture |
+  | --- | --- | --- | --- |
+  | 38a `dqk-38a-weapons`: the power-0 weapons | 0x83 (4, 0x0a), 0x93 (4), 0xc8 (4), 0xd6 (4, 0x0b), 0x73 (2) | `7e76:0c28` `0d36` `0ded` `0e24` `0b74`: 5, ~650 | BALTHIR's node (the item's effect) striking SHARKMAN 64, RED DRAGON 45, BLACK DRAGON 46, SKEL WARRIOR 24, FIRESHADOW 40 |
+  | 38b `dqk-38b-worn`: the worn items and the spells' guards | 0x3d (6, 0x0c), 0x59 (8, 0x10), 0x4a (0x12), 0x4e (none), 0x45 (1, 0x10), 0x25 (1, 0x10), 0x3f (6, 9), 0x78 (4, 0x0a), 0x20 (2, 3) | `78e4:0d99` `12f3` `10e0` `1106` `0f33` `20ab` `0e3e`, `7e76:058c` `028c`: 9, ~570 | BALTHIR's node 1 striking FIRE MINION 2 (0x20) and SHARKMAN 2 (0x78, 0x4a); repo tests for the rest |
+  | 38c `dqk-38c-gorgon`: the GORGON's stone breath | 0xcb (0x0e) | `78e4:425b`: 1, 513 | GORGON 20 (its 0xc3 adds 0xcb at the set-up) |
+  | 38d `dqk-38d-timers`: the timers and the water | 0x3e 0xd7 0xac 0x6e (flag-1 removals), 0x95 (4) | `78e4:0df6` `4ee7` `37aa` `1b0b` `2515`: 5, ~480 | members' nodes with 1 minute (the `timer` flow's shape); underwater SHARKMAN (var 0x3c) |
+  | 38e `dqk-38e-gazes`: the stoning and paralysing gazes | 0x3a 0x72 (0x0e) | `78e4:0b50` `1c12`: 2, ~960 | none: repo tests only |
+  | 38f `dqk-38f-touches`: the touches and blows | 0x41 (2, 3), 0x81 (2), 0x82 (7), 0x8b (3), 0x68 (3), 0x4b (4), 0x91 (4) | `7e76:069f` `0bc0` `0985` `07c8` `0d07`, `78e4:2128` `24ae`: 7, ~460 | none: repo tests only |
+  | 38g `dqk-38g-struck`: the struck defences and the odd ones | 0x43 0x50 0x51 0x52 (5), 0x63 (0x12), 0x71 (none); row 0x7f | `78e4:0eeb` `11d1` `1214` `1257` `14a6` `1bd5`: 6, ~380 | none: repo tests only |
+  | 38h `dqk-38h-claws`: the natural attacks by form | 0x74 (4) | `78e4:1df6`: 1, 559 | none: repo tests only |
+  | 38i `dqk-38i-sides`: the side changes | 0x6b 0x88 (none) | `7e76:09e8`, `78e4:227f`: 2, ~515 | none: repo tests only |
+
+  All nine run in parallel and are merged in pairs: a with b, c with d, e with
+  f, g with h. Then (a+b) with (c+d), and (e+f) with (g+h). Then those two,
+  and i last. No sub-part touches shared code (`effect.c`, `effect.h`,
+  `rules.h`, `rules_dark_queen.c`, `adventure.c`, `attack.c`, `combat.c`,
+  `round.c`, `party.c`), so none needs the golden gate, if the decisions go
+  as recommended: the helpers they need are ported already
+  (`cok_character_strength_bonus` is `177e:1168` and `11f9`,
+  `cok_character_dexterity_missile` is `177e:104d`,
+  `cok_combat_missile_weapon` is `51c2:0cbf`; `10d7:263c` is the runtime's
+  signed min). 38d edits `tests/test_effect.c`'s 0x3e case, which expects
+  the stop today. The full notes are in `.claude/scope/dqk-38/scope.md`.
+
 From part 37f (the GAS SPORE, 2026-12-06):
 
 - **Curing the spore's disease kills (measured).** Cure Disease and Heal remove 0xb9 with its flag-1 handler (`148f:017d`), which does not test the curing flag, so the holder dies ("dies from disease" after "is Cured"). The probe in the flow `spore` shows BALTHIR at 0 hit points, status 6, inactive. 0xb9 is ported in 37f, so part 38's list loses it.
@@ -346,6 +387,16 @@ The user chose on 2026-10-26:
    DOSBox-X box answers or patches it.
 
 ## Open findings
+
+From part 38f (dqk-38f-touches, 2026-12-07):
+
+- **0x91 is in no event list.** Part 38's split (and this brief) put 0x91 on
+  event 4, but `148f:0512`'s case 4 (`1d 69 78 4b 74 95 83 93 ba c8 c9`, then
+  the shared tail for 0x0b's `d6`) does not call it, and no other case does:
+  `dqk_ev4` agrees with the original. The row `7e76:0d07` (plus three on a
+  reptile, `COK_FX_QUEEN_BANE_PLUS3`) runs only through a list that names it,
+  so nothing in the game reaches it; its repo test runs the handler alone.
+  The lists are not edited.
 
 From part 37h (dqk-37h-sea, 2026-12-06):
 
@@ -421,9 +472,10 @@ From part 32 (spell band c, 2026-11-22):
   stopped. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
   35a ported 0x8a 0x8d 0x8e 0x8f 0x9e.) Parts 36a and 36c ported 0xa5 (the
   cancel, `78e4:316c`) and 0x7b (the mind guard, `78e4:20dd`, in the mages flow);
-  part 37a ported 0x4c 0x4f 0x5d. Only 0x3f (part 38) remains.
-- **From part 36c, unmeasured:** the source of 0x7b, Mind Blank (`7fd8:01aa`'s
-  "is protected"), is not verified (it may be what adds 0x7b to a member). The
+  part 37a ported 0x4c 0x4f 0x5d. Part 38b ported 0x3f (the minor globe, `78e4:0e3e`; repo tests only, no flow), so no id on event 9's list is unported now: this finding is closed.
+- **From part 36c:** the source of 0x7b is Mind Blank: spell 0x7a's record
+  (DS:27e9 + 0x16 * 0x7a) has 0x7b at +0x0e, the effect the apply adds (read
+  in part 38's scoping, not measured). The
   fire touch's 0x6c (SALAMANDER 73) is repo-tested only: no script loads it.
   (The armour's AC gain in the mages flow, 50 -> 61 on the struck wizard, is
   measured and explained: its 0x11, `78e4:02b9`, raises AC to 0x39 on the same
@@ -442,7 +494,9 @@ From part 32 (spell band c, 2026-11-22):
 
 From part 33 (spell band d, 2026-11-24):
 
-- **Flesh to Stone never adds 0x41** (`7e76:069f`, part 38); a member who
+- **Flesh to Stone never adds 0x41** (`7e76:069f`, part 38; confirmed in
+  part 38's scoping: nothing in the shipped data adds 0x41, so 38f ported it
+  with repo tests only, `3043226`, and it is still unreachable); a member who
   starts a battle as stone hits the placement's body stop `59c7:1c0d`, so a
   Stone to Flesh flow needs a stone made during the fight.
 - **Monster Summoning searches around the first list record, not the
@@ -480,7 +534,8 @@ From part 35 (the undead, 2026-12-05):
   which 0x46 (`78e4:0fbb`, inside its routine at `0f6b`) now writes (37b: the
   gaze's save on a 0x7e holder, `test_spiders_gaze`). The flow `spiders` does not
   reach 0x7e (its optional case, the hulk on a 0x7e holder, was not run). 0x72
-  (`1c59`) and 0x7c (`7e76:11fc`) write it too (parts 38 and 35d). 0x8f's roll
+  (`1c59`, inside its routine `78e4:1c12`: ported in 38e, still unreachable: nothing adds 0x72) and 0x7c
+  (`7e76:11fc`) write it too (parts 38 and 35d). 0x8f's roll
   of 0x64 needs a save of type 0, and every save the port makes is of type 4
   or 1. 0x8a needs Confusion's 0x23 (band c2's Confusion has no flow either).
 - **35a: the save roll is compared in the original only.** 0x8f at event 9
@@ -500,8 +555,13 @@ From part 35 (the undead, 2026-12-05):
   0x8f) and MUMMY (0xab at the setup) wait for the pair merges with 35a and
   35d; 0x84 and 0xaa are run from BALTHIR's node 1 in the flow.
 - **35b: the MUMMY's 0xd7 and 0xac are added raw** (`78e4:3620`, flag 1).
-  Their routines (`78e4:4ee7`, `37aa`) are part 38's; a victim stops when
-  either counts down (10 and 30 days) or is removed.
+  Ported in part 38d (`78e4:4ee7` the mending, `37aa` the rot, queen_effect.c): each re-adds itself when it counts down (10 and 30 days).
+- **38d: the camp's rot drew RandSeed in the original, not in eclplay: fixed** (flow `timers`, checks.md). 8 draws (0x3039 ->
+  0xed699511): 177e:156e's camp shape draws one random(1000) per character of "Rots..." while the text is slow (1a62:0311's
+  1df9:052a) and one for the speed's wait (1a62:0960); the port said it through `cok_arena_say`, which outside a battle is COK's
+  camp say (no draws). The rot now says it with `cok_dark_queen_camp_say`; its death outside a battle (the kill's camp text, the
+  same shape) stops, cited (`dqk 78e4:382a outside combat`). `cok_combat_kill` outside a battle has the same gap for any Dark
+  Queen death in camp (0xb9's "dies from disease" too): unmeasured, open.
 - **35b: PROGRAM 3 still cites the drain** (`dark_queen.c`'s
   `program_cite`, `78e4:17dd`). The drain is ported for battles; outside
   one its say takes the camp's shape (177e:156e), as the strength drain's
@@ -546,7 +606,8 @@ From part 35 (the undead, 2026-12-05):
   item's +0x37 with flag 1 on ready). MONCHA 32-35's 0x7c nodes are flag 0 and
   permanent, and no MONCHA item has +0x37 0x7c. Ported with repo tests only;
   part 40 (treasure) or 50 (item powers) should flow it if an item with 0x7c
-  turns up.
+  turns up. (Part 38's scoping read all 254 ITEM.DAT entries: none has
+  0x7c as a power-0 effect; item 252's 0x7c is a scroll's spell byte.)
 - **35d: the GHAST's stench puts 0x94 on the GHAST**, not on the one that
   failed the save (`78e4:247f` pushes the holder), one node per failure; only
   the first counts at event 0x0a. Reproduced.
@@ -615,7 +676,8 @@ From part 36f (the AURAKs' breath and bolt, 2026-12-06):
 - **36f: 0x97 is ported with repo tests only; no record reaches it.** Its only
   removals are 0xa0's and 0xa3's (`148f:017d`, parts 39 and 38), and 017d runs
   a handler only for a flag-1 node; both AURAK holders' nodes are flag 0, and
-  nothing re-adds 0x97 with flag 1. If part 38 finds an item that carries it, or
+  nothing re-adds 0x97 with flag 1. (Part 38's scoping found no item, save or
+  MONCHA record with +0x37 0x97, and 0xa0 and 0xa3 move to part 39.) If an item turns up that carries it, or
   DQK's timer walk turns out to remove through 017d with the handler (a node's
   minutes running out in a battle round, not measured), a flow becomes possible.
 

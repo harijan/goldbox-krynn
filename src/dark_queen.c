@@ -3965,6 +3965,18 @@ void cok_dark_queen_speed_wait(cok_adventure *game)
     speed_pass(game);
 }
 
+/* 177e:156e outside a battle (DS:ae57 not 5), the camp's shape of a member's say: member_say (the window cleared from row
+ * 17, the name on 18, the text from 19 in colour 7, a character at a time with the text's delay while DS:ae65 is set: one
+ * random(1000) per character, 1a62:0311's 1df9:052a), then with wait the speed's wait (1a62:0960, one draw) and 177e:1665's
+ * camp clear (cells 1-38 by 18-22). */
+void cok_dark_queen_camp_say(cok_adventure *game, const uint8_t *c, const char *text, bool wait)
+{
+    member_say(game, c, text);
+    if (!wait || game->vm.abort) return;
+    speed_pass(game);
+    clear_cells(game, 1, 0x12, 0x26, 0x16); /* 177e:1682 */
+}
+
 /* A message on the bar for the speed's time (1a62:0960: DS:1cd8's,
  * variable 0x12's): boxed from cell x + 1 in fg on bg, the bar again. */
 static void message_at(cok_adventure *game, const char *s, int x, unsigned fg, unsigned bg)
