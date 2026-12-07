@@ -17241,6 +17241,7 @@ static void test_aurak_mad(void)
     /* A holder with status 0 at a normal turn (0x0e): nothing. */
     battle_clear();
     d = breath_set(&b, &c, 0x98, 0xff, &n);
+    r = d->record;
     aurak_memorised(d, 0x81);
     cok_field_set8(R->character, d->record, COK_FIELD_HIT_POINTS, 3);
     b_reset();
@@ -17250,6 +17251,7 @@ static void test_aurak_mad(void)
     /* A failed placement: every cell impassable (0 terrain). Status 0, active 1, hit points 0, node 0x98 kept, no adds. */
     battle_clear();
     d = breath_set(&b, &c, 0x98, 0xff, &n);
+    r = d->record;
     aurak_dead(d);
     cok_field_set8(R->character, d->record, COK_FIELD_SIZE, 1); /* a size-0 record has no footprint to probe */
     memset(game.combat.cells, 0, sizeof game.combat.cells);
