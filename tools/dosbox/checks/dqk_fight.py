@@ -246,7 +246,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
                  "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
                  "worn", "weapons",
-                 "timers", "gorgon")
+                 "timers", "gorgon",
+                 "blast")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8011,13 +8012,15 @@ def undead_b_wait(box, traps, where):
     raise cokbox.BoxError(f"the original's trap at {where} is not reached after {TAIL_SECONDS} s")
 
 
-def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E"):
+def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E", data=None):
     """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
     given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen, and with ITEMS
     each record's item list (drop_list). FIRST is the keys typed at the first menu (E by default; part 37h's strike types
-    AIM_TARGET_KEYS there, counted as one). Returns the first menu and the states by count."""
+    AIM_TARGET_KEYS there, counted as one). DATA, if given, is the saved game (dqk_modify's, part 39c). Returns the first
+    menu and the states by count."""
+    files = L.files(patched) if data is None else {**L.files(patched), "SAVE/SAVGAMA.QSV": data}
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
-                    files=L.files(patched)) as box:
+                    files=files) as box:
         enter(box)
         box.set_seed(SEED)
         menu = to_menu(box)
@@ -9761,6 +9764,88 @@ def weapons(v, work, opts):
         weapons_strike(v, work, glb, opts, case)
 
 
+# Part 39c's flow blast (the AURAK's blast 0xa6, 78e4:317f, and zap 0xa7, 78e4:3441, queen_effect.c's blast_*), three cases on
+# the open ground (wild_block(*WILD_GROUNDS[0]), the two SHARKMEN) with saved game A rewritten (dqk_modify), E at every party
+# menu (undead_b_original), each menu compared with eclplay's stop after as many keys (out of keys: by number, never by seed).
+# Measured in the original (DOSBox-X, 2026-12-07):
+# - blast: ROARK's node 2 (his 0x2f) = (0xa6, 1 minute, 0xff, flag 1). The menus after 1-5 E are round 1's (ROLAND's last, after
+#   5 E: 13 draws past BALTHIR's first menu, RandSeed 0x949f681b, ROARK still holding the node). Round 1's end (5045:0f6c's
+#   clock, 1396:044d(1, 1)) runs the node's last minute out and removes it with the handler: ROARK explodes (status 8, 0 hit
+#   points, inactive, the node gone); ROLAND, TIMASALIN and CINDER beside him take 3d6 each (134 -> 125, 61 -> 52, 78 -> 64) and
+#   ROLAND alone fails his save (0x35, 0, 0xff, 0). BALTHIR (101 -> 99: not the blast's, 3d6 is at least 3) and WALKER (69) are
+#   not beside him. BALTHIR's menu after 6 E (round 2's first) is 94 draws past, at RandSeed 0xc54ce798.
+# - zap: BALTHIR's node 1 (his 0x69) = (0xa7, 0, 0xff, 0) (a member's node: ROARK has no enemy beside him at his turns here);
+#   his strike at SHARKMAN 2 first (AIM_TARGET_KEYS: three steps beside it, 78 -> 71), then E. Round 1's start of his turn has
+#   no enemy in his area (nothing). In round 2 WALKER's menu (after the strike and 5 E) comes first; then BALTHIR's turn
+#   starts beside SHARKMAN 2: "gets zapped!", 2d6 = 12 (71 -> 59), and his turn ends with no menu, so the next menu (after 6
+#   E more) is CINDER's (62 draws past BALTHIR's first menu, RandSeed 0xfde489b8).
+# - zap_strong: the zap with BALTHIR's node 0 (his 0x5f) = (0xbf, 0, 0xff, 0), the strong blast (the ENCHANTED AURAK, MONCHA 91,
+#   holds 0xbf from its record): 8d8 = 47 (71 -> 24), CINDER's menu 68 draws past (six more dice), RandSeed 0xec14039a.
+BLAST_WILD_SHARKMAN_2 = CAST_SHARKMAN_2       # record 7
+BLAST_CASES = {
+    # name: (rewrites, first keys, counts compared, {count: (draws, RandSeed)}, {count: {record: hit points}}, {count: selected})
+    "blast": ({UNDEAD_C_ROARK: {2: (0xA6, 1, 0xFF, 1)}}, "E", (5, 6), {5: (13, 0x949F681B), 6: (94, 0xC54CE798)},
+              {5: {0: 134, 1: 61, 2: 78, 3: 101, UNDEAD_C_ROARK: 98, 5: 69},
+               6: {0: 125, 1: 52, 2: 64, 3: 99, UNDEAD_C_ROARK: 0, 5: 69}}, {5: 0, 6: CAST_BALTHIR}),
+    "zap": ({CAST_BALTHIR: {1: (0xA7, 0, 0xFF, 0)}}, AIM_TARGET_KEYS, (6, 7), {6: (54, 0x948338C0), 7: (62, 0xFDE489B8)},
+            {6: {BLAST_WILD_SHARKMAN_2: 71}, 7: {BLAST_WILD_SHARKMAN_2: 59}}, {6: 5, 7: 2}),
+    "zap_strong": ({CAST_BALTHIR: {0: (0xBF, 0, 0xFF, 0), 1: (0xA7, 0, 0xFF, 0)}}, AIM_TARGET_KEYS, (7,),
+                   {7: (68, 0xEC14039A)}, {7: {BLAST_WILD_SHARKMAN_2: 24}}, {7: 2}),
+}
+BLAST_RECORD = 0x19E                          # a record's size: DS:ad67's offset / this is the selected record's place
+BLAST_STUNNED = 0x35                          # the stun the blast adds on a failed save
+
+
+def blast_case(v, work, wild, opts, name):
+    """One case: the original's menus after the counts against eclplay's stops after the same keys (RandSeed, records, blocks,
+    turn list, effect chains, screen), and the measured facts (BLAST_CASES) in the original."""
+    rewrites, first, counts, want, hps, whose = BLAST_CASES[name]
+    save = dqk_modify.modified(rewrites, {})
+    o = undead_b_original(work, wild, f"blast-{name}", counts, opts.verbose, first=first, data=save)
+    entry = saved_entry(work / f"blast-{name}-save", save)
+    m0 = o["menu"]["seed"]
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name} case, the menu after {k} keys"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        draws = L.draws(m0, s["seed"])
+        v.check((draws, s["seed"]) == want[k], f"the original's RandSeed at {tag} is {want[k][0]} draws past the first menu, "
+                f"at {want[k][1]:#x}", f"{draws} draws, {s['seed']:#x}")
+        place = int(s["selected"].split(":")[1], 16) // BLAST_RECORD
+        v.check(place == whose[k], f"the menu at {tag} is record {whose[k]}'s in the original", f"record {place}")
+        hp = {r: rec_byte(s["records"][r], HIT_POINTS) for r in hps[k]}
+        v.check(hp == hps[k], f"the hit points at {tag} in the original are {hps[k]}", f"{hp}")
+        if name == "blast":
+            roark = s["records"][UNDEAD_C_ROARK]
+            held = any(n[0] == 0xA6 for n in s["chains"][UNDEAD_C_ROARK])
+            stunned = tuple(i for i in range(PARTY) if any(n == [BLAST_STUNNED, 0, 0xFF, 0] for n in s["chains"][i]))
+            if k == counts[0]:
+                v.check(held and rec_byte(roark, STATUS_AT) == 0 and not stunned, f"ROARK still holds 0xa6 and no one is "
+                        f"stunned at {tag} in the original", f"held {held}, status {rec_byte(roark, STATUS_AT)}, {stunned}")
+            else:
+                v.check(not held and rec_byte(roark, STATUS_AT) == 8 and rec_byte(roark, 0x18B) == 0 and stunned == (0,),
+                        f"ROARK has exploded (0xa6 gone, status 8, inactive) and only ROLAND holds 0x35 (0, 0xff, 0) at "
+                        f"{tag} in the original", f"held {held}, status {rec_byte(roark, STATUS_AT)}, active "
+                        f"{rec_byte(roark, 0x18B)}, stunned {stunned}")
+        p = command_port(work, wild, f"blast-{name}-{k}", first + "E" * (k - 1), entry=entry, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, m0)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        print(f"eclplay (blast, {name}, {k} keys) ends {p['last']!r}", flush=True)
+
+
+def blast(v, work, opts):
+    """Part 39c's flow blast: ROARK's flag-1 0xa6 running out at round 1's end (the explosion) and BALTHIR's 0xa7 zapping
+    SHARKMAN 2 at his round-2 turn (2d6, and 8d8 with 0xbf held), each against eclplay's stops after the same keys."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    for name in BLAST_CASES:
+        blast_case(v, work, wild, opts, name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -9924,6 +10009,8 @@ def main():
         weapons(v, work, opts)
     if "gorgon" in flows:
         gorgon(v, work, opts)
+    if "blast" in flows:
+        blast(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
