@@ -476,6 +476,13 @@ typedef enum {
     COK_FX_QUEEN_STONE_GAZE,        /* 0x3a (78e4:0b50): the aim, the gaze's missile, a type 1 save, then status 7 */
     COK_FX_QUEEN_PARALYSE_GAZE,     /* 0x72 (78e4:1c12): the aim, the gaze's missile, the type 0x10, a type 1 save
                                        (bonus 3), then 0x34 for 10 minutes */
+    /* part 38f: the touches and blows (queen_effect.c; the 0x8b bite is COK_FX_QUEEN_POISON_BITE's row) */
+    COK_FX_QUEEN_STONE_TOUCH,       /* 0x41 (7e76:069f): a failed type 1 save turns the target to stone (events 2, 3) */
+    COK_FX_QUEEN_STUN_TOUCH,        /* 0x81 (7e76:0bc0): a failed type 1 save stuns the target with 0x82 (event 2) */
+    COK_FX_QUEEN_STUNNED,           /* 0x82 (78e4:2128): the stunned holder's turn ends (event 7); no flag test */
+    COK_FX_QUEEN_SHOCK_TOUCH,       /* 0x68 (7e76:0985): 4d6 of type 9 (fire and magic), a type 4 save halves (event 3); no flag test */
+    COK_FX_QUEEN_GIANT_BANE,        /* 0x4b (7e76:07c8): 6d6 and the strength bonus on a giant target (event 4) */
+    COK_FX_QUEEN_BANE_PLUS3,        /* 0x91 (7e76:0d07): +3 to the damage on a reptile target (event 4); no flag test */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
