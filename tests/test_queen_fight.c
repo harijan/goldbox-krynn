@@ -14698,6 +14698,151 @@ static void test_beholder_kept(void)
     battle_clear();
 }
 
+/* Effect 0x6b (turncoat, 7e76:09e8). Removal with no block: nothing, whatever the node's value. Not removing with no block:
+ * nothing either way. Not removing in a battle: computer 1, the colour 0xb3 (from 0 or 0x7f) or 0xb2 (from 0x80 and 0x85,
+ * bit 7 set and not 0xb3), the target the list's pick (a, listed[2]), the side a's ^ 1, nothing said. The removal: an NPC
+ * 0xb3 goes back to 0 and the side is the node's value (0x40 here), the computer kept at 1. Mutants: the colour's bit 7
+ * test as 0x80 <= 0x80 (the 0x80 case), the side not flipped, the side back to 0 on removal, the berserk text. */
+static void test_sides_turncoat(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    cok_combat_record *cr = t->combat;
+    cok_effect *e;
+    /* Removal with no block: nothing. */
+    t->combat = NULL;
+    e = cok_character_add_effect(t, 0x6b, 1, 0x40, true);
+    set_npc(t, 0xb3, 1);
+    set_side(t, 1);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x6b) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0xb3 && computer(t) == 1 && side_of(t) == 1);
+    /* Not removing, no block: nothing. */
+    e = cok_character_add_effect(t, 0x6b, 1, 0x40, true);
+    set_npc(t, 0, 0);
+    CHECK(cok_effects_run(&game.effects, t, 0x6b, e) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0 && computer(t) == 0 && side_of(t) == 1);
+    /* Removal with the block: an NPC 0xb3 goes back to 0, the side is the node's value and the computer stays 1. */
+    t->combat = cr;
+    e = cok_character_add_effect(t, 0x6b, 1, 0x40, true);
+    set_npc(t, 0xb3, 1);
+    set_side(t, 1);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x6b) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0 && computer(t) == 1 && side_of(t) == 0x40);
+    /* Removal with an NPC 0xb2: kept, the side still the node's value. */
+    e = cok_character_add_effect(t, 0x6b, 1, 0x05, true);
+    set_npc(t, 0xb2, 1);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x6b) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0xb2 && computer(t) == 1 && side_of(t) == 5);
+    /* In a battle: a is the pick, the side a's ^ 1 (a is side 0, so t's becomes 1), nothing said. */
+    game.vm.mode = 5;
+    set_side(a, 0);
+    e = cok_character_add_effect(t, 0x6b, 0, 0, false);
+    const uint8_t colours[][2] = {{0, 0xb3}, {0x7f, 0xb3}, {0x80, 0xb2}, {0x85, 0xb2}, {0xb3, 0xb3}};
+    for (unsigned k = 0; k < sizeof colours / sizeof colours[0]; ++k) {
+        set_npc(t, colours[k][0], 0);
+        set_side(t, 0);
+        cr->target = NULL;
+        cr->may_cast = 1;
+        log_text[0] = '\0';
+        CHECK(cok_effects_run(&game.effects, t, 0x6b, e) && game.vm.status == COK_ECL_OK);
+        CHECK(computer(t) == 1 && npc_of(t) == colours[k][1] && cr->target == a->record && side_of(t) == 1);
+        CHECK(cr->may_cast == 1 && log_text[0] == '\0');
+    }
+    /* The other side: a's side 1 makes t's 0. */
+    set_side(a, 1);
+    set_side(t, 1);
+    cr->target = NULL;
+    CHECK(cok_effects_run(&game.effects, t, 0x6b, e) && game.vm.status == COK_ECL_OK);
+    CHECK(cr->target == a->record && side_of(t) == 0 && !LOGGED("goes berserk"));
+    battle_clear();
+}
+
+/* Effect 0x88 (the berserk side, 78e4:227f). Not removing, outside a battle: computer 1 and the colour only; the target, the
+ * side and the may cast kept. In a battle: the target a (listed[2]), may cast 0, the side a's ^ 1 and "goes berserk" (once).
+ * With no block in a battle the run stops undefined (hit_block). Removing (flag 1): an NPC 0xb3 goes back to 0 with computer
+ * 0, the side 0, whatever the block; an NPC 0xb2 keeps the computer flag at 1. Mutants: the removal's computer cleared
+ * without the colour test, the berserk text in 0x88's outside-a-battle run, the side not cleared. */
+static void test_sides_berserk(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    cok_combat_record *cr = t->combat;
+    cok_effect *e;
+    /* Outside a battle: computer 1, the colour; the target, the side and may cast kept. */
+    game.vm.mode = 0;
+    set_npc(t, 0, 0);
+    set_side(t, 0);
+    set_side(a, 0);
+    cr->target = a->record;
+    cr->may_cast = 1;
+    e = cok_character_add_effect(t, 0x88, 1, 0, false);
+    log_text[0] = '\0';
+    CHECK(cok_effects_run(&game.effects, t, 0x88, e) && game.vm.status == COK_ECL_OK);
+    CHECK(computer(t) == 1 && npc_of(t) == 0xb3 && cr->target == a->record && side_of(t) == 0 && cr->may_cast == 1);
+    CHECK(!LOGGED("goes berserk"));
+    /* In a battle: a is the pick, may cast 0, the side a's ^ 1 (1), "goes berserk" once. */
+    game.vm.mode = 5;
+    set_npc(t, 0x80, 0);
+    set_side(t, 0);
+    cr->target = NULL;
+    cr->may_cast = 1;
+    log_text[0] = '\0';
+    CHECK(cok_effects_run(&game.effects, t, 0x88, e) && game.vm.status == COK_ECL_OK);
+    CHECK(cr->target == a->record && cr->may_cast == 0 && side_of(t) == 1 && npc_of(t) == 0xb2 && computer(t) == 1);
+    CHECK(LOGGED("goes berserk") && count_of("goes berserk") == 1);
+    /* In a battle with no block: the run stops undefined. */
+    t->combat = NULL;
+    CHECK(!cok_effects_run(&game.effects, t, 0x88, e) && game.vm.status == COK_ECL_UNDEFINED);
+    game.vm.status = COK_ECL_OK;
+    t->combat = cr;
+    /* Removal, colour 0xb3: an NPC 0xb3 goes back to 0 with computer 0 and the side 0. */
+    e = cok_character_add_effect(t, 0x88, 1, 0, true);
+    set_npc(t, 0xb3, 1);
+    set_side(t, 1);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x88) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0 && computer(t) == 0 && side_of(t) == 0);
+    /* Removal, colour 0xb2: the computer kept at 1, the side 0 all the same. */
+    e = cok_character_add_effect(t, 0x88, 1, 0, true);
+    set_npc(t, 0xb2, 1);
+    set_side(t, 1);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x88) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0xb2 && computer(t) == 1 && side_of(t) == 0);
+    /* Removal with no block: the same (the block is not tested). */
+    t->combat = NULL;
+    e = cok_character_add_effect(t, 0x88, 1, 0, true);
+    set_npc(t, 0xb3, 1);
+    set_side(t, 1);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x88) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0 && computer(t) == 0 && side_of(t) == 0);
+    t->combat = cr;
+    battle_clear();
+}
+
+/* The removal branch runs only for a node with flag 1 (cok_effects_remove runs a handler whose node is on_remove): 0x88's
+ * with flag 1 clears the NPC and the side, with flag 0 nothing runs; 0x6b's flag 0 does nothing either. */
+static void test_sides_removal_runs(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    cok_effect *e;
+    e = cok_character_add_effect(t, 0x88, 1, 0, true);
+    set_npc(t, 0xb3, 1);
+    set_side(t, 1);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x88) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0 && computer(t) == 0 && side_of(t) == 0);
+    e = cok_character_add_effect(t, 0x88, 1, 0, false);
+    set_npc(t, 0xb3, 1);
+    set_side(t, 1);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x88) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0xb3 && computer(t) == 1 && side_of(t) == 1);
+    e = cok_character_add_effect(t, 0x6b, 1, 0x40, false);
+    set_npc(t, 0xb3, 1);
+    set_side(t, 1);
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x6b) && game.vm.status == COK_ECL_OK);
+    CHECK(npc_of(t) == 0xb3 && computer(t) == 1 && side_of(t) == 1);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -15012,6 +15157,10 @@ int main(void)
     test_beholder_walled();
     test_beholder_columns();
     test_beholder_kept();
+    /* part 38i: the side changes (the turncoat, the berserk side and their removals) */
+    test_sides_turncoat();
+    test_sides_berserk();
+    test_sides_removal_runs();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

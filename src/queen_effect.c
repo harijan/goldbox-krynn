@@ -649,6 +649,94 @@ static bool hit_target(cok_adventure *game, const uint8_t *record, const char *r
     return false;
 }
 
+/* part 38i: the side changes, 7e76:09e8 (0x6b, turncoat) and 78e4:227f (0x88, the berserk side). Both turn the holder to
+ * the other side: the colour (+0x9b: 0xb3, or 0xb2 for bit 7 set and not 0xb3; the same test in both). In a battle the
+ * target is NULL, the combatants are listed around the holder (cok_combat_list at range and direction 0xff, its cell and
+ * its size: 5837:0aea, 0b19 and 0b49), and the target is the list's pick, DS:b2f8[DS:c2f9] (listed[2]); the side word is
+ * the target's ^ 1. The pick reads the listed[2] record, stale past the list's end: undefined past the combatants or with
+ * no record, and undefined with an empty list (sides_turn). */
+static void sides_colour(const cok_character_layout *L, cok_character *c)
+{
+    uint8_t npc = cok_field_u8(L, c->record, COK_FIELD_NPC);
+    cok_field_set8(L, c->record, COK_FIELD_NPC, (npc & 0x80) == 0 || npc == 0xb3 ? 0xb3 : 0xb2);
+}
+
+static bool sides_turn(cok_adventure *game, cok_character *c, cok_combat_record *cr, const char *routine,
+                       const char *pick)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    cr->target = NULL;
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 0xff, 0xff,
+                         cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around a turned one (%s) reads past its "
+                                                    "tables", routine);
+        return false;
+    }
+    if (combat->listed_count == 0) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list around a turned one is empty: its pick (DS:c2f9, %s) "
+                                                    "reads DS:b2f8 stale", pick);
+        return false;
+    }
+    uint8_t n = combat->listed[2].index;
+    if (n > COK_COMBATANTS || combat->combatant[n].character == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a turned one's target (DS:b2f8[DS:c2f9], %s) is past the "
+                                                    "combatants or has no record", pick);
+        return false;
+    }
+    cok_character *tgt = combat->combatant[n].character;
+    cr->target = tgt->record;
+    cok_combat_set_field_word(rules, c->record, COK_FIELD_HOSTILE,
+                              cok_combat_field_word(rules, tgt->record, COK_FIELD_HOSTILE) ^ 1);
+    return true;
+}
+
+/* 7e76:09e8 (0x6b, turncoat; not applied_only). With no block nothing, removing or not (the block test is first). A
+ * removal: an NPC 0xb3 goes back to 0, and the side word is the node's value (its byte, 0 extended); the computer flag is
+ * kept. Else the holder is computer controlled, its colour set, and (the block being the battle's) the turn: its target
+ * NULL, the list's pick the target, the side the target's ^ 1. No mode test, and no text. */
+static bool sides_turncoat(cok_adventure *game, cok_character *c, cok_effect *effect, bool removing)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_combat_record *cr = block(c);
+    if (cr == NULL) return true;
+    if (removing) {
+        if (cok_field_u8(L, c->record, COK_FIELD_NPC) == 0xb3) cok_field_set8(L, c->record, COK_FIELD_NPC, 0);
+        cok_combat_set_field_word(rules, c->record, COK_FIELD_HOSTILE, effect->value);
+        return true;
+    }
+    cok_field_set8(L, c->record, COK_FIELD_COMPUTER, 1);
+    sides_colour(L, c);
+    return sides_turn(game, c, cr, "dqk 7e76:09e8", "dqk 7e76:0a79");
+}
+
+/* 78e4:227f (0x88, the berserk side; not applied_only). Not removing: the holder is computer controlled and its colour set,
+ * outside a battle (DS:ae57 not 5) that is all; in a battle the turn (sides_turn, on the block: hit_block stops where
+ * there is none), its may cast 0 (+0x01) and "goes berserk" (row 10, waited). A removal, with no block test: an
+ * NPC 0xb3 goes back to 0 with computer 0 (a colour 0xb2 keeps the computer flag), and the side word is 0. */
+static bool sides_berserk(cok_adventure *game, cok_character *c, bool removing)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    if (removing) {
+        if (cok_field_u8(L, c->record, COK_FIELD_NPC) == 0xb3) {
+            cok_field_set8(L, c->record, COK_FIELD_NPC, 0);
+            cok_field_set8(L, c->record, COK_FIELD_COMPUTER, 0);
+        }
+        cok_combat_set_field_word(rules, c->record, COK_FIELD_HOSTILE, 0);
+        return true;
+    }
+    cok_field_set8(L, c->record, COK_FIELD_COMPUTER, 1);
+    sides_colour(L, c);
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 78e4:22c2");
+    if (cr == NULL) return false;
+    if (!sides_turn(game, c, cr, "dqk 78e4:227f", "dqk 78e4:230d")) return false;
+    cr->may_cast = 0;
+    return cok_arena_say(game, c, "goes berserk", 10, true);
+}
+
 /* 8bcc:0e9c for the drain: the experience level asks of class k (the level a byte); a class with no row (a knight of no
  * order) is 177e:1f39's unset row, undefined. */
 static bool drain_experience(cok_adventure *game, const uint8_t *r, unsigned level, unsigned k, int32_t *xp)
@@ -2784,7 +2872,6 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     const cok_rules_effect *h = &cok_game_rules(game)->effects.handlers[fx->running];
     cok_rolls *r = &fx->rolls;
     const cok_character_layout *L = cok_game_rules(game)->character;
-    (void)removing, (void)effect;
     switch (kind) {
     /* effects-2: damage and rolls */
     case COK_FX_QUEEN_TYPE_CANCEL:
@@ -3044,6 +3131,11 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
     case COK_FX_QUEEN_BEHOLDER:
         return beholder_run(game, c);
+    /* part 38i: the side changes (7e76:09e8 and 78e4:227f) */
+    case COK_FX_QUEEN_TURNCOAT:
+        return sides_turncoat(game, c, effect, removing);
+    case COK_FX_QUEEN_BERSERK_SIDE:
+        return sides_berserk(game, c, removing);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
