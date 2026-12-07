@@ -2815,9 +2815,10 @@ static bool guard_bonus(cok_adventure *game, int8_t need, unsigned cite)
     return true;
 }
 
-/* 78e4:1257 (0x52; ev 5; not applied_only). The item struck with (07d4) whose type (+0x28) is 0x4a, the quarrels' second type
- * (rules.characters.quarrels_also, rules_dark_queen.c's 177e:0be2), kills its holder: "is slain" (148f:00d4 with status 6).
- * No item, or another type, nothing. */
+/* 78e4:1257 (0x52; ev 5 and 0x0f; not applied_only). The item struck with (07d4) whose type (+0x28) is 0x4a, the quarrels'
+ * second type (rules.characters.quarrels_also, rules_dark_queen.c's 177e:0be2), kills its holder: "is slain" (148f:00d4 with
+ * status 6). No item, or another type, nothing. At event 0x0f (the start of the holder's turn, 148f:1112) the selected member is
+ * the holder itself, so its own weapon or ammunition of that type slays it. */
 static bool guard_slain(cok_adventure *game, cok_character *c)
 {
     cok_character *a;

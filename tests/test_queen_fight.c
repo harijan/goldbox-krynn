@@ -12731,7 +12731,7 @@ static void test_guard_bonus(void)
     uc_end();
 }
 
-/* 0x52 (78e4:1257, guard_slain; ev 5; no flag test): the weapon of type 0x4a (the quarrels' second type, rules.characters.
+/* 0x52 (78e4:1257, guard_slain; ev 5 and 0x0f; no flag test): the weapon of type 0x4a (the quarrels' second type, rules.characters.
  * quarrels_also) struck with kills its holder t: "is slain" (row 10), status 6; the selected a is not killed. Another type and
  * no weapon do nothing; no selected member stops (1257); a removal runs it. Mutants: the selected killed for the holder, the
  * type's test inverted, the status not 6. */
@@ -12760,6 +12760,20 @@ static void test_guard_slain(void)
     b_reset();
     CHECK(cok_effects_remove(&game.effects, t, cok_character_find_effect(t, 0x52), 0x52) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("is slain") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 6);
+    /* 0x52 is on event 0x0f's list too (148f:0512's case 0x0f, 148f:1112): at the start of the holder's turn the selected
+     * member is the holder (round.c's cok_combat_turn), so its own weapon of type 0x4a slays it; another type does not. */
+    uc_duel(&a, &t, 0x52, false, 9);
+    uc_weapon(t, 0x4a, 0);
+    game.vm.character = t->record;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is slain") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 6);
+    uc_duel(&a, &t, 0x52, false, 9);
+    uc_weapon(t, 0x12, 0);
+    game.vm.character = t->record;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0f) && !LOGGED("is slain") &&
+          cok_field_u8(R->character, t->record, COK_FIELD_STATUS) != 6);
     uc_end();
 }
 
@@ -12784,6 +12798,15 @@ static void test_guard_attacks(void)
         CHECK(cok_field_u8_at(R->character, t->record, COK_FIELD_ATTACKS_LEFT, 2) == cases[k].want);
         CHECK(cok_field_u8_at(R->character, t->record, COK_FIELD_ATTACKS_LEFT, 1) == 0x55 && game.vm.seed == after);
     }
+    /* The die is a d4 (148f:1968 (1, 4)): over 200 spread seeds the slot is 8 exactly when that d4 is 1 (a d6 or a d3
+     * differs; small seeds all roll 1). */
+    for (uint32_t i = 1; i <= 200; ++i) {
+        uint32_t s = i * 0x9e3779b9u, after = s;
+        uint8_t want = cok_dice(&after, 1, 4) == 1 ? 8 : 4;
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x12) && game.vm.status == COK_ECL_OK);
+        CHECK(cok_field_u8_at(R->character, t->record, COK_FIELD_ATTACKS_LEFT, 2) == want && game.vm.seed == after);
+    }
     battle_clear();
 }
 
@@ -12798,8 +12821,10 @@ static void test_guard_gains(void)
     cok_effect *n = cok_character_add_effect(t, 0x71, 0, 0, false);
     CHECK(n != NULL);
     b_reset();
+    uint32_t waited = game.vm.seed;
+    cok_tp_random(&waited, 1000); /* the say's wait (177e:156e with wait 1), the only draw */
     CHECK(cok_effects_run(&game.effects, t, 0x71, n) && game.vm.status == COK_ECL_OK);
-    CHECK(LOGGED("gains Giant Strength"));
+    CHECK(LOGGED("gains Giant Strength") && game.vm.seed == waited);
     cok_effect *m = cok_character_add_effect(t, 0x71, 0, 0, true);
     CHECK(m != NULL);
     b_reset();
