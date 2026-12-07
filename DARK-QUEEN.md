@@ -388,6 +388,16 @@ The user chose on 2026-10-26:
 
 ## Open findings
 
+From part 38f (dqk-38f-touches, 2026-12-07):
+
+- **0x91 is in no event list.** Part 38's split (and this brief) put 0x91 on
+  event 4, but `148f:0512`'s case 4 (`1d 69 78 4b 74 95 83 93 ba c8 c9`, then
+  the shared tail for 0x0b's `d6`) does not call it, and no other case does:
+  `dqk_ev4` agrees with the original. The row `7e76:0d07` (plus three on a
+  reptile, `COK_FX_QUEEN_BANE_PLUS3`) runs only through a list that names it,
+  so nothing in the game reaches it; its repo test runs the handler alone.
+  The lists are not edited.
+
 From part 37h (dqk-37h-sea, 2026-12-06):
 
 - **0xd4 is looked for on the attacker's target** (148f:0742): 0512's events 2 and 3 pass 0369 the address of the attacker's combat target (+0x40, then +0x0b) for 0xd4 alone, so the acid runs when a blow strikes a GIANT ANEMONE, on the striker (0369 passes DS:ad67, which 52db:18d6 sets to the attacker): BALTHIR's strike at ANEMONE 2 does 7, then "is squirted by anemone's acid!" and 3d4 = 9 "from Acid" on him (measured with traps at 78e4:4e63 and 4e97, DS:ad67 BALTHIR; the sting 0xd3 does not run there). The port's `effect.c` (`acting_holder`, under the rules' `acting_id`, which only the Dark Queen sets) now does the same; the flow `sea` agrees (13 draws). The sting 0xd3 runs on the ANEMONE's own blows, at its combat target (the flow's sting case agrees: two stings on BALTHIR).
@@ -485,8 +495,8 @@ From part 32 (spell band c, 2026-11-22):
 From part 33 (spell band d, 2026-11-24):
 
 - **Flesh to Stone never adds 0x41** (`7e76:069f`, part 38; confirmed in
-  part 38's scoping: nothing in the shipped data adds 0x41, so 38f ports it
-  with repo tests only); a member who
+  part 38's scoping: nothing in the shipped data adds 0x41, so 38f ported it
+  with repo tests only, `3043226`, and it is still unreachable); a member who
   starts a battle as stone hits the placement's body stop `59c7:1c0d`, so a
   Stone to Flesh flow needs a stone made during the fight.
 - **Monster Summoning searches around the first list record, not the
@@ -524,7 +534,7 @@ From part 35 (the undead, 2026-12-05):
   which 0x46 (`78e4:0fbb`, inside its routine at `0f6b`) now writes (37b: the
   gaze's save on a 0x7e holder, `test_spiders_gaze`). The flow `spiders` does not
   reach 0x7e (its optional case, the hulk on a 0x7e holder, was not run). 0x72
-  (`1c59`, inside its routine `78e4:1c12`; unreachable, 38e) and 0x7c
+  (`1c59`, inside its routine `78e4:1c12`: ported in 38e, still unreachable: nothing adds 0x72) and 0x7c
   (`7e76:11fc`) write it too (parts 38 and 35d). 0x8f's roll
   of 0x64 needs a save of type 0, and every save the port makes is of type 4
   or 1. 0x8a needs Confusion's 0x23 (band c2's Confusion has no flow either).

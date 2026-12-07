@@ -495,6 +495,27 @@ typedef enum {
     COK_FX_QUEEN_ROT,               /* 0xac (78e4:37aa): the rot's charisma loss, re-added while the value counts down */
     COK_FX_QUEEN_CURES_BACK,        /* 0x6e (78e4:1b0b): the paladin's cures on a flag-1 removal only */
     COK_FX_QUEEN_UNDERWATER,        /* 0x95 (78e4:2515): the blow's damage underwater (event 4, no flag test) */
+    /* part 38e: the stoning and paralysing gazes (event 0x0e, applied_only; repo tests only) */
+    COK_FX_QUEEN_STONE_GAZE,        /* 0x3a (78e4:0b50): the aim, the gaze's missile, a type 1 save, then status 7 */
+    COK_FX_QUEEN_PARALYSE_GAZE,     /* 0x72 (78e4:1c12): the aim, the gaze's missile, the type 0x10, a type 1 save
+                                       (bonus 3), then 0x34 for 10 minutes */
+    /* part 38f: the touches and blows (queen_effect.c; the 0x8b bite is COK_FX_QUEEN_POISON_BITE's row) */
+    COK_FX_QUEEN_STONE_TOUCH,       /* 0x41 (7e76:069f): a failed type 1 save turns the target to stone (events 2, 3) */
+    COK_FX_QUEEN_STUN_TOUCH,        /* 0x81 (7e76:0bc0): a failed type 1 save stuns the target with 0x82 (event 2) */
+    COK_FX_QUEEN_STUNNED,           /* 0x82 (78e4:2128): the stunned holder's turn ends (event 7); no flag test */
+    COK_FX_QUEEN_SHOCK_TOUCH,       /* 0x68 (7e76:0985): 4d6 of type 9 (fire and magic), a type 4 save halves (event 3); no flag test */
+    COK_FX_QUEEN_GIANT_BANE,        /* 0x4b (7e76:07c8): 6d6 and the strength bonus on a giant target (event 4) */
+    COK_FX_QUEEN_BANE_PLUS3,        /* 0x91 (7e76:0d07): +3 to the damage on a reptile target (event 4); no flag test */
+    /* part 38g: the struck defences (0x43, 0x50, 0x51, 0x52), the second slot's attacks (0x63), the gains (0x71) and
+     * effect 0x7f's node, read as an item (a stop) */
+    COK_FX_QUEEN_HALF_TYPE80,       /* 0x43 (78e4:0eeb): a struck item of type byte 7 with 0x80 does half (type7_half's bit) */
+    COK_FX_QUEEN_HALF_BONUS,        /* 0x50 (value 3), 0x51 (value 4) (78e4:11d1, 1214): a struck item of bonus below the value does half */
+    COK_FX_QUEEN_SLAIN_BY_TYPE,     /* 0x52 (78e4:1257): a struck item of type 0x4a kills its holder ("is slain") */
+    COK_FX_QUEEN_SECOND_ATTACKS,    /* 0x63 (78e4:14a6): the second slot's attacks at the round's start, 8 or 4 (a d4) */
+    COK_FX_QUEEN_GAINS,             /* 0x71 (78e4:1bd5): "gains Giant Strength" when added (applied_only) */
+    COK_FX_QUEEN_POWER_NODE,        /* 0x7f (78e4:4f34): the item power's routine, read on a node: an undefined stop */
+    /* part 38h: the natural attacks by form */
+    COK_FX_QUEEN_FORM_BLADE,        /* 0x74 (78e4:1df6): the blade by form, the damage roll and its text (event 4; no flag test) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

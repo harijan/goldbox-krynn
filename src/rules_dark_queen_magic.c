@@ -421,7 +421,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x37] = {0x0aca, COK_FX_NOTHING}, /* does nothing: retf */
     [0x38] = {0x0acf, COK_FX_QUEEN_ADD_INVISIBLE}, /* 78e4:0acf: 0x19 added, or removed in battle */
     [0x39] = {0x0b11, COK_FX_QUEEN_GLOBE_MAGIC, .applied_only = true}, /* 78e4:0b11: level 4 or below, magic, cancelled */
-    [0x3a] = {0x0b50, COK_FX_MISSING, "dqk 78e4:0b50"},
+    [0x3a] = {0x0b50, COK_FX_QUEEN_STONE_GAZE, .applied_only = true}, /* 78e4:0b50: the stoning gaze (queen_effect.c) */
     [0x3b] = {0x0d30, COK_FX_NOTHING}, /* does nothing: retf */
     [0x3c] = {0x0d8c, COK_FX_QUEEN_NEEDS_BONUS, .value = 3}, /* 78e4:0d8c -> 0d35(3): no damage below the bonus 3 (queen_effect.c) */
     [0x3d] = {0x0d99, COK_FX_QUEEN_FIRE_RESIST, .applied_only = true}, /* 78e4:0d99: fire less 2 a pass, cancelled unless magic (part 38b) */
@@ -429,9 +429,10 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x3f] = {0x0e3e, COK_FX_QUEEN_MINOR_GLOBE, .applied_only = true}, /* 78e4:0e3e: a level 3 or below magic spell cancelled (part 38b) */
     /* part 37b: the spiders' poison (7e76:05b9, the bonus 0 for 0x40 and 0xfe for 0x56), applied_only */
     [0x40] = {0x0e7d, COK_FX_QUEEN_POISON_BITE, .value = 0, .applied_only = true}, /* 78e4:0e7d (events 3 only) */
-    [0x41] = {0x069f, COK_FX_MISSING, "dqk 7e76:069f"},
+    [0x41] = {0x069f, COK_FX_QUEEN_STONE_TOUCH, .applied_only = true}, /* 7e76:069f: a failed type 1 save turns to stone (queen_effect.c, part 38f) */
     [0x42] = {0x0e98, COK_FX_QUEEN_TYPE7_HALF}, /* 78e4:0e98: a weapon of type byte 7 at 1 or below does half (queen_effect.c) */
-    [0x43] = {0x0eeb, COK_FX_MISSING, "dqk 78e4:0eeb"},
+    /* part 38g: the struck defences (queen_effect.c; no flag test) */
+    [0x43] = {0x0eeb, COK_FX_QUEEN_HALF_TYPE80}, /* 78e4:0eeb: a struck item of type byte 7 with 0x80 does half */
     [0x44] = {0x06f6, COK_FX_QUEEN_FEEBLEMIND, .applied_only = true}, /* 7e76:06f6: intelligence and wisdom 3, the spells forgotten */
     [0x45] = {0x0f33, COK_FX_QUEEN_ANIMAL_HIDE, .applied_only = true}, /* 78e4:0f33: the attack roll 4 less, the holder's flags (part 38b) */
     /* part 37b: the UMBER HULK's gaze (event 0x0e; applied_only; queen_effect.c) */
@@ -441,14 +442,14 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     /* part 36a: 0x49 cancels the breath damage (type 0x20) on event 6, applied_only (78e4:10c5) */
     [0x49] = {0x10c5, COK_FX_QUEEN_TYPE_CANCEL, .value = 0x20, .applied_only = true},
     [0x4a] = {0x10e0, COK_FX_QUEEN_SPEED, .applied_only = true}, /* 78e4:10e0: DS:b1c6 doubled at the round's start, overwritten by 177e:0a5f (part 38b) */
-    [0x4b] = {0x07c8, COK_FX_MISSING, "dqk 7e76:07c8"},
+    [0x4b] = {0x07c8, COK_FX_QUEEN_GIANT_BANE, .applied_only = true}, /* 7e76:07c8: 6d6 and the strength on a giant (queen_effect.c, part 38f) */
     [0x4c] = {0x10f3, COK_FX_CANCEL, NULL, 0x22, .applied_only = true}, /* 78e4:10f3: 00a1(0x22) when added */
     [0x4d] = {0x081f, COK_FX_QUEEN_BERSERK}, /* 7e76:081f: the berserk turn at the listed[2] combatant */
     [0x4e] = {0x1106, COK_FX_QUEEN_LUCK, .applied_only = true}, /* 78e4:1106: the save roll 1 better (part 38b) */
     [0x4f] = {0x1115, COK_FX_QUEEN_GOLEM}, /* 78e4:1115: the IRON GOLEM (queen_effect.c); no flag test */
-    [0x50] = {0x11d1, COK_FX_MISSING, "dqk 78e4:11d1"},
-    [0x51] = {0x1214, COK_FX_MISSING, "dqk 78e4:1214"},
-    [0x52] = {0x1257, COK_FX_MISSING, "dqk 78e4:1257"},
+    [0x50] = {0x11d1, COK_FX_QUEEN_HALF_BONUS, .value = 3}, /* 78e4:11d1: a struck item of bonus below 3 (signed) does half */
+    [0x51] = {0x1214, COK_FX_QUEEN_HALF_BONUS, .value = 4}, /* 78e4:1214: as 0x50, below 4 */
+    [0x52] = {0x1257, COK_FX_QUEEN_SLAIN_BY_TYPE}, /* 78e4:1257: a struck item of type 0x4a kills its holder */
     /* part 36a: the dragons' cone breath (7e76:12a1, queen_effect.c). 0x53 is part 38's and 0xca part 37's: their rows are
      * ported here with the routine they share. Not applied_only: no flag test. */
     [0x53] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: Fire cone, 24d10 + 12 (queen_effect.c) */
@@ -473,12 +474,12 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x60] = {0x12a1, COK_FX_QUEEN_BREATH_CONE}, /* 7e76:12a1: BLACK DRAGON, acid line */
     [0x61] = {0x140c, COK_FX_QUEEN_HARDY_SAVE, .applied_only = true}, /* 78e4:140c: the hardy save (queen_effect.c) */
     [0x62] = {0x148c, COK_FX_QUEEN_TYPE_CANCEL, .value = 2, .applied_only = true}, /* 78e4:148c: the cold cancelled (00f7(2) inline) */
-    [0x63] = {0x14a6, COK_FX_MISSING, "dqk 78e4:14a6"},
+    [0x63] = {0x14a6, COK_FX_QUEEN_SECOND_ATTACKS}, /* 78e4:14a6: the second slot's attacks, 8 or 4 at the round's start */
     [0x64] = {0x14d1, COK_FX_PRESENCE, NULL, 0x78, "is terrified"}, /* DS:83bc */
     [0x65] = {0x093b, COK_FX_QUEEN_LEVEL_DRAIN, .value = 1}, /* 7e76:093b: a level drained in battle (17dd), no flag test */
     [0x66] = {0x0960, COK_FX_QUEEN_LEVEL_DRAIN, .value = 2}, /* 7e76:0960: two levels drained in battle (17dd), no flag test */
     [0x67] = {0x1a95, COK_FX_QUEEN_NEEDS_BONUS, .value = 1}, /* 78e4:1a95 -> 0d35(1): no damage but from a weapon of bonus 1 (queen_effect.c) */
-    [0x68] = {0x0985, COK_FX_MISSING, "dqk 7e76:0985"},
+    [0x68] = {0x0985, COK_FX_QUEEN_SHOCK_TOUCH}, /* 7e76:0985: 4d6 of type 9, a type 4 save halves (queen_effect.c, part 38f) */
     [0x69] = {0x1aa2, COK_FX_QUEEN_RANGER},
     [0x6a] = {0x1af9, COK_FX_HELD}, /* 78e4:1af9: 010d byte for byte, the turn ends */
     [0x6b] = {0x09e8, COK_FX_MISSING, "dqk 7e76:09e8"},
@@ -487,10 +488,10 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x6e] = {0x1b0b, COK_FX_QUEEN_CURES_BACK}, /* 78e4:1b0b: the paladin's cures on a removal (queen_effect.c); removing only */
     [0x6f] = {0x0b3c, COK_FX_QUEEN_TERROR}, /* 7e76:0b3c: terror in battle, its block cleared on removal */
     [0x70] = {0x1b39, COK_FX_QUEEN_FIRE_SHIELD, .applied_only = true}, /* 78e4:1b39: the fire shield (queen_effect.c) */
-    [0x71] = {0x1bd5, COK_FX_MISSING, "dqk 78e4:1bd5"},
-    [0x72] = {0x1c12, COK_FX_MISSING, "dqk 78e4:1c12"},
+    [0x71] = {0x1bd5, COK_FX_QUEEN_GAINS, .applied_only = true}, /* 78e4:1bd5: "gains Giant Strength" (queen_effect.c) */
+    [0x72] = {0x1c12, COK_FX_QUEEN_PARALYSE_GAZE, .applied_only = true}, /* 78e4:1c12: the paralysing gaze (queen_effect.c) */
     [0x73] = {0x0b74, COK_FX_QUEEN_VORPAL, .applied_only = true}, /* 7e76:0b74: the vorpal blade's beheading (queen_effect.c) */
-    [0x74] = {0x1df6, COK_FX_MISSING, "dqk 78e4:1df6"},
+    [0x74] = {0x1df6, COK_FX_QUEEN_FORM_BLADE}, /* 78e4:1df6: the blade by form (queen_effect.c); no flag test */
     [0x75] = {0x10a3, COK_FX_QUEEN_BEHOLDER}, /* 52db:4fd1 through 2d99:10a3: the BEHOLDER's rays (part 37i) */
     [0x76] = {0x2025, COK_FX_ARMOUR, .value = 0xfc}, /* 78e4:2025: AC and AC behind 4 worse, no flag test (not applied_only) */
     [0x77] = {0x2039, COK_FX_QUEEN_FIRE_ABSORB}, /* 78e4:2039: fire absorbed at 12 a point of value (queen_effect.c) */
@@ -501,10 +502,10 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x7c] = {0x11d6, COK_FX_QUEEN_GAZE}, /* 7e76:11d6: the VAMPIREs' gaze, Charm Person cast (queen_effect.c); on no list, no flag test */
     [0x7d] = {0x210a, COK_FX_QUEEN_NEEDS_BONUS, .value = 2}, /* 78e4:210a -> 0d35(2): no damage below the bonus 2 (queen_effect.c) */
     [0x7e] = {0x2117, COK_FX_QUEEN_SAVE_20}, /* 78e4:2117: a save against type 0x10 rolls 20, no flag test (queen_effect.c) */
-    [0x7f] = {0x4f34, COK_FX_MISSING, "dqk 78e4:4f34"},
+    [0x7f] = {0x4f34, COK_FX_QUEEN_POWER_NODE}, /* 78e4:4f34: the item power 0 (queen_view.c); a node of it read as an item stops */
     [0x80] = {0}, /* no store fills it */
-    [0x81] = {0x0bc0, COK_FX_MISSING, "dqk 7e76:0bc0"},
-    [0x82] = {0x2128, COK_FX_MISSING, "dqk 78e4:2128"},
+    [0x81] = {0x0bc0, COK_FX_QUEEN_STUN_TOUCH, .applied_only = true}, /* 7e76:0bc0: a failed type 1 save stuns with 0x82 (queen_effect.c, part 38f) */
+    [0x82] = {0x2128, COK_FX_QUEEN_STUNNED}, /* 78e4:2128: the holder's turn ends, 51c2:0c11 (queen_effect.c, part 38f) */
     [0x83] = {0x0c28, COK_FX_QUEEN_HOOPAK}, /* 7e76:0c28: the Hoopak's bonus and range (queen_effect.c); no flag test */
     [0x84] = {0x213a, COK_FX_QUEEN_PARALYZE}, /* 78e4:213a: the GHAST's paralysis (0000), no flag test */
     [0x85] = {0x2152, COK_FX_QUEEN_MINION_BURST}, /* 78e4:2152: the FIRE MINION's burst (queen_effect.c); no event list holds it */
@@ -513,13 +514,15 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x88] = {0x227f, COK_FX_MISSING, "dqk 78e4:227f"},
     [0x89] = {0x2391, COK_FX_QUEEN_STENCH}, /* 78e4:2391: the GHAST's stench, 0x94 on itself (queen_effect.c); no flag test */
     [0x8a] = {0x24a1, COK_FX_CANCEL, NULL, 0x23}, /* 78e4:24a1 cancels 0x23 (00a1), no flag test */
-    [0x8b] = {0x24ae, COK_FX_MISSING, "dqk 78e4:24ae"},
+    [0x8b] = {0x24ae, COK_FX_QUEEN_POISON_BITE, .value = 0xfe}, /* 78e4:24ae: 7e76:05b9 with the bonus -2, no flag test (part 38f) */
     [0x8c] = {0x24c3, COK_FX_NOTHING}, /* does nothing: retf */
     [0x8d] = {0x24c8, COK_FX_QUEEN_UNDEAD_MIND}, /* 78e4:24c8: 0x0b and 0x35 cancelled, no flag test (queen_effect.c) */
     [0x8e] = {0x24dd, COK_FX_CANCEL, NULL, 0x34}, /* 78e4:24dd cancels 0x34 (00a1), no flag test */
     [0x8f] = {0x24ea, COK_FX_QUEEN_UNDEAD_POISON}, /* 78e4:24ea: 0x37 and 0x34 cancelled, a type 0 save 100 (queen_effect.c) */
     [0x90] = {0}, /* no store fills it */
-    [0x91] = {0x0d07, COK_FX_MISSING, "dqk 7e76:0d07"},
+    /* 7e76:0d07: +3 on a reptile (+0xc8 & 4), no flag test (queen_effect.c, part 38f). No event list names 0x91 (148f:0512's
+     * case 4, which dqk_ev4 agrees with, does not call it), so no event runs it: the row is reached only by a list that names it. */
+    [0x91] = {0x0d07, COK_FX_QUEEN_BANE_PLUS3},
     [0x92] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0x93] = {0x0d36, COK_FX_QUEEN_DISRUPT, .applied_only = true}, /* 7e76:0d36: the Mace of Disruption (queen_effect.c) */
     [0x94] = {0x250b, COK_FX_QUEEN_NAUSEATED}, /* 78e4:250b: the attack roll 2 worse (queen_effect.c); no flag test */
