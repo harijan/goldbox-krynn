@@ -480,6 +480,8 @@ typedef enum {
     COK_FX_QUEEN_SECOND_ATTACKS,    /* 0x63 (78e4:14a6): the second slot's attacks at the round's start, 8 or 4 (a d4) */
     COK_FX_QUEEN_GAINS,             /* 0x71 (78e4:1bd5): "gains Giant Strength" when added (applied_only) */
     COK_FX_QUEEN_POWER_NODE,        /* 0x7f (78e4:4f34): the item power's routine, read on a node: an undefined stop */
+    /* part 38h: the natural attacks by form */
+    COK_FX_QUEEN_FORM_BLADE,        /* 0x74 (78e4:1df6): the blade by form, the damage roll and its text (event 4; no flag test) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
