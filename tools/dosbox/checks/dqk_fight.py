@@ -9766,7 +9766,7 @@ def weapons(v, work, opts):
 # stop: the death's event 0x0d runs the revival. The original's stop (RandSeed, ROARK's record, his chain, the turn list) and
 # the next menu (WALKER's: the same RandSeed) are checked against eclplay's turn mark 01. "rise": 0x98 (AURAK goes mad: 0xa0,
 # 0xa1, 0xa2 and 0xa3 added, 0x98 gone, the memorised spells cleared). "form": 0xa0 (rises in a new form: 0xa5, 0xd2, 0xa6
-# and 0xa7 added, 0xa0 and the rest removed). "spent": 0xa0 with ROARK's node 3 rewritten to 0xa3 (6 minutes, flag 1): 0xa3's
+# and 0xa7 added, 0xa0 and the rest removed). "spent": 0xa0 with ROARK's node 1 rewritten to 0xa3 (6 minutes, flag 1): 0xa3's
 # removal inside 0xa0's (ROARK's node 1 rewritten: his saved party has only nodes 0 to 2, so 0x1a goes for this case), unmeasured
 # at scoping. The memorised spells are not checked here: ROARK memorises none at the first menu (the repo tests cover the clear).
 AURAK_ROARK_SLOT = 2                    # ROARK's node rewritten (his 0x2f, the Fireball slot of undead_c)

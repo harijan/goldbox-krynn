@@ -713,8 +713,9 @@ From part 36f (the AURAKs' breath and bolt, 2026-12-06):
   nothing re-adds 0x97 with flag 1. (Part 38's scoping found no item, save or
   MONCHA record with +0x37 0x97, and 0xa0 and 0xa3 move to part 39.) Part 39b
   (`dqk-39b-aurak`) ports those two removals, so 0x97 now goes with no handler
-  when 0xa0 or 0xa3 runs out (the flow `aurak`'s spent and 0xa0 cases): its node
-  is still flag 0, so its own handler is still never run. If an item turns up that carries it, or
+  when 0xa0 or 0xa3 runs out (repo tests only, `test_aurak_form` and
+  `test_aurak_spent`; no flow case holds 0x97, so removal is not shown by the
+  flow `aurak`): its node is still flag 0, so its own handler is still never run. If an item turns up that carries it, or
   DQK's timer walk turns out to remove through 017d with the handler (a node's
   minutes running out in a battle round, not measured), a flow becomes possible.
 
