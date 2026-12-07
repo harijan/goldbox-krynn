@@ -472,6 +472,14 @@ typedef enum {
     /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
     COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
                                        (event 0x0e); no flag test */
+    /* part 38g: the struck defences (0x43, 0x50, 0x51, 0x52), the second slot's attacks (0x63), the gains (0x71) and
+     * effect 0x7f's node, read as an item (a stop) */
+    COK_FX_QUEEN_HALF_TYPE80,       /* 0x43 (78e4:0eeb): a struck item of type byte 7 with 0x80 does half (type7_half's bit) */
+    COK_FX_QUEEN_HALF_BONUS,        /* 0x50 (value 3), 0x51 (value 4) (78e4:11d1, 1214): a struck item of bonus below the value does half */
+    COK_FX_QUEEN_SLAIN_BY_TYPE,     /* 0x52 (78e4:1257): a struck item of type 0x4a kills its holder ("is slain") */
+    COK_FX_QUEEN_SECOND_ATTACKS,    /* 0x63 (78e4:14a6): the second slot's attacks at the round's start, 8 or 4 (a d4) */
+    COK_FX_QUEEN_GAINS,             /* 0x71 (78e4:1bd5): "gains Giant Strength" when added (applied_only) */
+    COK_FX_QUEEN_POWER_NODE,        /* 0x7f (78e4:4f34): the item power's routine, read on a node: an undefined stop */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

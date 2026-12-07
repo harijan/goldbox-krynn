@@ -885,7 +885,8 @@ static bool struck_item(cok_adventure *game, unsigned cite, cok_character **a, c
 
 /* 78e4:0e98 (0x42, SKEL WARRIOR's; ev 5; not applied_only). The item struck with (07d4) whose type's byte 7
  * (DS:ae3e + 16 * the item's type, unsigned) is 1 or below halves the damage word (idiv: signed). No item, nothing.
- * ITEMS' byte 7 is 0, 1 or 0x80; 0x43 (78e4:0eeb, part 38) halves for bit 0x80 instead. A type past ITEMS reads past
+ * ITEMS' byte 7 is 0, 1 or 0x80; 0x43 (78e4:0eeb, part 38g's guard_type80) halves for bit 0x80 instead. A type past
+ * ITEMS reads past
  * the table: the port stops, as queen_ai.c's type_of. */
 static bool type7_half(cok_adventure *game)
 {
@@ -2777,6 +2778,84 @@ static bool beholder_run(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 38g: the struck defences (0x43, 0x50, 0x51, 0x52), the second slot's attacks (0x63), the gains (0x71) and effect
+ * 0x7f's node read as an item. The statics are guard_ named (sibling sub-parts). */
+
+/* 78e4:0eeb (0x43; ev 5; not applied_only). The item struck with (07d4) whose type's byte 7 has 0x80 halves the damage word
+ * (idiv: signed; type7_half's shape, with the bit test in place of 1 or below). No item, nothing. A type past ITEMS stops, as
+ * type7_half does. */
+static bool guard_type80(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x0eeb, &a, &m)) return false;
+    if (m == NULL) return true;
+    uint8_t kind = m[cok_game_rules(game)->item_record.type];
+    if (kind >= COK_ITEM_TYPES) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (DS:ae3e, "
+                                                    "dqk 78e4:0eeb)");
+        return false;
+    }
+    if ((game->item_types.type[kind][7] & 0x80) != 0) set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
+/* 78e4:11d1 (0x50, need 3) and 78e4:1214 (0x51, need 4); ev 5; not applied_only. The item struck with (07d4) whose bonus (+0x30)
+ * is below need, signed (jnl: a cursed 0xff is -1, below, and halves), halves the damage word (idiv). No item, nothing. The
+ * unsigned test of 0d35 (needs_bonus) is not this one. cite is the routine's offset (h->address, 78e4). */
+static bool guard_bonus(cok_adventure *game, int8_t need, unsigned cite)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, cite, &a, &m)) return false;
+    if (m != NULL && (int8_t)m[cok_game_rules(game)->item_record.bonus] < need)
+        set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
+/* 78e4:1257 (0x52; ev 5; not applied_only). The item struck with (07d4) whose type (+0x28) is 0x4a, the quarrels' second type
+ * (rules.characters.quarrels_also, rules_dark_queen.c's 177e:0be2), kills its holder: "is slain" (148f:00d4 with status 6).
+ * No item, or another type, nothing. */
+static bool guard_slain(cok_adventure *game, cok_character *c)
+{
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x1257, &a, &m)) return false;
+    if (m == NULL || m[cok_game_rules(game)->item_record.type] != 0x4a) return true;
+    return cok_combat_kill(game, c, 6, "is slain");
+}
+
+/* 78e4:14a6 (0x63; ev 0x12, the round's start, per record; no flag test): a d4 each round (148f:1968 (1, 4)); a 1 gives the
+ * holder's second slot 8 attacks, else 4. The slot's byte is the holder's +0x191, which COK_FIELD_ATTACKS_LEFT names at index 2
+ * (its first index is 1, at +0x190, so index 2 is +0x191). */
+static void guard_attacks(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t d = cok_dice(&game->vm.seed, 1, 4);
+    cok_field_set8_at(L, c->record, COK_FIELD_ATTACKS_LEFT, 2, d == 1 ? 8 : 4);
+}
+
+/* 78e4:1bd5 (0x71; applied_only: the routine tests the removing flag first, [bp+0xe]): "gains Giant Strength" (row 10, waited).
+ * The routine sprintf's "%s%s" of "gains " (DS:3c3a) and the far pointer at DS:66e8, which is 322e:6d11, "Giant Strength"
+ * (1df9:04f3); nothing in the disassembly writes DS:66e8, so the text is fixed. */
+static bool guard_gains(cok_adventure *game, cok_character *c)
+{
+    return cok_arena_say(game, c, "gains Giant Strength", 10, true);
+}
+
+/* 78e4:4f34 (effect 0x7f; the item power 0's routine, which the runner 78e4:58e5 calls for any id while DS:bd91 is set, and
+ * which queen_item_power ports for the items). The row runs only for a node of id 0x7f, which no shipped data or code adds: a
+ * flag-1 node being removed (017d runs the handler only for flag 1, so a flag-0 removal does not get here), or a run of the
+ * node. Both read the node's +0x37 past its five bytes (undefined): the port stops, cited. */
+static bool guard_power_node(cok_adventure *game)
+{
+    cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x7f's node is read as an item (dqk 78e4:4f34, the item power 0, "
+                                                "ported as queen_item_power)");
+    return false;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -3044,6 +3123,20 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
     case COK_FX_QUEEN_BEHOLDER:
         return beholder_run(game, c);
+    /* part 38g: the struck defences 0x43, 0x50 and 0x51, 0x52, the second slot's attacks 0x63, the gains 0x71, and 0x7f's node */
+    case COK_FX_QUEEN_HALF_TYPE80:
+        return guard_type80(game);
+    case COK_FX_QUEEN_HALF_BONUS:
+        return guard_bonus(game, (int8_t)h->value, h->address);
+    case COK_FX_QUEEN_SLAIN_BY_TYPE:
+        return guard_slain(game, c);
+    case COK_FX_QUEEN_SECOND_ATTACKS:
+        guard_attacks(game, c);
+        return true;
+    case COK_FX_QUEEN_GAINS:
+        return removing || guard_gains(game, c);
+    case COK_FX_QUEEN_POWER_NODE:
+        return guard_power_node(game);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
