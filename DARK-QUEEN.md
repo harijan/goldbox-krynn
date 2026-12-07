@@ -524,7 +524,7 @@ From part 35 (the undead, 2026-12-05):
   which 0x46 (`78e4:0fbb`, inside its routine at `0f6b`) now writes (37b: the
   gaze's save on a 0x7e holder, `test_spiders_gaze`). The flow `spiders` does not
   reach 0x7e (its optional case, the hulk on a 0x7e holder, was not run). 0x72
-  (`1c59`, inside its routine `78e4:1c12`; unreachable, 38e) and 0x7c
+  (`1c59`, inside its routine `78e4:1c12`: ported in 38e, still unreachable: nothing adds 0x72) and 0x7c
   (`7e76:11fc`) write it too (parts 38 and 35d). 0x8f's roll
   of 0x64 needs a save of type 0, and every save the port makes is of type 4
   or 1. 0x8a needs Confusion's 0x23 (band c2's Confusion has no flow either).

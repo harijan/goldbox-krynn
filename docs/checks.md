@@ -1570,3 +1570,4 @@ checked list's #27, #29, #38, #70, #90, #123 and #124):
   TROLL (MONCHA 42): BALTHIR's strike at TROLL 2 (record 7): the next menu is 4 draws past (0x1ad549da), TROLL 2 45 -> 28, every
   record agrees; at the round's end (the strike and 5 E, BALTHIR's next menu) RandSeed 0xd15b3857 agrees and TROLL 2 is back at 29
   in both (0xb5 measured).
+- Repo tests only, no DOSBox-X flow (part 38e, `dqk-38e-gazes`): the stoning and paralysing gazes, 0x3a and 0x72. No shipped source adds either id: no call of the add routines pushes it, no spell record, power-0 item or MONCHA record holds it, and no `again` re-adds it, so no flow can reach them; the DKK import maps no source id to either. The tests pin the aim, the side test, the reflection, the stone and the paralysis (`test_gazes_*` in `tests/test_queen_fight.c`).
