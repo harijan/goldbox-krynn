@@ -426,9 +426,19 @@ From part 39d (dqk-39d-qclouds):
   icons: `cok_dark_queen_battle_icons` leaves them (a comment, no code). Nothing
   reads them after the battle, so the stale scratch-slot stop in `queen_arena.c`
   stays as it is.
-- **The DOSBox-X flow `qclouds` is not in the repo.** Stinking Cloud's lay killed
-  the box at the tail's wait twice (`OSError: [Errno 5]`); the draft is not committed.
-  The lay and the aging are repo-tested only so far (see games.md, part 39d).
+- **The cloud spells' "box deaths" were the harness, not the original.** The two
+  scoping probes and the implementer's two drafts ended with `OSError: [Errno 5]`
+  because each waited for a trap that its keys never reached (Stinking Cloud's
+  cursor left the spell's range of 3, so Manual offered no Target and T did nothing;
+  Cloud Kill and Blade Barrier begin casting at C, C, so their Aim comes at a later
+  turn), and DOSBox-X's `-time-limit` (cokbox's `timeout`, counted in the game's
+  seconds: about seven times the host's in a turbo box) ended the box with status 0
+  first. The original lays and ages all three (flow `qclouds`, AGREES). `Box.read`
+  now raises a BoxError naming the ended box and its time limit.
+- **The cloud pool holds 0x46 nodes.** `1df9:02fc` takes a node from DS:b3d4
+  (649e:00a0(0x46), set at the start); with all in use it gives NULL and the lay
+  writes the node over the interrupt table at 0000:0000. The port stops there
+  (undefined); unreached in play.
 
 From part 38f (dqk-38f-touches, 2026-12-07):
 
