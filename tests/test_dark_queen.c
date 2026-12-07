@@ -476,14 +476,8 @@ static void test_round_end(void)
     game.vm.abort = false;
     game.input_ended = false;
 
-    /* The tail: a pending list stops it (cited, all three names), else the damage type is 0. */
-    k->pending[1] = 1;
+    /* The tail runs the pending lists (queen_pending_lists: all three empty here, so none runs), and the damage type is 0. */
     game.effects.rolls.damage_type = 8;
-    CHECK(!cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "148f:2ab8") != NULL && strstr(game.error, "2d9b") != NULL);
-    k->pending[1] = 0;
-    game.vm.status = COK_ECL_OK;
-    game.vm.abort = false; /* a stop ends the run */
     CHECK(cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.damage_type == 0);
     /* The demonstration's key test is a cited stop. */
@@ -1233,9 +1227,13 @@ static void test_magic_ids(void)
         {0xb4, 0x7e76, 0x12a1},
         {0xb5, 0x78e4, 0x3baa},
         {0xb6, 0x78e4, 0x3bda}, {0xb8, 0x78e4, 0x3d76}, {0xb9, 0x78e4, 0x3e15},
+        /* part 39a: the death throes, the adders of the pending lists (78e4:2b1e, 4147, 41a7; queen_lists.c) */
+        {0x9a, 0x78e4, 0x2b1e},
         /* part 37g: the BLACK PUDDING's touch (78e4:3e36) and skin (78e4:4223) */
         {0xba, 0x78e4, 0x3e36},
         {0xbb, 0x78e4, 0x3f58},
+        {0xbc, 0x78e4, 0x4147},
+        {0xbd, 0x78e4, 0x41a7},
         {0xc0, 0x78e4, 0x4207},
         {0xc1, 0x78e4, 0x4223},
         {0xc3, 0x78e4, 0x4949},

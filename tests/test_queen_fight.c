@@ -675,7 +675,7 @@ static void duel_at(cok_character **a, cok_character **t, int8_t tx, int8_t ty)
     dice(*a, 1, 4, 0);
     cok_field_set8(R->character, (*a)->record, COK_FIELD_THAC0, 10);
     cok_field_set8(R->character, (*t)->record, COK_FIELD_HIT_POINTS, 10);
-    memset(game.combat.pending, 0, sizeof game.combat.pending);
+    memset(game.combat.throes_count, 0, sizeof game.combat.throes_count);
     cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
     log_text[0] = '\0';
     game.error[0] = '\0';
@@ -716,14 +716,18 @@ static void test_strike(void)
     game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
     CHECK(cok_combat_strike(&game, a, t, false, true, &over) && !LOGGED("sound: 10;") &&
           LOGGED("and Misses"));
-    /* A pending list stops the strike after its slot's attacks, before the miss is said. */
+    /* A 0x9a holder struck to death explodes at the slot's guard, after the slot's attacks (the measured order): the
+     * BOZAK's blast hurts the attacker (the one other listed), the holder is laid and the list is empty after. */
     duel(&a, &t);
     cok_field_set8_at(R->character, a->record, COK_FIELD_ATTACKS_LEFT, 1, 1);
-    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
-    game.combat.pending[1] = 1;
-    CHECK(!cok_combat_strike(&game, a, t, false, false, &over) &&
-          game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "148f:2ab8") != NULL &&
-          !LOGGED("Misses") && !LOGGED("sound: 10;"));
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 1);
+    CHECK(cok_character_add_effect(t, 0x9a, 0, 0xff, false) != NULL);
+    game.vm.seed = seed_from(2, (const unsigned[]){20, 20, 20, 4, 1, 4});
+    over = false;
+    CHECK(cok_combat_strike(&game, a, t, false, false, &over) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes.") && cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(game.combat.throes_count[0] == 0 && !game.combat.throes_running[0]);
     battle_clear();
 }
 
@@ -14238,7 +14242,7 @@ static void test_spore_burst(void)
     CHECK(cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 60);                /* another spore: no damage */
     CHECK(cok_field_u8(L, s->record, COK_FIELD_ACTIVE) == 0 && cok_field_u8(L, s->record, COK_FIELD_STATUS) == 6);
     CHECK(game.combat.bodies == 1 && game.combat.body[0].character == s);
-    CHECK(game.combat.pending[1] == 0);
+    CHECK(game.combat.throes_count[1] == 0);
     /* A holder with 0xc2 (it touched): nothing, no draw. */
     spore_fight(&s, &m, &n, &t);
     CHECK(cok_character_add_effect(s, 0xc2, 0, 0xff, true) != NULL);
@@ -17178,6 +17182,189 @@ static void test_sides_removal_runs(void)
     battle_clear();
 }
 
+
+/* part 39a, the death throes (queen_lists.c). The holders are members of the battle made by hand: their status
+ * (10 as the adder leaves an exploding holder) and their node of the id (the adder removes it). */
+static void throes_reset(void)
+{
+    battle_clear();
+    memset(game.combat.throes, 0, sizeof game.combat.throes);
+    memset(game.combat.throes_count, 0, sizeof game.combat.throes_count);
+    memset(game.combat.throes_running, 0, sizeof game.combat.throes_running);
+    game.effects.rolls.damage_type = 0;
+    game.vm.character = NULL; /* no selected member until a test picks one (a freed record must not be read) */
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+}
+
+static cok_character *throes_holder_at(char name, int8_t x, int8_t y, uint8_t id, uint8_t active, unsigned status)
+{
+    cok_character *c = record(name, 1, 0);
+    place(c, x, y);
+    cok_field_set8(R->character, c->record, COK_FIELD_ACTIVE, active);
+    cok_combat_set_field_word(R, c->record, COK_FIELD_STATUS, status);
+    if (id != 0) CHECK(cok_character_add_effect(c, id, 0, 0xff, false) != NULL);
+    return c;
+}
+
+/* The adders (78e4:2b1e, 4147, 41a7): an inactive holder goes to its list at status 10 and loses its node; an active
+ * one adds nothing and keeps it; 0xbc and 0xbd fill lists 1 and 2; a 21st holder is not stored and the count stays 20;
+ * a count of 255 wraps to 1. */
+static void test_throes_add(void)
+{
+    static const uint8_t ids[] = {0x9a, 0xbc, 0xbd};
+    for (unsigned list = 0; list < 3; ++list) {
+        throes_reset();
+        cok_character *h = throes_holder_at('H', 5, 5, ids[list], 0, 0);
+        cok_effect *node = cok_character_find_effect(h, ids[list]);
+        CHECK(node != NULL && queen_throes_add(&game, h, node) && game.vm.status == COK_ECL_OK);
+        CHECK(cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 10);
+        CHECK(game.combat.throes_count[list] == 1 && game.combat.throes[list][1] == h);
+        CHECK(cok_character_find_effect(h, ids[list]) == NULL);
+        for (unsigned other = 0; other < 3; ++other)
+            if (other != list) CHECK(game.combat.throes_count[other] == 0);
+    }
+    /* An active holder: nothing, and its node stays. */
+    throes_reset();
+    cok_character *act = throes_holder_at('A', 5, 5, 0x9a, 1, 0);
+    cok_effect *kept = cok_character_find_effect(act, 0x9a);
+    CHECK(queen_throes_add(&game, act, kept) && game.combat.throes_count[0] == 0);
+    CHECK(cok_field_u8(R->character, act->record, COK_FIELD_STATUS) == 0);
+    CHECK(cok_character_find_effect(act, 0x9a) == kept);
+    /* A 21st: not stored, the count held at 20, the holder at status 10, its node removed. */
+    throes_reset();
+    cok_character *h = throes_holder_at('H', 5, 5, 0x9a, 0, 0);
+    cok_effect *node = cok_character_find_effect(h, 0x9a);
+    game.combat.throes_count[0] = 20;
+    CHECK(queen_throes_add(&game, h, node) && game.combat.throes_count[0] == 20);
+    CHECK(cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 10);
+    for (unsigned k = 1; k <= 20; ++k) CHECK(game.combat.throes[0][k] != h);
+    CHECK(cok_character_find_effect(h, 0x9a) == NULL);
+    /* A count of 255 wraps to 1 (a count of 0 is not a list). */
+    throes_reset();
+    h = throes_holder_at('H', 5, 5, 0x9a, 0, 0);
+    node = cok_character_find_effect(h, 0x9a);
+    game.combat.throes_count[0] = 255;
+    CHECK(queen_throes_add(&game, h, node) && game.combat.throes_count[0] == 1 && game.combat.throes[0][1] == h);
+    battle_clear();
+}
+
+/* The BOZAK's blast (148f:2ab8): "explodes.", 1d6 to each other listed holder not exploding (the holder itself and a
+ * status 10 one take none), then the holder's death and body (5837:0d55), the list emptied, the flag clear after. A
+ * holder whose blast kills another 0x9a holder runs it in the same pass (the count read again). */
+static void test_throes_bozak(void)
+{
+    throes_reset();
+    cok_character *h = throes_holder_at('H', 10, 10, 0, 0, 10);
+    cok_character *o = throes_holder_at('O', 11, 10, 0, 1, 0);
+    cok_character *s = throes_holder_at('S', 11, 11, 0, 1, 10);
+    game.combat.throes[0][1] = h;
+    game.combat.throes_count[0] = 1;
+    game.effects.rolls.damage_type = 8;
+    CHECK(queen_pending_lists(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes.") && game.effects.rolls.damage_type == 0);
+    unsigned hurt = 10 - cok_field_u8(R->character, o->record, COK_FIELD_HIT_POINTS);
+    CHECK(hurt >= 1 && hurt <= 6);
+    CHECK(cok_field_u8(R->character, s->record, COK_FIELD_HIT_POINTS) == 10);
+    CHECK(cok_field_u8(R->character, h->record, COK_FIELD_HIT_POINTS) == 10);
+    CHECK(cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(R->character, h->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(game.combat.bodies == 1 && game.combat.body[0].character == h);
+    CHECK(game.combat.throes_count[0] == 0 && !game.combat.throes_running[0]);
+    /* The second pass: h's blast kills m (hit points 1, a 0x9a node): m's death adds it to the list while h runs, and
+     * m runs in the same pass after h. */
+    throes_reset();
+    h = throes_holder_at('H', 10, 10, 0, 0, 10);
+    cok_character *m = throes_holder_at('M', 11, 10, 0x9a, 1, 0);
+    cok_field_set8(R->character, m->record, COK_FIELD_HIT_POINTS, 1);
+    game.combat.throes[0][1] = h;
+    game.combat.throes_count[0] = 1;
+    CHECK(queen_pending_lists(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(strstr(log_text, "explodes.") != NULL);
+    CHECK(cok_field_u8(R->character, m->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(R->character, m->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(game.combat.bodies == 2 && game.combat.body[1].character == m);
+    CHECK(game.combat.throes_count[0] == 0);
+    battle_clear();
+}
+
+/* 148f:2c4f, the ENCHANTED BOZAK: the spell's cell is the holder's, "explodes" said, the combatants round it (the
+ * holder itself among them), Ice Storm's handler run directly, then the holder's death (list 1). The guard's flag clear. */
+static void test_throes_enchanted(void)
+{
+    throes_reset();
+    cok_character *e = throes_holder_at('E', 10, 10, 0, 0, 10);
+    cok_character *t = throes_holder_at('T', 11, 10, 0, 1, 0);
+    cok_character *sel = throes_holder_at('L', 2, 2, 0, 1, 0); /* the selected member: Ice Storm's caster */
+    game.vm.character = sel->record;
+    game.combat.throes[1][1] = e;
+    game.combat.throes_count[1] = 1;
+    game.effects.rolls.damage_type = 8;
+    CHECK(queen_pending_lists(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes") && game.spell_x == cok_combat_x(&game.combat, e->record) &&
+          game.spell_y == cok_combat_y(&game.combat, e->record));
+    CHECK(game.effects.rolls.spell == 0x57 && game.effects.rolls.damage_type == 0);
+    /* The targets are the listed round the cell, the holder first (2c4f copies from 1, unlike 2ab8's 2). */
+    CHECK(game.spell_targets[1] == e && game.spell_target_count >= 2 && game.spell_targets[2] == t);
+    CHECK(cok_field_u8(R->character, e->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(R->character, e->record, COK_FIELD_ACTIVE) == 0);
+    /* Ice Storm's damage may kill T (listed too), whose body comes first: E's is among the bodies. */
+    bool laid = false;
+    for (unsigned b = 0; b < game.combat.bodies; ++b) laid = laid || game.combat.body[b].character == e;
+    CHECK(laid);
+    CHECK(game.combat.throes_count[1] == 0 && !game.combat.throes_running[1]);
+    battle_clear();
+}
+
+/* 148f:2d9b, the ENCHANTED SIVAK: Meteor Swarm through the dispatch with the holder as the selected record, which is
+ * restored after the spell (DS:ad67). */
+static void test_throes_sivak(void)
+{
+    throes_reset();
+    cok_character *sel = throes_holder_at('L', 2, 2, 0, 1, 0);
+    cok_character *e = throes_holder_at('E', 10, 10, 0, 0, 10);
+    game.combat.throes[2][1] = e;
+    game.combat.throes_count[2] = 1;
+    /* The holder is the caster (its meteor's flight draws its icon, facing 4 and above): an icon, as duel_at's. */
+    cok_field_set8(R->character, e->record, COK_FIELD_ICON, ICON_SLOT);
+    game.vm.character = sel->record;
+    CHECK(queen_pending_lists(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.character == sel->record);
+    CHECK(LOGGED("explodes") && game.effects.rolls.spell == 0x7c);
+    CHECK(cok_field_u8(R->character, e->record, COK_FIELD_STATUS) == 6);
+    CHECK(game.combat.throes_count[2] == 0 && !game.combat.throes_running[2]);
+    battle_clear();
+}
+
+/* 849a:000c, the guard: a list whose flag is set is skipped (list 0 here, with its holder left in it), and lists 1 and 2
+ * run (empty, so they only set the damage type to 0). */
+static void test_throes_guard(void)
+{
+    throes_reset();
+    cok_character *h = throes_holder_at('H', 10, 10, 0, 0, 10);
+    game.combat.throes[0][1] = h;
+    game.combat.throes_count[0] = 1;
+    game.combat.throes_running[0] = true;
+    game.effects.rolls.damage_type = 8;
+    CHECK(queen_pending_lists(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(game.combat.throes_count[0] == 1 && game.combat.throes[0][1] == h && game.combat.throes_running[0]);
+    CHECK(game.effects.rolls.damage_type == 0 && !game.combat.throes_running[1] && !game.combat.throes_running[2]);
+    CHECK(!LOGGED("explodes"));
+    battle_clear();
+}
+
+/* A NULL entry is written through by the original (5837:0d55 at 0000:...): undefined, cited. */
+static void test_throes_null(void)
+{
+    throes_reset();
+    game.combat.throes_count[0] = 1;
+    game.combat.throes[0][1] = NULL;
+    CHECK(!queen_pending_lists(&game) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "148f:2ab8") != NULL);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -17481,6 +17668,12 @@ int main(void)
     test_sea_acid();
     test_sea_damage_text();
     test_sea_regenerate();
+    test_throes_add();
+    test_throes_bozak();
+    test_throes_enchanted();
+    test_throes_sivak();
+    test_throes_guard();
+    test_throes_null();
     test_timers_mending();
     test_timers_rot();
     test_timers_rot_camp();
