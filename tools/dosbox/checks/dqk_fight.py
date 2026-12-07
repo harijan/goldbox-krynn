@@ -248,7 +248,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "worn", "weapons",
                  "timers", "gorgon", "throes", "aurak",
                  "blast",
-                 "qclouds")
+                 "qclouds", "qsquare")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -10083,6 +10083,105 @@ def qclouds(v, work, opts):
         qcloud_case(v, work, wild, opts, name)
 
 
+# Part 39e (step 4, the square test and the cough): queen_cloud.c's queen_square (148f:12ab) and the cough (0x1e, 7e76:01fb),
+# with BALTHIR's cloud spells (part 39d's qclouds keys: Stinking Cloud aims at C, C; Cloud Kill and Blade Barrier begin
+# casting there and aim at his later turn) laid on the party on the open ground, E at every other party menu, each counted menu
+# against eclplay's stop after the same keys (counted as undead_b_original counts them: the keys at a menu are one). Cursor steps
+# are Manual's, from BALTHIR's cell (29, 14). Every party member's +0x91 is 9 to 12 and the SHARKMEN's 18, so Cloud Kill's
+# deaths and saves (levels 0 to 6) are the repo tests' (test_qsquare_cloudkill); so are the undead, the 0x8f and +0xc8 skips,
+# the lost spell, acid and the computer's step into a cloud (the SHARKMEN walk round one: "beside"). Measured 2026-12-07:
+#   stinking: C, C, Manual, two Left, two Up, Target: (27, 12), cells (27, 12), (28, 12), (28, 13) TIMASALIN (record 1) and
+#     (27, 13) ROLAND (record 0). The lay's square (rec, 1, 0): TIMASALIN's save made ("starts to cough", 0x1e for 5, "is
+#     coughing" at once, AC and AC behind 2 less), ROLAND's failed ("chokes and gags from nausea", 0x1f for 3: held, his turn
+#     skipped). At CINDER's menu (count 3) PgUp, Done, End: her step from (26, 13) into (27, 12) runs the party's step square
+#     (rec, 1, 0): her save made, 0x1e for 2.
+#   cloudkill: C, C, E (WALKER's), then at BALTHIR's Aim Manual, Left, Up, Target: (28, 13), nine cells over TIMASALIN, BALTHIR,
+#     ROARK and ROLAND, each 1d10 of type 0x88 at the lay (level 7 and up; no source in the text).
+#   blade: C, C, E at three menus, then at BALTHIR's Aim Manual, two Left, Up, Target: (27, 13), four cells (the fourth, (28,
+#     14), a wall, not covered) over ROLAND, TIMASALIN and ROARK: a type 4 save each at the lay (save true), ROLAND's failed:
+#     "is cut by knives", 8d8 "from Magic".
+#   beside: C, C, Manual, two Right, Target: (31, 14), a Stinking Cloud on the SHARKMEN's way to the party: they walk round it
+#     (no square at their steps), to round 2's first menu (count 6).
+# A menu after the round's end with someone in a cloud differs today in the combat blocks' +2 (may use): the round's start
+# (52db:0004) reads the marks' kind (5837:0bd1) for may cast and may use, where round.c's cok_combat_round_start reads
+# cok_combat_probe's cloud, never set for Dark Queen's kinds (shared code, outside part 39e; DARK-QUEEN.md's open findings).
+# So the round's-end square (rec, 0, 1: Cloud Kill's 1d10 again, Blade Barrier's cut with no save) and the cough at a turn's
+# start in a cloud (no "is coughing": may use is 0) are not counted here yet; QSQUARE_ROUND_TWO holds their counts, measured
+# (they agree once the round's start reads the kind: the coordinator's shared fix).
+QSQUARE_CASES = {
+    # name: (spell, first keys, {count: keys instead of E}, the cell, kind,
+    #        {count: (rounds, {record: [(id, minutes), ...] of 0x1e and 0x1f})})
+    "stinking": (0x22, "CCM\\<\\<\\^\\^T", {3: "\\#49DE"}, (27, 12), 0x1D,
+                 {1: (2, {0: [(0x1F, 3)], 1: [(0x1E, 5)]}),
+                  4: (2, {0: [(0x1F, 3)], 1: [(0x1E, 5)], 2: [(0x1E, 2)]})}),
+    "cloudkill": (0x5B, "CC", {2: "M\\<\\^T"}, (28, 13), 0x1C, {3: (2, {})}),
+    "blade": (0x65, "CC", {4: "M\\<\\<\\^T"}, (27, 13), 0x1B, {5: (30, {})}),
+    "beside": (0x22, "CCM\\>\\>T", {}, (31, 14), 0x1D, {6: (1, {})}),
+}
+# After round 1's end (measured; eclplay agrees with the round's start fixed): the stinking case's round 2 (TIMASALIN's menu at
+# 5, after his cough at his turn's start; CINDER's at 7), Cloud Kill's second 1d10 on the four (7), Blade Barrier's cuts with
+# no save on the three (7).
+QSQUARE_ROUND_TWO = {
+    "stinking": {5: (1, {0: [(0x1F, 2)], 1: [(0x1E, 4)], 2: [(0x1E, 1)]}),
+                 7: (1, {0: [(0x1F, 2)], 1: [(0x1E, 4)], 2: [(0x1E, 1)]})},
+    "cloudkill": {7: (1, {})},
+    "blade": {7: (29, {})},
+}
+QSQUARE_ROUND_START_FIXED = False            # True once round.c's round start reads the kind (QSQUARE_ROUND_TWO joins)
+QSQUARE_IDS = (0x1E, 0x1F)                   # the cough and the nausea
+
+
+def qsquare_case(v, work, wild, opts, name):
+    """One case: the original's cloud node (the cell, kind and rounds) and the holders of 0x1e and 0x1f (id, minutes) at each
+    counted menu, then eclplay's stop after the same keys against the original's (RandSeed, records, blocks, turn list, effect
+    chains, the whole map)."""
+    spell, first, typed_at, cell, kind, at = QSQUARE_CASES[name]
+    if QSQUARE_ROUND_START_FIXED:
+        at = {**at, **QSQUARE_ROUND_TWO.get(name, {})}
+    counts = tuple(sorted(at))
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: spell}})
+    o = undead_b_original(work, wild, f"qsquare-{name}", counts, opts.verbose, first=first, data=save, typed_at=typed_at,
+                          extra=qcloud_clouds)
+    entry = saved_entry(work / f"qsquare-{name}-save", save)
+    m0 = o["menu"]["seed"]
+    for k in counts:
+        rounds, holders = at[k]
+        s = o["stops"].get(k)
+        tag = f"the {name} case, the menu after {k} keys"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        v.check(len(s["clouds"]) == 1, f"the original's cloud list holds one node at {tag}", len(s["clouds"]))
+        node = bytes.fromhex(s["clouds"][0]) if len(s["clouds"]) == 1 else bytes(QCLOUD_NODE)
+        got = ((node[0x1C], node[0x1D]), node[0x20], node[0x1E])
+        v.check(got == (cell, kind, rounds), f"the original's node at {tag} is at {cell}, kind {kind:#x}, rounds {rounds}", got)
+        held = {i: [(n[0], n[1]) for n in chain if n[0] in QSQUARE_IDS] for i, chain in enumerate(s["chains"])}
+        held = {i: nodes for i, nodes in held.items() if nodes}
+        v.check(held == holders, f"the holders of 0x1e and 0x1f at {tag} in the original are {holders} (record: id, minutes)",
+                held)
+        keys = first + "".join(typed_at.get(j, "E") for j in range(1, k))
+        p = command_port(work, wild, f"qsquare-{name}-{k}", keys, entry=entry, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, m0)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        path = p["base"].with_suffix(".field")
+        ported = parse_field(path)[3] if path.exists() else None
+        v.check(ported == s["field"]["cells"], f"eclplay's whole map at {tag} is the original's",
+                "no file" if ported is None else "differs: " + " ".join(
+                    f"({i % 50}, {i // 50}) {s['field']['cells'][2 * i:2 * i + 2]} {ported[2 * i:2 * i + 2]}"
+                    for i in range(len(ported) // 2) if ported[2 * i:2 * i + 2] != s["field"]["cells"][2 * i:2 * i + 2]))
+        print(f"eclplay (qsquare, {name}, {k} keys) ends {p['last']!r}", flush=True)
+
+
+def qsquare(v, work, opts):
+    """Part 39e's flow qsquare: Stinking Cloud, Cloud Kill and Blade Barrier laid on the party and beside the SHARKMEN
+    (QSQUARE_CASES): the square test at the lay, at a member's step and at the round's end, the cough at a turn's start."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    for name in QSQUARE_CASES:
+        qsquare_case(v, work, wild, opts, name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -10254,6 +10353,8 @@ def main():
         blast(v, work, opts)
     if "qclouds" in flows:
         qclouds(v, work, opts)
+    if "qsquare" in flows:
+        qsquare(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
