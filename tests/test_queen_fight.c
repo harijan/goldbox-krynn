@@ -14698,6 +14698,227 @@ static void test_beholder_kept(void)
     battle_clear();
 }
 
+/* part 38e: the stoning and paralysing gazes (0x3a, with the aim by spell 0x82; 0x72, by Charm Person; ev 0x0e; repo tests
+ * only). The holder gazes_g (a monster, side 1) and the victim gazes_v (a party member, side 0) at vx, vy, the holder in its
+ * cell at 5, 5. Both of them have their type 1 save set to the same value (0 for a made save, 0xff for a failed one, unless
+ * the d20 is a natural 20). */
+static cok_character *gazes_g, *gazes_v;
+
+static void gazes_set(int8_t vx, int8_t vy, uint8_t id, cok_effect **node)
+{
+    const cok_character_layout *L = R->character;
+    battle_clear();
+    gazes_g = record('G', 1, 0);
+    gazes_v = record('V', 0, 0);
+    place(gazes_g, 5, 5);
+    place(gazes_v, vx, vy);
+    cok_field_set8(L, gazes_g->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, gazes_v->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, gazes_g->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(L, gazes_v->record, COK_FIELD_ICON, ICON_SLOT);
+    cok_field_set8(L, gazes_v->record, COK_FIELD_HIT_POINTS, 30);
+    cok_field_set8(L, gazes_v->record, COK_FIELD_MAX_HIT_POINTS, 30);
+    /* Charm Person's aim takes a size 1 target with +0xc8 bit 2 (test_undead_d_gaze). */
+    cok_field_set8_at(L, gazes_v->record, COK_FIELD_CREATURE_FLAGS, 1, 2);
+    cok_field_set8(L, gazes_v->record, COK_FIELD_SIZE, 1);
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    game.vm.mode = 5;
+    game.vm.character = gazes_g->record;
+    game.vm.abort = false;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    game.effects.rolls.round = 0;
+    game.effects.rolls.images = 0;
+    game.effects.rolls.damage_type = 0;
+    game.effects.rolls.amount16 = 0;
+    game.effects.rolls.pending = 0;
+    game.spell_targets[1] = gazes_v; /* DS:c5e3 as left by an earlier aim: never a freed record */
+    gazes_g->combat->initiative = 5;
+    *node = cok_character_add_effect(gazes_g, id, 0, 0, false);
+    CHECK(*node != NULL);
+}
+
+/* The first seed (from 1) at which the gaze (id, ev 0x0e) on the victim is done (its aim picks the victim) and its first save
+ * comes out made (or failed, as wanted) with "gazes..." said. extra_g and extra_v (0 for none) are ids added to the holder
+ * and to the victim first. The fixture is left set up at that seed. */
+static uint32_t gazes_seed(uint8_t id, uint8_t extra_g, uint8_t extra_v, int8_t vx, int8_t vy, bool made)
+{
+    for (uint32_t s = 1; s <= 2000; ++s) {
+        cok_effect *n;
+        gazes_set(vx, vy, id, &n);
+        if (extra_g != 0) CHECK(cok_character_add_effect(gazes_g, extra_g, 0, 0, false) != NULL);
+        if (extra_v != 0) CHECK(cok_character_add_effect(gazes_v, extra_v, 0, 0, false) != NULL);
+        cok_field_set8_at(R->character, gazes_g->record, COK_FIELD_SAVING_THROW, 1, made ? 0 : 0xff);
+        cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_SAVING_THROW, 1, made ? 0 : 0xff);
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("gazes...") && game.effects.rolls.save_made == made) return s;
+    }
+    CHECK(!"no seed in 1..2000 gives the gaze with that save");
+    return 0;
+}
+
+/* 78e4:0b50 (0x3a): the aim by spell 0x82 on the victim, a failed type 1 save: "gazes...", the missile, the victim "is turned
+ * to stone" (status 7). A made save: nothing. A victim holding 0x7e or 0x4f keeps a failed save from stoning it. The damage
+ * type is not written (0x3a's row leaves DS:bebd as it was). */
+static void test_gazes_stone(void)
+{
+    (void)gazes_seed(0x3a, 0, 0, 4, 5, false);
+    CHECK(LOGGED("gazes...") && LOGGED("is turned to stone"));
+    CHECK(cok_combat_field_word(R, gazes_v->record, COK_FIELD_STATUS) == 7);
+    CHECK(game.effects.rolls.damage_type == 0 && !breath_turn_ended(gazes_g));
+    battle_clear();
+
+    (void)gazes_seed(0x3a, 0, 0, 4, 5, true);
+    CHECK(LOGGED("gazes...") && !LOGGED("is turned to stone"));
+    CHECK(cok_combat_field_word(R, gazes_v->record, COK_FIELD_STATUS) != 7);
+    battle_clear();
+
+    static const uint8_t immune[] = {0x7e, 0x4f};
+    for (unsigned k = 0; k < sizeof immune; ++k) {
+        (void)gazes_seed(0x3a, 0, immune[k], 4, 5, false);
+        CHECK(LOGGED("gazes...") && !LOGGED("is turned to stone"));
+        CHECK(cok_character_find_effect(gazes_v, immune[k]) != NULL);
+        CHECK(cok_combat_field_word(R, gazes_v->record, COK_FIELD_STATUS) != 7);
+        battle_clear();
+    }
+}
+
+/* 78e4:0b50's reflection: the holder with 0x3b and the victim with 0x48 ("reflects it!", said by the victim; the missile back),
+ * so the holder is the one saved and stoned on a failure. Only one of the two: no reflection, the victim is stoned. */
+static void test_gazes_mirror(void)
+{
+    (void)gazes_seed(0x3a, 0x3b, 0x48, 4, 5, false);
+    CHECK(LOGGED("reflects it!") && LOGGED("is turned to stone"));
+    CHECK(cok_combat_field_word(R, gazes_g->record, COK_FIELD_STATUS) == 7);
+    CHECK(cok_combat_field_word(R, gazes_v->record, COK_FIELD_STATUS) != 7);
+    battle_clear();
+
+    (void)gazes_seed(0x3a, 0x3b, 0, 4, 5, false);
+    CHECK(!LOGGED("reflects it!") && LOGGED("is turned to stone"));
+    CHECK(cok_combat_field_word(R, gazes_v->record, COK_FIELD_STATUS) == 7);
+    battle_clear();
+
+    (void)gazes_seed(0x3a, 0, 0x48, 4, 5, false);
+    CHECK(!LOGGED("reflects it!") && LOGGED("is turned to stone"));
+    CHECK(cok_combat_field_word(R, gazes_v->record, COK_FIELD_STATUS) == 7);
+    CHECK(cok_combat_field_word(R, gazes_g->record, COK_FIELD_STATUS) != 7);
+    battle_clear();
+}
+
+/* 78e4:1c12 (0x72): the aim by Charm Person, a failed type 1 save with bonus 3: "gazes...", 0x34 for 10 minutes, value 0x0c,
+ * flag 0 ("paralyzed"); the damage type 0x10 is left in DS:bebd. A made save, or a victim holding 0x7e (saved after a failed
+ * one): "is Unaffected", no 0x34. The bonus counts: a made save whose value is the save roll itself (the d20 plus 3). */
+static void test_gazes_paralyse(void)
+{
+    cok_effect *n;
+    (void)gazes_seed(0x72, 0, 0, 4, 5, false);
+    cok_effect *p = cok_character_find_effect(gazes_v, 0x34);
+    CHECK(LOGGED("gazes...") && LOGGED("paralyzed") && p != NULL);
+    CHECK(p != NULL && p->duration == 10 && p->value == 0x0c && !p->on_remove);
+    CHECK(game.effects.rolls.damage_type == 0x10 && !breath_turn_ended(gazes_g));
+    battle_clear();
+
+    (void)gazes_seed(0x72, 0, 0, 4, 5, true);
+    CHECK(LOGGED("Unaffected") && cok_character_find_effect(gazes_v, 0x34) == NULL);
+    battle_clear();
+
+    (void)gazes_seed(0x72, 0, 0x7e, 4, 5, false);
+    CHECK(LOGGED("Unaffected") && cok_character_find_effect(gazes_v, 0x34) == NULL);
+    CHECK(cok_character_find_effect(gazes_v, 0x7e) != NULL);
+    battle_clear();
+
+    /* The bonus: the first seed (from 1) whose failed save has a roll above 1 (the save roll is the d20 plus 3). Its save roll
+     * as the victim's value makes the save: the bonus counts (a bonus of 0 would fail it, and 0x34 would be added). */
+    uint32_t s;
+    uint8_t base = 0;
+    for (s = 1; s <= 2000 && base == 0; ++s) {
+        gazes_set(4, 5, 0x72, &n);
+        cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_SAVING_THROW, 1, 0xff);
+        game.vm.seed = s;
+        CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
+        if (LOGGED("gazes...") && !game.effects.rolls.save_made && game.effects.rolls.save_roll >= 4)
+            base = game.effects.rolls.save_roll;
+    }
+    CHECK(base != 0);
+    battle_clear();
+    gazes_set(4, 5, 0x72, &n);
+    cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_SAVING_THROW, 1, base);
+    game.vm.seed = s - 1;
+    CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.save_made && LOGGED("Unaffected") && cok_character_find_effect(gazes_v, 0x34) == NULL);
+    battle_clear();
+
+    /* The reflection: the holder with 0x3b and the victim with 0x48 reflect the paralysis: the holder is paralysed. */
+    (void)gazes_seed(0x72, 0x3b, 0x48, 4, 5, false);
+    CHECK(LOGGED("reflects it!") && LOGGED("paralyzed"));
+    CHECK(cok_character_find_effect(gazes_g, 0x34) != NULL && cok_character_find_effect(gazes_v, 0x34) == NULL);
+    battle_clear();
+}
+
+/* The ally case and the aim not done (both ids): the victim on the holder's side is never gazed at (the side test), and an
+ * aim that finds no one (the victim in a corner) says nothing and draws only the aim's draws. Removing the node does
+ * nothing, and no draw. A NULL target 1 read by the side test is a stop, cited. */
+static void test_gazes_ally(void)
+{
+    static const struct { uint8_t id; const char *cite; uint8_t spell; } cases[] = {
+        {0x3a, "dqk 78e4:0b77", 0x82}, {0x72, "dqk 78e4:1c39", 0x0a},
+    };
+    for (unsigned k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        cok_effect *n;
+        bool done;
+        /* An ally: the victim on the holder's side (1), no aim draw kept beyond the aim's. */
+        gazes_set(4, 5, cases[k].id, &n);
+        cok_field_set8(R->character, gazes_v->record, COK_FIELD_ACTIVE, 1);
+        set_side(gazes_v, 1);
+        game.vm.seed = 1234;
+        CHECK(queen_targets(&game, gazes_g, cases[k].spell, true, &done));
+        uint32_t after = game.vm.seed;
+        gazes_set(4, 5, cases[k].id, &n);
+        set_side(gazes_v, 1);
+        game.vm.seed = 1234;
+        CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
+        CHECK(!LOGGED("gazes...") && !LOGGED("is turned to stone") && !LOGGED("paralyzed"));
+        CHECK(game.vm.seed == after);
+        battle_clear();
+
+        /* No one listed: the victim in the corner with +0xc8 bit 2 clear (no worth to Charm Person), not done: nothing said,
+         * the aim's draws only. */
+        gazes_set(0, 0, cases[k].id, &n);
+        cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_CREATURE_FLAGS, 1, 0);
+        game.vm.seed = 1234;
+        CHECK(queen_targets(&game, gazes_g, cases[k].spell, true, &done) && !done);
+        uint32_t none = game.vm.seed;
+        gazes_set(0, 0, cases[k].id, &n);
+        cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_CREATURE_FLAGS, 1, 0);
+        game.vm.seed = 1234;
+        CHECK(cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_OK);
+        CHECK(!LOGGED("gazes...") && game.vm.seed == none);
+        battle_clear();
+
+        /* The same with target 1 NULL: the side test reads it through NULL, a stop cited. */
+        gazes_set(0, 0, cases[k].id, &n);
+        cok_field_set8_at(R->character, gazes_v->record, COK_FIELD_CREATURE_FLAGS, 1, 0);
+        game.spell_targets[1] = NULL;
+        game.vm.seed = 1234;
+        CHECK(!cok_effects_dispatch(&game.effects, gazes_g, 0x0e) && game.vm.status == COK_ECL_UNDEFINED);
+        CHECK(strstr(game.error, cases[k].cite) != NULL);
+        game.vm.status = COK_ECL_OK;
+        game.error[0] = '\0';
+        battle_clear();
+
+        /* Removing: nothing, no draw. */
+        gazes_set(4, 5, cases[k].id, &n);
+        n->on_remove = true;
+        uint32_t keep = 77;
+        game.vm.seed = keep;
+        CHECK(cok_effects_remove(&game.effects, gazes_g, n, cases[k].id) && game.vm.status == COK_ECL_OK);
+        CHECK(game.vm.seed == keep && !LOGGED("gazes..."));
+        battle_clear();
+    }
+}
+
 int main(void)
 {
     struct stat st;
@@ -15012,6 +15233,11 @@ int main(void)
     test_beholder_walled();
     test_beholder_columns();
     test_beholder_kept();
+    /* part 38e: the stoning and paralysing gazes */
+    test_gazes_stone();
+    test_gazes_mirror();
+    test_gazes_paralyse();
+    test_gazes_ally();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

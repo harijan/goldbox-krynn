@@ -472,6 +472,10 @@ typedef enum {
     /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
     COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
                                        (event 0x0e); no flag test */
+    /* part 38e: the stoning and paralysing gazes (event 0x0e, applied_only; repo tests only) */
+    COK_FX_QUEEN_STONE_GAZE,        /* 0x3a (78e4:0b50): the aim, the gaze's missile, a type 1 save, then status 7 */
+    COK_FX_QUEEN_PARALYSE_GAZE,     /* 0x72 (78e4:1c12): the aim, the gaze's missile, the type 0x10, a type 1 save
+                                       (bonus 3), then 0x34 for 10 minutes */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

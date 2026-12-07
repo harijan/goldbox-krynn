@@ -421,7 +421,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x37] = {0x0aca, COK_FX_NOTHING}, /* does nothing: retf */
     [0x38] = {0x0acf, COK_FX_QUEEN_ADD_INVISIBLE}, /* 78e4:0acf: 0x19 added, or removed in battle */
     [0x39] = {0x0b11, COK_FX_QUEEN_GLOBE_MAGIC, .applied_only = true}, /* 78e4:0b11: level 4 or below, magic, cancelled */
-    [0x3a] = {0x0b50, COK_FX_MISSING, "dqk 78e4:0b50"},
+    [0x3a] = {0x0b50, COK_FX_QUEEN_STONE_GAZE, .applied_only = true}, /* 78e4:0b50: the stoning gaze (queen_effect.c) */
     [0x3b] = {0x0d30, COK_FX_NOTHING}, /* does nothing: retf */
     [0x3c] = {0x0d8c, COK_FX_QUEEN_NEEDS_BONUS, .value = 3}, /* 78e4:0d8c -> 0d35(3): no damage below the bonus 3 (queen_effect.c) */
     [0x3d] = {0x0d99, COK_FX_MISSING, "dqk 78e4:0d99"},
@@ -488,7 +488,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x6f] = {0x0b3c, COK_FX_QUEEN_TERROR}, /* 7e76:0b3c: terror in battle, its block cleared on removal */
     [0x70] = {0x1b39, COK_FX_QUEEN_FIRE_SHIELD, .applied_only = true}, /* 78e4:1b39: the fire shield (queen_effect.c) */
     [0x71] = {0x1bd5, COK_FX_MISSING, "dqk 78e4:1bd5"},
-    [0x72] = {0x1c12, COK_FX_MISSING, "dqk 78e4:1c12"},
+    [0x72] = {0x1c12, COK_FX_QUEEN_PARALYSE_GAZE, .applied_only = true}, /* 78e4:1c12: the paralysing gaze (queen_effect.c) */
     [0x73] = {0x0b74, COK_FX_MISSING, "dqk 7e76:0b74"},
     [0x74] = {0x1df6, COK_FX_MISSING, "dqk 78e4:1df6"},
     [0x75] = {0x10a3, COK_FX_QUEEN_BEHOLDER}, /* 52db:4fd1 through 2d99:10a3: the BEHOLDER's rays (part 37i) */

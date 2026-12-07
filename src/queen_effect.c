@@ -1810,6 +1810,105 @@ static bool spider_gaze(cok_adventure *game, cok_character *c)
     return cok_cast_add_effect(game, t, 0x23, minutes, value, true, 1, false, "stares blankly");
 }
 
+/* part 38e: the stoning and paralysing gazes (0x3a, 0x72). The statics are gazes_ named (sibling sub-parts). */
+
+/* 78e4:0b50 and 78e4:1c12's shared look (0x3a with spell 0x82, 0x72 with spell 0x0a, Charm Person): the computer's aim
+ * (queen_targets, DS:c6ed; the caster the selected member, DS:ad67), then the side test on target 1 (DS:c5e3), which
+ * the original reads whether or not the aim found one: a NULL or freed target 1 is read through NULL (a stop, cited
+ * `side`). The target must be on the other side from the holder (51c2:08fd: 1 where the holder's side word is 0), else
+ * the aim is not done. Done: 0x72 sets the damage type 0x10 (DS:bebd, 1c59), "gazes..." is said by the holder with no
+ * wait (row 10), and the missile (slot 0x14, 4 frames, delay 0x2d) flies from the holder's cell to the target's. Then,
+ * if the holder has 0x3b and the victim 0x48, "reflects it!" (row 0x0c, said by the victim), the missile flies back, and
+ * the victim is the holder. *victim is the target the end works on; *go is false where the routine ends. */
+static bool gazes_look(cok_adventure *game, cok_character *c, uint8_t spell, bool type10, const char *routine,
+                       const char *side, cok_character **victim, bool *go)
+{
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    const cok_rules *rules = cok_game_rules(game);
+    *go = false;
+    *victim = NULL;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "a stoning or paralysing gaze outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected (%s)",
+                           routine);
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, spell, true, &done)) return false;
+    if (game->vm.abort) return true;
+    cok_character *t = game->spell_targets[1];
+    if (t == NULL || t == &cok_arena_freed) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s reads target 1 %s (DS:c5e3)", side,
+                           t == NULL ? "through NULL" : "freed since");
+        return false;
+    }
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) done = false;
+    if (!done) return true;
+    r->target = t->record;
+    if (type10) r->damage_type = 0x10;
+    if (!cok_arena_say(game, c, "gazes...", 10, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x14)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                           cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 4, 0x2d))
+        return false;
+    if (cok_character_find_effect(c, 0x3b) != NULL && cok_character_find_effect(t, 0x48) != NULL) {
+        if (!cok_arena_say(game, t, "reflects it!", 0x0c, false)) return false;
+        if (!cok_arena_missile(game, cok_combat_x(combat, t->record), cok_combat_y(combat, t->record),
+                               cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 4, 0x2d))
+            return false;
+        t = c;
+        r->target = c->record;
+    }
+    *victim = t;
+    *go = true;
+    return true;
+}
+
+/* 78e4:0cc0-0d2c (0x3a's end): the victim's save of type 1 (bonus 0, 148f:1886); made, nothing. Else a victim holding 0x7e
+ * or 0x4f is immune, nothing; else status 7 with "is turned to stone" (148f:00d4: the say, the status, event 0x0d). */
+static bool gazes_stone(cok_adventure *game, cok_character *t)
+{
+    bool made;
+    if (!queen_save(game, t, 1, 0, &made)) return false;
+    if (made) return true;
+    if (cok_character_find_effect(t, 0x7e) != NULL || cok_character_find_effect(t, 0x4f) != NULL) return true;
+    return cok_combat_kill(game, t, 7, "is turned to stone");
+}
+
+/* 78e4:1d88-1df2 (0x72's end): the victim's save of type 1 with bonus 3 (148f:1886). Saved: made, or the victim holding 0x7e
+ * (read after a failed save only). Then 0x34 for 10 minutes, value 0x0c, flag 0, kind 1 (a saved victim "is Unaffected",
+ * 148f:252c), "paralyzed". */
+static bool gazes_paralyse(cok_adventure *game, cok_character *t)
+{
+    bool made;
+    if (!queen_save(game, t, 1, 3, &made)) return false;
+    bool saved = made || cok_character_find_effect(t, 0x7e) != NULL;
+    return cok_cast_add_effect(game, t, 0x34, 10, 0x0c, false, 1, saved, "paralyzed");
+}
+
+/* 78e4:0b50 (0x3a; ev 0x0e, applied_only): the stoning gaze, its aim by spell 0x82 (Wand Of Paralyzation's, gazes_look). */
+static bool gazes_stone_gaze(cok_adventure *game, cok_character *c)
+{
+    cok_character *t;
+    bool go;
+    if (!gazes_look(game, c, 0x82, false, "dqk 78e4:0b50", "dqk 78e4:0b77", &t, &go)) return false;
+    return !go || gazes_stone(game, t);
+}
+
+/* 78e4:1c12 (0x72; ev 0x0e, applied_only): the paralysing gaze, its aim by Charm Person (0x0a, gazes_look). */
+static bool gazes_paralyse_gaze(cok_adventure *game, cok_character *c)
+{
+    cok_character *t;
+    bool go;
+    if (!gazes_look(game, c, 0x0a, true, "dqk 78e4:1c12", "dqk 78e4:1c39", &t, &go)) return false;
+    return !go || gazes_paralyse(game, t);
+}
+
 /* part 37c: the SHAMBLING MOUND's and the GIANT SQUID's engulf (0xb0, 0xd0), the mound's damage (0xad, 0xae, 0xaf), the
  * smother (0xb1), held fast (0xb2) and the squeeze (0xb3). The engulf's three added effects are the target's 0xb2 (run at
  * once), 0xb1 and the holder's 0xb3; the squeeze releases the target through 0xb2's and 0xb1's removals. */
@@ -3044,6 +3143,11 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
     case COK_FX_QUEEN_BEHOLDER:
         return beholder_run(game, c);
+    /* part 38e: the stoning and paralysing gazes (0x3a, 0x72; repo tests only) */
+    case COK_FX_QUEEN_STONE_GAZE:
+        return gazes_stone_gaze(game, c);
+    case COK_FX_QUEEN_PARALYSE_GAZE:
+        return gazes_paralyse_gaze(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

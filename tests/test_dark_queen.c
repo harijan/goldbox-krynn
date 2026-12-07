@@ -399,6 +399,7 @@ static void timer_walk(bool kept_removed)
     memcpy(handlers, R->effects.handlers, sizeof handlers);
     handlers[0x72].handler = COK_FX_DEATH_THROES;
     handlers[0x72].unported = NULL;
+    handlers[0x72].applied_only = false; /* part 38e: the row is the paralysing gaze's, applied_only */
     rules.effects.ids = ids;
     rules.effects.handlers = handlers;
     static cok_adventure game;
@@ -1144,7 +1145,7 @@ static void test_magic_ids(void)
      * and 0xc6 (the FIRESHADOW's immolation and ray, queen_effect.c); 37g's 0x61 (the hardy save), 0xba and 0xc1
      * (the BLACK PUDDING's touch and skin), 0xcd, 0xce and 0xcf (the DISIR's hide and venom, crippled); 37h's 0xb5 (the
      * troll's regeneration), 0xd1 (the EYE OF THE DEEP's ray), 0xd3 and 0xd4 (the GIANT ANEMONE's sting and acid), queen_effect.c;
-     * 37i's 0x75 (the BEHOLDER's rays). The list is in id order. */
+     * 37i's 0x75 (the BEHOLDER's rays); 38e's 0x3a and 0x72 (the stoning and paralysing gazes, queen_effect.c). The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
         {0x06, 0x78e4, 0x0184},
@@ -1180,7 +1181,10 @@ static void test_magic_ids(void)
         {0x62, 0x78e4, 0x148c}, {0x64, 0x78e4, 0x14d1}, {0x65, 0x7e76, 0x093b},
         {0x66, 0x7e76, 0x0960}, {0x67, 0x78e4, 0x1a95}, {0x69, 0x78e4, 0x1aa2}, {0x6a, 0x78e4, 0x1af9},
         /* part 37i: the BEHOLDER's rays (52db:4fd1, through the stub 2d99:10a3) */
-        {0x6c, 0x7e76, 0x0ad9}, {0x6f, 0x7e76, 0x0b3c}, {0x70, 0x78e4, 0x1b39}, {0x75, 0x52db, 0x4fd1}, {0x76, 0x78e4, 0x2025},
+        {0x6c, 0x7e76, 0x0ad9}, {0x6f, 0x7e76, 0x0b3c}, {0x70, 0x78e4, 0x1b39},
+        /* part 38e: the stoning and paralysing gazes (78e4:0b50, 78e4:1c12; repo tests only) */
+        {0x3a, 0x78e4, 0x0b50}, {0x72, 0x78e4, 0x1c12},
+        {0x75, 0x52db, 0x4fd1}, {0x76, 0x78e4, 0x2025},
         {0x77, 0x78e4, 0x2039},
         {0x79, 0x7e76, 0x0ad9}, {0x7a, 0x78e4, 0x20c9}, {0x7b, 0x78e4, 0x20dd}, {0x7c, 0x7e76, 0x11d6},
         {0x7d, 0x78e4, 0x210a},
