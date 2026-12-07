@@ -11635,6 +11635,16 @@ static void test_acid_disarm(void)
     game.combat.throes_running[1] = false;
     dr_end();
 
+    /* distance 0 (the holder on the killer's cell, not reachable in play): the d20 drawn, no words, nothing lost */
+    acid_disarm_setup(&a, &t, 10, 5);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+    dr_end();
+
     /* distance 2: the d20 drawn, no words, nothing lost */
     acid_disarm_setup(&a, &t, 10, 7);
     dr_weapon(a, 0x12, 0, 0, 0);
