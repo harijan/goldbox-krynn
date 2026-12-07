@@ -16,6 +16,9 @@
  * stinking, 0x1c Cloud Kill, 0x1b Blade Barrier, 0x46 acid (39g's pools). Cell k of a node (1-9) is its cell plus the step
  * of DS:6341[k] (DS:6189, 6192). The square's branches are 39e's: a cloud or a pool at the square still stops there. */
 
+/* The nodes' pool DS:b3d4 (649e:00a0(0x46): 0x21-byte slots, 1df9:02fc and 03c1). */
+enum { QCLOUD_POOL = 0x46 };
+
 /* The cell of node p, k 1-9: x or y. */
 static int qcloud_x(const cok_adventure *game, const cok_combat_cloud *p, unsigned k)
 {
@@ -85,6 +88,14 @@ bool queen_cloud_lay(cok_adventure *game)
     case 0x65: cells = 4; kind = 0x1b; break;
     default: return qcloud_undefined(game, "a cloud's lay with a spell other than the three (7fd8:09c4's fall-through at 0a53)");
     }
+    /* 1df9:02fc takes the node from the pool DS:b3d4 of 0x46 slots (649e:00a0's, set at the start): every node of the list
+     * holds one until 148f:2817 or the battle's end frees it. With all in use it gives NULL, and the memset and the fields
+     * that follow write the interrupt table at 0000:0000. */
+    unsigned used = 0;
+    for (const cok_combat_cloud *q = combat->clouds; q != NULL; q = q->next) ++used;
+    if (used >= QCLOUD_POOL)
+        return qcloud_undefined(game, "a cloud laid with the pool's 0x46 nodes in use: 1df9:02fc gives NULL and 7fd8:09c4 "
+                                      "writes the node at 0000:0000");
     cok_combat_cloud *p = calloc(1, sizeof *p);
     if (p == NULL) return qcloud_undefined(game, "out of memory laying a cloud");
     p->caster = game->vm.character;

@@ -1800,6 +1800,61 @@ static void test_qcloud_age(void)
     qcloud_reset();
 }
 
+/* The lay's edges: a cell of terrain 0 is kept and not covered (5837:137a gives 0: 7fd8:0b6c's under > 0); the screen is
+ * centred on the spell's cell (5837:0846, forced) as cok_arena_centre alone centres it; a body taken back (its record NULL:
+ * 148f:2817's test at 2913) is not a body when the cloud goes (the cell takes the terrain kept, not 0x1f); and the pool's 0x46
+ * nodes in use stop the next lay (1df9:02fc's NULL, written at 0000:0000), the 0x46th itself laid. */
+static void test_qcloud_edges(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    game.combat.cells[10][11] = 0;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(!game.combat.clouds->covered[2] && game.combat.clouds->saved[2] == 0 && game.combat.cells[10][11] == 0);
+    qcloud_reset();
+
+    game.combat.active = true;
+    game.combat.view_x = 0;
+    game.combat.view_y = 0;
+    CHECK(cok_arena_centre(&game, 30, 20, 0xff, 8));
+    int8_t vx = game.combat.view_x, vy = game.combat.view_y;
+    CHECK(vx != 0 || vy != 0);
+    qcloud_reset();
+    game.combat.active = true;
+    game.combat.view_x = 0;
+    game.combat.view_y = 0;
+    qcloud_caster(30, 20, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(game.combat.view_x == vx && game.combat.view_y == vy);
+    qcloud_reset();
+
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    game.combat.clouds->age = 1;
+    game.combat.body[0].character = NULL;
+    game.combat.body[0].x = 10;
+    game.combat.body[0].y = 10;
+    game.combat.body[0].cell = COK_COMBAT_FLOOR;
+    game.combat.bodies = 1;
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR);
+    qcloud_reset();
+
+    game.combat.active = true;
+    for (unsigned n = 1; n <= 0x46; ++n) {
+        qcloud_caster(10, 10, 0x22);
+        CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    }
+    qcloud_caster(10, 10, 0x22);
+    game.error[0] = '\0';
+    CHECK(!queen_cloud_lay(&game) && game.vm.status == COK_ECL_UNDEFINED && strstr(game.error, "1df9:02fc") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    qcloud_reset();
+}
+
 /* queen_clouds_age (dispelled true, Dispel Magic's, 39f's): a node marked 0xff goes, its cells back; the others keep their
  * rounds (no count down). */
 static void test_qcloud_dispel(void)
@@ -18113,6 +18168,7 @@ int main(void)
     test_qcloud_occupant();
     test_qcloud_age();
     test_qcloud_dispel();
+    test_qcloud_edges();
     test_battle_only_leave_place();
     test_flash_draws();
     test_caster_level();
