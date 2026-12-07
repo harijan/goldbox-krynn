@@ -14768,6 +14768,12 @@ static void test_worn_displaced(void)
     game.effects.rolls.attack_roll = 0;
     CHECK(cok_effects_dispatch(&game.effects, t, 0x10) && game.vm.status == COK_ECL_OK);
     CHECK(node->value == 0x1f && game.effects.rolls.attack_roll == 0xff);
+    /* Round 0 with a roll (not the set-up): no reset, so the first attack still misses. */
+    node->value = 0x0f;
+    game.effects.rolls.round = 0;
+    game.effects.rolls.attack_roll = 10;
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x10) && game.vm.status == COK_ECL_OK);
+    CHECK(node->value == 0x1f && game.effects.rolls.attack_roll == 0xff);
     uc_end();
 }
 
