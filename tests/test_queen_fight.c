@@ -12,6 +12,7 @@
 #include "data.h"
 #include "dark_queen.h"
 #include "ecl.h"
+#include "effect.h"
 #include "party.h"
 #include "queen.h"
 #include "queen_levels.h"
@@ -1704,8 +1705,289 @@ static void test_qcloud_lay(void)
     qcloud_reset();
 }
 
-/* A party member on the spell's centre (cell 1 of Stinking Cloud) is an occupant: the cloud is laid, then the square test
- * runs at a step (round_end false) and the square's cloud kind 0x1d stops it, cited (148f:12ab, not yet ported). */
+/* Part 39e (queen_cloud.c's queen_square, 148f:12ab, and queen_effect.c's cough, 7e76:01fb). A pinned d20 decides the saves:
+ * a 20 saves and a 1 fails (queen_save), whatever the bonuses; 13 with a saving throw of type 0 at 10 is a save at bonus 0
+ * and a failure at -4. */
+static uint32_t qsquare_seed(unsigned d20)
+{
+    const unsigned dice[] = {20, d20, d20};
+    return seed_from(1, dice);
+}
+
+/* A fresh battle (the clouds freed, the party freed by battle_clear), in mode 5 (the battle's). */
+static void qsquare_fresh(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    game.effects.in_battle = true; /* the held and the other battle-only effects (cok_effects) */
+    game.vm.mode = 5;
+    game.error[0] = '\0';
+    game.vm.status = COK_ECL_OK;
+    game.vm.abort = false;
+    log_text[0] = '\0';
+}
+
+/* A party member on the battle's map at x, y with footprint size, active, with its may-use and may-cast set and 100 hit points. */
+static cok_character *qsquare_member(int8_t x, int8_t y, uint8_t size)
+{
+    cok_character *m = record('S', 0, 0);
+    cok_field_set8(R->character, m->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, m->record, COK_FIELD_HIT_POINTS, 100);
+    place_sized(m, x, y, size);
+    m->combat->may_use = 1;
+    m->combat->may_cast = 1;
+    return m;
+}
+
+/* 148f:12ab on the stinking cloud: the made save ("starts to cough", 0x1e, its handler: "is coughing", the item and spell
+ * uses off, -2 armour), the failed one (0x1f, held), a spell being cast lost, undead, held 0x1f or 0x8f, +0xc8 bits 0x18,
+ * the round's end, and the selected member kept. */
+static void test_qsquare_stinking(void)
+{
+    const cok_character_layout *L = R->character;
+    char err[300];
+    qsquare_fresh();
+    cok_character *a = qsquare_member(10, 10, 1);
+    cok_character *b = qsquare_member(3, 3, 1);
+    game.combat.cells[10][10] = 0x1d;
+    CHECK(cok_character_stats(a, R, &game.item_types, err, sizeof err));
+    uint8_t ac = cok_field_u8(L, a->record, COK_FIELD_AC), behind = cok_field_u8(L, a->record, COK_FIELD_AC_BEHIND);
+    game.vm.character = b->record;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, a, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("starts to cough") && !LOGGED("chokes and gags") && LOGGED("is coughing"));
+    CHECK(cok_character_find_effect(a, 0x1e) != NULL && cok_character_find_effect(a, 0x1f) == NULL);
+    CHECK(a->combat->may_use == 0 && a->combat->may_cast == 0);
+    CHECK(cok_field_u8(L, a->record, COK_FIELD_AC) == (uint8_t)(ac - 2));
+    CHECK(cok_field_u8(L, a->record, COK_FIELD_AC_BEHIND) == (uint8_t)(behind - 2));
+    CHECK(game.vm.character == b->record && game.effects.rolls.damage_type == 8);
+    /* A member casting a spell: "lost a spell", the spell forgotten and the turn ended (after the cough). */
+    qsquare_fresh();
+    a = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1d;
+    a->combat->spell = 0x5b;
+    a->combat->initiative = 5;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, a, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("starts to cough") && LOGGED("lost a spell"));
+    CHECK(a->combat->spell == 0 && a->combat->initiative == 0);
+    /* The save failed: "chokes and gags from nausea", 0x1f held and not the cough. */
+    qsquare_fresh();
+    cok_character *f = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1d;
+    game.vm.seed = qsquare_seed(1);
+    CHECK(queen_square(&game, f, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("chokes and gags from nausea") && !LOGGED("starts to cough"));
+    CHECK(cok_character_find_effect(f, 0x1f) != NULL && cok_character_find_effect(f, 0x1e) == NULL);
+    CHECK(f->combat->may_use == 1 && f->combat->may_cast == 1);
+    /* Nothing: undead (the word +0x5c), holding 0x1f or 0x8f, +0xc8 with 0x08 or 0x10 (the 0x18 bits). */
+    cok_character *u;
+    const unsigned skip[] = {1, 2, 3, 4, 5};
+    for (unsigned n = 0; n < sizeof skip / sizeof skip[0]; ++n) {
+        qsquare_fresh();
+        u = qsquare_member(10, 10, 1);
+        game.combat.cells[10][10] = 0x1d;
+        game.vm.seed = qsquare_seed(20);
+        if (n == 0) cok_field_set8(R->character, u->record, COK_FIELD_UNDEAD, 1);
+        if (n == 1) CHECK(queen_add_raw(&game, u, 0x1f, 0, 0xff, false));
+        if (n == 2) CHECK(queen_add_raw(&game, u, 0x8f, 0, 0xff, false));
+        if (n == 3) cok_field_set8_at(R->character, u->record, COK_FIELD_CREATURE_FLAGS, 1, 0x08);
+        if (n == 4) cok_field_set8_at(R->character, u->record, COK_FIELD_CREATURE_FLAGS, 1, 0x10);
+        CHECK(queen_square(&game, u, false, false) && game.vm.status == COK_ECL_OK);
+        CHECK(!LOGGED("starts to cough") && !LOGGED("chokes and gags"));
+        CHECK(cok_character_find_effect(u, 0x1e) == NULL && game.effects.rolls.damage_type == 8);
+    }
+    /* At the round's end the stinking cloud does nothing (12f0-12fc). */
+    qsquare_fresh();
+    u = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1d;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, u, false, true) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("starts to cough") && cok_character_find_effect(u, 0x1e) == NULL);
+    qsquare_fresh();
+}
+
+/* 148f:12ab's Cloud Kill (0x1c): level 3 dies ("is Poisoned", 0x37 for good, "is killed"); level 5 and 6 by a save (type 0 at
+ * -4 and at 0) that a failed save dies by; level 7 and up takes 1d10 of damage type 0x88 and does not die; creature flags 0x10
+ * (+0xc8) nothing. */
+static void test_qsquare_cloudkill(void)
+{
+    const cok_character_layout *L = R->character;
+    static const struct {
+        uint8_t level, roll;
+        bool dies;
+    } cases[] = {{3, 1, true}, {5, 20, false}, {5, 1, true}, {6, 20, false}, {6, 1, true}, {5, 13, true}, {6, 13, false}};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        qsquare_fresh();
+        cok_character *m = qsquare_member(10, 10, 1);
+        game.combat.cells[10][10] = 0x1c;
+        cok_field_set8(L, m->record, COK_FIELD_HIGHEST_LEVEL, cases[i].level);
+        cok_field_set8_at(L, m->record, COK_FIELD_SAVING_THROW, 0, 10);
+        game.vm.seed = qsquare_seed(cases[i].roll);
+        CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+        bool died = cok_field_u8(L, m->record, COK_FIELD_STATUS) == 6;
+        CHECK(died == cases[i].dies);
+        CHECK(LOGGED("is Poisoned") == cases[i].dies && (cok_character_find_effect(m, 0x37) != NULL) == cases[i].dies);
+        CHECK(LOGGED("is killed") == cases[i].dies);
+    }
+    for (unsigned lv = 7; lv <= 8; ++lv) {
+        qsquare_fresh();
+        cok_character *big = qsquare_member(10, 10, 1);
+        game.combat.cells[10][10] = 0x1c;
+        cok_field_set8(L, big->record, COK_FIELD_HIGHEST_LEVEL, (uint8_t)lv);
+        game.vm.seed = qsquare_seed(1); /* no save is drawn for 7 and up: a failed one would not matter */
+        CHECK(queen_square(&game, big, false, false) && game.vm.status == COK_ECL_OK);
+        CHECK(cok_field_u8(L, big->record, COK_FIELD_HIT_POINTS) < 100 && cok_field_u8(L, big->record, COK_FIELD_STATUS) == 0);
+        CHECK(game.effects.rolls.damage_type == 0x88 && !LOGGED("is Poisoned"));
+    }
+    qsquare_fresh();
+    cok_character *flagged = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1c;
+    cok_field_set8(L, flagged->record, COK_FIELD_HIGHEST_LEVEL, 3);
+    cok_field_set8_at(L, flagged->record, COK_FIELD_CREATURE_FLAGS, 1, 0x10);
+    CHECK(queen_square(&game, flagged, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is Poisoned") && cok_field_u8(L, flagged->record, COK_FIELD_STATUS) == 0);
+    qsquare_fresh();
+}
+
+/* 148f:12ab's Blade Barrier (0x1b): the amount 0xff through event 9 (the minor globe, 0x3f, zeroes it: nothing), then "is cut by
+ * knives" and 8d8 unless the save (type 4, on a save) is made. */
+static void test_qsquare_blade(void)
+{
+    const cok_character_layout *L = R->character;
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100);
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, true, false) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 100);
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    game.vm.seed = qsquare_seed(1);
+    CHECK(queen_square(&game, m, true, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is cut by knives"));
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    CHECK(queen_add_raw(&game, m, 0x28, 0, 0xff, false));
+    game.vm.seed = qsquare_seed(1);
+    CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 100);
+    /* The minor globe (0x3f) cancels spells of level 3 or below only (worn_globe): Blade Barrier is level 6, so it cuts. */
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    CHECK(queen_add_raw(&game, m, 0x3f, 0, 0xff, false));
+    game.vm.seed = qsquare_seed(1);
+    CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100);
+    qsquare_fresh();
+}
+
+/* 148f:12ab's acid (0x46): 1d6 of acid (the type 0x100) with no centring and no kind; with Cloud Kill's cell too, both. */
+static void test_qsquare_acid(void)
+{
+    const cok_character_layout *L = R->character;
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x46;
+    game.effects.rolls.damage_type = 0;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100 && LOGGED("from Acid"));
+    CHECK(game.effects.rolls.damage_type == 0);
+    qsquare_fresh();
+    cok_character *big = qsquare_member(10, 10, 2);
+    for (unsigned j = 0; j < 8; ++j) {
+        int8_t dx, dy;
+        if (!cok_combat_footprint(R, 2, j, &dx, &dy)) continue;
+        game.combat.cells[10 + dy][10 + dx] = j == 0 ? 0x46 : 0x1c;
+    }
+    cok_field_set8(L, big->record, COK_FIELD_HIGHEST_LEVEL, 8);
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, big, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, big->record, COK_FIELD_HIT_POINTS) <= 98 && LOGGED("from Acid"));
+    /* Level 3 under the same footprint: the Cloud Kill kills first ("is killed", no hit points left), and the acid after it
+     * deals nothing to the dead (148f:2214's active test): no acid text. */
+    qsquare_fresh();
+    cok_character *dead = qsquare_member(10, 10, 2);
+    for (unsigned j = 0; j < 8; ++j) {
+        int8_t dx, dy;
+        if (!cok_combat_footprint(R, 2, j, &dx, &dy)) continue;
+        game.combat.cells[10 + dy][10 + dx] = j == 0 ? 0x46 : 0x1c;
+    }
+    cok_field_set8(L, dead->record, COK_FIELD_HIGHEST_LEVEL, 3);
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, dead, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, dead->record, COK_FIELD_STATUS) == 6 && LOGGED("is killed"));
+    CHECK(cok_field_u8(L, dead->record, COK_FIELD_HIT_POINTS) == 0 && !LOGGED("from Acid"));
+    qsquare_fresh();
+}
+
+/* 7e76:01fb (events 0x0b and 0x0f): nothing outside a battle, nothing with no combat record; in a battle "is coughing" (only
+ * where may-use was set), the uses off, the armour 2 less. */
+static void test_qsquare_cough(void)
+{
+    const cok_character_layout *L = R->character;
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 1);
+    CHECK(queen_add_raw(&game, m, 0x1e, 0, 0xff, false));
+    char err[300];
+    CHECK(cok_character_stats(m, R, &game.item_types, err, sizeof err));
+    uint8_t ac = cok_field_u8(L, m->record, COK_FIELD_AC);
+    game.vm.mode = 0;
+    CHECK(cok_effects_dispatch(&game.effects, m, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(m->combat->may_use == 1 && cok_field_u8(L, m->record, COK_FIELD_AC) == ac);
+    game.vm.mode = 5;
+    game.vm.character = m->record;
+    CHECK(cok_effects_dispatch(&game.effects, m, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is coughing") && m->combat->may_use == 0 && m->combat->may_cast == 0);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_AC) == (uint8_t)(ac - 2));
+    /* With no item use left, the cough says nothing (the may-use test), and still stops the casting. */
+    log_text[0] = '\0';
+    m->combat->may_cast = 1;
+    CHECK(cok_effects_dispatch(&game.effects, m, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is coughing") && m->combat->may_cast == 0);
+    /* A holder with no combat record: nothing. */
+    cok_character *bare = record('T', 0, 0);
+    log_text[0] = '\0';
+    CHECK(queen_add_raw(&game, bare, 0x1e, 0, 0xff, false));
+    CHECK(cok_effects_dispatch(&game.effects, bare, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is coughing"));
+    qsquare_fresh();
+}
+
+/* The stinking cloud's occupant once (queen_cloud_lay's dedupe): a size-2 footprint over two of the cloud's cells gets the
+ * square once (one cough, pinned to a made save). */
+static void test_qsquare_occupant(void)
+{
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 2);
+    int covered = 0;
+    for (unsigned j = 0; j < 8; ++j) {
+        int8_t dx, dy;
+        if (!cok_combat_footprint(R, 2, j, &dx, &dy)) continue;
+        int x = 10 + dx, y = 10 + dy;
+        /* the stinking cloud's cells: 10,10 (the centre), 11,10 (east), 11,11 (south-east), 10,11 (south) */
+        if ((x == 10 && y == 10) || (x == 11 && y == 10) || (x == 11 && y == 11) || (x == 10 && y == 11)) ++covered;
+    }
+    CHECK(covered >= 2);
+    qcloud_caster(10, 10, 0x22);
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(qcloud_count("starts to cough") == 1 && cok_character_find_effect(m, 0x1e) != NULL);
+    qsquare_fresh();
+}
+
+/* A party member on the spell's centre (cell 1 of Stinking Cloud) is an occupant: the cloud is laid, and its square runs at
+ * the lay (part 39e: a made save, pinned, "starts to cough"; the square's stinking branch, not a stop). */
 static void test_qcloud_occupant(void)
 {
     qcloud_reset();
@@ -1718,9 +2000,11 @@ static void test_qcloud_occupant(void)
     game.spell_y = 10;
     game.effects.rolls.spell = 0x22;
     game.error[0] = '\0';
-    CHECK(!queen_cloud_lay(&game) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "148f:12ab") != NULL && strstr(game.error, "the step's square") != NULL);
+    log_text[0] = '\0';
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
     CHECK(game.combat.clouds != NULL && game.combat.clouds->covered[1]);
+    CHECK(qcloud_count("starts to cough") == 1 && cok_character_find_effect(a, 0x1e) != NULL);
     game.vm.status = COK_ECL_OK;
     game.error[0] = '\0';
     qcloud_reset();
@@ -18169,6 +18453,12 @@ int main(void)
     test_qcloud_age();
     test_qcloud_dispel();
     test_qcloud_edges();
+    test_qsquare_stinking();
+    test_qsquare_cloudkill();
+    test_qsquare_blade();
+    test_qsquare_acid();
+    test_qsquare_cough();
+    test_qsquare_occupant();
     test_battle_only_leave_place();
     test_flash_draws();
     test_caster_level();

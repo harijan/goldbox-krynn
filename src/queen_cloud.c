@@ -6,15 +6,18 @@
 #include "data.h"
 #include "ecl.h"
 #include "field.h"
+#include "attack.h"
+#include "cast.h"
+#include "effect.h"
 #include "round.h"
 
 #include <stdlib.h>
 
 /* The Dark Queen of Krynn's clouds (part 39): the cloud spells' lay (7fd8:09c4, part 39d), the round's clouds (148f:2817,
  * the drawing's round_clouds: part 39d ages them, Dispel Magic's dispel is 39f's) and the square test (148f:12ab, the
- * drawing's square). The list is combat->clouds (cok_combat_cloud nodes, cloud.h), with Dark Queen's kinds: tile 0x1d
- * stinking, 0x1c Cloud Kill, 0x1b Blade Barrier, 0x46 acid (39g's pools). Cell k of a node (1-9) is its cell plus the step
- * of DS:6341[k] (DS:6189, 6192). The square's branches are 39e's: a cloud or a pool at the square still stops there. */
+ * drawing's square: part 39e's branches, the cough). The list is combat->clouds (cok_combat_cloud nodes, cloud.h), with Dark
+ * Queen's kinds: tile 0x1d stinking, 0x1c Cloud Kill, 0x1b Blade Barrier, 0x46 acid (39g's pools). Cell k of a node (1-9) is
+ * its cell plus the step of DS:6341[k] (DS:6189, 6192). */
 
 /* The nodes' pool DS:b3d4 (649e:00a0(0x46): 0x21-byte slots, 1df9:02fc and 03c1). */
 enum { QCLOUD_POOL = 0x46 };
@@ -186,23 +189,158 @@ bool queen_round_clouds(cok_adventure *game)
     return queen_clouds_age(game, false);
 }
 
-/* 148f:12ab (rec, save, round_end): a record that can act (+0x18b) reads its footprint's marks (cok_combat_marks, probe 8:
- * 5837:0bd1). save is not read yet (part 39e's cough). */
-bool queen_square(cok_adventure *game, cok_character *c, bool save, bool round_end)
+/* part 39e: the square test (148f:12ab, the drawing's square). The statics are qsquare_ named. */
+
+/* 148f:0512's event 9 for the square (an effect being added: the minor globe's guard may zero the amount). */
+static bool qsquare_event9(cok_adventure *game, cok_character *c)
 {
-    (void)save;
+    if (cok_effects_dispatch(&game->effects, c, 9)) return true;
+    return cok_adventure_effect_failed(game);
+}
+
+/* 148f:12ab's 0x1b branch (Blade Barrier, 0x65): the amount is 0xff and event 9 may zero it; then, unless a save (type 4)
+ * is made on save, "is cut by knives" (row 10, no wait), the pause and 8d8 with no save. */
+static bool qsquare_blade(cok_adventure *game, cok_character *c, bool save)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_rolls *r = &game->effects.rolls;
+    r->spell = 0x65;
+    r->amount16 = 0xff;
+    r->amount = 0xff;
+    if (!qsquare_event9(game, c)) return false;
+    bool cut = r->amount16 != 0 && cok_field_u8(L, c->record, COK_FIELD_ACTIVE) != 0;
+    if (cut && save) {
+        bool made;
+        if (!queen_save(game, c, 4, 0, &made)) return false;
+        cut = !made;
+    }
+    if (!cut) return true;
+    if (!cok_arena_say(game, c, "is cut by knives", 10, false)) return false;
+    cok_arena_pause(game);
+    return queen_cast_damage(game, c, cok_dice_count(&game->vm.seed, 8, 8, &r->dice), 0, false);
+}
+
+/* 148f:12ab's 0x1c branch (Cloud Kill, 0x5b) for an active record without the 0x10 flag (+0xc8): by its highest level
+ * (+0x91, unsigned): 0 to 4 dies; 5 dies unless a save of type 0 at -4 is made; 6 unless a save of type 0 is made;
+ * 7 and up takes 1d10 of damage type 0x88 (no save). Dying: "is Poisoned" (row 10), the pause, the 0x37 added for
+ * good (value 0xff), "is killed" (status 6). */
+static bool qsquare_cloud_kill(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_rolls *r = &game->effects.rolls;
+    r->spell = 0x5b;
+    if (cok_field_u8(L, c->record, COK_FIELD_ACTIVE) == 0) return true;
+    if ((cok_field_u8_at(L, c->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x10) != 0) return true;
+    uint8_t level = cok_field_u8(L, c->record, COK_FIELD_HIGHEST_LEVEL);
+    if (level >= 7) {
+        r->damage_type = 0x88;
+        return queen_cast_damage(game, c, cok_dice_count(&game->vm.seed, 1, 10, &r->dice), 0, false);
+    }
+    bool dies = level <= 4;
+    if (level == 5 || level == 6) {
+        bool made;
+        if (!queen_save(game, c, 0, level == 5 ? 0xfc : 0, &made)) return false;
+        dies = !made;
+    }
+    if (!dies) return true;
+    if (!cok_arena_say(game, c, "is Poisoned", 10, false)) return false;
+    cok_arena_pause(game);
+    if (!queen_add_raw(game, c, 0x37, 0, 0xff, false)) return false;
+    return cok_combat_kill(game, c, 6, "is killed");
+}
+
+/* 148f:12ab's 0x1d branch (Stinking Cloud, 0x1d; not at the round's end, the caller's test): the spell 0x22. Skipped for an
+ * undead record (the word +0x5c), one holding 0x1f or 0x8f, or with 0x18 in its +0xc8. Else a type 0 save: made, 0x1e (cough)
+ * for 1d4 + 1 minutes with value 0xff, its handler run at once with no node (the spell being cast is then lost: "lost a
+ * spell", forgotten, the turn ended); failed, 0x1f (nausea, held) the same way with its node. The selected member is kept. */
+static bool qsquare_stinking(cok_adventure *game, cok_character *c)
+{
     const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
+    cok_rolls *r = &game->effects.rolls;
+    r->spell = 0x22;
+    if (cok_combat_field_word(rules, c->record, COK_FIELD_UNDEAD) != 0) return true;
+    if (cok_character_find_effect(c, 0x1f) != NULL || cok_character_find_effect(c, 0x8f) != NULL) return true;
+    if ((cok_field_u8_at(L, c->record, COK_FIELD_CREATURE_FLAGS, 1) & 0x18) != 0) return true;
+    bool made;
+    if (!queen_save(game, c, 0, 0, &made)) return false;
+    uint8_t *selected = game->vm.character;
+    bool ok;
+    if (made) {
+        uint16_t minutes = (uint16_t)(cok_dice(&game->vm.seed, 1, 4) + 1);
+        ok = cok_cast_add_effect(game, c, 0x1e, minutes, 0xff, false, 0, true, "starts to cough");
+        if (ok && cok_character_find_effect(c, 0x1e) != NULL) {
+            /* 0x1e's handler reads no node (148f:1431's unset local is passed). */
+            ok = cok_effects_run(&game->effects, c, 0x1e, NULL) || cok_adventure_effect_failed(game);
+            if (ok && c->combat != NULL && c->combat->spell > 0) ok = lost_spell(game, c);
+        }
+    } else {
+        uint16_t minutes = (uint16_t)(cok_dice(&game->vm.seed, 1, 4) + 1);
+        ok = cok_cast_add_effect(game, c, 0x1f, minutes, 0xff, false, 0, false, "chokes and gags from nausea");
+        cok_effect *node = ok ? cok_character_find_effect(c, 0x1f) : NULL;
+        if (ok && node != NULL)
+            ok = cok_effects_run(&game->effects, c, 0x1f, node) || cok_adventure_effect_failed(game);
+    }
+    game->vm.character = selected;
+    return ok;
+}
+
+/* The square's kind (the marks' last 0x1b, 0x1c or 0x1d; 148f:12ab's first branch): the screen centred on c when its footprint
+ * is not all on the view and the actions are shown (5837:0626, 0846), the damage type 8, then the kind's branch. */
+static bool qsquare_kind(cok_adventure *game, cok_character *c, bool save, uint8_t kind)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    bool whole;
+    if (!cok_combat_visible(combat, rules, c->record, true, &whole)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", "a footprint past the table (6beb:06ef, 5837:0626)");
+        return false;
+    }
+    if (!whole && combat->show_actions &&
+        !cok_arena_centre(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 0xff, 8))
+        return false;
+    game->effects.rolls.damage_type = 8;
+    switch (kind) {
+    case 0x1b: return qsquare_blade(game, c, save);
+    case 0x1c: return qsquare_cloud_kill(game, c);
+    case 0x1d: return qsquare_stinking(game, c);
+    default: return true;
+    }
+}
+
+/* 148f:12ab's acid (the marks' 0x46, after everything: for any kind, and with no kind (a pool alone)): 1d6 of acid (type 0x100,
+ * the byte 0 as part 37h's acid does), no save. */
+static bool qsquare_acid(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    uint8_t old = r->damage_type;
+    r->damage_type = 0;
+    uint16_t amount = cok_dice_count(&game->vm.seed, 1, 6, &r->dice);
+    bool ok = queen_cast_damage_typed(game, c, amount, 0, false, 0x100);
+    r->damage_type = old;
+    return ok;
+}
+
+/* 148f:12ab (rec, save, round_end): a record that can act (+0x18b) reads its footprint's marks (cok_combat_marks, probe 8:
+ * 5837:0bd1) with the image flag set; a Blade Barrier, Cloud Kill or Stinking Cloud mark (not a Stinking Cloud at the round's
+ * end) runs its branch (qsquare_kind), then the acid mark (0x46) its damage. save is the caller's (the party's step: true). */
+bool queen_square(cok_adventure *game, cok_character *c, bool save, bool round_end)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_rolls *r = &game->effects.rolls;
     if (cok_field_u8(L, c->record, COK_FIELD_ACTIVE) == 0) return true;
+    r->images = 1;
     uint8_t kind;
     bool acid;
     if (!cok_combat_marks(&game->combat, rules, c->record, 8, &kind, &acid)) {
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s",
-                           "a size past the footprints is read after them (6beb:0c9d)");
+        r->images = 0;
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", "a size past the footprints is read after them (6beb:0c9d)");
         return false;
     }
-    if (kind == 0x1b || kind == 0x1c || (kind == 0x1d && !round_end) || acid)
-        return cok_adventure_not_yet(game, round_end ? "round's end" : "the step's square",
-                                     "dqk 148f:12ab (a cloud or a pool's terrain at the square, part 39)");
-    return true;
+    bool ok = true;
+    if (kind != 0 && (kind != 0x1d || !round_end)) ok = qsquare_kind(game, c, save, kind);
+    r->images = 0;
+    if (!ok) return false;
+    return !acid || qsquare_acid(game, c);
 }

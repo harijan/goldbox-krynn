@@ -3905,6 +3905,35 @@ static bool blast_zap(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 39e: the cough (0x1e, 7e76:01fb; events 0x0b and 0x0f; no flag test). 177e:0be2 on c (cok_character_stats), its error
+ * ends the run as undefined. */
+static bool qsquare_recompute(cok_adventure *game, cok_character *c)
+{
+    char error[300];
+    if (cok_character_stats(c, cok_game_rules(game), &game->item_types, error, sizeof error)) return true;
+    cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", error);
+    return false;
+}
+
+/* 7e76:01fb: with no combat record (outside a battle's block) or outside a battle (mode 5), nothing. "is coughing" (row 10,
+ * waited) if the holder may use items; then it may neither use items nor cast; the recompute, and its armour class and the
+ * behind armour (+0x18e, +0x18f, bytes) 2 less; the panel when the holder is the selected member (177e:085f). */
+static bool qsquare_cough(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_combat_record *cr = c->combat;
+    if (cr == NULL || game->vm.mode != 5) return true;
+    if (cr->may_use != 0 && !cok_arena_say(game, c, "is coughing", 10, true)) return false;
+    cr->may_use = 0;
+    cr->may_cast = 0;
+    if (!qsquare_recompute(game, c)) return false;
+    cok_field_set8(L, c->record, COK_FIELD_AC, (uint8_t)(cok_field_u8(L, c->record, COK_FIELD_AC) - 2));
+    cok_field_set8(L, c->record, COK_FIELD_AC_BEHIND,
+                   (uint8_t)(cok_field_u8(L, c->record, COK_FIELD_AC_BEHIND) - 2));
+    if (selected_member(game) == c) return cok_arena_panel(game, c);
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -4272,6 +4301,9 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return !removing || blast_explode(game, c);
     case COK_FX_QUEEN_AURAK_ZAP:
         return blast_zap(game, c);
+    /* part 39e: the cough (0x1e, the stinking cloud's save failed; events 0x0b and 0x0f) */
+    case COK_FX_QUEEN_COUGH:
+        return qsquare_cough(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

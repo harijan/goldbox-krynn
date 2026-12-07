@@ -393,7 +393,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x1b] = {0x010d, COK_FX_HELD}, /* 78e4:010d: ends the holder's turn in battle */
     [0x1c] = {0x0580, COK_FX_QUEEN_IMAGES, .applied_only = true}, /* 78e4:0580: an image lost, the value counts down */
     [0x1d] = {0x0654, COK_FX_QUEEN_QUARTER_LESS, .applied_only = true}, /* 78e4:0654: a quarter less */
-    [0x1e] = {0x01fb, COK_FX_MISSING, "dqk 7e76:01fb"},
+    [0x1e] = {0x01fb, COK_FX_QUEEN_COUGH}, /* 7e76:01fb: the holder coughs (queen_effect.c, part 39e) */
     [0x1f] = {0x010d, COK_FX_HELD}, /* 78e4:010d */
     [0x20] = {0x028c, COK_FX_QUEEN_DISPEL_EVIL, .applied_only = true}, /* 7e76:028c: dispel evil (queen_effect.c, part 38b) */
     [0x21] = {0x0672, COK_FX_BLIND, .applied_only = true}, /* 78e4:0672: attack, save and AC */
