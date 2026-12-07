@@ -532,7 +532,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
      * flag-1 removal (148f:017d) reaches it: repo tests only, no flow. The handler never reads its removing flag: not
      * applied_only. */
     [0x97] = {0x259d, COK_FX_QUEEN_AURAK},
-    [0x98] = {0x287d, COK_FX_MISSING, "dqk 78e4:287d"},
+    [0x98] = {0x287d, COK_FX_QUEEN_AURAK_RISES}, /* 78e4:287d: the AURAK goes mad and is put back (queen_effect.c); events 0x0d, 0x0e */
     [0x99] = {0x2949, COK_FX_MISSING, "dqk 78e4:2949"},
     [0x9a] = {0x2b1e, COK_FX_QUEEN_THROES}, /* 78e4:2b1e: the BOZAK's death adds it to the pending list 0 (queen_lists.c, part 39a) */
     [0x9b] = {0x213a, COK_FX_QUEEN_PARALYZE}, /* 78e4:213a: 0x84's routine */
@@ -540,14 +540,15 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x9d] = {0}, /* no store fills it */
     [0x9e] = {0x2e53, COK_FX_CANCEL, NULL, 0x34}, /* 78e4:2e53 cancels 0x34 (00a1), no flag test: the same as 24dd */
     [0x9f] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
-    [0xa0] = {0x2e60, COK_FX_MISSING, "dqk 78e4:2e60"},
+    [0xa0] = {0x2e60, COK_FX_QUEEN_AURAK_RISES}, /* 78e4:2e60: the AURAK rises in a new form (queen_effect.c); event 0x0d */
     [0xa1] = {0x2f61, COK_FX_QUEEN_IMMOLATE}, /* 78e4:2f61: the FIRESHADOW's immolation (queen_effect.c); no flag test */
-    [0xa2] = {0x30a9, COK_FX_MISSING, "dqk 78e4:30a9"},
-    [0xa3] = {0x30c2, COK_FX_MISSING, "dqk 78e4:30c2"},
+    [0xa2] = {0x30a9, COK_FX_QUEEN_AURAK_RAGE}, /* 78e4:30a9: the attack roll and the armour bytes 2 more (queen_effect.c); no flag test */
+    [0xa3] = {0x30c2, COK_FX_QUEEN_AURAK_SPENT}, /* 78e4:30c2: a flag-1 removal's adds and removals (queen_effect.c) */
     [0xa4] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xa5] = {0x316c, COK_FX_CANCEL, NULL, 0}, /* 78e4:316c: cancels all (00a1(0)), no flag test; CHROMATIC DRAGN */
-    [0xa6] = {0x317f, COK_FX_MISSING, "dqk 78e4:317f"},
-    [0xa7] = {0x3441, COK_FX_MISSING, "dqk 78e4:3441"},
+    /* part 39c: the AURAK's blast (runs only on a flag-1 removal) and zap (the start of the holder's turn) (queen_effect.c) */
+    [0xa6] = {0x317f, COK_FX_QUEEN_AURAK_BLAST},
+    [0xa7] = {0x3441, COK_FX_QUEEN_AURAK_ZAP},
     [0xa8] = {0x35ca, COK_FX_QUEEN_FIRE_DICE}, /* 78e4:35ca: fire and magic damage plus the dice count (queen_effect.c) */
     [0xa9] = {0x35e8, COK_FX_QUEEN_BONUS_HALF}, /* 78e4:35e8: a weapon of bonus above 0 does half (queen_effect.c) */
     [0xaa] = {0x3620, COK_FX_QUEEN_MUMMY_ROT}, /* 78e4:3620: the MUMMY's disease (0xd7, 0xac), no flag test */

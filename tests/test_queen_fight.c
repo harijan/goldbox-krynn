@@ -17199,6 +17199,28 @@ static void throes_reset(void)
     log_text[0] = '\0';
 }
 
+/* part 39c: the AURAK's blast (0xa6) and zap (0xa7). The holder H (side 0) at 5, 5; A, a member at 6, 5; B, a monster at 4, 5;
+ * C, a monster at 5, 6 that is inactive; D, a monster at 5, 4 holding 0xa6 (immune). Every record's type-4 save
+ *  is 0 (made unless the roll is 1); sea_fail makes a save fail. The immunity list is 0x98, 0xa0, 0xa6. */
+static void blast_fight(cok_character **h, cok_character **a, cok_character **b, cok_character **c, cok_character **d)
+{
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    *h = spore_member('H', 5, 5, 0);
+    *a = spore_member('A', 6, 5, 0);
+    *b = spore_member('B', 4, 5, 1);
+    *c = spore_member('C', 5, 6, 1);
+    *d = spore_member('D', 5, 4, 1);
+    cok_field_set8(R->character, (*c)->record, COK_FIELD_ACTIVE, 0);
+    /* 0xa6, not 0xa0, marks D: 0xa0 is on the death event's list (148f:00d4's 0x0d), so a shared 0xa0 near a dying holder runs
+     * its unported revival (39b); 0xa6 is immune the same way and no event lists it. */
+    CHECK(cok_character_add_effect(*d, 0xa6, 0, 0xff, false) != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+}
+
 static cok_character *throes_holder_at(char name, int8_t x, int8_t y, uint8_t id, uint8_t active, unsigned status)
 {
     cok_character *c = record(name, 1, 0);
@@ -17436,6 +17458,354 @@ static void test_throes_nesting(void)
     CHECK(game.vm.character == sel->record);
     CHECK(game.combat.throes_count[1] == 0 && game.combat.throes_count[2] == 0);
     CHECK(!game.combat.throes_running[1] && !game.combat.throes_running[2]);
+    battle_clear();
+}
+
+static uint8_t blast_hp(const cok_character *c)
+{
+    return cok_field_u8(R->character, c->record, COK_FIELD_HIT_POINTS);
+}
+
+/* 78e4:317f (0xa6): the holder's node (0xa6, 0, 0xff, flag 1) removed: "explodes!" and the holder's status 8 (its kill), then each
+ * active record in the area takes 3d6 (16d8 with 0xbf) and a failed save of type 4 stuns it (0x35, "is stunned"). The inactive
+ * C takes nothing; D is immune to the stun (not to the damage). */
+static void test_blast_explodes(void)
+{
+    cok_character *h, *a, *b, *c, *d;
+    blast_fight(&h, &a, &b, &c, &d);
+    sea_fail(a);
+    sea_fail(b);
+    sea_fail(d);
+    cok_effect *e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL);
+    CHECK(cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes!") && cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 8);
+    CHECK(blast_hp(a) < 60 && blast_hp(a) >= 60 - 18 && blast_hp(b) < 60 && blast_hp(b) >= 60 - 18);
+    CHECK(blast_hp(d) < 60 && blast_hp(c) == 60);
+    CHECK(cok_character_find_effect(a, 0x35) != NULL && cok_character_find_effect(b, 0x35) != NULL);
+    CHECK(cok_character_find_effect(d, 0x35) == NULL && cok_character_find_effect(c, 0x35) == NULL);
+    CHECK(LOGGED("is stunned") && !LOGGED("gets zapped"));
+    /* A target already stunned (0x35) keeps one node of it: the stun is not added twice. */
+    blast_fight(&h, &a, &b, &c, &d);
+    CHECK(cok_character_add_effect(b, 0x35, 0, 0xff, false) != NULL);
+    sea_fail(b);
+    e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    int stuns = 0;
+    for (cok_effect *x = b->effects; x != NULL; x = x->next) stuns += x->id == 0x35;
+    CHECK(stuns == 1);
+    /* With 0xbf held: 16d8 (at least 16 each). */
+    blast_fight(&h, &a, &b, &c, &d);
+    CHECK(cok_character_add_effect(h, 0xbf, 0, 0, false) != NULL);
+    sea_fail(a);
+    e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    CHECK(blast_hp(a) <= 60 - 16 && blast_hp(b) < 60);
+    /* A made save (B alone adjacent, no sea_fail): the last save's outcome is the record's (rolls.save_made); a made save leaves
+     * the record unstunned, a failed one stuns it. */
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    h = spore_member('H', 5, 5, 0);
+    b = spore_member('B', 4, 5, 1);
+    e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes!") && blast_hp(b) < 60);
+    bool made = game.effects.rolls.save_made != 0;
+    CHECK((cok_character_find_effect(b, 0x35) == NULL) == made);
+    battle_clear();
+}
+
+/* 78e4:317f's flag-0 node (0xa0's own 0xa6: 148f:017d runs no handler for it): removed, nothing happens. */
+static void test_blast_flag0(void)
+{
+    cok_character *h, *a, *b, *c, *d;
+    blast_fight(&h, &a, &b, &c, &d);
+    cok_effect *e = cok_character_add_effect(h, 0xa6, 0, 0xff, false);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("explodes!") && cok_field_u8(R->character, h->record, COK_FIELD_ACTIVE) == 1);
+    CHECK(cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 0 && blast_hp(a) == 60 && blast_hp(b) == 60);
+    CHECK(cok_character_find_effect(a, 0x35) == NULL && cok_character_find_effect(b, 0x35) == NULL);
+    /* Run without removing (cok_effects_run passes removing 0): the handler does nothing, the node is kept. */
+    e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL && cok_effects_run(&game.effects, h, 0xa6, e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("explodes!") && cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 0 && blast_hp(a) == 60);
+    battle_clear();
+}
+
+/* 78e4:3441 (0xa7, ev 0x0f, the holder's turn's start): the first enemy in the area is zapped: "gets zapped!", 2d6 (8d8 with
+ * 0xbf), and the holder's turn ends. The fight: the holder H (side 0) at 5, 5; a friend A at 6, 5 (skipped); an enemy B at 4, 5.
+ * With only the friend adjacent nothing happens and the turn goes on. */
+static void zap_fight(cok_character **h, cok_character **a, cok_character **b)
+{
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    *h = spore_member('H', 5, 5, 0);
+    *a = spore_member('A', 6, 5, 0);
+    *b = spore_member('B', 4, 5, 1);
+    CHECK(cok_character_add_effect(*h, 0xa7, 0, 0xff, false) != NULL);
+    (*h)->combat->initiative = 3;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+}
+
+static void test_blast_zap(void)
+{
+    cok_character *h, *a, *b;
+    zap_fight(&h, &a, &b);
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gets zapped!") && h->combat->initiative == 0);
+    CHECK(blast_hp(b) < 60 && blast_hp(b) >= 60 - 12 && blast_hp(a) == 60);
+    /* 8d8 with 0xbf. */
+    zap_fight(&h, &a, &b);
+    CHECK(cok_character_add_effect(h, 0xbf, 0, 0, false) != NULL);
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(blast_hp(b) <= 60 - 8 && blast_hp(b) >= 60 - 64 && h->combat->initiative == 0);
+    /* Only a friend adjacent: nothing happens and the turn goes on. */
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    h = spore_member('H', 5, 5, 0);
+    a = spore_member('A', 4, 5, 0);
+    CHECK(cok_character_add_effect(h, 0xa7, 0, 0xff, false) != NULL);
+    h->combat->initiative = 3;
+    log_text[0] = '\0';
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("gets zapped!") && h->combat->initiative == 3 && blast_hp(a) == 60);
+    battle_clear();
+}
+
+/* 78e4:317f and 3441's dice pinned by the seed (the values eclplay gives from RandSeed 0x1234567 and 0x7654321: the blast flow
+ * checks the same routines' draws against the original), the stun's immunity by 0x98 and by 0xa0 (each on its own fixture: B
+ * beside H with C, inactive, both saves failed), and the pending guard last (849a:000c clears DS:bebd, the damage type, with its lists
+ * empty). */
+enum { BLAST_EXACT_HP = 48, BLAST_EXACT_ZAP_HP = 56 };
+
+static void test_blast_exact(void)
+{
+    const uint8_t immune[] = {0, 0x98, 0xa0};
+    for (size_t k = 0; k < sizeof immune; ++k) {
+        battle_clear();
+        game.vm.mode = 5;
+        cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+        cok_character *h = spore_member('H', 5, 5, 0);
+        cok_character *b = spore_member('B', 4, 5, 1);
+        cok_character *c = spore_member('C', 5, 6, 1); /* inactive: skipped before its dice (78e4:326c) */
+        cok_field_set8(R->character, c->record, COK_FIELD_ACTIVE, 0);
+        sea_fail(b);
+        sea_fail(c);
+        if (immune[k] != 0) CHECK(cok_character_add_effect(b, immune[k], 0, 0xff, false) != NULL);
+        cok_effect *e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+        game.vm.status = COK_ECL_OK;
+        game.vm.seed = 0x1234567u;
+        game.effects.rolls.damage_type = 0x33;
+        log_text[0] = '\0';
+        CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+        CHECK(blast_hp(b) == BLAST_EXACT_HP && blast_hp(c) == 60 && cok_character_find_effect(c, 0x35) == NULL);
+        CHECK((cok_character_find_effect(b, 0x35) == NULL) == (immune[k] != 0));
+        CHECK(LOGGED("is stunned") == (immune[k] == 0));
+        CHECK(game.effects.rolls.damage_type == 0);
+    }
+    cok_character *h, *a, *b;
+    zap_fight(&h, &a, &b);
+    game.vm.seed = 0x7654321u;
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(blast_hp(b) == BLAST_EXACT_ZAP_HP && h->combat->initiative == 0);
+    battle_clear();
+}
+
+/* part 39b: the AURAK's revivals (78e4:287d, 2e60, 30a9, 30c2; queen_effect.c's aurak_*). The holder d is placed by breath_set
+ * with the node under test; its death is cok_combat_kill's (status 6, inactive, 0 hit points, event 0x0d). */
+
+/* The holder's node ids in list order, 0-ended, equal to want. */
+static bool aurak_chain(const cok_character *c, const uint8_t *want)
+{
+    const cok_effect *e = c->effects;
+    for (; *want != 0; ++want, e = e == NULL ? NULL : e->next)
+        if (e == NULL || e->id != *want) return false;
+    return e == NULL;
+}
+
+/* A node of id with these minutes, value and flag. */
+static bool aurak_is(const cok_character *c, uint8_t id, uint16_t minutes, uint8_t value, bool flag)
+{
+    for (const cok_effect *e = c->effects; e != NULL; e = e->next)
+        if (e->id == id && e->duration == minutes && e->value == value && e->on_remove == flag) return true;
+    return false;
+}
+
+/* The AURAK's memorised spells (+0xce, the 0x89 bytes) hold 0x81 at the first, 0x42 at the last and 0x55 just past them. */
+static void aurak_memorised(cok_character *d, uint8_t first)
+{
+    size_t at = cok_field_offset(R->character, COK_FIELD_MEMORIZED);
+    d->record[at] = first;
+    d->record[at + 0x88] = 0x42;
+    d->record[at + 0x89] = 0x55;
+}
+
+static void aurak_dead(cok_character *d)
+{
+    cok_field_set8(R->character, d->record, COK_FIELD_STATUS, 6);
+    cok_field_set8(R->character, d->record, COK_FIELD_ACTIVE, 0);
+    cok_field_set8(R->character, d->record, COK_FIELD_HIT_POINTS, 0);
+}
+
+/* 78e4:287d (0x98, ev 0x0d): the death puts the AURAK back ("goes mad!", 20 hit points, status 0, active 1), adds 0xa0, 0xa1,
+ * 0xa2 (0 minutes, value 0xff, flag 0) and 0xa3 (6 minutes, value 0xff, flag 1), removes 0x98 and clears the memorised
+ * spells (the 0x89 bytes; the byte past them stays). The walk's own 0xa0 finds status 0 and does nothing. A living holder at
+ * 0x0e with status 0 is left alone. A failed placement (every cell impassable) leaves status 0, active 1, hit points 0, the
+ * node 0x98 and no adds, and the memorised spells as they were. */
+static void test_aurak_mad(void)
+{
+    static const uint8_t mad[] = {0xa0, 0xa1, 0xa2, 0xa3, 0};
+    static const uint8_t none[] = {0x98, 0};
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0x98, 0xff, &n);
+    uint8_t *r = d->record;
+    aurak_memorised(d, 0x81);
+    b_reset();
+    CHECK(cok_combat_kill(&game, d, 6, "is killed") && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("goes mad!") && !LOGGED("rises in a new form"));
+    CHECK(cok_field_u8(R->character, r, COK_FIELD_STATUS) == 0 && cok_field_u8(R->character, r, COK_FIELD_ACTIVE) == 1);
+    CHECK(cok_field_u8(R->character, r, COK_FIELD_HIT_POINTS) == 20);
+    CHECK(aurak_chain(d, mad) && aurak_is(d, 0xa3, 6, 0xff, true) && aurak_is(d, 0xa0, 0, 0xff, false));
+    CHECK(aurak_is(d, 0xa1, 0, 0xff, false) && aurak_is(d, 0xa2, 0, 0xff, false));
+    CHECK(cok_character_find_effect(d, 0x98) == NULL);
+    size_t at = cok_field_offset(R->character, COK_FIELD_MEMORIZED);
+    CHECK(r[at] == 0 && r[at + 0x88] == 0 && r[at + 0x89] == 0x55);
+    /* A holder with status 0 at a normal turn (0x0e): nothing. */
+    battle_clear();
+    d = breath_set(&b, &c, 0x98, 0xff, &n);
+    r = d->record;
+    aurak_memorised(d, 0x81);
+    cok_field_set8(R->character, d->record, COK_FIELD_HIT_POINTS, 3);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+    CHECK(aurak_chain(d, none) && !LOGGED("goes mad!") && d->record[at] == 0x81);
+    CHECK(cok_field_u8(R->character, r, COK_FIELD_HIT_POINTS) == 3);
+    /* A failed placement: every cell impassable (0 terrain). Status 0, active 1, hit points 0, node 0x98 kept, no adds. */
+    battle_clear();
+    d = breath_set(&b, &c, 0x98, 0xff, &n);
+    r = d->record;
+    aurak_dead(d);
+    cok_field_set8(R->character, d->record, COK_FIELD_SIZE, 1); /* a size-0 record has no footprint to probe */
+    memset(game.combat.cells, 0, sizeof game.combat.cells);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("goes mad!") && cok_field_u8(R->character, d->record, COK_FIELD_STATUS) == 0);
+    CHECK(cok_field_u8(R->character, d->record, COK_FIELD_ACTIVE) == 1 && cok_field_u8(R->character, d->record, COK_FIELD_HIT_POINTS) == 0);
+    CHECK(aurak_chain(d, none));
+    battle_clear();
+}
+
+/* 78e4:287d (0x98) at the computer's fight turn (event 0x0e, queen_fight's first dispatch): the test is status word +0x64 not 0,
+ * so any non-zero status revives the holder there, alive or not (decision 7: ported exactly). An active holder of status 1 or 6
+ * with 3 hit points goes mad: status 0, active 1, 20 hit points, the four adds, 0x98 gone, the memorised spells cleared. */
+static void test_aurak_mad_turn(void)
+{
+    static const uint8_t mad[] = {0xa0, 0xa1, 0xa2, 0xa3, 0};
+    cok_character *b, *c;
+    cok_effect *n;
+    for (uint8_t status = 1; status <= 6; status += 5) {
+        cok_character *d = breath_set(&b, &c, 0x98, 0xff, &n);
+        uint8_t *r = d->record;
+        aurak_memorised(d, 0x81);
+        cok_field_set8(R->character, r, COK_FIELD_STATUS, status);
+        cok_field_set8(R->character, r, COK_FIELD_HIT_POINTS, 3);
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        CHECK(LOGGED("goes mad!"));
+        CHECK(cok_field_u8(R->character, r, COK_FIELD_STATUS) == 0 && cok_field_u8(R->character, r, COK_FIELD_ACTIVE) == 1);
+        CHECK(cok_field_u8(R->character, r, COK_FIELD_HIT_POINTS) == 20);
+        CHECK(aurak_chain(d, mad) && aurak_is(d, 0xa3, 6, 0xff, true));
+        CHECK(r[cok_field_offset(R->character, COK_FIELD_MEMORIZED)] == 0);
+        battle_clear();
+    }
+}
+
+/* 78e4:2e60 (0xa0, ev 0x0d; no flag test): "rises in a new form", 20 hit points; adds 0xa5, 0xd2, 0xa6 (3 minutes, value 0xff,
+ * flag 0) and 0xa7, removes 0xa0, 0x97, 0xa1, 0xa2 and 0xa3 (the first of each id); the memorised spells stay. With 0xa3 held
+ * (flag 1) and 0x97 too, 0xa3's removal runs its handler (a second 0xa5, the flag-1 0xa6 and 0xd5 added) and 0x97 goes with
+ * no handler (its flag 0). */
+static void test_aurak_form(void)
+{
+    static const uint8_t form[] = {0xa5, 0xd2, 0xa6, 0xa7, 0};
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0xa0, 0xff, &n);
+    uint8_t *r = d->record;
+    aurak_memorised(d, 0x81);
+    aurak_dead(d);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("rises in a new form") && !LOGGED("goes mad!"));
+    CHECK(cok_field_u8(R->character, r, COK_FIELD_STATUS) == 0 && cok_field_u8(R->character, r, COK_FIELD_HIT_POINTS) == 20);
+    CHECK(aurak_chain(d, form) && aurak_is(d, 0xa6, 3, 0xff, false) && aurak_is(d, 0xa7, 0, 0xff, false));
+    CHECK(d->record[cok_field_offset(R->character, COK_FIELD_MEMORIZED)] == 0x81);
+    battle_clear();
+    /* 0xa0 with 0xa3 (6, flag 1) and 0x97 (flag 0) held. */
+    static const uint8_t both[] = {0xa5, 0xd2, 0xa6, 0xa7, 0xa5, 0xa6, 0xd5, 0};
+    d = breath_set(&b, &c, 0xa0, 0xff, &n);
+    CHECK(cok_character_add_effect(d, 0xa3, 6, 0xff, true) != NULL);
+    CHECK(cok_character_add_effect(d, 0x97, 0, 0xff, false) != NULL);
+    aurak_dead(d);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("rises in a new form") && cok_field_u8(R->character, d->record, COK_FIELD_HIT_POINTS) == 20);
+    CHECK(aurak_chain(d, both) && aurak_is(d, 0xa6, 3, 0xff, true) && aurak_is(d, 0xa6, 3, 0xff, false));
+    CHECK(cok_character_find_effect(d, 0x97) == NULL && cok_character_find_effect(d, 0xa3) == NULL);
+    CHECK(cok_character_find_effect(d, 0xa0) == NULL && cok_character_find_effect(d, 0xd5) != NULL);
+    battle_clear();
+}
+
+/* 78e4:30a9 (0xa2, ev 0x0a; no flag test): the attack roll 2 more, the holder's armour bytes (+0x18e, +0x18f) 2 more each, at
+ * every attack roll: twice, +4 each. The bytes wrap at 255. */
+static void test_aurak_rage(void)
+{
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0xa2, 0xff, &n);
+    const cok_character_layout *L = R->character;
+    cok_field_set8(L, d->record, COK_FIELD_AC, 10);
+    cok_field_set8(L, d->record, COK_FIELD_AC_BEHIND, 20);
+    game.effects.rolls.attack_roll = 5;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0a) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.attack_roll == 7);
+    CHECK(cok_field_u8(L, d->record, COK_FIELD_AC) == 12 && cok_field_u8(L, d->record, COK_FIELD_AC_BEHIND) == 22);
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0a) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.attack_roll == 9);
+    CHECK(cok_field_u8(L, d->record, COK_FIELD_AC) == 14 && cok_field_u8(L, d->record, COK_FIELD_AC_BEHIND) == 24);
+    cok_field_set8(L, d->record, COK_FIELD_AC, 255);
+    CHECK(cok_effects_dispatch(&game.effects, d, 0x0a) && cok_field_u8(L, d->record, COK_FIELD_AC) == 1);
+    battle_clear();
+}
+
+/* 78e4:30c2 (0xa3; a flag-1 removal only): the timer's removal adds 0xa5, 0xa6 (3 minutes, value 0xff, flag 1) and 0xd5, and
+ * removes 0x97, 0xa0, 0xa1 and 0xa2 (their first nodes). Run without removing (a flag-0 run): nothing. */
+static void test_aurak_spent(void)
+{
+    static const uint8_t spent[] = {0xa5, 0xa6, 0xd5, 0};
+    static const uint8_t kept[] = {0xa3, 0x97, 0xa0, 0xa1, 0xa2, 0};
+    cok_character *b, *c;
+    cok_effect *n;
+    cok_character *d = breath_set(&b, &c, 0xa3, 0xff, &n);
+    CHECK(n->on_remove == false);
+    n->on_remove = true;
+    n->duration = 6;
+    CHECK(cok_character_add_effect(d, 0x97, 0, 0xff, false) != NULL);
+    CHECK(cok_character_add_effect(d, 0xa0, 0, 0xff, false) != NULL);
+    CHECK(cok_character_add_effect(d, 0xa1, 0, 0xff, false) != NULL);
+    CHECK(cok_character_add_effect(d, 0xa2, 0, 0xff, false) != NULL);
+    b_reset();
+    CHECK(cok_effects_run(&game.effects, d, 0xa3, n) && game.vm.status == COK_ECL_OK);
+    CHECK(aurak_chain(d, kept) && !aurak_is(d, 0xa6, 3, 0xff, false));
+    CHECK(cok_effects_remove(&game.effects, d, NULL, 0xa3) && game.vm.status == COK_ECL_OK);
+    CHECK(aurak_chain(d, spent) && aurak_is(d, 0xa6, 3, 0xff, true) && aurak_is(d, 0xa5, 0, 0xff, false));
+    CHECK(aurak_is(d, 0xd5, 0, 0xff, false) && cok_character_find_effect(d, 0xa3) == NULL);
     battle_clear();
 }
 
@@ -17751,6 +18121,11 @@ int main(void)
     test_throes_ninth();
     test_throes_freed();
     test_throes_nesting();
+    test_aurak_mad();
+    test_aurak_mad_turn();
+    test_aurak_form();
+    test_aurak_rage();
+    test_aurak_spent();
     test_timers_mending();
     test_timers_rot();
     test_timers_rot_camp();
@@ -17817,6 +18192,11 @@ int main(void)
     test_sides_turncoat();
     test_sides_berserk();
     test_sides_removal_runs();
+    /* part 39c: the AURAK's blast and zap */
+    test_blast_explodes();
+    test_blast_flag0();
+    test_blast_zap();
+    test_blast_exact();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

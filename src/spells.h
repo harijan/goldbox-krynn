@@ -521,6 +521,13 @@ typedef enum {
     COK_FX_QUEEN_BERSERK_SIDE,      /* 0x88 (78e4:227f): the turn to the other side in a battle, the removal clears it */
     /* part 39a: the death throes (queen_lists.c): the holder joins its list (0x9a BOZAK, 0xbc, 0xbd) on a death */
     COK_FX_QUEEN_THROES,            /* 0x9a (78e4:2b1e), 0xbc (78e4:4147), 0xbd (78e4:41a7): the list by the node's id */
+    /* part 39b: the AURAK's revivals (queen_effect.c): the rising 0x98 and 0xa0 (one kind), the rage 0xa2 and the spent 0xa3 */
+    COK_FX_QUEEN_AURAK_RISES,       /* 0x98 (78e4:287d, ev 0x0d and 0x0e) and 0xa0 (78e4:2e60, ev 0x0d): the AURAK put back */
+    COK_FX_QUEEN_AURAK_RAGE,        /* 0xa2 (78e4:30a9, ev 0x0a): the attack roll and the two armour bytes 2 more */
+    COK_FX_QUEEN_AURAK_SPENT,       /* 0xa3 (78e4:30c2): a flag-1 removal only: the spent AURAK's adds and removals */
+    /* part 39c: the AURAK's blast (0xa6, 78e4:317f; queen_effect.c's blast_) and zap (0xa7, 78e4:3441) */
+    COK_FX_QUEEN_AURAK_BLAST,       /* 0xa6 (78e4:317f): a flag-1 removal explodes the holder (its kill) and hurts the area */
+    COK_FX_QUEEN_AURAK_ZAP,         /* 0xa7 (78e4:3441): the start of the holder's turn zaps the first enemy in its area */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
