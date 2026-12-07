@@ -246,7 +246,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
                  "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
                  "worn", "weapons",
-                 "timers", "gorgon")
+                 "timers", "gorgon", "aurak")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -9761,6 +9761,67 @@ def weapons(v, work, opts):
         weapons_strike(v, work, glb, opts, case)
 
 
+# Part 39b (the AURAK's revivals, queen_effect.c's aurak_*): ROARK at 1 hit point in the dungeon, his node 2 (his 0x2f)
+# rewritten to the AURAK's id, TIMASALIN's Move into him answered Yes (ALLY_YES_KEYS) kills him, and the turn's tail is the
+# stop: the death's event 0x0d runs the revival. The original's stop (RandSeed, ROARK's record, his chain, the turn list) and
+# the next menu (WALKER's: the same RandSeed) are checked against eclplay's turn mark 01. "rise": 0x98 (AURAK goes mad: 0xa0,
+# 0xa1, 0xa2 and 0xa3 added, 0x98 gone, the memorised spells cleared). "form": 0xa0 (rises in a new form: 0xa5, 0xd2, 0xa6
+# and 0xa7 added, 0xa0 and the rest removed). "spent": 0xa0 with ROARK's node 3 rewritten to 0xa3 (6 minutes, flag 1): 0xa3's
+# removal inside 0xa0's (ROARK's node 1 rewritten: his saved party has only nodes 0 to 2, so 0x1a goes for this case), unmeasured
+# at scoping. The memorised spells are not checked here: ROARK memorises none at the first menu (the repo tests cover the clear).
+AURAK_ROARK_SLOT = 2                    # ROARK's node rewritten (his 0x2f, the Fireball slot of undead_c)
+AURAK_CASES = {
+    # name: (rewrites of ROARK's nodes, the original's (draws, RandSeed) at the tail or None, ids the chain must hold)
+    "rise": ({AURAK_ROARK_SLOT: (0x98, 0, 0xFF, 0)}, (25, 0x7DEAD665), [0x5E, 0x1A, 0xA0, 0xA1, 0xA2, 0xA3]),
+    "form": ({AURAK_ROARK_SLOT: (0xA0, 0, 0xFF, 0)}, (25, 0x7DEAD665), [0x5E, 0x1A, 0xA5, 0xD2, 0xA6, 0xA7]),
+    "spent": ({AURAK_ROARK_SLOT: (0xA0, 0, 0xFF, 0), 1: (0xA3, 6, 0xFF, 1)}, None,
+              [0x5E, 0xA5, 0xD2, 0xA6, 0xA7, 0xA5, 0xA6, 0xD5]),
+}
+
+
+def aurak_run(box, menu, work, tag):
+    """ALLY_YES_KEYS typed at the first menu, the death's stop at the turn's tail (5045:066a), then the next menu."""
+    tail, nxt = cast_traps(box, menu["handle"], [(MOVE_TAIL, "5045:066a", ALLY_YES_KEYS, None), (MENU, "5045:08cf", None, None)])
+    return dict(tail=tail, next=nxt)
+
+
+def aurak_case(v, work, dungeon, opts, name):
+    rewrites, want, ids = AURAK_CASES[name]
+    save = dqk_modify.modified({UNDEAD_C_ROARK: rewrites}, {})
+    o = cast_original(work, dungeon, save, f"aurak-{name}", opts.verbose, aurak_run)
+    tail, nxt, m0 = o["tail"], o["next"], o["menu"]["seed"]
+    draws = L.draws(m0, tail["seed"])
+    if want is not None:
+        v.check(draws == want[0] and tail["seed"] == want[1], f"the original's RandSeed at the tail ({name}) is {want[1]:#x}, "
+                f"{want[0]} draws past the menu", f"{draws} draws, {tail['seed']:#x}")
+    v.check(nxt["seed"] == tail["seed"], f"the next menu ({name}) has the tail's RandSeed (no draw between)", f"{nxt['seed']:#x}")
+    roark = tail["records"][UNDEAD_C_ROARK]
+    v.check(rec_byte(roark, HIT_POINTS) == 20 and rec_byte(roark, 0x64) == 0 and rec_byte(roark, 0x18B) == 1,
+            f"ROARK at the tail ({name}): 20 hit points, status 0, active 1", f"hp {rec_byte(roark, HIT_POINTS)} "
+            f"status {rec_byte(roark, 0x64)} active {rec_byte(roark, 0x18B)}")
+    chain = [n[0] for n in tail["chains"][UNDEAD_C_ROARK]]
+    v.check(chain == ids, f"ROARK's chain at the tail ({name}): {[hex(i) for i in ids]}",
+            " ".join(f"{i:#x}" for i in chain))
+    entry = saved_entry(work / f"aurak-{name}-save", save)
+    p = turn_port(work, dungeon, f"aurak-{name}", ALLY_YES_KEYS, entry=entry)
+    mark = cast_mark(p, "01")
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, f"eclplay writes turn mark 01 after ALLY_YES_KEYS ({name})", p["last"])
+        return
+    command_state(v, f"part 39b's {name} (turn mark 01)", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" ({name}, turn mark 01)")
+    print(f"eclplay (aurak, {name}) ends {p['last']!r}; turn mark 01", flush=True)
+
+
+def aurak(v, work, opts):
+    """Part 39b's flow aurak: the AURAK's revivals (0x98, 0xa0, 0xa3) by ROARK's death in the dungeon, against eclplay's turn
+    mark 01 (the RandSeed, records, combat blocks, turn list, effect chains), and the next menu's RandSeed."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    dungeon = hlib.replace(glb, JUMP, dqkecl.assemble(fight_block(lower=4)))
+    for name in AURAK_CASES:
+        aurak_case(v, work, dungeon, opts, name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -9924,6 +9985,8 @@ def main():
         weapons(v, work, opts)
     if "gorgon" in flows:
         gorgon(v, work, opts)
+    if "aurak" in flows:
+        aurak(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
