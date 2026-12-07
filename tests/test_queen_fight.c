@@ -14754,6 +14754,19 @@ static void test_sides_turncoat(void)
     cr->target = NULL;
     CHECK(cok_effects_run(&game.effects, t, 0x6b, e) && game.vm.status == COK_ECL_OK);
     CHECK(cr->target == a->record && side_of(t) == 0 && !LOGGED("goes berserk"));
+    /* The side is the target's flipped, not the holder's own: a on 0, t on 1, t stays 1 (a mutant flipping t's own gives 0). */
+    set_side(a, 0);
+    set_side(t, 1);
+    cr->target = NULL;
+    CHECK(cok_effects_run(&game.effects, t, 0x6b, e) && game.vm.status == COK_ECL_OK);
+    CHECK(cr->target == a->record && side_of(t) == 1);
+    /* No mode test (7e76:09eb tests the block only): with the block and DS:ae57 not 5 the turn is made all the same. */
+    game.vm.mode = 0;
+    set_npc(t, 0, 0);
+    set_side(t, 0);
+    cr->target = NULL;
+    CHECK(cok_effects_run(&game.effects, t, 0x6b, e) && game.vm.status == COK_ECL_OK);
+    CHECK(computer(t) == 1 && npc_of(t) == 0xb3 && cr->target == a->record && side_of(t) == 1);
     battle_clear();
 }
 
@@ -14790,6 +14803,12 @@ static void test_sides_berserk(void)
     CHECK(cok_effects_run(&game.effects, t, 0x88, e) && game.vm.status == COK_ECL_OK);
     CHECK(cr->target == a->record && cr->may_cast == 0 && side_of(t) == 1 && npc_of(t) == 0xb2 && computer(t) == 1);
     CHECK(LOGGED("goes berserk") && count_of("goes berserk") == 1);
+    /* The side is the target's flipped, not the holder's own: a on 1, t on 1, t becomes 0. */
+    set_side(a, 1);
+    set_side(t, 0);
+    cr->target = NULL;
+    CHECK(cok_effects_run(&game.effects, t, 0x88, e) && game.vm.status == COK_ECL_OK);
+    CHECK(cr->target == a->record && side_of(t) == 0);
     /* In a battle with no block: the run stops undefined. */
     t->combat = NULL;
     CHECK(!cok_effects_run(&game.effects, t, 0x88, e) && game.vm.status == COK_ECL_UNDEFINED);
