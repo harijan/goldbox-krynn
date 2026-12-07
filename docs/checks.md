@@ -1570,3 +1570,5 @@ checked list's #27, #29, #38, #70, #90, #123 and #124):
   TROLL (MONCHA 42): BALTHIR's strike at TROLL 2 (record 7): the next menu is 4 draws past (0x1ad549da), TROLL 2 45 -> 28, every
   record agrees; at the round's end (the strike and 5 E, BALTHIR's next menu) RandSeed 0xd15b3857 agrees and TROLL 2 is back at 29
   in both (0xb5 measured).
+
+Part 38g (`dqk-38g-struck`) has no flow: its rows (0x43, 0x50, 0x51, 0x52, 0x63, 0x71 and 0x7f, `games.md`) are repo tests only (`test_queen_fight.c`'s `test_guard_*`). No shipped source adds 0x43, 0x50, 0x51, 0x52 or 0x63, and 0x71 is Potion of Frost's effect (spell 0x80, unported); no DOSBox-X flow reaches them, and no flow cites their stops. Row 0x7f's stop is precise and unreached (the item power is `queen_item_power`).
