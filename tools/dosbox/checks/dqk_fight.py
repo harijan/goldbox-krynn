@@ -246,7 +246,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
                  "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
                  "worn", "weapons",
-                 "timers", "gorgon")
+                 "timers", "gorgon", "throes")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -9761,6 +9761,76 @@ def weapons(v, work, opts):
         weapons_strike(v, work, glb, opts, case)
 
 
+# Part 39a, the flow throes: the death throes of the pending lists (0x9a BOZAK, 0xbc ENCHANTED BOZAK, 0xbd ENCHANTED SIVAK:
+# 148f:2ab8, 2c4f and 2d9b, run by the guard 849a:000c; the adders 78e4:2b1e, 4147, 41a7). The dungeon with ROARK at 1 hit point
+# (fight_block(lower=4)), his node 2 rewritten to (id, 0 minutes, 0xff, flag 0) (UNDEAD_C_ROARK's dqk_modify), and TIMASALIN's
+# Move into him answered Yes (ALLY_YES_KEYS): his blow kills him, the death adds him to his list, and the list runs at the
+# strike's after-slot guard (the measured order). Measured in the original (DOSBox-X, 2026-12-07, probe39.py death): at the
+# turn's tail (5045:066a) the RandSeed and the draws past the first menu, below; WALKER's next menu has the tail's RandSeed.
+# eclplay's turn mark 01 is the tail. The counts DS:bd4c, ad6e, ad6f are 0 at the tail (read at the next menu, where nothing
+# has changed them).
+THROES_CASES = {
+    # name: (node id, draws past the first menu at the tail, RandSeed at the tail, {record: the hit points' fall})
+    "bozak": (0x9A, 28, 0xBEB5CDB0, {1: 1, 3: 1}),                                  # TIMASALIN 61 -> 60, BALTHIR 106 -> 105
+    "enchanted": (0xBC, 137, 0x8CDE9435, {0: 20, 1: 20, 3: 20, 5: 20}),           # Ice Storm: 20 each on four members
+    "sivak": (0xBD, 372, 0x6381AC58, {0: 33, 1: 61, 3: 76, 5: 26}),                # Meteor Swarm: TIMASALIN 61 -> 0 (status 5)
+}
+THROES_MARK = "01"                      # eclplay's turn mark of the tail (the first turn's)
+THROES_LISTS = (0xBD4C, 0xAD6E, 0xAD6F)  # the pending lists' counts (BOZAK, ENCHANTED BOZAK, ENCHANTED SIVAK)
+THROES_STATUS = 0x64                    # a record's status word (COK_FIELD_STATUS)
+THROES_ACTIVE = 0x18B                   # a record's active byte (COK_FIELD_ACTIVE)
+THROES_ROARK_DEAD = 6                   # ROARK's status once killed (the death's 6)
+
+
+def throes_run(keys):
+    """The run of one case from the first menu: KEYS to the turn's tail (5045:066a), then to the next menu (5045:08cf,
+    WALKER's); the counts are read there, after the tail, as nothing changes them between the two."""
+    def run(box, menu, work, tag):
+        tail, nxt = cast_traps(box, menu["handle"], [(MOVE_TAIL, "5045:066a", keys, None), (MENU, "5045:08cf", None, None)])
+        return dict(tail=tail, next=nxt, lists=[box.ds_byte(a) for a in THROES_LISTS])
+    return run
+
+
+def throes_case(v, work, opts, dungeon, name):
+    """One case: the original's tail (RandSeed, draws, the hit points' falls, ROARK dead and inactive, the counts 0), its next
+    menu's RandSeed, then eclplay's turn mark 01 against the tail (command_state, the effect chains)."""
+    node, draws_want, seed_want, drops = THROES_CASES[name]
+    save = dqk_modify.modified({UNDEAD_C_ROARK: {2: (node, 0, 0xFF, 0)}}, {})
+    o = cast_original(work, dungeon, save, f"throes-{name}", opts.verbose, throes_run(ALLY_YES_KEYS))
+    m0, tail, nxt = o["menu"]["seed"], o["tail"], o["next"]
+    draws = L.draws(m0, tail["seed"])
+    v.check(tail["seed"] == seed_want and draws == draws_want, f"the original's RandSeed at the tail ({name}) is "
+            f"{seed_want:#x}, {draws_want} draws past the first menu", f"{draws} draws, {tail['seed']:#x}")
+    v.check(nxt["seed"] == tail["seed"], f"WALKER's menu has the tail's RandSeed ({name})", f"{nxt['seed']:#x}")
+    v.check(o["lists"] == [0, 0, 0], f"the pending lists are empty at the tail ({name})", o["lists"])
+    for record, drop in drops.items():
+        hp = (rec_byte(o["menu"]["records"][record], HIT_POINTS), rec_byte(tail["records"][record], HIT_POINTS))
+        v.check(hp[0] - hp[1] == drop, f"record {record}'s hit points fall by {drop} ({name})", f"{hp[0]:#x} -> {hp[1]:#x}")
+    roark = tail["records"][UNDEAD_C_ROARK]
+    v.check(rec_byte(roark, THROES_STATUS) == THROES_ROARK_DEAD and rec_byte(roark, THROES_ACTIVE) == 0,
+            f"ROARK is dead (status {THROES_ROARK_DEAD}, inactive) at the tail ({name})", roark[:0x20])
+    entry = saved_entry(work / f"throes-{name}-save", save)
+    p = turn_port(work, dungeon, f"throes-{name}", ALLY_YES_KEYS, entry=entry)
+    mark = cast_mark(p, THROES_MARK)
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, f"eclplay writes turn mark {THROES_MARK} after {ALLY_YES_KEYS!r} ({name})", p["last"])
+        return
+    command_state(v, f"part 39a's {name} (turn mark {THROES_MARK})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" ({name}, turn mark {THROES_MARK})")
+    print(f"eclplay (throes, {name}) ends {p['last']!r}; turn mark {THROES_MARK}", flush=True)
+
+
+def throes(v, work, opts):
+    """Part 39a's flow throes: the three death throes of ROARK's node (THROES_CASES), each against eclplay's turn mark 01.
+    THROES_CASES=name,... runs some of them."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    dungeon = hlib.replace(glb, JUMP, dqkecl.assemble(fight_block(lower=4)))
+    only = os.environ.get("THROES_CASES")
+    for name in THROES_CASES:
+        if only is None or name in only.split(","):
+            throes_case(v, work, opts, dungeon, name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -9924,6 +9994,8 @@ def main():
         weapons(v, work, opts)
     if "gorgon" in flows:
         gorgon(v, work, opts)
+    if "throes" in flows:
+        throes(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
