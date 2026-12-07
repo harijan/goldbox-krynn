@@ -14700,10 +14700,9 @@ static void test_beholder_kept(void)
 
 /* part 38h: the blade by form (dqk 78e4:1df6, 0x74; ev 4, the attacker's damage roll; no flag test). The strength is 3
  * (the damage bonus -1, the hit bonus -3, so a read of the hit's is seen), with the strength bonuses flag set. The form
- * is driven through queen_effect.c's claws_blade (cok_dark_queen_claws_for_test): the dice drawn, the word and the text
- * "<name>+4" in the window. */
-bool cok_dark_queen_claws_for_test(cok_adventure *game, cok_character *c, unsigned form, char text[41]);
-
+ * (DS:b2ef, the swings of attack slot 1: combat.swings[1]) is driven through queen_effect.c's claws_blade
+ * (cok_dark_queen_claws_for_test): the dice drawn, the word and the text "<name>+4" in the window (cells 0x17-0x26 by
+ * rows 7-9: the cursor is left after the text, within them). */
 static void claws_strength(cok_character *a)
 {
     cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 3);
@@ -14721,21 +14720,31 @@ static void test_claws_forms(void)
     game.vm.mode = 5;
     claws_strength(a);
     for (unsigned f = 1; f <= 6; ++f) {
-        const uint32_t s = 0x1000 + f;
-        char text[41] = "junk";
-        uint32_t p = s;
-        const uint8_t d = cok_dice(&p, forms[f - 1].count, forms[f - 1].sides);
-        game.vm.seed = s;
-        game.effects.rolls.amount16 = 0;
-        CHECK(cok_dark_queen_claws_for_test(&game, a, f, text) && game.vm.status == COK_ECL_OK);
-        CHECK(game.vm.seed == after_draws(s, forms[f - 1].count, forms[f - 1].sides));
-        CHECK((int)game.effects.rolls.amount16 == d - 1 + 4 && game.effects.rolls.amount == (uint8_t)(d + 3));
-        CHECK(strcmp(text, forms[f - 1].text) == 0);
+        unsigned top = 0;
+        /* Enough seeds that each die's sides are seen at their top (a wrong sides count is caught). */
+        for (uint32_t k = 0; k < 200; ++k) {
+            const uint32_t s = k * 2654435761u + f;
+            char text[41] = "junk";
+            uint32_t p = s;
+            const uint8_t d = cok_dice(&p, forms[f - 1].count, forms[f - 1].sides);
+            if (d > top) top = d;
+            game.vm.seed = s;
+            game.vm.cursor = (cok_text_cursor){0, 0};
+            game.effects.rolls.amount16 = 0;
+            CHECK(cok_dark_queen_claws_for_test(&game, a, f, text) && game.vm.status == COK_ECL_OK);
+            CHECK(game.vm.seed == after_draws(s, forms[f - 1].count, forms[f - 1].sides));
+            CHECK((int)game.effects.rolls.amount16 == d - 1 + 4 && game.effects.rolls.amount == (uint8_t)(d + 3));
+            CHECK(strcmp(text, forms[f - 1].text) == 0);
+            CHECK(game.vm.cursor.x > 0x17 && game.vm.cursor.x <= 0x27 && game.vm.cursor.y >= 7 &&
+                  game.vm.cursor.y <= 9);
+        }
+        CHECK(top == (unsigned)forms[f - 1].count * forms[f - 1].sides);
     }
     battle_clear();
 }
 
-/* Form 0 (the shipped DS:b2ef) and 7: no draw, the word unchanged, the empty text (the window still drawn, cleared). */
+/* Form 0 (a swing of slot 2) and 7: no draw, the word unchanged, the empty text (the window still drawn, cleared: the
+ * cursor homed to its corner). */
 static void test_claws_default(void)
 {
     static const unsigned forms[] = {0, 7};
@@ -14747,30 +14756,65 @@ static void test_claws_default(void)
         const uint32_t s = 0x2000 + i;
         char text[41] = "junk";
         game.vm.seed = s;
+        game.vm.cursor = (cok_text_cursor){0, 0};
         game.effects.rolls.amount16 = 77;
         game.effects.rolls.amount = 77;
         CHECK(cok_dark_queen_claws_for_test(&game, a, forms[i], text) && game.vm.status == COK_ECL_OK);
         CHECK(game.vm.seed == s && game.effects.rolls.amount16 == 77 && game.effects.rolls.amount == 77);
-        CHECK(text[0] == '\0');
+        CHECK(text[0] == '\0' && game.vm.cursor.x == 0x17 && game.vm.cursor.y == 7);
     }
     battle_clear();
 }
 
-/* The row (0x74 on the attacker, event 4): the kind is COK_FX_QUEEN_FORM_BLADE with no flag test, and with the shipped
- * form nothing is drawn and the damage word is unchanged. */
+/* The row (0x74 on the attacker, event 4): the kind is COK_FX_QUEEN_FORM_BLADE with no flag test, and the form is
+ * combat.swings[1]: 1 draws the Two-Handed Sword's 1d10, 0 (a swing of slot 2) and 7 draw nothing. */
 static void test_claws_row(void)
+{
+    static const struct { uint8_t swings; bool draws; } cases[] = {{1, true}, {0, false}, {7, false}};
+    cok_character *a, *t;
+    CHECK(R->effects.handlers[0x74].handler == COK_FX_QUEEN_FORM_BLADE && !R->effects.handlers[0x74].applied_only);
+    for (unsigned i = 0; i < 3; ++i) {
+        duel(&a, &t);
+        game.vm.mode = 5;
+        claws_strength(a);
+        CHECK(cok_character_add_effect(a, 0x74, 0, 0xff, false) != NULL);
+        game.combat.swings[1] = cases[i].swings;
+        game.vm.seed = 0x3000;
+        uint32_t p = 0x3000;
+        const uint8_t d = cok_dice(&p, 1, 10);
+        game.effects.rolls.amount16 = 77;
+        game.effects.rolls.amount = 77;
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        if (cases[i].draws)
+            CHECK(game.vm.seed == p && game.effects.rolls.amount16 == d + 3 && game.effects.rolls.amount == d + 3);
+        else
+            CHECK(game.vm.seed == 0x3000 && game.effects.rolls.amount16 == 77 && game.effects.rolls.amount == 77);
+    }
+    battle_clear();
+}
+
+/* A strike (dqk 52db:1417) by a holder of 0x74 with one attack in slot 1: its swing is slot 1's first (DS:b2ef 1 at the
+ * damage roll's event 4), so the weapon's 1d4 is replaced by the Two-Handed Sword's 1d10 - 1 + 4: the seed is after the
+ * hit's d20, the 1d4 and the 1d10, and the target takes the 1d10's word. */
+static void test_claws_strike(void)
 {
     cok_character *a, *t;
     duel(&a, &t);
     game.vm.mode = 5;
-    CHECK(R->effects.handlers[0x74].handler == COK_FX_QUEEN_FORM_BLADE && !R->effects.handlers[0x74].applied_only);
     claws_strength(a);
     CHECK(cok_character_add_effect(a, 0x74, 0, 0xff, false) != NULL);
-    game.vm.seed = 0x3000;
-    game.effects.rolls.amount16 = 77;
-    game.effects.rolls.amount = 77;
-    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
-    CHECK(game.vm.seed == 0x3000 && game.effects.rolls.amount16 == 77 && game.effects.rolls.amount == 77);
+    cok_field_set8_at(R->character, a->record, COK_FIELD_ATTACKS_LEFT, 1, 1);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 40);
+    a->combat->target = t->record;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 20, 20});
+    uint32_t p = game.vm.seed;
+    cok_dice(&p, 1, 20);
+    cok_dice(&p, 1, 4);
+    const uint8_t d = cok_dice(&p, 1, 10);
+    bool over = false;
+    CHECK(cok_combat_strike(&game, a, t, false, false, &over) && game.vm.status == COK_ECL_OK);
+    CHECK(game.combat.swings[1] == 1 && game.vm.seed == p);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) == 40 - (d + 3));
     battle_clear();
 }
 
@@ -15092,6 +15136,7 @@ int main(void)
     test_claws_forms();
     test_claws_default();
     test_claws_row();
+    test_claws_strike();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

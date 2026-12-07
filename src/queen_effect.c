@@ -2778,15 +2778,15 @@ static bool beholder_run(cok_adventure *game, cok_character *c)
     return true;
 }
 
-/* part 38h: the blade by form (78e4:1df6, 0x74; ev 4, the attacker's damage roll; no flag test). DS:b2ef, the form, is
- * written 0 only (52db:1434, read at 52db:1afb as a count taken off an item's +0x35), so the port reads it as that 0
- * (claws_form): the default, with no draw. Forms 1-6 (the case is form - 1) draw their dice (count, sides): Two-Handed
- * Sword 1d10, Bastard Sword 2d4, Long Sword 1d8, Scimitar 1d8, Dagger 1d4, Spear 1d6. The damage word is the dice plus the
- * holder's strength damage bonus (177e:11f9) plus 4, and the text "<name>+4" (the name's words, DS:3fa5 and the rest,
- * which are item words 20, 16, 18, 13, 4 and 14) is in the battle's window (1a62:0311 from cells 0x17-0x26, rows 7-9:
- * arguments 0x17, 7, 0x26, 9, grey, bg 0, clear 1, the text). The default prints the empty text, the window cleared. */
-static const uint8_t claws_form = 0; /* DS:b2ef, written 0 only (52db:1434): the one value the original reads */
-
+/* part 38h: the blade by form (78e4:1df6, 0x74; ev 4, the attacker's damage roll; no flag test). The form is DS:b2ef,
+ * the swings made with attack slot 1 in this strike (DS:b2ee + slot: 52db:1417 clears it at 1434 and adds one per swing
+ * of slot 1 at 1694's inc byte [bx+b2ee], before the hit roll and the damage roll's event 4; the port's
+ * combat.swings[1], attack.c's ++combat->swings[slot]). It is 0 for a swing of slot 2 (made first). Forms 1-6 (the
+ * case is form - 1) draw their dice (count, sides): Two-Handed Sword 1d10, Bastard Sword 2d4, Long Sword 1d8, Scimitar
+ * 1d8, Dagger 1d4, Spear 1d6. The damage word is the dice plus the holder's strength damage bonus (177e:11f9) plus 4,
+ * and the text "<name>+4" (the name's words, DS:3fa5 and the rest, which are item words 20, 16, 18, 13, 4 and 14) is
+ * in the battle's window (1a62:0311 from cells 0x17-0x26, rows 7-9: arguments 0x17, 7, 0x26, 9, grey, bg 0, clear 1,
+ * the text). Any other form (0, 7 and up) prints the empty text, the window cleared. */
 static bool claws_blade(cok_adventure *game, cok_character *c, unsigned form, char text[41])
 {
     enum { CLAWS_NAMES = 6 };
@@ -2814,7 +2814,7 @@ static bool claws_blade(cok_adventure *game, cok_character *c, unsigned form, ch
     return cok_arena_report(game, text, (cok_text_window){0x17, 7, 0x26, 9});
 }
 
-/* The tests' entry to claws_blade: the form as the parameter the original's DS:b2ef would have, and the text out. */
+/* The tests' entry to claws_blade (dark_queen.h): the form given, and the text out. */
 bool cok_dark_queen_claws_for_test(cok_adventure *game, cok_character *c, unsigned form, char text[41])
 {
     return claws_blade(game, c, form, text);
@@ -3090,7 +3090,7 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 38h: the natural attacks by form (0x74, 78e4:1df6; ev 4) */
     case COK_FX_QUEEN_FORM_BLADE: {
         char text[41];
-        return claws_blade(game, c, claws_form, text);
+        return claws_blade(game, c, game->combat.swings[1], text); /* DS:b2ef */
     }
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,

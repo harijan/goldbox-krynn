@@ -76,5 +76,8 @@ bool cok_dark_queen_picture_animating(const cok_adventure *game);
  * effects.running is the descriptor's. False, with game->error, where the run stops. */
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c);
+/* Part 38h's blade by form (queen_effect.c's claws_blade, dqk 78e4:1df6) for the tests: form as DS:b2ef (the swings of
+ * attack slot 1) would give it, and the window's text (41 bytes) out. False, with game->error, where it stops. */
+bool cok_dark_queen_claws_for_test(cok_adventure *game, cok_character *c, unsigned form, char text[41]);
 
 #endif
