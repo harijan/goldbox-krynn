@@ -2816,7 +2816,14 @@ static bool timers_rot(cok_adventure *game, cok_character *c, cok_effect *effect
     enum { ROT_MINUTES = 0xa8c0, ROT_ROUND = 0x20, ROT_STATUS_DEAD = 8 };
     if (effect == NULL) return no_node(game, 0xac, 0x37aa);
     if (game->effects.rolls.curing != 0) return true;
-    if (!cok_arena_say(game, c, "Rots...", 10, true)) return false;
+    /* 177e:156e: in a battle the arena's say; outside one (the usual case: the node lasts 30 days) the camp's shape, whose
+     * text and wait draw (one per character while the text is slow, one for the wait: 8 for "Rots..."), measured by the
+     * flow timers. cok_arena_say outside a battle is COK's camp say, which draws none. */
+    if (game->vm.mode == 5) {
+        if (!cok_arena_say(game, c, "Rots...", 10, true)) return false;
+    } else {
+        cok_dark_queen_camp_say(game, c->record, "Rots...", true);
+    }
     const cok_character_layout *L = cok_game_rules(game)->character;
     uint8_t charisma = cok_field_u8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA);
     if (charisma > 3) charisma = (uint8_t)(charisma - 2);
@@ -2827,6 +2834,11 @@ static bool timers_rot(cok_adventure *game, cok_character *c, cok_effect *effect
         bool added;
         return again(game, c, 0xac, effect->value, ROT_MINUTES, &added);
     }
+    /* The death outside a battle: 148f:00d4's say is 177e:156e's camp shape (its slow text's draws), which cok_combat_kill
+     * (cok_arena_say outside a battle: COK's camp say) does not draw: a stop, cited, until the kill's camp text is ported. */
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the rot's death outside a battle (the kill's camp text and its draws)",
+                                     "dqk 78e4:382a outside combat (148f:00d4, 177e:156e)");
     return cok_combat_kill(game, c, ROT_STATUS_DEAD, "Dies rots away");
 }
 

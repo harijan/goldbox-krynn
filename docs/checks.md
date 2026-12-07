@@ -1575,8 +1575,6 @@ checked list's #27, #29, #38, #70, #90, #123 and #124):
   0xac (the rot, value 0x7f) and 0x6e (the paladin's cures); WALKER's charisma 12. The original's chains agree with eclplay's (ROARK's
   0x3e and 0xd7 added again for 50 and 14390 minutes, WALKER's 0xac for 43190 with value 0x5f, 0x6e gone, ROARK's 0x2f stays), the
   records of members 4 and 5 agree, WALKER's charisma is 10 (the rot's 2 less) and his +0x88 is 1, the clock's variables agree.
-  DIFFERS (recorded in DARK-QUEEN.md's open findings): RandSeed after the clock is 0xed699511 in the original and 0x3039 (unchanged)
-  in eclplay. With WALKER's rot removed (ROARK's nodes only, or WALKER's 0x6e only) RandSeed agrees, so the rot is the cause. Not
-  yet pinned: the original's camp say of "Rots..." (177e:156e's camp branch, 1a62:0960 and the calls after it) or the re-add of
-  0xac for 0xa8c0 minutes draws, and the port draws nothing. The underwater case (0x95) has no flow: its set-up (SAVE 1 [003c]
+  RandSeed after the clock agrees: 0xed699511, 8 draws past SEED, all the rot's camp "Rots..." (177e:156e's camp shape: one draw
+  per character of the slow text, one for the speed's wait; `cok_dark_queen_camp_say`). The underwater case (0x95) has no flow: its set-up (SAVE 1 [003c]
   before COMBAT, then BALTHIR's strike) was not run on the box, so it is repo-tested only.

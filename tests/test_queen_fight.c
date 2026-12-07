@@ -12771,6 +12771,43 @@ static void test_timers_rot(void)
     battle_clear();
 }
 
+/* 78e4:37aa in camp (mode not 5): "Rots..." in the camp's shape (177e:156e: dark_queen.c's cok_dark_queen_camp_say), whose
+ * slow text draws one random(1000) per character and whose wait draws one: 8 draws for "Rots..." (the flow timers measured
+ * RandSeed 0x3039 -> 0xed699511, 8 steps of 2102:0234). COK's camp say (cok_arena_say outside a battle) draws none. The
+ * death outside a battle stops, cited (the kill's camp text). */
+static void test_timers_rot_camp(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 4;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 4);
+    cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA, 12);
+    cok_effect *e = cok_character_add_effect(a, 0xac, 0, 0x7f, true);
+    CHECK(e != NULL);
+    b_reset();
+    game.vm.abort = false; /* an earlier test's stop leaves it set */
+    /* The text's delay state (DS:ae65) as the harness has left it (a battle's setup clears it): one character printed
+     * draws while it is set. */
+    game.vm.seed = 0x3039;
+    CHECK(queen_print_window(&game, "X", 1, 0x11, 0x26, 0x16, 7, true));
+    bool slow = game.vm.seed != 0x3039;
+    game.vm.seed = 0x3039;
+    uint32_t want = 0x3039;
+    for (int k = 0; k < (slow ? 8 : 1); ++k) want = want * 0x6d25u + 1;
+    CHECK(cok_effects_remove(&game.effects, a, e, 0xac) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && (!slow || want == 0xed699511u));
+    cok_effect *n = cok_character_find_effect(a, 0xac);
+    CHECK(n != NULL && n->value == 0x5f && n->duration == 0xa8c0 && timers_charisma(a) == 10);
+    /* The last round in camp: the death's camp text is not ported, a stop. */
+    n->value = 0x3f;
+    b_reset();
+    CHECK(!cok_effects_remove(&game.effects, a, n, 0xac) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.error, "78e4:382a outside combat") != NULL);
+    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_STATUS) != 8);
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    battle_clear();
+}
+
 /* 78e4:1b0b (0x6e, the paladin's cures back): on a removal (flag 1) the holder's cures (+0x88, COK_FIELD_KNIGHT_TIER) are the
  * class 3 (paladin) level by 5, plus 1: level 12 gives 3. A run that is not a removal does nothing. */
 static void test_timers_cures(void)
@@ -15249,6 +15286,7 @@ int main(void)
     test_sea_regenerate();
     test_timers_mending();
     test_timers_rot();
+    test_timers_rot_camp();
     test_timers_cures();
     test_timers_water();
     /* part 37i: the BEHOLDER's rays and spells */
