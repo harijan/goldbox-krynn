@@ -519,6 +519,10 @@ typedef enum {
     /* part 38i: the side changes (dqk 7e76:09e8 and 78e4:227f, queen_effect.c's sides_*; no event lists hold them) */
     COK_FX_QUEEN_TURNCOAT,          /* 0x6b (7e76:09e8): the holder turns to the other side, both ways */
     COK_FX_QUEEN_BERSERK_SIDE,      /* 0x88 (78e4:227f): the turn to the other side in a battle, the removal clears it */
+    /* part 39b: the AURAK's revivals (queen_effect.c): the rising 0x98 and 0xa0 (one kind), the rage 0xa2 and the spent 0xa3 */
+    COK_FX_QUEEN_AURAK_RISES,       /* 0x98 (78e4:287d, ev 0x0d and 0x0e) and 0xa0 (78e4:2e60, ev 0x0d): the AURAK put back */
+    COK_FX_QUEEN_AURAK_RAGE,        /* 0xa2 (78e4:30a9, ev 0x0a): the attack roll and the two armour bytes 2 more */
+    COK_FX_QUEEN_AURAK_SPENT,       /* 0xa3 (78e4:30c2): a flag-1 removal only: the spent AURAK's adds and removals */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
