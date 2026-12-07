@@ -244,7 +244,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
-                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder")
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
+                 "gorgon")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -9521,6 +9522,54 @@ def sea_sting(v, work, glb, opts):
         print(f"eclplay (sea sting, {k} keys) ends {p['last']!r}", flush=True)
 
 
+# Part 38c's flow gorgon: two GORGONs (MONCHA 20, seven LOAD MONSTERs in ECL.GLB) on the open ground, E at every party menu
+# (undead_b_original). The breath's values (0xcb of records 6 and 7, GORGON 1 and 2) and the stoned members (status 7, 0 hit
+# points) at 2, 5 and 7 E, measured in the original (DOSBox-X, 2026-12-07, probe breath 20 8; RandSeed draws past the first
+# menu). At 2 E GORGON 2 breathes first (its value 4 to 3) and stones TIMASALIN (1) and BALTHIR (3); at 5 E GORGON 1 breathes
+# (4 to 3) and stones WALKER (5) too; at 7 E GORGON 1's value drops to 2 with no new victim (which path: see the port's
+# comment, not measured). The 0xcb node's minutes run 255, 254, 253 with the rounds (not compared: the chains agree).
+GORGON_MONCHA = 20                        # MONCHA 20, GORGON (LOAD MONSTER x7 in the scripts)
+GORGON_COUNTS = (2, 5, 7)                 # E typed before the menus compared
+GORGON_DRAWS = {2: (47, 0xB84994E9), 5: (98, 0x4F150F74), 7: (113, 0x53EF25E7)}    # RandSeed draws and seed there
+GORGON_BREATH = 0xCB                      # the stone breath's effect (value: the uses left)
+GORGON_RECORDS = (6, 7)                   # GORGON 1 and 2's records
+GORGON_VALUES = {2: (4, 3), 5: (3, 3), 7: (2, 3)}                                   # the breath's values by GORGON
+GORGON_STONED = {2: (1, 3), 5: (1, 3, 5), 7: (1, 3, 5)}                             # the party's stoned members
+STATUS_STONE = 7                          # the status word of a member killed by the breath (cok_combat_kill's 7)
+
+
+def gorgon(v, work, opts):
+    """Part 38c's flow gorgon: the original's menus after 2, 5 and 7 E (undead_b_original, E at each party menu) against
+    eclplay's stops after the same E (melee_port): RandSeed, records, blocks, turn list, effect chains and screen; the
+    breath's values (GORGON_VALUES) and the stoned members (GORGON_STONED) in the original."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GORGON_MONCHA)))
+    o = undead_b_original(work, patched, "gorgon", GORGON_COUNTS, opts.verbose)
+    first = o["menu"]
+    for k in GORGON_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the GORGONs' fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"gorgon-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, first["seed"])
+        want_draws, want_seed = GORGON_DRAWS[k]
+        v.check((draws, s["seed"]) == (want_draws, want_seed), f"the original's RandSeed at {tag} is {want_draws} draws "
+                f"past the first menu, at {want_seed:#x}", f"{draws} draws, {s['seed']:#x}")
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        stoned = tuple(i for i in range(PARTY) if rec_byte(s["records"][i], HIT_POINTS) == 0
+                       and int.from_bytes(bytes.fromhex(s["records"][i])[STATUS_AT:STATUS_AT + 2], "little") == STATUS_STONE)
+        v.check(stoned == GORGON_STONED[k], f"the members stoned by the breath at {tag} in the original are "
+                f"{GORGON_STONED[k]}", f"{stoned}")
+        values = tuple(n[2] for r in GORGON_RECORDS for n in s["chains"][r] if n[0] == GORGON_BREATH)
+        v.check(values == GORGON_VALUES[k], f"the breath's values (records {GORGON_RECORDS}) at {tag} in the original are "
+                f"{GORGON_VALUES[k]}", f"{values}")
+        print(f"eclplay (gorgon, {k} E) ends {p['last']!r}", flush=True)
+
+
 def sea(v, work, opts):
     """Part 37h's flow sea: the eye's fight (sea_eye), the acid on a strike at the anemone (sea_anemone), the anemone's own
     blow (sea_sting) and the troll's regeneration (sea_troll), each against eclplay."""
@@ -9686,6 +9735,8 @@ def main():
         sea(v, work, opts)
     if "beholder" in flows:
         beholder(v, work, opts)
+    if "gorgon" in flows:
+        gorgon(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
