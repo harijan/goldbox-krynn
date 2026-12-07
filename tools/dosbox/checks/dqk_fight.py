@@ -244,7 +244,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
-                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder")
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
+                 "timers")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -860,6 +861,62 @@ def timer(v, work, opts):
             "the original's stats after ten minutes: ROARK strength 18/99, WALKER intelligence 12 "
             "and wisdom 16", " ".join(f"{m}: " + " ".join(f"{k:#x} {val:#x}" for k, val in
                                        stats[m].items()) for m in stats))
+
+
+
+# The timers flow (part 38d, camp): ROARK's nodes 0 and 1 and WALKER's 0 and 1 rewritten to the four timers, one minute each:
+# ROARK 0x3e (value 0xff, flag 1: the constitution's) and 0xd7 (0xff, 1: the MUMMY's disease), WALKER 0xac (value 0x7f, 1: the
+# rot) and 0x6e (value 0, 1: the paladin's cures). Their members at full hit points (TIMERS_CHANGES: no heal text, which a
+# camp stops at), WALKER's charisma 12. ECL_CLOCK 1 2 (ten minutes) removes ROARK's 0x26 (5 minutes) and the four timers:
+# 0x3e and 0xd7 are re-added (60 minutes and 0x3840), WALKER's 0xac is said and re-added (value 0x5f, 0xa8c0), 0x6e goes with
+# no re-add (WALKER is no paladin: +0x88 1). Measured by the implementer (2026-12-07): see the flow's checks.md entry.
+TIMERS_REWRITE = {4: {0: (0x3E, 1, 0xFF, 1), 1: (0xD7, 1, 0xFF, 1)},
+                  5: {0: (0xAC, 1, 0x7F, 1), 1: (0x6E, 1, 0, 1)}}
+TIMERS_CHANGES = {4: {}, 5: {0x83: 12}}
+TIMERS_BEFORE = {4: [0x3E, 0xD7, 0x2F], 5: [0xAC, 0x6E]}   # the chains the rewrite leaves (ROARK's node 2 is 0x2F)
+TIMERS_AFTER = {4: [0x2F, 0x3E, 0xD7], 5: [0xAC]}           # after ten minutes (the re-added nodes; 0x2F stays)
+TIMERS_CHARISMA = 10                                         # WALKER's charisma after the rot's 2 less
+TIMERS_CURES = 1                                             # WALKER's +0x88: not a paladin, 0 / 5 + 1
+
+
+def timers(v, work, opts):
+    """The timers' flow, part 38d: the camp's clock (ECL_CLOCK 1 2) with the four timers of TIMERS_REWRITE set on the
+    members. The original's chains before and after (ids and the nodes), WALKER's charisma and cures, and eclplay's run
+    of the same block against them: the chains (--effects), the records (members 4 and 5, pointers masked), the clock's
+    variables and RandSeed."""
+    import dqk_modify  # noqa: E402
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(timer_block()))
+    qsv = dqk_modify.modified(TIMERS_REWRITE, TIMERS_CHANGES)
+    o = timer_original(work, patched, qsv, opts.verbose)
+    before = {m: [node[0] for node in o["before"][m]] for m in (4, 5)}
+    after = {m: [node[0] for node in o["chains"][m]] for m in (4, 5)}
+    v.check(before == TIMERS_BEFORE, "the timers' chains before the clock: ROARK 3E D7 2F, WALKER AC 6E",
+            f"original {before}")
+    v.check(after == TIMERS_AFTER, "the original's chains after ten minutes: ROARK 3E and D7 re-added (2F stays), WALKER "
+            "AC re-added and 6E gone", f"original {after}")
+    orig = [bytes.fromhex(raw) for raw in o["records"]]
+    v.check(orig[5][0x83] == TIMERS_CHARISMA and orig[5][0x88] == TIMERS_CURES,
+            "WALKER's charisma after ten minutes is 10 (the rot) and his cures +0x88 are 1 (no paladin level) in the original",
+            f"charisma {orig[5][0x83]}, cures {orig[5][0x88]}")
+    base = work / "port-timers"
+    variables, last = port(work, patched, name="timers", typed="\\r", entry=saved_entry(work, qsv),
+                           records=base.with_suffix(".records"), state=base.with_suffix(".state"),
+                           effects=base.with_suffix(".effects"))
+    chains_agree(v, o["chains"], base.with_suffix(".effects"), " (timers)")
+    v.check(len(variables) == dqk_ecl.VARIABLES and variables[4:11] == o["variables"][4:11],
+            "the clock's variables (5-11) agree after ECL_CLOCK 1 2 (timers)",
+            f"eclplay {list(variables[4:11])} the original {list(o['variables'][4:11])}")
+    state = base.with_suffix(".state").read_text().splitlines() \
+        if base.with_suffix(".state").exists() else []
+    v.check(state[1:2] == [f"seed {o['seed']:08x}"], "RandSeed after the clock is the original's (timers)",
+            f"original {o['seed']:#x}, eclplay {state[1:2]}")
+    data = base.with_suffix(".records").read_bytes() if base.with_suffix(".records").exists() else b""
+    ported = [data[i:i + L.RECORD].hex() for i in range(0, len(data) - 3, L.RECORD)]
+    for m in (4, 5):
+        v.check(len(ported) == len(o["records"]) and masked(ported[m]) == masked(o["records"][m]),
+                f"member {m}'s record after the clock agrees with the original's (pointers masked, timers)",
+                f"{len(ported)} records against {len(o['records'])}")
 
 
 def load_run(v, work, opts, flow, difficulty, ready=None):
@@ -9564,6 +9621,8 @@ def main():
         icons(v, work, opts)
     if "timer" in flows:
         timer(v, work, opts)
+    if "timers" in flows:
+        timers(v, work, opts)
     if "dispatch" in flows:
         dispatch(v, work, opts)
     if "keys" in flows:
