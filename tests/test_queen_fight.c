@@ -17224,6 +17224,15 @@ static void test_blast_explodes(void)
     CHECK(cok_character_find_effect(a, 0x35) != NULL && cok_character_find_effect(b, 0x35) != NULL);
     CHECK(cok_character_find_effect(d, 0x35) == NULL && cok_character_find_effect(c, 0x35) == NULL);
     CHECK(LOGGED("is stunned") && !LOGGED("gets zapped"));
+    /* A target already stunned (0x35) keeps one node of it: the stun is not added twice. */
+    blast_fight(&h, &a, &b, &c, &d);
+    CHECK(cok_character_add_effect(b, 0x35, 0, 0xff, false) != NULL);
+    sea_fail(b);
+    e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    int stuns = 0;
+    for (cok_effect *x = b->effects; x != NULL; x = x->next) stuns += x->id == 0x35;
+    CHECK(stuns == 1);
     /* With 0xbf held: 16d8 (at least 16 each). */
     blast_fight(&h, &a, &b, &c, &d);
     CHECK(cok_character_add_effect(h, 0xbf, 0, 0, false) != NULL);
@@ -17256,6 +17265,10 @@ static void test_blast_flag0(void)
     CHECK(!LOGGED("explodes!") && cok_field_u8(R->character, h->record, COK_FIELD_ACTIVE) == 1);
     CHECK(cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 0 && blast_hp(a) == 60 && blast_hp(b) == 60);
     CHECK(cok_character_find_effect(a, 0x35) == NULL && cok_character_find_effect(b, 0x35) == NULL);
+    /* Run without removing (cok_effects_run passes removing 0): the handler does nothing, the node is kept. */
+    e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL && cok_effects_run(&game.effects, h, 0xa6, e) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("explodes!") && cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 0 && blast_hp(a) == 60);
     battle_clear();
 }
 
