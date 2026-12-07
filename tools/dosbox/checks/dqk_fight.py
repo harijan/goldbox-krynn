@@ -244,7 +244,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
-                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder")
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder", "worn")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -9531,6 +9531,53 @@ def sea(v, work, opts):
     sea_troll(v, work, glb, opts)
 
 
+# Part 38b, the flow worn: the worn items' and the spells' guards that a BALTHIR strike can reach, against the original:
+# - dispel (0x20, Dispel Evil, 7e76:028c): BALTHIR's node 1 = (0x20, 0, 0xff, 0), his strike at FIRE MINION 2 (MONCHA 70, record
+#   7) by Aim's Target. Measured 2026-12-07 (probe38.py): WALKER's menu 6 draws past BALTHIR's (RandSeed 0x35e90ff0), FIRE MINION 2
+#   27 -> 20 (its blow), nothing dispelled: the save made or the target not evil; both say "resists dispel evil". Without 0x20 the
+#   strike is 4 draws (0x1ad549da): the two more are the save.
+# - terrified (0x78, 78e4:20ab): BALTHIR's node 1 = 0x78, his strike at SHARKMAN 2 (record 7): the damage 2 less than the plain
+#   strike's 7, so SHARKMAN 2 loses 5 (the roll 2 worse). Measured here against the original (WORN_TERRIFIED_HP).
+# The speed (0x4a), displacement (0x59), blink (0x25) and the guards 0x3d, 0x45, 0x4e, 0x3f have no cheap fixture: repo tests only.
+WORN_MINION = 70                     # MONCHA 70, FIRE MINION (LOAD MONSTER x5), as the golem flows
+WORN_MINION_2 = 7                    # the record of FIRE MINION 2 (the second monster: CAST_SHARKMAN_2's record)
+WORN_DISPEL_DRAWS = (6, 0x35E90FF0)  # WALKER's menu: 6 draws past BALTHIR's first menu, at RandSeed 0x35e90ff0
+WORN_DISPEL_HP = (0x1B, 0x14)        # FIRE MINION 2: 27 -> 20 (the strike; nothing dispelled)
+WORN_TERRIFIED_HP = (0x4E, 0x49)     # SHARKMAN 2 (record 7): measured 0x4e -> 0x49 in the original (the strike, 5 less)
+
+
+def worn_dispel(v, work, minion, opts):
+    """BALTHIR's strike with Dispel Evil (0x20) at FIRE MINION 2: the next menu's draws and FIRE MINION 2's hit points
+    (checked in the original and against eclplay by mages_strike)."""
+    first, s = mages_strike(v, work, minion, opts, "dispel", {CAST_BALTHIR: {1: (0x20, 0, 0xFF, 0)}},
+                            "BALTHIR's strike with Dispel Evil 0x20 (FIRE MINION 2)")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == WORN_DISPEL_DRAWS, f"the original's RandSeed at WALKER's menu is {WORN_DISPEL_DRAWS[0]} draws "
+            f"past BALTHIR's, at {WORN_DISPEL_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][WORN_MINION_2], HIT_POINTS), rec_byte(s["records"][WORN_MINION_2], HIT_POINTS))
+    v.check(hp == WORN_DISPEL_HP, f"FIRE MINION 2's hit points go from {WORN_DISPEL_HP[0]:#x} to {WORN_DISPEL_HP[1]:#x} (the "
+            "strike; nothing dispelled) in the original", f"{hp[0]:#x} -> {hp[1]:#x}")
+
+
+def worn_terrified(v, work, sharkmen, opts):
+    """BALTHIR's strike at SHARKMAN 2 while terrified (0x78 on his node 1): SHARKMAN 2's hit points after the strike."""
+    first, s = mages_strike(v, work, sharkmen, opts, "terrified", {CAST_BALTHIR: {1: (0x78, 0, 0xFF, 0)}},
+                            "BALTHIR's strike while terrified (0x78, SHARKMAN 2)")
+    hp = (rec_byte(first["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp == WORN_TERRIFIED_HP, f"SHARKMAN 2's hit points go from {WORN_TERRIFIED_HP[0]:#x} to {WORN_TERRIFIED_HP[1]:#x} "
+            "while BALTHIR is terrified, in the original", f"{hp[0]:#x} -> {hp[1]:#x}")
+
+
+def worn(v, work, opts):
+    """Part 38b's flow worn: Dispel Evil on a strike at FIRE MINION 2 (worn_dispel), terrified on a strike at SHARKMAN 2
+    (worn_terrified), each against eclplay."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    sharkmen = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    minion = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=WORN_MINION)))
+    worn_dispel(v, work, minion, opts)
+    worn_terrified(v, work, sharkmen, opts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -9686,6 +9733,8 @@ def main():
         sea(v, work, opts)
     if "beholder" in flows:
         beholder(v, work, opts)
+    if "worn" in flows:
+        worn(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
