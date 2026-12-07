@@ -247,7 +247,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
                  "worn", "weapons",
                  "timers", "gorgon", "throes", "aurak",
-                 "blast")
+                 "blast",
+                 "qclouds")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8012,12 +8013,14 @@ def undead_b_wait(box, traps, where):
     raise cokbox.BoxError(f"the original's trap at {where} is not reached after {TAIL_SECONDS} s")
 
 
-def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E", data=None):
+def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E", data=None, typed_at=None, extra=None):
     """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
     given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen, and with ITEMS
     each record's item list (drop_list). FIRST is the keys typed at the first menu (E by default; part 37h's strike types
-    AIM_TARGET_KEYS there, counted as one). DATA, if given, is the saved game (dqk_modify's, part 39c). Returns the first
-    menu and the states by count."""
+    AIM_TARGET_KEYS there, counted as one). DATA, if given, is the saved game (dqk_modify's, part 39c). TYPED_AT, if given,
+    is {count: keys} typed instead of E at the menu after that count (part 39d: a pending cast's End and Aim keys, counted as
+    one); EXTRA(box), if given, is read into each state (part 39d: the cloud list). Returns the first menu and the states by
+    count."""
     files = L.files(patched) if data is None else {**L.files(patched), "SAVE/SAVGAMA.QSV": data}
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
                     files=files) as box:
@@ -8044,6 +8047,8 @@ def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E
             if verbose:
                 print(f"  {tag}: menu after {typed} E, {sel}, seed {box.ds_dword(L.DS_SEED):#x}", flush=True)
             st = stop_state(box) if typed in counts else None
+            if st is not None and extra is not None:
+                st.update(extra(box))
             if st is not None and items:
                 st["items"] = [drop_list(box, seg * 16 + off + 8) for (seg, off), _ in L.records(box)]
             L.untrap(box, t_menu)
@@ -8054,7 +8059,7 @@ def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E
                 if typed == max(counts):
                     break
             t_menu = arm(box, handle, MENU)
-            box.keys("E")
+            box.keys((typed_at or {}).get(typed, "E"))
             typed += 1
         L.untrap(box, t_comp)
     return dict(menu=menu, stops=out)
@@ -9977,6 +9982,107 @@ def blast(v, work, opts):
         blast_case(v, work, wild, opts, name)
 
 
+# Part 39d (step 4, the cloud list): the cloud spells' lay (queen_cloud.c's queen_cloud_lay, 7fd8:09c4) and the round's aging
+# (queen_clouds_age, 148f:2817 and 2766), cast by BALTHIR (his first memorised byte, +0xce) on the open ground, E at every other
+# party menu, against eclplay's stops after the same keys (counted as undead_b_original counts them: the keys at a menu are one).
+# The original runs every case to its end (measured 2026-12-07); the earlier "box exit" (OSError 5) was DOSBox-X's -time-limit
+# (cokbox's timeout, in the game's seconds: a turbo box runs them about seven times faster) ending the box while the flows waited
+# for a trap that the keys never reached (Stinking Cloud's cursor out of range: no Target; Cloud Kill and Blade Barrier begin
+# casting at C, C, so their Aim comes at a later turn). Cursor steps are Manual's, from BALTHIR's cell (29, 14).
+#   stinking: C, C (the Aim at once), Manual, three Up and one Left, Target: the cell (28, 11), four cells 0x1d, rounds 2 (the
+#     caster level 2, BALTHIR's mage level); rounds 1 after round 0's end, gone after round 1's (the cells back: 0x45 0x45 0x44 0x44).
+#   cloudkill: C, C (begins casting: WALKER's menu), E, then at BALTHIR's Aim Manual, two Down, Target: (29, 16), nine cells 0x1c
+#     but cell 5 (28, 17: terrain 0x24, a wall) kept and not covered; rounds 2, then 1, then gone.
+#   blade: C, C, E at three menus, then at BALTHIR's Aim (his later turn: the casting time) Manual, two Down, Target: (29, 16),
+#     four cells 0x1b, level 10 (his cleric level), rounds 30 (three times); 29 after round 0's end.
+QCLOUD_CASES = {
+    # name: (spell, first keys, {count: keys instead of E}, counts compared, the cell, level, kind, covered 1-9, saved 1-9,
+    #        {count: rounds, None for gone})
+    "stinking": (0x22, "CCM\\^\\^\\^\\<T", {}, (1, 6, 12), (28, 11), 2, 0x1D,
+                 (1, 1, 1, 1, 0, 0, 0, 0, 0), (0x45, 0x45, 0x44, 0x44, 0, 0, 0, 0, 0), {1: 2, 6: 1, 12: None}),
+    "cloudkill": (0x5B, "CC", {2: "M\\v\\vT"}, (3, 7, 13), (29, 16), 2, 0x1C,
+                  (1, 1, 1, 1, 0, 1, 1, 1, 1), (0x45, 0x45, 0x44, 0x45, 0x24, 0x45, 0x25, 0x45, 0x45), {3: 2, 7: 1, 13: None}),
+    "blade": (0x65, "CC", {4: "M\\v\\vT"}, (5, 7), (29, 16), 10, 0x1B,
+              (1, 1, 1, 1, 0, 0, 0, 0, 0), (0x45, 0x45, 0x44, 0x45, 0, 0, 0, 0, 0), {5: 30, 7: 29}),
+}
+QCLOUD_NODE = 0x21                            # a node of the cloud list DS:c2d6 (+4 next, +8 + k saved, +0x12 + k covered)
+
+
+def qcloud_clouds(box):
+    """The cloud list DS:c2d6, head first: each node's 0x21 bytes as hex (probe39's clouds)."""
+    out, ptr = [], L.far(box, 0xC2D6)
+    while ptr is not None and len(out) < 40:
+        raw = L.read_far(box, ptr, QCLOUD_NODE)
+        out.append(raw.hex())
+        seg, off = int.from_bytes(raw[6:8], "little"), int.from_bytes(raw[4:6], "little")
+        ptr = None if seg == off == 0 else (seg, off)
+    return dict(clouds=out)
+
+
+def qcloud_cells(cell, cells):
+    """The cells 1 to CELLS of a cloud at CELL (DS:6341's order: the centre, east, south-east, south, then round from south-west)."""
+    steps = ((0, 0), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
+    return [(cell[0] + dx, cell[1] + dy) for dx, dy in steps[:cells]]
+
+
+def qcloud_case(v, work, wild, opts, name):
+    """One case: the original's cloud node and map at each count (the lay, the rounds at the round's ends, the cells back once it
+    goes), and eclplay's stop after the same keys against the original's (RandSeed, records, blocks, turn list, effect chains,
+    the whole map)."""
+    spell, first, typed_at, counts, cell, level, kind, covered, saved, rounds = QCLOUD_CASES[name]
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: spell}})
+    o = undead_b_original(work, wild, f"qclouds-{name}", counts, opts.verbose, first=first, data=save, typed_at=typed_at,
+                          extra=qcloud_clouds)
+    entry = saved_entry(work / f"qclouds-{name}-save", save)
+    m0 = o["menu"]["seed"]
+    footprint = qcloud_cells(cell, 9 if spell == 0x5B else 4)
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name} case, the menu after {k} keys"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        cells = bytes.fromhex(s["field"]["cells"])
+        on_map = [cells[y * 50 + x] for x, y in footprint]
+        if rounds[k] is None:
+            v.check(s["clouds"] == [], f"the original's cloud list is empty at {tag} (the cloud has gone)", s["clouds"])
+            v.check(on_map == list(saved[:len(footprint)]), f"the cloud's cells are the terrain kept at {tag} in the original",
+                    [hex(c) for c in on_map])
+        else:
+            node = bytes.fromhex(s["clouds"][0]) if len(s["clouds"]) == 1 else bytes(QCLOUD_NODE)
+            v.check(len(s["clouds"]) == 1, f"the original's cloud list holds one node at {tag}", len(s["clouds"]))
+            got = ((node[0x1C], node[0x1D]), node[0x1F], node[0x1E], node[0x20])
+            v.check(got == (cell, level, rounds[k], kind), f"the original's node at {tag} is at {cell}, level {level}, rounds "
+                    f"{rounds[k]}, kind {kind:#x}", got)
+            v.check(tuple(node[0x13:0x1C]) == covered and tuple(node[9:0x12]) == saved,
+                    f"the original's node covers {covered} and keeps {[hex(c) for c in saved]} at {tag}",
+                    (tuple(node[0x13:0x1C]), [hex(c) for c in node[9:0x12]]))
+            v.check(on_map == [kind if c else t for c, t in zip(covered, saved)][:len(footprint)],
+                    f"the covered cells are {kind:#x} on the original's map at {tag}, the others their terrain",
+                    [hex(c) for c in on_map])
+        keys = first + "".join(typed_at.get(j, "E") for j in range(1, k))
+        p = command_port(work, wild, f"qclouds-{name}-{k}", keys, entry=entry, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, m0)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        path = p["base"].with_suffix(".field")
+        ported = parse_field(path)[3] if path.exists() else None
+        v.check(ported == s["field"]["cells"], f"eclplay's whole map at {tag} is the original's",
+                "no file" if ported is None else "differs: " + " ".join(
+                    f"({i % 50}, {i // 50}) {s['field']['cells'][2 * i:2 * i + 2]} {ported[2 * i:2 * i + 2]}"
+                    for i in range(len(ported) // 2) if ported[2 * i:2 * i + 2] != s["field"]["cells"][2 * i:2 * i + 2]))
+        print(f"eclplay (qclouds, {name}, {k} keys) ends {p['last']!r}", flush=True)
+
+
+def qclouds(v, work, opts):
+    """Part 39d's flow qclouds: Stinking Cloud, Cloud Kill and Blade Barrier laid by BALTHIR on the open ground and aged at the
+    round's ends (QCLOUD_CASES), each against eclplay's stops after the same keys."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    for name in QCLOUD_CASES:
+        qcloud_case(v, work, wild, opts, name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -10146,6 +10252,8 @@ def main():
         aurak(v, work, opts)
     if "blast" in flows:
         blast(v, work, opts)
+    if "qclouds" in flows:
+        qclouds(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
