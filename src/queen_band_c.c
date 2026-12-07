@@ -703,7 +703,7 @@ static bool listed_effect(const cok_character *t, const cok_effect *node)
  * The chance is 50; 5 a level above (lv over of) with 50 more; below, 2 a level that DS:c7e5 is above lv, a byte (the subtraction
  * wraps: the int formula cast to a byte is the same). DS:c7e5 is read only below, and it is the stale byte: the last effect level
  * this cast tried (stale), or, when it tried none, a byte an earlier spell left, which the port does not keep: a cited stop
- * (not yet ported). The roll: a d100 at or under the chance takes the cloud. */
+ * (undefined, as Death Knights' dk_dispelled; user decision 4). The roll: a d100 at or under the chance takes the cloud. */
 static bool dispelc_taken(cok_adventure *game, uint8_t lv, uint8_t of, int stale, bool *taken)
 {
     uint8_t chance = 50;
@@ -711,9 +711,8 @@ static bool dispelc_taken(cok_adventure *game, uint8_t lv, uint8_t of, int stale
         chance = (uint8_t)((lv - of) * 5 + 50);
     } else if (lv < of) {
         if (stale < 0)
-            return cok_adventure_not_yet(game, "Dispel Magic's clouds past an unknown DS:c7e5",
-                                         "dqk 7fd8:10d9 reads DS:c7e5, which an earlier spell left (Enlarge 02fd, Sleep 061c, "
-                                         "Death Spell 3140)");
+            return undefined(game, "dqk 7fd8:10d9 reads DS:c7e5, which an earlier spell left (Enlarge 02fd, Sleep 061c, "
+                                   "Death Spell 3140): Dispel Magic tries a cloud above its caster's level with no effect tried");
         chance = (uint8_t)(50 - 2 * (stale - lv));
     }
     *taken = cok_dice(&game->vm.seed, 1, 100) <= chance;

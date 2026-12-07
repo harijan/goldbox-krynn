@@ -8281,7 +8281,7 @@ static void test_dispelc_taken(void)
     game.combat.cells[10][10] = 0x1d;
     p = dispelc_cloud(10, 10, 0x1d, 5);
     log_text[0] = '\0';
-    CHECK(dispelc_run(a, 10, 10, seed_from(1, (const unsigned[]){100, 71, 100})) && game.combat.clouds == p);
+    CHECK(dispelc_run(a, 10, 10, seed_from(1, (const unsigned[]){100, 71, 71})) && game.combat.clouds == p);
     CHECK(p->age == 5 && p->next == NULL && game.combat.cells[10][10] == 0x1d && !LOGGED("The air clears"));
     qcloud_reset();
     battle_clear();
@@ -8325,6 +8325,26 @@ static void test_dispelc_cells(void)
     battle_clear();
 }
 
+/* Part 39f (7fd8:1271-13b2): the walk draws for every matching cell, a node already taken (rounds 0xff) included: 1358 marks it
+ * and nothing skips it. A Stinking Cloud of level 5 at (10, 10) with its four cells 0x1d on the map (10, 10), (11, 10), (11, 11),
+ * (10, 11), Dispel Magic at (10, 10) by a caster of level 9 (chance 70): the walk reaches the node from the neighbours east (k 2),
+ * south-east (3), south (4) and the spell's own cell (8): four draws. The first takes it (a roll of 70 or under); the other three
+ * still draw. The node goes, its cells back, and the bar's "The air clears a little..." draws once more (177e:153c). */
+static void test_dispelc_again(void)
+{
+    qcloud_reset();
+    cok_character *a = holds_caster();
+    c4_level(a, 9);
+    dispelc_cloud(10, 10, 0x1d, 5);
+    game.combat.cells[10][10] = game.combat.cells[10][11] = game.combat.cells[11][11] = game.combat.cells[11][10] = 0x1d;
+    uint32_t seed = seed_from(1, (const unsigned[]){100, 1, 70}), want = seed;
+    for (unsigned n = 0; n < 5; ++n) cok_dice(&want, 1, 100); /* the walk's four, the notice's one */
+    CHECK(dispelc_run(a, 10, 10, seed) && game.vm.seed == want && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && game.combat.cells[11][11] == COK_COMBAT_FLOOR);
+    qcloud_reset();
+    battle_clear();
+}
+
 /* Part 39f (7fd8:10d9's stale DS:c7e5): a cloud of level 7 at (10, 10) (0x1d) against a caster of level 3 is a chance of
  * 50 - 2 * (c7e5 - 3), c7e5 the stale byte: the last effect level this cast tried. A target holding an effect of value 5 is
  * tried first (its chance is 46 too, its d100 of 100 keeps it); so the stale is 5 and the cloud's chance 46, not 42 (the
@@ -8355,7 +8375,7 @@ static void test_dispelc_stale(void)
     set_targets(a, 0x2e, (cok_character *[]){t}, 1);
     game.spell_x = 10;
     game.spell_y = 10;
-    game.vm.seed = seed_from(2, (const unsigned[]){100, 100, 100, 100, 47, 100});
+    game.vm.seed = seed_from(2, (const unsigned[]){100, 100, 100, 100, 47, 47});
     CHECK(c4_run(0x2e) && c4_count(t, 0x0d) == 1 && game.combat.clouds == p && p->age == 5);
     qcloud_reset();
     battle_clear();
@@ -8366,7 +8386,7 @@ static void test_dispelc_stale(void)
     game.combat.cells[10][10] = 0x1d;
     p = dispelc_cloud(10, 10, 0x1d, 7);
     game.vm.seed = 5;
-    CHECK(!dispelc_run(a, 10, 10, 5) && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "7fd8:10d9") != NULL);
+    CHECK(!dispelc_run(a, 10, 10, 5) && game.vm.status == COK_ECL_UNDEFINED && strstr(game.error, "7fd8:10d9") != NULL);
     CHECK(game.vm.seed == 5 && game.combat.clouds == p && p->age == 5);
     game.vm.status = COK_ECL_OK;
     game.error[0] = '\0';
@@ -18456,6 +18476,7 @@ int main(void)
     test_band_c7_dispel_clouds();
     test_dispelc_taken();
     test_dispelc_cells();
+    test_dispelc_again();
     test_dispelc_stale();
     test_dispelc_kinds();
     test_band_c7_door();
