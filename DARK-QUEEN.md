@@ -211,7 +211,7 @@ added during play, by spells, attacks, items or other effects.
 | 36 | The dragons and their heads (breath on event 0x0e: `7e76:12a1`, `0ebf`, `10ab`; the fear 0x49), the mages (THENOL, MINOTAUR, DARK WIZARD), the draconians' living powers, BAKALI | 0x49 0x54 0x55 0x5a 0x5b 0x60 0x79 0x7a 0x7b 0x97 0xa5 0xb4 0xbb 0xc0 0xc7 0xcc | 12, ~2.3 KB |
 | 37 | The other monsters: sea (worm, snake, squid, eye, anemone), fire (elemental, minion, fireshadow, giant mage), IRON GOLEM, UMBER HULK, OTYUGH, WHISPER SPIDER, BEHOLDER, SHAMBLING MOUND, BLACK PUDDING, DISIR, GAS SPORE, 2 HEADED TROLL; also the three no script loads | 0x3c 0x40 0x46 0x4c 0x4f 0x56 0x5d 0x61 0x6c 0x70 0x75 0x7d 0x85 0x86 0x87 0xa1 0xad 0xae 0xaf 0xb0 0xb5 0xb6 0xb8 0xba 0xc1 0xc5 0xc6 0xc9 0xca 0xcd 0xce 0xd0 0xd1 0xd3 0xd4 | 35, ~5.4 KB |
 | 38 | Added during play: spells' lasting effects (Blink, Minor Globe, Invisibility to Animals, Dispel Evil), the power-0 items' effects (Hoopak, Dragonlance, Dragon Slayer, vorpal blade, Mace of Disruption, cloak, boots, stone, ring), the GORGON's breath (added by its 0xc3), the timers (constitution, the MUMMY's rot, the paladin's cure), the water (0x95); 18 ids no shipped data adds | 0x20 0x25 0x3a 0x3d 0x3e 0x3f 0x41 0x43 0x45 0x4a 0x4b 0x4e 0x50 0x51 0x52 0x59 0x63 0x68 0x6b 0x6e 0x71 0x72 0x73 0x74 0x78 0x7f 0x81 0x82 0x83 0x88 0x8b 0x91 0x93 0x95 0xac 0xc8 0xcb 0xd6 0xd7 | 39, ~5.2 KB (0x7f's 126 bytes already ported as the item power) |
-| 39 | Event 0x0d's list (on a death) joins the clouds and the pending lists already planned for part 39: the draconians' death throes (0x9a, 0xbc, 0xbd are the pending-list stop's), the AURAK's death chain (0x98 and 0xa0 add 0xa2 0xa3 0xa6 0xa7), the stinking cloud's 0x1e (added only by the cloud square `148f:12ab`) | 0x1e 0x98 0x99 0x9a 0x9c 0xa0 0xa2 0xa3 0xa6 0xa7 0xbc 0xbd | 12, ~3.7 KB |
+| 39 | The deaths: the draconians' death throes and their pending lists (0x9a 0xbc 0xbd: `148f:2ab8`, `2c4f`, `2d9b`), the AURAK's revivals, blast and zap (0x98 0xa0 0xa2 0xa3 0xa6 0xa7), the KAPAK's acid pools (0x9c), the lost weapon (0x99, no shipped source); the clouds: the cloud spells' lay `7fd8:09c4` (owned by no part before), their aging `148f:2817`, the square test `148f:12ab` with the stinking cloud's cough 0x1e, Dispel Magic's clouds | 0x1e 0x98 0x99 0x9a 0x9c 0xa0 0xa2 0xa3 0xa6 0xa7 0xbc 0xbd | 12 ids and 9 routines, ~7.5 KB (the ids ~3.4 KB) |
 
 The sizes run from each routine to the next known handler, so they include any
 helpers in between. They are rough.
@@ -358,6 +358,37 @@ helpers in between. They are rough.
   signed min). 38d edits `tests/test_effect.c`'s 0x3e case, which expects
   the stop today. The full notes are in `.claude/scope/dqk-38/scope.md`.
 
+- **Part 39's sub-parts** (scoped 2026-12-07). Each id's source was found
+  first, as for part 38. The twelve ids are all the rows still
+  `COK_FX_MISSING`. Event 0x0d's list (a death: `148f:00d4` and the
+  goes-down path) holds the draconians' ids, so most of the part hangs off
+  a death. The cloud spells' lay `7fd8:09c4` (Stinking Cloud 0x22, Cloud
+  Kill 0x5b, Blade Barrier 0x65) joins the part: no part owned it, and
+  without it no cloud is ever laid. 0x99 has no source in the shipped data
+  (repo tests and a member's node, if the user agrees). The pending lists
+  run at the strike's after-slot guard (`52db:17a5`, measured), not at the
+  turn's tail. The KAPAK's pools (0x46) share the clouds' list (DS:c2d6) and
+  age with them. Measured in DOSBox-X: the death of a member holding 0x9a,
+  0xbc, 0xbd, 0x98, 0xa0, 0x99 or 0x9c (the draws, the RandSeed, the hit
+  points, the chains). The cloud lay could not be measured: the box exited.
+
+  | Sub-part | Ids, stops (event lists) | Routines, bytes | Flow's fixture |
+  | --- | --- | --- | --- |
+  | 39a `dqk-39a-throes`: the hooks, the pending lists, the death throes | 0x9a 0xbc 0xbd (0x0d); the stop `148f:2ab8, 2c4f, 2d9b` | `849a:000c`, `148f:2ab8` `2c4f` `2d9b`, `78e4:2b1e` `4147` `41a7`: 7, ~1.4 KB; three `cok_drawing` hooks (shared: golden-gated) | ROARK's node 2 = the id, at 1 hit point, struck to death by TIMASALIN |
+  | 39b `dqk-39b-aurak`: the AURAK's revivals | 0x98 (0x0d, 0x0e), 0xa0 (0x0d), 0xa2 (0x0a), 0xa3 (flag-1 removal) | `78e4:287d` `2e60` `30a9` `30c2`: 4, ~660 (`148f:26c1` reused) | ROARK's node 2 = 0x98 or 0xa0, struck to death |
+  | 39c `dqk-39c-blast`: the AURAK's blast and zap | 0xa6 (flag-1 removal), 0xa7 (0x0f) | `78e4:317f` `3441`: 2, ~1.1 KB | ROARK's node (0xa6, 1 minute, flag 1) at the round's end; (0xa7) at his turn |
+  | 39d `dqk-39d-qclouds`: the cloud spells and their aging | spells 0x22 0x5b 0x65 (the stop `7fd8:09c4`); the stop `148f:2817` | `7fd8:09c4`, `148f:2817` `2766`: 3, ~1.5 KB | BALTHIR's memorised cloud spell on an empty cell, E to the end |
+  | 39e `dqk-39e-qsquare`: the square test and the cough | 0x1e (0x0b, 0x0f); the stop `148f:12ab` | `148f:12ab`, `7e76:01fb`: 2, ~1.2 KB | the cloud spells cast on SHARKMEN |
+  | 39f `dqk-39f-dispel-clouds`: Dispel Magic on the clouds | the stop `7fd8:12cc` | `7fd8:114e`'s `1271-13b2`, `10d9`: ~450 | a cloud laid, then Dispel Magic on it |
+  | 39g `dqk-39g-acid`: the KAPAK's pools and the lost weapon | 0x9c (0x0d), 0x99 (0x0d) | `78e4:2d38` `2b7e` `2949`: 3, ~1.2 KB | ROARK's node 2 = 0x9c or 0x99, struck to death |
+
+  The order: 39a, 39b and 39c in parallel; b merged with c, then with a.
+  Then 39d. Then 39e, 39f and 39g in parallel from 39d's merge; e merged
+  with f, then g. Only 39a touches shared code (`adventure.h`, `round.c`,
+  `round.h`, `combat.h`, `rules.h`, `ai.c`), so only 39a needs the golden
+  gate, if the decisions go as recommended. The full notes are in
+  `.claude/scope/dqk-39/scope.md`.
+
 From part 37f (the GAS SPORE, 2026-12-06):
 
 - **Curing the spore's disease kills (measured).** Cure Disease and Heal remove 0xb9 with its flag-1 handler (`148f:017d`), which does not test the curing flag, so the holder dies ("dies from disease" after "is Cured"). The probe in the flow `spore` shows BALTHIR at 0 hit points, status 6, inactive. 0xb9 is ported in 37f, so part 38's list loses it.
@@ -464,9 +495,12 @@ From part 32 (spell band c, 2026-11-22):
   reached in real play: 0x38 appends its 0x19 at the end of the chain, so
   Dispel on a holder whose chain ends [.., 0x38, 0x19] stops. If a play-through
   meets it, measure the original before changing the stop.
-- **Dispel Magic's clouds** (part 39): besides the cited `7fd8:12cc`, `10d9`
-  reads `DS:c7e5` stale (Enlarge `02e8` writes it); `queen_band_c.c` keeps it
-  as an unused local `stale`.
+- **Dispel Magic's clouds** (part 39f): besides the cited `7fd8:12cc`, `10d9`
+  reads `DS:c7e5` stale when the caster's level is below the cloud's.
+  Its writers are Enlarge (`7fd8:02fd`), Sleep (`061c`), Dispel's own
+  loop over the targets' effects (`11b7`, the same cast) and Death Spell
+  (`3140`). `queen_band_c.c` keeps the loop's value as an unused local
+  `stale`.
 - **Event 9's list** holds 0x3f 0x4c 0x4f 0x5d, whose rows were
   still `COK_FX_MISSING`, so a Haste, Slow or other event-9 target holding one
   stopped. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
@@ -674,7 +708,7 @@ From part 36b (the dragons' steam, poison and lightning breath, 2026-12-06):
 From part 36f (the AURAKs' breath and bolt, 2026-12-06):
 
 - **36f: 0x97 is ported with repo tests only; no record reaches it.** Its only
-  removals are 0xa0's and 0xa3's (`148f:017d`, parts 39 and 38), and 017d runs
+  removals are 0xa0's and 0xa3's (`148f:017d`, both part 39's: 39b), and 017d runs
   a handler only for a flag-1 node; both AURAK holders' nodes are flag 0, and
   nothing re-adds 0x97 with flag 1. (Part 38's scoping found no item, save or
   MONCHA record with +0x37 0x97, and 0xa0 and 0xa3 move to part 39.) If an item turns up that carries it, or
