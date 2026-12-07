@@ -248,7 +248,9 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "worn", "weapons",
                  "timers", "gorgon", "throes", "aurak",
                  "blast",
-                 "qclouds")
+                 "qclouds",
+                 # part 39f
+                 "dispel_clouds")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -10083,6 +10085,80 @@ def qclouds(v, work, opts):
         qcloud_case(v, work, wild, opts, name)
 
 
+# Part 39f's flow dispel_clouds: Dispel Magic (7fd8:114e's cloud walk 1271-13b2 and its chance 7fd8:10d9) on a Stinking Cloud,
+# on the open ground (wild_block(*WILD_GROUNDS[0])), BALTHIR memorising Stinking Cloud (+0xce = 0x22) and Dispel Magic (+0xcf =
+# 0x29, dqk_modify). Measured in the original (2026-12-07): at the first menu C, C, Manual, three Up, one Left, Target lays the cloud
+# at (28, 11) (qclouds' stinking case: level 2, rounds 2, its four cells 0x1d); E at every other menu; at BALTHIR's round-1 menu
+# (the menu after 7 keys) C, C goes straight to Dispel Magic's Aim, itself a party menu (the menu after 8: typing the aim's keys
+# with C, C does not reach it), where Manual, three Up, one Left, Target aims at (28, 11). The walk finds the cloud from four of
+# the nine cells (its four, all 0x1d); the caster level is BALTHIR's cleric level 10 against the cloud's 2: chance 90 (DS:c7e4
+# 0x5a; DS:c7e5, the stale byte, stays 0, unread), and the cloud goes (the cells back to 0x45 0x45 0x44 0x44, the list empty) at
+# the menu after 9, before round 1's end (the menu after 13) would have taken it.
+DISPELC_FIRST = "CCM\\^\\^\\^\\<T"
+DISPELC_TYPED = {7: "CC", 8: "M\\^\\^\\^\\<T"}
+DISPELC_COUNTS = (7, 9, 13)
+DISPELC_CELL = (28, 11)
+DISPELC_KEPT = (0x45, 0x45, 0x44, 0x44)
+DISPELC_CHANCE = 0x5A                       # DS:c7e4, 10d9's chance: (10 - 2) * 5 + 50
+
+
+def dispelc_chance(box):
+    """DS:c7e4 (10d9's chance) and DS:c7e5 (the stale level byte)."""
+    word = box.ds_dword(0xC7E4) & 0xFFFF
+    return dict(chance=word & 0xFF, stale=word >> 8)
+
+
+def dispel_clouds(v, work, opts):
+    """Part 39f's flow dispel_clouds: BALTHIR's Stinking Cloud, then his Dispel Magic on its cell a round later (DISPELC_*): the
+    original's cloud list, map cells and chance at each count, and eclplay's stop after the same keys against the original's
+    (RandSeed, records, blocks, turn list, effect chains, the whole map)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: 0x22, CAST_MEMO + 1: 0x29}})
+    o = undead_b_original(work, wild, "dispel-clouds", DISPELC_COUNTS, opts.verbose, first=DISPELC_FIRST, data=save,
+                          typed_at=DISPELC_TYPED, extra=lambda box: {**qcloud_clouds(box), **dispelc_chance(box)})
+    entry = saved_entry(work / "dispel-clouds-save", save)
+    m0 = o["menu"]["seed"]
+    footprint = qcloud_cells(DISPELC_CELL, 4)
+    for k in DISPELC_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the dispel_clouds case, the menu after {k} keys"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        cells = bytes.fromhex(s["field"]["cells"])
+        on_map = [cells[y * 50 + x] for x, y in footprint]
+        if k < 9:
+            node = bytes.fromhex(s["clouds"][0]) if len(s["clouds"]) == 1 else bytes(QCLOUD_NODE)
+            got = ((node[0x1C], node[0x1D]), node[0x1F], node[0x1E], node[0x20])
+            v.check(len(s["clouds"]) == 1 and got == (DISPELC_CELL, 2, 1, 0x1D),
+                    f"the original's cloud at {tag} is at {DISPELC_CELL}, level 2, rounds 1, kind 0x1d", got)
+            v.check(on_map == [0x1D] * 4, f"the cloud's four cells are 0x1d on the original's map at {tag}",
+                    [hex(c) for c in on_map])
+        else:
+            v.check(s["clouds"] == [], f"the original's cloud list is empty at {tag} (Dispel Magic took it)", s["clouds"])
+            v.check(on_map == list(DISPELC_KEPT), f"the cloud's cells are the terrain kept at {tag} in the original",
+                    [hex(c) for c in on_map])
+            v.check((s["chance"], s["stale"]) == (DISPELC_CHANCE, 0),
+                    f"10d9's chance at {tag} is {DISPELC_CHANCE} (caster level 10 against 2; DS:c7e5 0, unread)",
+                    (s["chance"], s["stale"]))
+        keys = DISPELC_FIRST + "".join(DISPELC_TYPED.get(j, "E") for j in range(1, k))
+        p = command_port(work, wild, f"dispel-clouds-{k}", keys, entry=entry, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, m0)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        path = p["base"].with_suffix(".field")
+        ported = parse_field(path)[3] if path.exists() else None
+        v.check(ported == s["field"]["cells"], f"eclplay's whole map at {tag} is the original's",
+                "no file" if ported is None else "differs: " + " ".join(
+                    f"({i % 50}, {i // 50}) {s['field']['cells'][2 * i:2 * i + 2]} {ported[2 * i:2 * i + 2]}"
+                    for i in range(len(ported) // 2) if ported[2 * i:2 * i + 2] != s["field"]["cells"][2 * i:2 * i + 2]))
+        said = sum(line.count("The air clears a little...") for line in p["text"])
+        v.check(said == (0 if k < 9 else 1), f"eclplay says \"The air clears a little...\" {0 if k < 9 else 1} time(s) by {tag}",
+                said)
+        print(f"eclplay (dispel_clouds, {k} keys) ends {p['last']!r}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -10254,6 +10330,9 @@ def main():
         blast(v, work, opts)
     if "qclouds" in flows:
         qclouds(v, work, opts)
+    # part 39f
+    if "dispel_clouds" in flows:
+        dispel_clouds(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
