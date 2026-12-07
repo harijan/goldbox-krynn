@@ -768,14 +768,16 @@ const cok_rules cok_rules_dark_queen = {
             /* Nothing stops at a pending spell now: queen_commands casts it (849a:145b). */
             .spell_unported = NULL,
             /* After each turn (5045:059d's tail, round.c): the pending lists (148f:2ab8, 2c4f,
-             * 2d9b; DS:bd4c, ad6e, ad6f: the counts stop it, cited), the demonstration's key test
-             * (5045:06cf-070e, cited) and the colour cycles (261b:05be, the port's palette). */
-            .pending_unported = "dqk 148f:2ab8, 2c4f, 2d9b (a pending list: 0x9a, 0xbc, 0xbd, part 39)",
+             * 2d9b, the guard 849a:000c: queen_lists.c through the drawing's pending_lists, part 39),
+             * the demonstration's key test (5045:06cf-070e, cited) and the colour cycles (261b:05be,
+             * the port's palette). pending_unported is the stop a run with no drawing takes at a
+             * list that is not empty (round.c's counts); the drawing's guard has none. */
+            .pending_unported = "dqk 148f:2ab8, 2c4f, 2d9b (the pending lists, with no drawing's hook)",
             .demo_key_unported = "dqk 5045:06cf-070e (the demonstration's key test)",
             /* The round's end (5045:0f6c): the clock 1396:044d(1, 1) (dark_queen.c's pass_time),
-             * the clouds 148f:2817 and the square test 148f:12ab (its cloud and terrain stops:
-             * part 39), "Your Teammate is Dying" (177e:153c) and the Continue question
-             * (1bdb:0424). */
+             * the clouds 148f:2817 and the square test 148f:12ab (queen_cloud.c through the drawing's
+             * round_clouds and square, part 39), "Your Teammate is Dying" (177e:153c) and the Continue
+             * question (1bdb:0424). The two stops below are the runs with no drawing. */
             .int_status_hostile = true,
             .round_clouds_unported = "dqk 148f:2817 (the round's clouds, part 39)",
             .square_unported = "dqk 148f:12ab (a cloud or a pool's terrain at the square, part 39)",

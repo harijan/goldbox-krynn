@@ -68,7 +68,7 @@ enum { COK_CAST_COMMANDS = 0x74, COK_CAST_CAMP = 0x9a };
 bool cok_cast_duration(cok_adventure *game, uint8_t spell, uint16_t *minutes);
 
 /* gone, a party member, is about to be freed (Alter's Drop, treasure's
- * removal): the spell targets and the exploding list that hold it hold
+ * removal): the spell targets, the exploding list and Dark Queen's pending lists that hold it hold
  * cok_arena_freed instead (the original keeps the freed pointer, which
  * matches whatever record the heap puts there). */
 void cok_cast_forget(cok_adventure *game, const cok_character *gone);

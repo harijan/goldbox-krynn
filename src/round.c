@@ -959,16 +959,19 @@ bool cok_combat_turn(cok_adventure *game, cok_character *c)
     return cok_arena_redraw_cell(game, cok_combat_x(combat, r), cok_combat_y(combat, r));
 }
 
-/* 148f:2ab8, 2c4f and 2d9b, the pending lists, each with its guard (849a:000c): a list that is
- * not empty stops (cited); with them all empty each sets DS:bebd to 0. Dark Queen's only (the
- * descriptor's pending_unported); the turn's tail, and a strike after each of its slots
- * (52db:1417). */
+/* The pending guard 849a:000c (the lists of 148f:2ab8, 2c4f and 2d9b, queen_lists.c): the drawing's
+ * pending_lists runs them and sets the damage type. Without a drawing's, a list that is not empty
+ * stops (cited, pending_unported); with them all empty the damage type is set to 0 (DS:bebd). Dark
+ * Queen's only (the descriptor's pending_unported): the turn's tail, and a strike after each of its
+ * slots (52db:1417). */
 bool cok_combat_pending_lists(cok_adventure *game, const char *where)
 {
     const cok_rules_combat *R = &cok_game_rules(game)->combat;
     cok_combat *combat = &game->combat;
+    const cok_drawing *D = cok_adventure_drawing(game);
+    if (D != NULL && D->pending_lists != NULL) return D->pending_lists(game);
     if (R->pending_unported == NULL) return true;
-    if (combat->pending[0] != 0 || combat->pending[1] != 0 || combat->pending[2] != 0)
+    if (combat->throes_count[0] != 0 || combat->throes_count[1] != 0 || combat->throes_count[2] != 0)
         return cok_adventure_not_yet(game, where, R->pending_unported);
     game->effects.rolls.damage_type = 0;
     return true;
@@ -989,25 +992,28 @@ bool cok_combat_turn_tail(cok_adventure *game)
     return true;
 }
 
-/* The square test: at a step (step, 148f:12ab(c, 0, 0) from 5bb8:06b0) or at the round's end
- * (148f:12ab(rec, 0, 1) from 5045:0f6c). The shared cok_cloud_square, or, where the descriptor has
- * square_unported (Dark Queen's), a record that can act (+0x18b) reads its footprint's marks
+/* The square test: at a step (save false from 5bb8:0ae6, save true from 5045:1525: 148f:12ab(c, save, 0))
+ * or at the round's end (148f:12ab(rec, 0, 1) from 5045:0fbe, round_end true). The drawing's square runs
+ * it (Dark Queen's, queen_cloud.c). Without one, the shared cok_cloud_square at a step, or, where the
+ * descriptor has square_unported, a record that can act (+0x18b) reads its footprint's marks
  * (cok_combat_marks, probe 8: 5837:0bd1). A cloud kind 0x1b or 0x1c, or acid (0x46), stops, cited;
- * kind 0x1d stops at a step only (its third argument, 12f6, skips it at the round's end). Its other
- * branches are the clouds' (part 39), not run here. */
-bool cok_round_square(cok_adventure *game, cok_character *c, bool step)
+ * kind 0x1d stops at a step only (its third argument, 12f6, skips it at the round's end). */
+bool cok_round_square(cok_adventure *game, cok_character *c, bool save, bool round_end)
 {
+    const cok_drawing *D = cok_adventure_drawing(game);
+    if (D != NULL && D->square != NULL) return D->square(game, c, save, round_end);
     const cok_rules *rules = cok_game_rules(game);
     const cok_rules_combat *R = &rules->combat;
-    if (R->square_unported == NULL) return cok_cloud_square(game, c, step);
+    if (R->square_unported == NULL) return cok_cloud_square(game, c, !round_end);
+    (void)save;
     const cok_character_layout *L = rules->character;
     if (cok_field_u8(L, c->record, COK_FIELD_ACTIVE) == 0) return true;
     uint8_t kind;
     bool acid;
     if (!cok_combat_marks(&game->combat, rules, c->record, 8, &kind, &acid))
         return undefined(game, "a size past the footprints is read after them (6beb:0c9d)");
-    if (kind == 0x1b || kind == 0x1c || (kind == 0x1d && step) || acid)
-        return cok_adventure_not_yet(game, step ? "the step's square" : "round's end",
+    if (kind == 0x1b || kind == 0x1c || (kind == 0x1d && !round_end) || acid)
+        return cok_adventure_not_yet(game, round_end ? "round's end" : "the step's square",
                                      R->square_unported);
     return true;
 }
@@ -1021,17 +1027,22 @@ bool cok_combat_end_round(cok_adventure *game, bool *done)
     if (D != NULL && D->round_clock != NULL ? !D->round_clock(game)
                                             : !cok_adventure_pass_time(game, 1, 1))
         return false;
-    /* dkk 3e05:0ed0 ages its clouds here (638c:21ec). Dark Queen's clouds (148f:2817) stop
-     * here when one exists (part 39). */
-    if (R->round_clouds_unported != NULL && combat->clouds != NULL)
-        return cok_adventure_not_yet(game, "round's end", R->round_clouds_unported);
+    /* dkk 3e05:0ed0 ages its clouds here (638c:21ec). Dark Queen's clouds (148f:2817, queen_cloud.c)
+     * run through the drawing's round_clouds; without one, the shared cok_cloud_round, with
+     * round_clouds_unported stopping it when a cloud exists. */
+    if (D != NULL && D->round_clouds != NULL) {
+        if (!D->round_clouds(game)) return false;
+    } else {
+        if (R->round_clouds_unported != NULL && combat->clouds != NULL)
+            return cok_adventure_not_yet(game, "round's end", R->round_clouds_unported);
+        if (!cok_cloud_round(game)) return false;
+    }
     const cok_rules_fight *F = &cok_game_rules(game)->fight;
-    if (!cok_cloud_round(game)) return false;
     ++game->effects.rolls.round;
     cok_combat_enemy_health(combat, &game->party, cok_game_rules(game));
     for (size_t i = 0; i < game->party.count; ++i) {
         cok_character *c = game->party.members[i];
-        if (!event(game, c, 0x13) || !cok_round_square(game, c, false)) return false;
+        if (!event(game, c, 0x13) || !cok_round_square(game, c, false, true)) return false;
         if (cok_combat_field_word(cok_game_rules(game), c->record, COK_FIELD_STATUS) != 5) continue;
         cok_combat_record *cr = record_of(game, c);
         if (cr == NULL) return false;

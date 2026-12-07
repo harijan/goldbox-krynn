@@ -400,12 +400,12 @@ static void test_square(void)
         cok_character *m = record('M', 1, 0);
         place(m, 10, 10);
         game.combat.cells[10][10] = cells[i];
-        CHECK(!cok_round_square(&game, m, true) && game.vm.status == COK_ECL_UNPORTED &&
+        CHECK(!cok_round_square(&game, m, false, false) && game.vm.status == COK_ECL_UNPORTED &&
               strstr(game.error, "148f:12ab") != NULL);
         game.vm.status = COK_ECL_OK;
         game.error[0] = '\0';
         bool stops = cells[i] != 0x1d;
-        CHECK(cok_round_square(&game, m, false) == !stops &&
+        CHECK(cok_round_square(&game, m, false, true) == !stops &&
               game.vm.status == (stops ? COK_ECL_UNPORTED : COK_ECL_OK));
         game.vm.status = COK_ECL_OK;
         game.error[0] = '\0';

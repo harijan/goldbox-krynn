@@ -476,14 +476,8 @@ static void test_round_end(void)
     game.vm.abort = false;
     game.input_ended = false;
 
-    /* The tail: a pending list stops it (cited, all three names), else the damage type is 0. */
-    k->pending[1] = 1;
+    /* The tail runs the pending lists (queen_pending_lists: all three empty here, so none runs), and the damage type is 0. */
     game.effects.rolls.damage_type = 8;
-    CHECK(!cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "148f:2ab8") != NULL && strstr(game.error, "2d9b") != NULL);
-    k->pending[1] = 0;
-    game.vm.status = COK_ECL_OK;
-    game.vm.abort = false; /* a stop ends the run */
     CHECK(cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.damage_type == 0);
     /* The demonstration's key test is a cited stop. */
@@ -1154,6 +1148,8 @@ static void test_magic_ids(void)
      * and 0x8b (a row of 37b's COK_FX_QUEEN_POISON_BITE, value 0xfe); 38g's 0x43, 0x50, 0x51, 0x52 (the struck defences),
      * 0x63 (the second slot's attacks), 0x71 (the gains) and 0x7f (a stop: the item power's routine read on a node,
      * queen_effect.c); 38h's 0x74 (the blade by form, queen_effect.c); 38i's 0x6b (the turncoat) and 0x88 (the berserk side),
+     * queen_effect.c; part 39b's 0x98 and 0xa0 (the AURAK's rising, one routine), 0xa2 (the rage) and 0xa3 (the spent
+     * timer, a flag-1 removal), queen_effect.c; part 39c's 0xa6 (the AURAK's blast) and 0xa7 (the AURAK's zap),
      * queen_effect.c. The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
@@ -1222,9 +1218,12 @@ static void test_magic_ids(void)
         {0x87, 0x78e4, 0x2228}, {0x88, 0x78e4, 0x227f}, {0x89, 0x78e4, 0x2391}, {0x8a, 0x78e4, 0x24a1}, {0x8b, 0x78e4, 0x24ae},
         {0x8d, 0x78e4, 0x24c8}, {0x8e, 0x78e4, 0x24dd}, {0x8f, 0x78e4, 0x24ea}, {0x91, 0x7e76, 0x0d07},
         {0x93, 0x7e76, 0x0d36}, {0x94, 0x78e4, 0x250b}, {0x95, 0x78e4, 0x2515},
-        {0x97, 0x78e4, 0x259d}, {0x9b, 0x78e4, 0x213a}, {0x9e, 0x78e4, 0x2e53},
-        {0xa1, 0x78e4, 0x2f61},
+        {0x97, 0x78e4, 0x259d}, {0x98, 0x78e4, 0x287d}, {0x9b, 0x78e4, 0x213a}, {0x9e, 0x78e4, 0x2e53},
+        /* part 39b: the AURAK's revivals (0x98, 0xa0 the rising), the rage (0xa2) and the spent timer (0xa3) */
+        {0xa0, 0x78e4, 0x2e60}, {0xa1, 0x78e4, 0x2f61}, {0xa2, 0x78e4, 0x30a9}, {0xa3, 0x78e4, 0x30c2},
         {0xa5, 0x78e4, 0x316c},
+        /* part 39c: the AURAK's blast (0xa6, a flag-1 removal) and zap (0xa7, the holder's turn) */
+        {0xa6, 0x78e4, 0x317f}, {0xa7, 0x78e4, 0x3441},
         {0xa8, 0x78e4, 0x35ca}, {0xa9, 0x78e4, 0x35e8},
         {0xaa, 0x78e4, 0x3620}, {0xab, 0x78e4, 0x36db}, {0xac, 0x78e4, 0x37aa},
         /* part 37c: the mound's damage (0xad, 0xae, 0xaf), the engulf (0xb0), the smother (0xb1), held fast (0xb2) and the squeeze (0xb3) */
@@ -1233,9 +1232,13 @@ static void test_magic_ids(void)
         {0xb4, 0x7e76, 0x12a1},
         {0xb5, 0x78e4, 0x3baa},
         {0xb6, 0x78e4, 0x3bda}, {0xb8, 0x78e4, 0x3d76}, {0xb9, 0x78e4, 0x3e15},
+        /* part 39a: the death throes, the adders of the pending lists (78e4:2b1e, 4147, 41a7; queen_lists.c) */
+        {0x9a, 0x78e4, 0x2b1e},
         /* part 37g: the BLACK PUDDING's touch (78e4:3e36) and skin (78e4:4223) */
         {0xba, 0x78e4, 0x3e36},
         {0xbb, 0x78e4, 0x3f58},
+        {0xbc, 0x78e4, 0x4147},
+        {0xbd, 0x78e4, 0x41a7},
         {0xc0, 0x78e4, 0x4207},
         {0xc1, 0x78e4, 0x4223},
         {0xc3, 0x78e4, 0x4949},

@@ -1281,13 +1281,14 @@ typedef struct {
      * 5045:0001), not the shared ones. */
     bool menu_first;
     const char *computer_unported, *spell_unported;
-    /* Dark Queen's turn tail (5045:059d's, cok_combat_turn_tail): a pending list (cok_combat's
-     * pending counts, filled by handlers 0x9a, 0xbc and 0xbd, not yet ported) stops here, cited;
-     * so does the demonstration's key test (5045:06cf-070e). The colour cycles step after them
-     * (cok_drawing's turn_tail_cycles). */
+    /* Dark Queen's turn tail (5045:059d's, cok_combat_turn_tail): the pending lists run through
+     * the drawing's pending_lists (queen_lists.c); with no drawing, a list that is not empty stops
+     * here, cited. The demonstration's key test (5045:06cf-070e) stops here too (demo_key_unported).
+     * The colour cycles step after them (cok_drawing's turn_tail_cycles). */
     const char *pending_unported, *demo_key_unported;
     /* Dark Queen's round end (5045:0f6c; the drawing's hooks round_clock, teammate_dying and
-     * continue_battle where set): the clouds stop at round_clouds_unported when one exists, and
+     * continue_battle where set): the clouds and the square test are the drawing's round_clouds
+     * and square; with no drawing, the clouds stop at round_clouds_unported when one exists, and
      * the square test (148f:12ab) stops at square_unported for a cloud kind 0x1b or 0x1c, or
      * acid (0x46: cok_combat_marks). */
     const char *round_clouds_unported, *square_unported;
