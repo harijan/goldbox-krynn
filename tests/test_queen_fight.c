@@ -8202,8 +8202,8 @@ static void test_band_c7_dispel_removal(void)
 }
 
 /* Dispel Magic's clouds (mode 5): a cloud terrain (0x1d or 0x1c) among the 9 cells round the spell's cell with no cloud on
- * the map is centred on the spell's cell (the view moves; no stop). With a cloud (combat.clouds) it stops (part 39). Other
- * terrain: nothing. */
+ * the map is centred on the spell's cell (the view moves; no stop). Part 39f: with a cloud elsewhere (not one of its cells
+ * the spell reaches) nothing is drawn and the cloud stays; the cloud walk's dispel is test_dispelc_*. Other terrain: nothing. */
 static void test_band_c7_dispel_clouds(void)
 {
     cok_character *a = holds_caster();
@@ -8218,23 +8218,184 @@ static void test_band_c7_dispel_clouds(void)
     game.combat.view_x = 15; /* the view's centre (18, 18) within 3 of the spell's cell: margin 3 keeps it */
     game.combat.view_y = 15;
     CHECK(c4_run(0x2e) && game.combat.view_x == 15 && game.combat.view_y == 15);
+    /* A cloud node at (0, 0), out of the spell's reach: no draw (seed 9 kept), the node kept (rounds 0). */
     cok_combat_cloud node;
     memset(&node, 0, sizeof node);
     game.combat.clouds = &node;
     game.vm.status = COK_ECL_OK;
     game.error[0] = '\0';
-    CHECK(!c4_run(0x2e) && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "Dispel Magic's clouds") != NULL);
+    game.vm.seed = 9;
+    CHECK(c4_run(0x2e) && game.vm.status == COK_ECL_OK && game.vm.seed == 9 && game.combat.clouds == &node && node.age == 0);
     game.combat.clouds = NULL;
+    battle_clear();
+}
+
+/* Part 39f (7fd8:1271-13b2 and 7fd8:10d9): the cloud walk of Dispel Magic in a battle. A node of tile and level lev at x, y, on
+ * the heap (queen_clouds_age frees it when it goes), rounds 5, its nine cells covered with the floor kept under them (a cloud
+ * cell on the map is always covered: the view draws it from the floor; an uncovered cloud terrain has no tile in the test's set).
+ * The terrain on the map is the test's (set by each test). */
+static cok_combat_cloud *dispelc_cloud(int8_t x, int8_t y, uint8_t tile, uint8_t lev)
+{
+    cok_combat_cloud *p = calloc(1, sizeof *p);
+    CHECK(p != NULL);
+    p->x = x;
+    p->y = y;
+    p->tile = tile;
+    p->level = lev;
+    p->age = 5;
+    for (unsigned k = 1; k <= 9; ++k) { /* covered: the drawing takes the floor under a covered cell (cok_cloud_under) */
+        p->covered[k] = 1;
+        p->saved[k] = COK_COMBAT_FLOOR;
+    }
+    p->next = game.combat.clouds;
+    game.combat.clouds = p;
+    return p;
+}
+
+/* Dispel Magic (0x2e) by the caster a at x, y with no targets, the seed set: the walk alone. */
+static bool dispelc_run(cok_character *a, int8_t x, int8_t y, uint32_t seed)
+{
+    game.spell_x = x;
+    game.spell_y = y;
+    set_targets(a, 0x2e, NULL, 0);
+    game.vm.seed = seed;
     game.vm.status = COK_ECL_OK;
     game.error[0] = '\0';
-    game.combat.cells[20][20] = 0x1a;
-    game.combat.cells[20][21] = 0x1c; /* not the spell's cell: still a cloud terrain among the 9 */
-    game.combat.clouds = &node;
-    CHECK(!c4_run(0x2e) && game.vm.status == COK_ECL_UNPORTED);
-    game.combat.clouds = NULL;
+    return c4_run(0x2e);
+}
+
+/* 7fd8:10d9's chance and the walk's take: a Stinking Cloud of level 5 at (10, 10) (its cell, the spell's, 0x1d) and Dispel
+ * Magic at (10, 10) by a caster of level 9: 50 plus 5 a level over (9 - 5) is 70. A d100 of 70 or under takes it (gone, its
+ * cell back, "The air clears a little..."); 71 keeps it (rounds unchanged, no count down). The walk draws once. */
+static void test_dispelc_taken(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    cok_character *a = holds_caster();
+    c4_level(a, 9);
+    game.combat.cells[10][10] = 0x1d;
+    cok_combat_cloud *p = dispelc_cloud(10, 10, 0x1d, 5);
+    log_text[0] = '\0';
+    CHECK(dispelc_run(a, 10, 10, seed_from(1, (const unsigned[]){100, 1, 70})) && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && qcloud_count("The air clears a little...") == 1);
+    game.combat.cells[10][10] = 0x1d;
+    p = dispelc_cloud(10, 10, 0x1d, 5);
+    log_text[0] = '\0';
+    CHECK(dispelc_run(a, 10, 10, seed_from(1, (const unsigned[]){100, 71, 100})) && game.combat.clouds == p);
+    CHECK(p->age == 5 && p->next == NULL && game.combat.cells[10][10] == 0x1d && !LOGGED("The air clears"));
+    qcloud_reset();
+    battle_clear();
+}
+
+/* Part 39f (7fd8:1271's cells): the spell's neighbour cell k 0-8 is tested by its terrain (0x1d: 4 cells of the node, 0x1c:
+ * 9). Aimed at (11, 10) with a 0x1d node at (10, 10): the neighbour (11, 9) (k 0, the north) of terrain 0x1d reaches the
+ * node's cells 1-4 only, so the node's cell 9 (11, 9) is not tried: no draw. The same with the neighbour of terrain 0x1c: the
+ * cell 9 is tried: one draw (kept at a roll of 100). A 0x1c node matched by two cells (the spell's cell and the cell south of
+ * it, both 0x1c) draws twice. */
+static void test_dispelc_cells(void)
+{
+    qcloud_reset();
+    cok_character *a = holds_caster();
+    c4_level(a, 9);
+    cok_combat_cloud *p = dispelc_cloud(10, 10, 0x1d, 5);
+    game.combat.cells[9][11] = 0x1d;
+    CHECK(dispelc_run(a, 11, 10, 77) && game.vm.seed == 77 && p->age == 5);
+    game.combat.cells[9][11] = 0x1c;
+    uint32_t one = seed_from(1, (const unsigned[]){100, 100, 100}), want = one;
+    cok_dice(&want, 1, 100);
+    CHECK(dispelc_run(a, 11, 10, one) && game.vm.seed == want && p->age == 5);
+    game.combat.cells[9][11] = COK_COMBAT_FLOOR;
+    qcloud_reset();
+    a = holds_caster(); /* the reset frees the party: the caster again */
+    c4_level(a, 9);
+
+    /* A Cloud Kill's node (0x1c) at (10, 10): the spell's cell (10, 10) and the cell south of it (10, 11), both 0x1c, each
+     * tries the node's cell (10, 10) and (10, 11): two draws. */
+    p = dispelc_cloud(10, 10, 0x1c, 5);
+    game.combat.cells[10][10] = 0x1c;
+    game.combat.cells[11][10] = 0x1c;
+    /* Both draws keep the node (rounds 5): the seed shows two draws. */
+    uint32_t two = seed_from(2, (const unsigned[]){100, 100, 100, 100, 100, 100}), twant = two;
+    cok_dice(&twant, 1, 100);
+    cok_dice(&twant, 1, 100);
+    CHECK(dispelc_run(a, 10, 10, two) && game.vm.seed == twant && p->age == 5);
+    qcloud_reset();
+    game.combat.cells[10][10] = COK_COMBAT_FLOOR;
+    game.combat.cells[11][10] = COK_COMBAT_FLOOR;
+    battle_clear();
+}
+
+/* Part 39f (7fd8:10d9's stale DS:c7e5): a cloud of level 7 at (10, 10) (0x1d) against a caster of level 3 is a chance of
+ * 50 - 2 * (c7e5 - 3), c7e5 the stale byte: the last effect level this cast tried. A target holding an effect of value 5 is
+ * tried first (its chance is 46 too, its d100 of 100 keeps it); so the stale is 5 and the cloud's chance 46, not 42 (the
+ * node's own level 7). A roll of 46 takes the cloud; 47 keeps it. With no effect tried (no targets), the walk stops, cited.
+ * With equal levels (7 against 7, nothing tried) the chance is 50 and nothing is read. */
+static void test_dispelc_stale(void)
+{
+    qcloud_reset();
+    cok_character *a = holds_caster();
+    c4_level(a, 3);
+    game.combat.cells[10][10] = 0x1d;
+    cok_character *t = c4_target('T', 6, 6, 0);
+    CHECK(cok_character_add_effect(t, 0x0d, 0, 5, false) != NULL);
+    cok_combat_cloud *p = dispelc_cloud(10, 10, 0x1d, 7);
+    set_targets(a, 0x2e, (cok_character *[]){t}, 1);
+    game.spell_x = 10;
+    game.spell_y = 10;
+    game.vm.seed = seed_from(2, (const unsigned[]){100, 100, 100, 100, 46, 46});
+    CHECK(c4_run(0x2e) && c4_count(t, 0x0d) == 1 && game.combat.clouds == NULL);
+    battle_clear();
+
+    a = holds_caster();
+    c4_level(a, 3);
+    game.combat.cells[10][10] = 0x1d;
+    t = c4_target('T', 6, 6, 0);
+    CHECK(cok_character_add_effect(t, 0x0d, 0, 5, false) != NULL);
+    p = dispelc_cloud(10, 10, 0x1d, 7);
+    set_targets(a, 0x2e, (cok_character *[]){t}, 1);
+    game.spell_x = 10;
+    game.spell_y = 10;
+    game.vm.seed = seed_from(2, (const unsigned[]){100, 100, 100, 100, 47, 100});
+    CHECK(c4_run(0x2e) && c4_count(t, 0x0d) == 1 && game.combat.clouds == p && p->age == 5);
+    qcloud_reset();
+    battle_clear();
+
+    /* Nothing tried: the byte is not known to the port (an earlier spell left it): stopped before the draw, cited. */
+    a = holds_caster();
+    c4_level(a, 3);
+    game.combat.cells[10][10] = 0x1d;
+    p = dispelc_cloud(10, 10, 0x1d, 7);
+    game.vm.seed = 5;
+    CHECK(!dispelc_run(a, 10, 10, 5) && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "7fd8:10d9") != NULL);
+    CHECK(game.vm.seed == 5 && game.combat.clouds == p && p->age == 5);
     game.vm.status = COK_ECL_OK;
-    game.combat.cells[20][21] = COK_COMBAT_FLOOR;
-    game.combat.cells[20][20] = COK_COMBAT_FLOOR;
+    game.error[0] = '\0';
+    qcloud_reset();
+    battle_clear();
+
+    /* Equal levels, nothing tried: the chance is 50, no read: a roll of 50 takes it. */
+    a = holds_caster();
+    c4_level(a, 7);
+    game.combat.cells[10][10] = 0x1d;
+    dispelc_cloud(10, 10, 0x1d, 7);
+    CHECK(dispelc_run(a, 10, 10, seed_from(1, (const unsigned[]){100, 50, 50})) && game.combat.clouds == NULL);
+    battle_clear();
+}
+
+/* Part 39f (7fd8:1271's terrain test): a Blade Barrier (0x1b) and a pool (0x46) under the spell are never dispelled: the walk
+ * draws nothing for them and the node (a Stinking Cloud at the spell's cell, of level 5 against 9) stays with its rounds. */
+static void test_dispelc_kinds(void)
+{
+    qcloud_reset();
+    cok_character *a = holds_caster();
+    c4_level(a, 9);
+    cok_combat_cloud *p = dispelc_cloud(10, 10, 0x1b, 5);
+    game.combat.cells[10][10] = 0x1b;
+    CHECK(dispelc_run(a, 10, 10, 77) && game.vm.seed == 77 && game.combat.clouds == p && p->age == 5);
+    game.combat.cells[10][10] = 0x46;
+    CHECK(dispelc_run(a, 10, 10, 77) && game.vm.seed == 77 && game.combat.clouds == p && p->age == 5);
+    CHECK(game.combat.cells[10][10] == 0x46);
+    qcloud_reset();
     battle_clear();
 }
 
@@ -18293,6 +18454,10 @@ int main(void)
     test_band_c7_dispel_targets();
     test_band_c7_dispel_removal();
     test_band_c7_dispel_clouds();
+    test_dispelc_taken();
+    test_dispelc_cells();
+    test_dispelc_stale();
+    test_dispelc_kinds();
     test_band_c7_door();
     test_band_c7_shield_computer();
     test_band_c7_shield_menu();
