@@ -419,6 +419,24 @@ The user chose on 2026-10-26:
 
 ## Open findings
 
+From part 39e (dqk-39e-qsquare):
+
+- **The round's start ignores Dark Queen's clouds** (shared code, not 39e's).
+  `52db:0004` reads the marks (5837:0bd1) and sets may cast to "a spell
+  memorised and no cloud kind" and may use (+2) to "no cloud kind";
+  round.c's `cok_combat_round_start` reads `cok_combat_probe`'s cloud, which
+  the Dark Queen never sets (no `cloud_tile`), so a record in a cloud at a
+  round's start keeps both in the port. The flow `qsquare` shows it after round
+  1's end (+2 is 0 in the original, 1 in eclplay; the cough then says "is
+  coughing" and draws where the original is silent). Taking the kind from
+  `cok_combat_marks` under `may_use_needs_no_cloud` makes the measured
+  `QSQUARE_ROUND_TWO` menus agree (the reviewer's run); it needs the golden
+  gate.
+- **The minor globe does not stop Blade Barrier.** The brief's 0x3f guard on
+  the square's event 9 cancels magic of level 3 and below only; Blade Barrier is
+  level 6, so only the greater globe (0x28, below 8) zeroes the cut.
+- 39d's open "combatant dedupe" (7fd8:0b0e) is now tested (`test_qsquare_occupant`).
+
 From part 39d (dqk-39d-qclouds):
 
 - **The icon slots 0x98-0x9c are closed as the scratch slots.** `5045:00fb-0111`'s
@@ -454,7 +472,7 @@ From part 37h (dqk-37h-sea, 2026-12-06):
 
 - **0xd4 is looked for on the attacker's target** (148f:0742): 0512's events 2 and 3 pass 0369 the address of the attacker's combat target (+0x40, then +0x0b) for 0xd4 alone, so the acid runs when a blow strikes a GIANT ANEMONE, on the striker (0369 passes DS:ad67, which 52db:18d6 sets to the attacker): BALTHIR's strike at ANEMONE 2 does 7, then "is squirted by anemone's acid!" and 3d4 = 9 "from Acid" on him (measured with traps at 78e4:4e63 and 4e97, DS:ad67 BALTHIR; the sting 0xd3 does not run there). The port's `effect.c` (`acting_holder`, under the rules' `acting_id`, which only the Dark Queen sets) now does the same; the flow `sea` agrees (13 draws). The sting 0xd3 runs on the ANEMONE's own blows, at its combat target (the flow's sting case agrees: two stings on BALTHIR).
 - **The stun's value 6** at the flow's 3 E is not the EYE's ray: it is the EYE's own Hold Person (0x17, round 1), whose node value is the caster level (849a:1e0d), as band c1's [0x34, 14, 10, 0] is BALTHIR's level 10. The ray (0xd1) never fires in that fight (its aim is not done at either EYE's turns, in both): it is repo-tested only.
-- **148f:16b4** (the unported trap routine) also writes the damage type 0x100, as the acid does: when it is ported, use `queen_cast_damage_typed` (queen_cast.c) for its text, not the byte.
+- **148f:16b4** is the square test's acid (12ab's last branch), closed by part 39e: `queen_square`'s acid uses `queen_cast_damage_typed` (type 0x100, the byte 0).
 
 Things the step 4 reviews found that no part has taken yet, each with the part
 that should pick it up. Planned stops (cited in the code) are not repeated
