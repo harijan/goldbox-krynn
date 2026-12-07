@@ -477,6 +477,8 @@ typedef enum {
     COK_FX_QUEEN_ROT,               /* 0xac (78e4:37aa): the rot's charisma loss, re-added while the value counts down */
     COK_FX_QUEEN_CURES_BACK,        /* 0x6e (78e4:1b0b): the paladin's cures on a flag-1 removal only */
     COK_FX_QUEEN_UNDERWATER,        /* 0x95 (78e4:2515): the blow's damage underwater (event 4, no flag test) */
+    /* part 38c: the GORGON's stone breath (dqk 78e4:425b) */
+    COK_FX_QUEEN_GORGON_BREATH,     /* 0xcb (78e4:425b): the GORGON's cone at each fight turn, a failed save kills (ev 0x0e) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

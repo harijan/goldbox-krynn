@@ -2890,6 +2890,89 @@ static bool timers_water(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* 78e4:425b after the value is spent: the aim is the computer's Hold Person (queen_targets, as the EYE's): outside a
+ * battle the camp's targets are a stop (2d99:0fd1); with no one selected the caster is read through NULL: a stop. Not
+ * done, nothing more. The cone of width 2 and length 6 (queen_cone) from the GORGON's cell to the spell's. Each target
+ * must be on the other side (the breath's side test; a NULL target there is read through NULL, a stop, cited), else the
+ * turn is kept with no words. Else "breathes" (row 10, waited), the GORGON turns to the first target, the panel, the
+ * pose, and the missile (slot 0x13, 1 frame, delay 0x1e) flies from its cell to the first target's. Each target (a NULL
+ * one is skipped) saves by type 1 (no bonus); a failed save kills it with status 7 (cok_combat_kill: "is petrified by the
+ * gorgon's breath", then event 0x0d, before the next target). The turn ends. */
+static bool gorgon_fire(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    enum { HOLD_PERSON = 0x17, STONE = 7 };
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    (void)node;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the GORGON's stone breath outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(dqk 78e4:425b)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, HOLD_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, 2, 6)) return false;
+    /* The side test (78e4:42dd): every target on the other side from the GORGON (as the EYE's). */
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "the breath's target is read through NULL (dqk 78e4:42e3)");
+            return false;
+        }
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) done = false;
+    }
+    if (game->spell_target_count == 0 || !done) return true;
+    if (!cok_arena_say(game, c, "breathes", 10, true)) return false;
+    cok_character *t1 = queen_first_target(game);
+    if (t1 == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t1, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the breath's first target (dqk "
+                                                    "5837:16dd, 78e4:425b), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, x, y, cok_combat_x(combat, t1->record), cok_combat_y(combat, t1->record), 1, 0x1e))
+        return false;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) continue;
+        bool made;
+        if (!queen_save(game, t, 1, 0, &made)) return false;
+        if (!made && !cok_combat_kill(game, t, STONE, "is petrified by the gorgon's breath")) return false;
+    }
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* part 38c: the GORGON's stone breath (dqk 78e4:425b, 0xcb; ev 0x0e: the computer's fight turn, no flag test). A value
+ * of 0 does nothing (no draw, the flag never set). Else the value is spent (node->value - 1) before the aim, whether or not
+ * the breath fires. The damage type is 0 (DS:bebd) and the images flag (DS:c280) is set for the run, cleared at its end. */
+static bool gorgon_breath(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (node == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the GORGON's stone breath (dqk 78e4:425b) is run with no effect");
+        return false;
+    }
+    if (node->value == 0) return true;
+    node->value = (uint8_t)(node->value - 1);
+    r->images = 1;
+    r->damage_type = 0;
+    bool ok = gorgon_fire(game, node, c);
+    r->images = 0;
+    return ok;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -3165,6 +3248,9 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return timers_cures(game, c, removing);
     case COK_FX_QUEEN_UNDERWATER:
         return timers_water(game, c);
+    /* part 38c: the GORGON's stone breath (0xcb, 78e4:425b; event 0x0e) */
+    case COK_FX_QUEEN_GORGON_BREATH:
+        return gorgon_breath(game, effect, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

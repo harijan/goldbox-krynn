@@ -1145,7 +1145,7 @@ static void test_magic_ids(void)
      * (the BLACK PUDDING's touch and skin), 0xcd, 0xce and 0xcf (the DISIR's hide and venom, crippled); 37h's 0xb5 (the
      * troll's regeneration), 0xd1 (the EYE OF THE DEEP's ray), 0xd3 and 0xd4 (the GIANT ANEMONE's sting and acid), queen_effect.c;
      * 37i's 0x75 (the BEHOLDER's rays); 38d's 0x3e and 0xd7 (the mending), 0xac (the rot), 0x6e (the cures back) and 0x95
-     * (the underwater blow). The list is in id order. */
+     * (the underwater blow); 38c's 0xcb (the GORGON's stone breath, queen_effect.c). The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
         {0x06, 0x78e4, 0x0184},
@@ -1211,6 +1211,8 @@ static void test_magic_ids(void)
         {0xc7, 0x78e4, 0x4830},
         {0xc9, 0x78e4, 0x4873},
         {0xca, 0x7e76, 0x12a1},
+        /* part 38c: the GORGON's stone breath (78e4:425b) */
+        {0xcb, 0x78e4, 0x425b},
         {0xcc, 0x7e76, 0x0ebf},
         /* part 37g: the DISIR's hide (78e4:49c2) and venom (78e4:49e4), crippled (78e4:4a68) */
         {0xcd, 0x78e4, 0x49c2}, {0xce, 0x78e4, 0x49e4}, {0xcf, 0x78e4, 0x4a68},
