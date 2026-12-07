@@ -5,6 +5,7 @@
 #include "adventure.h"
 #include "arena.h"
 #include "attack.h"
+#include "cast.h"
 #include "cloud.h"
 #include "combat.h"
 #include "dark_queen.h"
@@ -17262,10 +17263,11 @@ static void test_throes_bozak(void)
     game.combat.throes[0][1] = h;
     game.combat.throes_count[0] = 1;
     game.effects.rolls.damage_type = 8;
+    game.vm.seed = seed_from(1, (const unsigned[]){6, 6, 6}); /* review: the blast's first draw is its 1d6, a 6 */
     CHECK(queen_pending_lists(&game) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("explodes.") && game.effects.rolls.damage_type == 0);
     unsigned hurt = 10 - cok_field_u8(R->character, o->record, COK_FIELD_HIT_POINTS);
-    CHECK(hurt >= 1 && hurt <= 6);
+    CHECK(hurt == 6);
     CHECK(cok_field_u8(R->character, s->record, COK_FIELD_HIT_POINTS) == 10);
     CHECK(cok_field_u8(R->character, h->record, COK_FIELD_HIT_POINTS) == 10);
     CHECK(cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 6);
@@ -17362,6 +17364,78 @@ static void test_throes_null(void)
     game.combat.throes[0][1] = NULL;
     CHECK(!queen_pending_lists(&game) && game.vm.status == COK_ECL_UNDEFINED);
     CHECK(strstr(game.error, "148f:2ab8") != NULL);
+    battle_clear();
+}
+
+/* review: 148f:2ab8's frame holds the copies as words from [bp-0x12]: a ninth other listed lands on [bp-0x2] and its high
+ * byte (0) on the loop bound [bp-0x1], so the blast hurts no one (defined, no 1d6); a tenth overwrites the saved bp
+ * (undefined, cited). A holder of footprint 2 (one cell by two) has ten cells round it. */
+static void test_throes_ninth(void)
+{
+    static const int8_t ring[][2] = {{9, 9}, {10, 9}, {11, 9}, {9, 10}, {11, 10}, {9, 11}, {11, 11}, {9, 12}, {10, 12},
+                                     {11, 12}};
+    for (unsigned others = 9; others <= 10; ++others) {
+        throes_reset();
+        cok_character *h = record('H', 1, 0);
+        place_sized(h, 10, 10, 2);
+        cok_combat_set_field_word(R, h->record, COK_FIELD_STATUS, 10);
+        cok_character *o[10];
+        for (unsigned i = 0; i < others; ++i) o[i] = throes_holder_at('O', ring[i][0], ring[i][1], 0, 1, 0);
+        game.combat.throes[0][1] = h;
+        game.combat.throes_count[0] = 1;
+        bool ran = queen_pending_lists(&game);
+        CHECK(game.combat.listed_count == others + 1);
+        if (others == 9) {
+            CHECK(ran && game.vm.status == COK_ECL_OK);
+            for (unsigned i = 0; i < others; ++i) CHECK(cok_field_u8(R->character, o[i]->record, COK_FIELD_HIT_POINTS) == 10);
+            CHECK(cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 6 && game.combat.throes_count[0] == 0);
+        } else {
+            CHECK(!ran && game.vm.status == COK_ECL_UNDEFINED && strstr(game.error, "148f:2ab8") != NULL);
+        }
+    }
+    battle_clear();
+}
+
+/* review: a holder freed with its list not run (a death with no guard after it, the last enemy's at the round's end, and
+ * the battle over): cok_cast_forget leaves &cok_arena_freed in the list, which the next guard reads: undefined, cited
+ * (the original reads the freed far pointer). */
+static void test_throes_freed(void)
+{
+    throes_reset();
+    cok_character *h = throes_holder_at('H', 10, 10, 0, 0, 10);
+    game.combat.throes[1][1] = h;
+    game.combat.throes_count[1] = 1;
+    cok_cast_forget(&game, h);
+    CHECK(game.combat.throes[1][1] == &cok_arena_freed);
+    CHECK(!queen_pending_lists(&game) && game.vm.status == COK_ECL_UNDEFINED && strstr(game.error, "148f:2c4f") != NULL);
+    battle_clear();
+}
+
+/* review: the guard's order and its nesting. With lists 1 and 2 both filled, list 1's Ice Storm runs the guard at its own
+ * end (849a:10f9's 1350-1357, 849a:000c): list 2 (Meteor Swarm) runs there, so the SIVAK is laid before the BOZAK that
+ * started it. Lists 2 before 1 would lay them the other way round. */
+static void test_throes_nesting(void)
+{
+    throes_reset();
+    cok_character *sel = throes_holder_at('L', 2, 2, 0, 1, 0);
+    cok_character *e1 = throes_holder_at('E', 10, 10, 0, 0, 10);
+    cok_character *e2 = throes_holder_at('S', 20, 10, 0, 0, 10);
+    cok_field_set8(R->character, e2->record, COK_FIELD_ICON, ICON_SLOT);
+    game.vm.character = sel->record;
+    game.combat.throes[1][1] = e1;
+    game.combat.throes_count[1] = 1;
+    game.combat.throes[2][1] = e2;
+    game.combat.throes_count[2] = 1;
+    CHECK(queen_pending_lists(&game) && game.vm.status == COK_ECL_OK);
+    unsigned at1 = 99, at2 = 99;
+    for (unsigned b = 0; b < game.combat.bodies; ++b) {
+        if (game.combat.body[b].character == e1) at1 = b;
+        if (game.combat.body[b].character == e2) at2 = b;
+    }
+    CHECK(at2 < at1 && at1 < game.combat.bodies);
+    CHECK(game.vm.character == sel->record);
+    CHECK(game.combat.throes_count[1] == 0 && game.combat.throes_count[2] == 0);
+    CHECK(!game.combat.throes_running[1] && !game.combat.throes_running[2]);
     battle_clear();
 }
 
@@ -17674,6 +17748,9 @@ int main(void)
     test_throes_sivak();
     test_throes_guard();
     test_throes_null();
+    test_throes_ninth();
+    test_throes_freed();
+    test_throes_nesting();
     test_timers_mending();
     test_timers_rot();
     test_timers_rot_camp();

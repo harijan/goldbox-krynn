@@ -228,6 +228,10 @@ void cok_cast_forget(cok_adventure *game, const cok_character *gone)
         if (game->spell_targets[i] == gone) game->spell_targets[i] = &cok_arena_freed;
     for (size_t i = 1; i <= 20; ++i)
         if (game->combat.exploding[i] == gone) game->combat.exploding[i] = &cok_arena_freed;
+    /* Dark Queen's pending lists (queen_lists.c, part 39a; Champions and Death Knights leave them NULL). */
+    for (size_t l = 0; l < 3; ++l)
+        for (size_t k = 1; k <= 20; ++k)
+            if (game->combat.throes[l][k] == gone) game->combat.throes[l][k] = &cok_arena_freed;
 }
 
 cok_arena_reachable cok_cast_reachable(const cok_adventure *game)

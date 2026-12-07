@@ -25,7 +25,7 @@ enum {
     THROES_ENCHANTED_BOZAK = 1,
     THROES_ENCHANTED_SIVAK = 2,
     THROES_LIST_ENTRIES = 20,        /* entries 1 to 20 (a count above 20 is held at 20) */
-    THROES_FRAME_LISTED = 8,         /* 148f:2ab8's frame holds 8 listed indices; a ninth overwrites its loop bound */
+    THROES_FRAME_LISTED = 8,         /* 148f:2ab8's frame holds 8 listed indices; a ninth zeroes its loop bound */
     THROES_STATUS_EXPLODING = 10,
     THROES_STATUS_DEAD = 6,
     THROES_ID_BOZAK = 0x9a,
@@ -62,8 +62,15 @@ static bool throes_lay(cok_adventure *game, cok_character *e)
 static cok_character *throes_holder(cok_adventure *game, unsigned list, unsigned k, const char *routine)
 {
     cok_character *e = game->combat.throes[list][k];
-    if (e == NULL)
+    if (e == NULL) {
         throes_undefined(game, routine);
+    } else if (e == &cok_arena_freed) {
+        /* A holder whose list no guard ran before its record was freed (a death at the round's end, the battle then
+         * over: cok_cast_forget): the original reads the freed far pointer. */
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%.13s: a listed holder's record was freed since (a list kept past "
+                           "the battle that filled it)", routine);
+        e = NULL;
+    }
     return e;
 }
 
@@ -87,8 +94,11 @@ static bool throes_bozak_blast(cok_adventure *game, cok_character *e)
         return throes_undefined(game, "the list of combatants around one (6b30:08d8) reads past its tables");
     if (combat->listed_count <= 1) return true;
     unsigned m = combat->listed_count - 1u;
-    if (m > THROES_FRAME_LISTED)
-        return throes_undefined(game, "a ninth listed around a BOZAK overwrites 148f:2ab8's loop bound (frame of 8)");
+    /* The copies are words from [bp-0x12]: a ninth lands on [bp-0x2] and its high byte (0) on the loop bound [bp-0x1],
+     * so no one is hurt (2bf0: 1 > 0); a tenth overwrites the saved bp, an eleventh the return address. */
+    if (m > THROES_FRAME_LISTED + 1)
+        return throes_undefined(game, "dqk 148f:2ab8: a tenth listed around a BOZAK overwrites its saved bp (frame of 8)");
+    if (m == THROES_FRAME_LISTED + 1) return true;
     uint8_t near[THROES_FRAME_LISTED + 1];
     for (unsigned j = 2; j <= combat->listed_count; ++j) near[j - 1] = combat->listed[j].index;
     for (unsigned k = 1; k <= m; ++k) {
