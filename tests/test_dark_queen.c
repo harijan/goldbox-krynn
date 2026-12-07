@@ -1144,7 +1144,9 @@ static void test_magic_ids(void)
      * and 0xc6 (the FIRESHADOW's immolation and ray, queen_effect.c); 37g's 0x61 (the hardy save), 0xba and 0xc1
      * (the BLACK PUDDING's touch and skin), 0xcd, 0xce and 0xcf (the DISIR's hide and venom, crippled); 37h's 0xb5 (the
      * troll's regeneration), 0xd1 (the EYE OF THE DEEP's ray), 0xd3 and 0xd4 (the GIANT ANEMONE's sting and acid), queen_effect.c;
-     * 37i's 0x75 (the BEHOLDER's rays). The list is in id order. */
+     * 37i's 0x75 (the BEHOLDER's rays); part 38a's 0x73, 0x83, 0x93, 0xc8 and 0xd6 (the power-0 weapons: the vorpal
+     * blade, the Hoopak, the Mace of Disruption, the Footman's Dragonlance and the Dragon Slayer, queen_effect.c). The list
+     * is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
         {0x06, 0x78e4, 0x0184},
@@ -1173,6 +1175,8 @@ static void test_magic_ids(void)
         {0x56, 0x78e4, 0x129a},
         {0x58, 0x78e4, 0x12b5}, {0x5a, 0x7e76, 0x0ebf}, {0x5b, 0x7e76, 0x10ab},
         {0x5c, 0x78e4, 0x1334}, {0x5d, 0x78e4, 0x1347}, {0x5e, 0x78e4, 0x1355},
+        /* part 38a: the power-0 weapons (7e76:0b74, 0c28, 0d36, 0ded, 0e24) */
+        {0x73, 0x7e76, 0x0b74}, {0x83, 0x7e76, 0x0c28}, {0x93, 0x7e76, 0x0d36}, {0xc8, 0x7e76, 0x0ded},
         {0x5f, 0x78e4, 0x13df},
         {0x60, 0x7e76, 0x12a1},
         /* part 37g: the hardy save (78e4:140c) */
@@ -1214,7 +1218,7 @@ static void test_magic_ids(void)
         /* part 37g: the DISIR's hide (78e4:49c2) and venom (78e4:49e4), crippled (78e4:4a68) */
         {0xcd, 0x78e4, 0x49c2}, {0xce, 0x78e4, 0x49e4}, {0xcf, 0x78e4, 0x4a68},
         {0xd0, 0x78e4, 0x4a8d},
-        {0xd1, 0x78e4, 0x4bec}, {0xd3, 0x78e4, 0x4def}, {0xd4, 0x78e4, 0x4e63},
+        {0xd1, 0x78e4, 0x4bec}, {0xd3, 0x78e4, 0x4def}, {0xd4, 0x78e4, 0x4e63}, {0xd6, 0x7e76, 0x0e24},
     };
     for (unsigned id = 0; id < R->effects.count; ++id) {
         const struct fill_cell *off = &effect_cells[4 * id], *seg = &effect_cells[4 * id + 2];

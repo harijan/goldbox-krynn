@@ -14698,6 +14698,361 @@ static void test_beholder_kept(void)
     battle_clear();
 }
 
+/* part 38a: the power-0 weapons (queen_effect.c's weapons_ routines): the Hoopak 0x83, the Mace of Disruption 0x93, the
+ * Footman's Dragonlance 0xc8, the Long Sword +3 Dragon Slayer 0xd6 and the vorpal Long Sword 0x73. Each holder has its
+ * effect added by hand (the item's power adds it when readied), and each event is dispatched on the holder as the
+ * original's list runs it (4, 0x0a, 0x0b, 2). */
+
+/* The holder's battle: a party member of 18 strength and 3 dexterity, its base THAC0 10, the effect added, the selected
+ * member (the holder) and its target at tx (the duel's at 6, 5 is a square off). */
+static void weapons_holder(cok_character **a, cok_character **t, int8_t tx, uint8_t effect)
+{
+    duel_at(a, t, tx, 5);
+    cok_field_set8_at(R->character, (*a)->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 18);
+    cok_field_set8_at(R->character, (*a)->record, COK_FIELD_SCORE, COK_SCORE_DEXTERITY, 3);
+    cok_field_set8(R->character, (*a)->record, COK_FIELD_BASE_THAC0, 10);
+    CHECK(cok_character_add_effect(*a, effect, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = (*a)->record;
+    (*a)->combat->target = (*t)->record;
+    b_reset();
+}
+
+/* A readied weapon in slot 0 whose bonus byte (+0x30, item_record's bonus) is bonus. */
+static void weapons_ready(cok_character *a, uint8_t bonus)
+{
+    uint8_t item[COK_ITEM_SIZE] = {0};
+    item[R->item_record.bonus] = bonus;
+    CHECK(cok_character_insert_item(a, 0, item));
+    a->slots[0] = 1;
+}
+
+/* 7e76:0c28 (0x83, the Hoopak; events 4 and 0x0a, no flag test). A square off: 1d6 + the strength damage bonus + the weapon's
+ * bonus + 2 is the damage word, and the THAC0 is the base plus the strength hit bonus. Two squares off: 1d4 + the bonus + 1,
+ * and the THAC0 the base plus the dexterity missile bonus. A cursed bonus (0xff) adds 255. No readied weapon is a stop (the
+ * bonus is an uninitialised local); outside a battle nothing is drawn. */
+static void test_weapons_hoopak(void)
+{
+    cok_character *a, *t;
+    char why[200];
+    weapons_holder(&a, &t, 6, 0x83);
+    weapons_ready(a, 2);
+    int8_t sdam = 0, shit = 0;
+    CHECK(cok_character_strength_bonus(a->record, R, true, &sdam, why, sizeof why));
+    CHECK(cok_character_strength_bonus(a->record, R, false, &shit, why, sizeof why));
+    int8_t dex = cok_character_dexterity_missile(a->record, R);
+    CHECK(sdam != 0 && dex != sdam);
+    /* A square off, on both events. */
+    for (int k = 0; k < 2; ++k) {
+        uint32_t x = 1234;
+        uint8_t die = cok_dice(&x, 1, 6);
+        game.effects.rolls.amount16 = 0;
+        cok_field_set8(R->character, a->record, COK_FIELD_THAC0, 99);
+        game.vm.seed = 1234;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, k == 0 ? 4 : 0x0a) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == die + sdam + 2 + 2 && game.vm.seed == x);
+        CHECK(cok_field_u8(R->character, a->record, COK_FIELD_THAC0) == (uint8_t)(10 + shit));
+    }
+    /* A cursed bonus: 255 counts. */
+    weapons_ready(a, 0xff);
+    {
+        uint32_t x = 1234;
+        uint8_t die = cok_dice(&x, 1, 6);
+        game.effects.rolls.amount16 = 0;
+        game.vm.seed = 1234;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == die + sdam + 255 + 2 && game.vm.seed == x);
+    }
+    battle_clear();
+    /* Two squares off (the target at 7, 5): 1d4 + the bonus + 1, the THAC0 the base plus the dexterity bonus. */
+    weapons_holder(&a, &t, 7, 0x83);
+    weapons_ready(a, 2);
+    {
+        uint32_t x = 1234;
+        uint8_t die = cok_dice(&x, 1, 4);
+        game.effects.rolls.amount16 = 0;
+        game.vm.seed = 1234;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == die + 2 + 1 && game.vm.seed == x);
+        CHECK(cok_field_u8(R->character, a->record, COK_FIELD_THAC0) == (uint8_t)(10 + dex));
+    }
+    /* No readied weapon: a stop, cited. */
+    weapons_holder(&a, &t, 6, 0x83);
+    a->slots[0] = 0;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "7e76:0c28") != NULL);
+    /* Outside a battle: nothing, no draw. */
+    weapons_holder(&a, &t, 6, 0x83);
+    weapons_ready(a, 2);
+    game.vm.mode = 0;
+    game.effects.rolls.amount16 = 9;
+    game.vm.seed = 1234;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 9 && game.vm.seed == 1234);
+    battle_clear();
+}
+
+/* 7e76:0d36 (0x93, the Mace of Disruption; event 4; applied_only). An undead target (+0xc7 & 0x20) takes the damage word
+ * doubled, no draw. Else the target is killed ("is disrupted", status 8) when its +0x5c word is not 0, or when it holds 0xc6
+ * and a d2 comes up 1 (drawn only then; a 2 leaves the word test). Otherwise nothing. A removal does nothing. A NULL target
+ * is read through NULL: a stop. */
+static void test_weapons_disrupt(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(a, 0x93, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    /* Undead: doubled, no draw, no kill. */
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 0, 0x20);
+    cok_combat_set_field_word(R, t->record, COK_FIELD_UNDEAD, 1);
+    game.effects.rolls.amount16 = 7;
+    game.vm.seed = 99;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 14 && game.vm.seed == 99 && !LOGGED("is disrupted"));
+    CHECK(cok_combat_field_word(R, t->record, COK_FIELD_STATUS) != 8);
+    /* A removal of the mace on the same undead: nothing (applied_only). */
+    game.effects.rolls.amount16 = 7;
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, cok_character_find_effect(a, 0x93), 0x93) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 7 && game.vm.seed == 99);
+    battle_clear();
+    /* Neither (no 0xc6, a +0x5c word of 0): nothing, and no draw. */
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(a, 0x93, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    game.effects.rolls.amount16 = 7;
+    game.vm.seed = 99;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 7 && game.vm.seed == 99 && !LOGGED("is disrupted"));
+    battle_clear();
+    /* A +0x5c word not 0 (no 0xc6): killed, no draw. */
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(a, 0x93, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    cok_combat_set_field_word(R, t->record, COK_FIELD_UNDEAD, 1);
+    game.effects.rolls.amount16 = 7;
+    game.vm.seed = 99;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is disrupted") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 8);
+    battle_clear();
+    /* 0xc6 held: a d2 of 1 kills (no word test needed); a 2 with a 0 word does not, the draw is made either way. */
+    static const struct { unsigned d2; bool word; bool killed; } cases[] = {
+        {1, false, true}, {2, false, false}, {2, true, true},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        duel(&a, &t);
+        CHECK(cok_character_add_effect(a, 0x93, 0, 0, false) != NULL);
+        CHECK(cok_character_add_effect(t, 0xc6, 0, 0, false) != NULL);
+        game.vm.mode = 5;
+        game.vm.character = a->record;
+        a->combat->target = t->record;
+        if (cases[i].word) cok_combat_set_field_word(R, t->record, COK_FIELD_UNDEAD, 1);
+        uint32_t seed = seed_from(1, (const unsigned[]){2, cases[i].d2, cases[i].d2});
+        uint32_t after = seed;
+        cok_dice(&after, 1, 2);
+        game.effects.rolls.amount16 = 7;
+        game.vm.seed = seed;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        /* The kill's text draws its own frames, so the draw of the d2 is checked where nothing is killed. */
+        CHECK((cases[i].killed || game.vm.seed == after) && game.effects.rolls.amount16 == 7);
+        CHECK(LOGGED("is disrupted") == cases[i].killed);
+        CHECK((cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 8) == cases[i].killed);
+        battle_clear();
+    }
+    /* No combat target: the holder's combat record's target is read through NULL, a stop. */
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(a, 0x93, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "0d60") != NULL);
+    battle_clear();
+}
+
+/* 7e76:0ded (0xc8, the Footman's Dragonlance; event 4; no flag test). A dragon (+0xc8 & 0x80) takes the holder's hit points as
+ * the damage word; another target is unchanged. Outside a battle nothing. A NULL target is read through NULL: a stop. */
+static void test_weapons_lance(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(a, 0xc8, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 17);
+    /* A dragon: the holder's hit points, no draw. */
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, 0x80);
+    game.effects.rolls.amount16 = 5;
+    game.vm.seed = 99;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 17 && game.vm.seed == 99);
+    /* Not a dragon (the other flag byte's 0x20 set, the dragon's bit clear): unchanged. */
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, 0x20);
+    game.effects.rolls.amount16 = 5;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 5);
+    /* Outside a battle: nothing. */
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, 0x80);
+    game.vm.mode = 0;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 5);
+    game.vm.mode = 5;
+    /* No target: a stop. */
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "0df9") != NULL);
+    battle_clear();
+}
+
+/* 7e76:0e24 (0xd6, the Long Sword +3 Dragon Slayer; events 4 and 0x0b, no flag test). The holder selected (event 4) with a
+ * dragon target: 3d12 + the strength damage bonus + 6 (three draws), or with the target holding 0x54 (the RED DRAGON's
+ * breath) 6 more on the word (no draw). Not a dragon: nothing. The holder not selected (event 0x0b, the selected member the
+ * attacker): a dragon selected adds 3 to the attack roll. */
+static void test_weapons_slayer(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 18);
+    CHECK(cok_character_add_effect(a, 0xd6, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    int8_t sdam = 0;
+    char why[200];
+    CHECK(cok_character_strength_bonus(a->record, R, true, &sdam, why, sizeof why));
+    CHECK(sdam != 0);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, 0x80);
+    /* A dragon without 0x54: 3d12 + the strength damage bonus + 6 (three draws), the attack roll unchanged. */
+    uint32_t x = 1234;
+    uint8_t three = cok_dice(&x, 3, 12);
+    game.effects.rolls.amount16 = 0;
+    game.effects.rolls.attack_roll = 10;
+    game.vm.seed = 1234;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == three + sdam + 6 && game.vm.seed == x);
+    CHECK(game.effects.rolls.attack_roll == 10);
+    /* With 0x54 on the dragon: 6 more on the word, no draw. */
+    CHECK(cok_character_add_effect(t, 0x54, 0, 0, false) != NULL);
+    game.effects.rolls.amount16 = 5;
+    game.vm.seed = 1234;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 11 && game.vm.seed == 1234);
+    clear_effect(t, 0x54);
+    /* Not a dragon: nothing, no draw. */
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, 0);
+    game.effects.rolls.amount16 = 5;
+    game.vm.seed = 1234;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == 5 && game.vm.seed == 1234);
+    battle_clear();
+    /* Event 0x0b on the holder (the target here, not selected): the selected a dragon adds 3 to the attack roll. */
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(t, 0xd6, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    cok_field_set8_at(R->character, a->record, COK_FIELD_CREATURE_FLAGS, 1, 0x80);
+    game.effects.rolls.attack_roll = 10;
+    game.effects.rolls.amount16 = 5;
+    game.vm.seed = 1234;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0b) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.attack_roll == 13 && game.effects.rolls.amount16 == 5 && game.vm.seed == 1234);
+    /* The selected not a dragon: nothing. */
+    cok_field_set8_at(R->character, a->record, COK_FIELD_CREATURE_FLAGS, 1, 0);
+    game.effects.rolls.attack_roll = 10;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0b) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.attack_roll == 10);
+    /* No selected member, the holder not selected: read through NULL, a stop. */
+    game.vm.character = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, t, 0x0b) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "0eaa") != NULL);
+    battle_clear();
+}
+
+/* 7e76:0b74 (0x73, the vorpal Long Sword; event 2; applied_only). In a battle on a critical (rolls.critical), a target
+ * without +0xc8 & 0x20 is beheaded: "is beheaded", status 6. With the bit, no critical, a removal, outside a battle: nothing.
+ * A NULL target is read through NULL: a stop. */
+static void test_weapons_vorpal(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(a, 0x73, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    game.effects.rolls.critical = true;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is beheaded") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 6);
+    battle_clear();
+    /* The immune (+0xc8 & 0x20): nothing. */
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(a, 0x73, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    game.effects.rolls.critical = true;
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, 0x20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is beheaded") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) != 6);
+    battle_clear();
+    /* No critical: nothing. */
+    duel(&a, &t);
+    CHECK(cok_character_add_effect(a, 0x73, 0, 0, false) != NULL);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    a->combat->target = t->record;
+    game.effects.rolls.critical = false;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is beheaded") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) != 6);
+    /* A removal on a critical: nothing (applied_only). */
+    game.effects.rolls.critical = true;
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, cok_character_find_effect(a, 0x73), 0x73) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is beheaded") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) != 6);
+    /* Outside a battle: nothing. */
+    game.vm.mode = 0;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is beheaded"));
+    game.vm.mode = 5;
+    /* No target: read through NULL, a stop (the removal above took the node; it is added again). */
+    CHECK(cok_character_add_effect(a, 0x73, 0, 0, false) != NULL);
+    a->combat->target = NULL;
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.effects.error, "0b9f") != NULL);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -15012,6 +15367,12 @@ int main(void)
     test_beholder_walled();
     test_beholder_columns();
     test_beholder_kept();
+    /* part 38a: the power-0 weapons */
+    test_weapons_hoopak();
+    test_weapons_disrupt();
+    test_weapons_lance();
+    test_weapons_slayer();
+    test_weapons_vorpal();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;
