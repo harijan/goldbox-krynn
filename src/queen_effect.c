@@ -2777,6 +2777,133 @@ static bool beholder_run(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 38f: the touches and blows (dqk 7e76 and 78e4): the stone touch 0x41, the stun touch 0x81, stunned 0x82, the shock
+ * 0x68, the giant bane 0x4b and plus three 0x91. The statics are touch_ named (sibling sub-parts); touch_paralyze (35b) is the
+ * LICH's. The 0x8b bite is spider_poison's (COK_FX_QUEEN_POISON_BITE, its row's value 0xfe). */
+
+/* The creature flags' second byte (+0xc8) of t: the flags of a monster (a giant: bit 1, a reptile: bit 4). */
+static uint8_t touch_flags(cok_adventure *game, cok_character *t)
+{
+    return cok_field_u8_at(cok_game_rules(game)->character, t->record, COK_FIELD_CREATURE_FLAGS, 1);
+}
+
+/* 7e76:069f (0x41, the stone touch; ev 2, 3; applied_only). The holder's combat record (+0x40) NULL returns; else its target
+ * (+0x0b, DS:bce3, read with no test) saves of type 1 with no bonus: made, nothing; else "is turned to stone" (status 7,
+ * 148f:00d4). A NULL target is read through NULL by the save: a stop, cited. */
+static bool touch_stone(cok_adventure *game, cok_character *c)
+{
+    cok_combat_record *cr = block(c);
+    if (cr == NULL) return true;
+    game->effects.rolls.target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:06b9", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:06d1 (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 1, 0, &made)) return false;
+    if (made) return true;
+    return cok_combat_kill(game, t, 7, "is turned to stone");
+}
+
+/* 7e76:0bc0 (0x81, the stunning touch; ev 2; applied_only). In a battle (DS:ae57 5) the holder's combat record (+0x40, read
+ * with no test) gives its target (+0x0b, DS:bce3); a type 1 save with no bonus made ends it; else 0x82 is added for 3
+ * minutes, value 0, flag 0, kind 0, not saved, "is stunned" (148f:252c). A NULL record or target is read through NULL: a
+ * stop, cited. */
+static bool touch_stun(cok_adventure *game, cok_character *c)
+{
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0bd6 (effect 0x81)");
+    if (cr == NULL) return false;
+    game->effects.rolls.target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0bda (effect 0x81)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0bef (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 1, 0, &made)) return false;
+    if (made) return true;
+    return cok_cast_add_effect(game, t, 0x82, 3, 0, false, 0, false, "is stunned");
+}
+
+/* 78e4:2128 (0x82, stunned; ev 7, the holder's turn at the menu or the computer's; no flag test): 51c2:0c11 ends the holder's
+ * turn (initiative, spell, guard and movement cleared, cok_combat_end_turn, which a NULL record leaves alone). */
+static bool touch_stunned(cok_character *c)
+{
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* 7e76:0985 (0x68, the shock; ev 3; no flag test). In a battle (DS:ae57 5) the holder's combat record (+0x40) and its target
+ * (+0x0b) are read with no test: a NULL record is read through NULL (a stop), a NULL target is nothing. Else the damage type
+ * is 9 (fire and magic; DS:bebd, left so), a type 4 save with no bonus (148f:1886) is made, then 148f:199e counts 4d6 and
+ * 148f:2214 does the damage, halved by a made save (kind 2). */
+static bool touch_shock(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0995 (effect 0x68)");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0999 (effect 0x68)", &t)) return false;
+    if (t == NULL) return true;
+    r->damage_type = 9;
+    bool made;
+    if (!queen_save(game, t, 4, 0, &made)) return false;
+    uint16_t amount = cok_dice_count(&game->vm.seed, 4, 6, &r->dice);
+    return queen_cast_damage(game, t, amount, 2, made);
+}
+
+/* 7e76:07c8 (0x4b, the giant bane; ev 4; applied_only). The holder's combat record (+0x40) NULL returns; else its target
+ * (+0x0b, DS:bce3, read with no test) must be a giant (creature flags bit 1, +0xc8; a NULL target is read through NULL, a
+ * stop). A giant takes the damage word 6d6 counted (148f:199e) plus the holder's strength damage bonus (177e:11f9, signed),
+ * and the attack roll goes up by one. */
+static bool touch_giant(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_combat_record *cr = block(c);
+    if (cr == NULL) return true;
+    r->target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:07e2 (effect 0x4b)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:07ee reads a NULL target's creature flags (+0xc8)");
+        return false;
+    }
+    if ((touch_flags(game, t) & 1) == 0) return true;
+    uint8_t sum = cok_dice_count(&game->vm.seed, 6, 6, &r->dice);
+    int8_t bonus = 0;
+    char why[200] = "";
+    if (!cok_character_strength_bonus(c->record, cok_game_rules(game), true, &bonus, why, sizeof why)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    set_damage(game, (int16_t)(sum + bonus));
+    r->attack_roll = (uint8_t)(r->attack_roll + 1);
+    return true;
+}
+
+/* 7e76:0d07 (0x91, plus three; ev 4; no flag test). In a battle (DS:ae57 5) the holder's combat record (+0x40) and its target
+ * (+0x0b) are read with no test: a NULL one is read through NULL (a stop). A target whose creature flags have bit 4 (a
+ * reptile) takes +3 on the damage word. */
+static bool touch_plus3(cok_adventure *game, cok_character *c)
+{
+    if (game->vm.mode != 5) return true;
+    cok_combat_record *cr = hit_block(game, c, "dqk 7e76:0d17 (effect 0x91)");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:0d1b (effect 0x91)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0d25 reads a NULL target's creature flags (+0xc8)");
+        return false;
+    }
+    if ((touch_flags(game, t) & 4) != 0) set_damage(game, (int16_t)(game->effects.rolls.amount16 + 3));
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -3044,6 +3171,19 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
     case COK_FX_QUEEN_BEHOLDER:
         return beholder_run(game, c);
+    /* part 38f: the stone touch 0x41, the stun touch 0x81, stunned 0x82, the shock 0x68, the giant bane 0x4b, plus three 0x91 */
+    case COK_FX_QUEEN_STONE_TOUCH:
+        return touch_stone(game, c);
+    case COK_FX_QUEEN_STUN_TOUCH:
+        return touch_stun(game, c);
+    case COK_FX_QUEEN_STUNNED:
+        return touch_stunned(c);
+    case COK_FX_QUEEN_SHOCK_TOUCH:
+        return touch_shock(game, c);
+    case COK_FX_QUEEN_GIANT_BANE:
+        return touch_giant(game, c);
+    case COK_FX_QUEEN_BANE_PLUS3:
+        return touch_plus3(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

@@ -1144,7 +1144,8 @@ static void test_magic_ids(void)
      * and 0xc6 (the FIRESHADOW's immolation and ray, queen_effect.c); 37g's 0x61 (the hardy save), 0xba and 0xc1
      * (the BLACK PUDDING's touch and skin), 0xcd, 0xce and 0xcf (the DISIR's hide and venom, crippled); 37h's 0xb5 (the
      * troll's regeneration), 0xd1 (the EYE OF THE DEEP's ray), 0xd3 and 0xd4 (the GIANT ANEMONE's sting and acid), queen_effect.c;
-     * 37i's 0x75 (the BEHOLDER's rays). The list is in id order. */
+     * 37i's 0x75 (the BEHOLDER's rays); 38f's 0x41, 0x4b, 0x68, 0x81, 0x82 and 0x91 (the touches and blows, queen_effect.c)
+     * and 0x8b (a row of 37b's COK_FX_QUEEN_POISON_BITE, value 0xfe). The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
         {0x06, 0x78e4, 0x0184},
@@ -1215,6 +1216,10 @@ static void test_magic_ids(void)
         {0xcd, 0x78e4, 0x49c2}, {0xce, 0x78e4, 0x49e4}, {0xcf, 0x78e4, 0x4a68},
         {0xd0, 0x78e4, 0x4a8d},
         {0xd1, 0x78e4, 0x4bec}, {0xd3, 0x78e4, 0x4def}, {0xd4, 0x78e4, 0x4e63},
+        /* part 38f: the stone touch (7e76:069f), the giant bane (7e76:07c8), the shock (7e76:0985), the stun touch (7e76:0bc0),
+         * stunned (78e4:2128), the bite's 0x8b (78e4:24ae) and plus three (7e76:0d07) */
+        {0x41, 0x7e76, 0x069f}, {0x4b, 0x7e76, 0x07c8}, {0x68, 0x7e76, 0x0985}, {0x81, 0x7e76, 0x0bc0},
+        {0x82, 0x78e4, 0x2128}, {0x8b, 0x78e4, 0x24ae}, {0x91, 0x7e76, 0x0d07},
     };
     for (unsigned id = 0; id < R->effects.count; ++id) {
         const struct fill_cell *off = &effect_cells[4 * id], *seg = &effect_cells[4 * id + 2];

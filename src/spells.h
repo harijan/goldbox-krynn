@@ -472,6 +472,13 @@ typedef enum {
     /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
     COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
                                        (event 0x0e); no flag test */
+    /* part 38f: the touches and blows (queen_effect.c; the 0x8b bite is COK_FX_QUEEN_POISON_BITE's row) */
+    COK_FX_QUEEN_STONE_TOUCH,       /* 0x41 (7e76:069f): a failed type 1 save turns the target to stone (events 2, 3) */
+    COK_FX_QUEEN_STUN_TOUCH,        /* 0x81 (7e76:0bc0): a failed type 1 save stuns the target with 0x82 (event 2) */
+    COK_FX_QUEEN_STUNNED,           /* 0x82 (78e4:2128): the stunned holder's turn ends (event 7); no flag test */
+    COK_FX_QUEEN_SHOCK_TOUCH,       /* 0x68 (7e76:0985): 4d6 of type 9 (fire and magic), a type 4 save halves (event 3); no flag test */
+    COK_FX_QUEEN_GIANT_BANE,        /* 0x4b (7e76:07c8): 6d6 and the strength bonus on a giant target (event 4) */
+    COK_FX_QUEEN_BANE_PLUS3,        /* 0x91 (7e76:0d07): +3 to the damage on a reptile target (event 4); no flag test */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
