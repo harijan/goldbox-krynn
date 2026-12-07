@@ -11623,17 +11623,19 @@ static void test_acid_disarm(void)
     CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
     dr_end();
 
-    /* a pending list running (the ENCHANTED BOZAK's flag, DS:c6f2): one draw, nothing */
-    acid_disarm_setup(&a, &t, 10, 6);
-    dr_weapon(a, 0x12, 0, 0, 0);
-    game.combat.throes_running[1] = true;
-    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
-    want = after_draws(game.vm.seed, 1, 20);
-    b_reset();
-    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
-    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
-    game.combat.throes_running[1] = false;
-    dr_end();
+    /* a pending list running (each of the three flags, DS:b257, c6f2, c6f3): one draw, nothing */
+    for (unsigned j = 0; j < 3; ++j) {
+        acid_disarm_setup(&a, &t, 10, 6);
+        dr_weapon(a, 0x12, 0, 0, 0);
+        game.combat.throes_running[j] = true;
+        game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+        want = after_draws(game.vm.seed, 1, 20);
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+        CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+        game.combat.throes_running[j] = false;
+        dr_end();
+    }
 
     /* distance 0 (the holder on the killer's cell, not reachable in play): the d20 drawn, no words, nothing lost */
     acid_disarm_setup(&a, &t, 10, 5);
