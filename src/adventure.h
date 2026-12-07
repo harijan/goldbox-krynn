@@ -300,6 +300,16 @@ typedef struct {
     bool (*continue_battle)(cok_adventure *game);
     void (*battle_icons)(cok_adventure *game);
     void (*turn_tail_cycles)(cok_adventure *game);
+    /* Dark Queen's pending lists and clouds (part 39; queen_lists.c, queen_cloud.c). pending_lists:
+     * the guard 849a:000c (the three lists, each run unless its flag is set), at each strike slot,
+     * the turn's tail and the callers of cok_combat_pending_lists; it sets the damage type itself.
+     * NULL: cok_combat_pending_lists keeps its stop (rules alone). round_clouds: the round's clouds
+     * 148f:2817 at the round's end, after the clock. NULL: cok_cloud_round. square: the square test
+     * 148f:12ab (rec, save, round_end): save is the second argument, round_end the third (a step is
+     * not the round's end). NULL: cok_cloud_square at a step, the descriptor's stops otherwise. */
+    bool (*pending_lists)(cok_adventure *game);
+    bool (*round_clouds)(cok_adventure *game);
+    bool (*square)(cok_adventure *game, cok_character *c, bool save, bool round_end);
 } cok_drawing;
 
 /* The game's own drawing, or NULL for the 8x8 tiles'. */

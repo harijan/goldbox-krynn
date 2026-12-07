@@ -101,14 +101,14 @@ bool cok_combat_turn_tail(cok_adventure *game);
  * are counted and the map redrawn around the view. *done is set when a
  * side cannot act or the rounds reach the limit; with the enemy's side
  * gone and the party's not, "Continue Battle:" asks, and Yes clears it.
- * Dark Queen's round end (5045:0f6c) runs these with its descriptor's hooks: the clock
- * (round_clock), the clouds (round_clouds_unported stops when one exists), the square test
- * (square_unported), "Your Teammate is Dying" (teammate_dying) and the Continue question
- * (continue_battle). */
+ * Dark Queen's round end (5045:0f6c) runs these with its drawing's hooks: the clock
+ * (round_clock), the clouds (round_clouds), the square test (square), "Your Teammate is Dying"
+ * (teammate_dying) and the Continue question (continue_battle). */
 bool cok_combat_end_round(cok_adventure *game, bool *done);
-/* The square test of a record (round.c): at a step (step, 5bb8:06b0's 148f:12ab(c, 0, 0)) or at
- * the round's end (not step, 148f:12ab(rec, 0, 1)). False where the run stopped. */
-bool cok_round_square(cok_adventure *game, cok_character *c, bool step);
+/* The square test of a record (round.c): at a step (148f:12ab(c, save, 0): save 0 from 5bb8:0ae6,
+ * 1 from 5045:1525) or at the round's end (148f:12ab(rec, 0, 1), round_end). False where the run
+ * stopped. */
+bool cok_round_square(cok_adventure *game, cok_character *c, bool save, bool round_end);
 
 /* The shared helpers. */
 

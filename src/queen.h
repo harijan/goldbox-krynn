@@ -393,4 +393,16 @@ bool queen_targets(cok_adventure *game, cok_character *c, uint8_t spell, bool ai
  * VAMPIREs' gaze (7e76:11d6, queen_effect.c). */
 bool queen_spell_dispatch(cok_adventure *game, uint8_t spell);
 
+/* part 39a, the pending lists (queen_lists.c). queen_pending_lists is the guard 849a:000c, the drawing's
+ * pending_lists: each of 148f:2ab8 (BOZAK, 0x9a), 2c4f (ENCHANTED BOZAK, 0xbc) and 2d9b (ENCHANTED SIVAK,
+ * 0xbd) runs unless its flag is set. queen_throes_add is the adder of 0x9a, 0xbc and 0xbd (78e4:2b1e,
+ * 4147, 41a7; event 0x0d): the holder joins its list when it is not active. False where the run stopped. */
+bool queen_pending_lists(cok_adventure *game);
+bool queen_throes_add(cok_adventure *game, cok_character *holder, const cok_effect *effect);
+
+/* part 39a, the round's clouds and the square test (queen_cloud.c): the drawing's round_clouds (148f:2817)
+ * and square (148f:12ab). Their bodies are the stops until part 39d and 39e fill them. */
+bool queen_round_clouds(cok_adventure *game);
+bool queen_square(cok_adventure *game, cok_character *c, bool save, bool round_end);
+
 #endif

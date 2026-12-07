@@ -167,10 +167,15 @@ typedef struct {
      * laid (see cloud.h); setup empties them and the battle's end frees
      * them. DS:7115, a third such pointer, is only ever cleared. */
     cok_combat_cloud *clouds, *pools;
-    /* Dark Queen's pending lists of records that explode (DS:bd4c, ad6e, ad6f: 148f:2ab8, 2c4f,
-     * 2d9b run them after each turn). Only handlers 0x9a, 0xbc and 0xbd fill them, not yet
-     * ported: the counts stay 0 and the tail stops if one is not (round.c). */
-    unsigned pending[3];
+    /* Dark Queen's pending lists of records that explode (queen_lists.c: 148f:2ab8, 2c4f and 2d9b
+     * run them, the guard 849a:000c after each strike slot and the turn's tail). List k holds its
+     * holders from 1 to throes_count[k] (at most 20): 0 BOZAK (DS:c282 + 4j, count DS:bd4c, running
+     * flag DS:b257), 1 ENCHANTED BOZAK (DS:ad70 + 4j, DS:ad6e, DS:c6f2), 2 ENCHANTED SIVAK (DS:adc4 + 4j,
+     * DS:ad6f, DS:c6f3). Handlers 0x9a, 0xbc and 0xbd add to them; nothing clears them at a battle's
+     * set-up, and a run empties its list. */
+    cok_character *throes[3][21];
+    uint8_t throes_count[3];
+    bool throes_running[3];
     /* What the target routine's calls leave on the stack where 5b04:1903,
      * the cone, reads its range and side when a monster breathes (see
      * cast.c): the x step of the line 6b30:08d8 last looked along

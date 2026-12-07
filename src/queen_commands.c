@@ -261,7 +261,7 @@ static bool step(cok_adventure *game, cok_character *c, uint8_t dir, bool *done)
         cok_combat_end_turn(c);
         *done = true;
     }
-    if (!cok_round_square(game, c, true)) return false; /* 148f:12ab(rec, 1, 0) */
+    if (!cok_round_square(game, c, true, false)) return false; /* 148f:12ab(rec, 1, 0) */
     if (cok_combat_helpless(c, rules) || cok_field_u8(L, c->record, COK_FIELD_ACTIVE) == 0) {
         cok_combat_end_turn(c);
         *done = true;

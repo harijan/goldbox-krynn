@@ -4080,6 +4080,9 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return sides_turncoat(game, c, effect, removing);
     case COK_FX_QUEEN_BERSERK_SIDE:
         return sides_berserk(game, c, removing);
+    /* part 39a: the death throes (queen_lists.c) */
+    case COK_FX_QUEEN_THROES:
+        return queen_throes_add(game, c, effect);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

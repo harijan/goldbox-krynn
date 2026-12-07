@@ -5851,6 +5851,10 @@ const cok_drawing cok_dark_queen_drawing = {
     .continue_battle = cok_dark_queen_continue_battle,
     .battle_icons = cok_dark_queen_battle_icons,
     .turn_tail_cycles = cok_dark_queen_turn_tail_cycles,
+    /* part 39a: the pending lists (queen_lists.c), the round's clouds and the square test (queen_cloud.c) */
+    .pending_lists = queen_pending_lists,
+    .round_clouds = queen_round_clouds,
+    .square = queen_square,
 };
 
 /* Heal (dqk 7825:0615): the selected member's name on row 19 and its hit points and maximum

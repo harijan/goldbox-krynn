@@ -519,6 +519,8 @@ typedef enum {
     /* part 38i: the side changes (dqk 7e76:09e8 and 78e4:227f, queen_effect.c's sides_*; no event lists hold them) */
     COK_FX_QUEEN_TURNCOAT,          /* 0x6b (7e76:09e8): the holder turns to the other side, both ways */
     COK_FX_QUEEN_BERSERK_SIDE,      /* 0x88 (78e4:227f): the turn to the other side in a battle, the removal clears it */
+    /* part 39a: the death throes (queen_lists.c): the holder joins its list (0x9a BOZAK, 0xbc, 0xbd) on a death */
+    COK_FX_QUEEN_THROES,            /* 0x9a (78e4:2b1e), 0xbc (78e4:4147), 0xbd (78e4:41a7): the list by the node's id */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

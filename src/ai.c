@@ -1060,7 +1060,7 @@ bool cok_ai_step(cok_adventure *game, cok_character *c)
     if (cr->movement > 0 && !cok_combat_step(game, c, cr->facing)) return false;
     if (cok_field_u8(L, r, COK_FIELD_ACTIVE) == 0 || cok_combat_helpless(c, cok_game_rules(game)))
         cok_combat_end_turn(c);
-    return cok_round_square(game, c, true);
+    return cok_round_square(game, c, false, false);
 }
 
 /* 0d49: the last step (DS:43c8) none, not stuck (43c9, and 43ca), event
