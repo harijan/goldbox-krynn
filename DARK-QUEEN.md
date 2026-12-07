@@ -374,7 +374,7 @@ helpers in between. They are rough.
 
   | Sub-part | Ids, stops (event lists) | Routines, bytes | Flow's fixture |
   | --- | --- | --- | --- |
-  | 39a `dqk-39a-throes`: the hooks, the pending lists, the death throes | 0x9a 0xbc 0xbd (0x0d); the stop `148f:2ab8, 2c4f, 2d9b` | `849a:000c`, `148f:2ab8` `2c4f` `2d9b`, `78e4:2b1e` `4147` `41a7`: 7, ~1.4 KB; three `cok_drawing` hooks (shared: golden-gated) | ROARK's node 2 = the id, at 1 hit point, struck to death by TIMASALIN |
+  | 39a `dqk-39a-throes`: the hooks, the pending lists, the death throes (DONE 2026-12-07 on branch `dqk-39a-throes`, not merged) | 0x9a 0xbc 0xbd (0x0d); the stop `148f:2ab8, 2c4f, 2d9b` | `849a:000c`, `148f:2ab8` `2c4f` `2d9b`, `78e4:2b1e` `4147` `41a7`: 7, ~1.4 KB; three `cok_drawing` hooks (shared: golden-gated) | ROARK's node 2 = the id, at 1 hit point, struck to death by TIMASALIN |
   | 39b `dqk-39b-aurak`: the AURAK's revivals | 0x98 (0x0d, 0x0e), 0xa0 (0x0d), 0xa2 (0x0a), 0xa3 (flag-1 removal) | `78e4:287d` `2e60` `30a9` `30c2`: 4, ~660 (`148f:26c1` reused) | ROARK's node 2 = 0x98 or 0xa0, struck to death |
   | 39c `dqk-39c-blast`: the AURAK's blast and zap | 0xa6 (flag-1 removal), 0xa7 (0x0f) | `78e4:317f` `3441`: 2, ~1.1 KB | ROARK's node (0xa6, 1 minute, flag 1) at the round's end; (0xa7) at his turn |
   | 39d `dqk-39d-qclouds`: the cloud spells and their aging | spells 0x22 0x5b 0x65 (the stop `7fd8:09c4`); the stop `148f:2817` | `7fd8:09c4`, `148f:2817` `2766`: 3, ~1.5 KB | BALTHIR's memorised cloud spell on an empty cell, E to the end |
