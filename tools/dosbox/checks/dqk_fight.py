@@ -10088,14 +10088,20 @@ def qclouds(v, work, opts):
 # the id's routine), WALKER's next menu the second. Each case's original is checked against its measured values (where measured),
 # ROARK's dying record and his node kept, and eclplay's turn mark 01 (command_state, the effect chains, the whole map).
 # "pools": 0x9c, the KAPAK's acid pools round ROARK's square (the cloud list's nodes are the map's 0x46 cells). "disarm": 0x99 with
-# TIMASALIN's dexterity as saved (the d20 decides; measured: no loss). A lost weapon (TIMASALIN's dexterity 0, so the d20 passes) is
-# not in the flow: with that rewrite the original's keys never reach the turn's tail (see the commit message and the report).
+# TIMASALIN's dexterity as saved (the d20 decides; measured: no loss). "lost": 0x99 with the dexterities of ACID_LOST_DEXTERITY, so
+# the d20 passes and TIMASALIN's long sword goes to the lost weapons (DS:b415), the items compared with eclplay's.
+# The lost weapon: the disarm's d20 there is 3 (the port's, at the same RandSeed as the original's), so TIMASALIN's dexterity 6
+# (3 >= 6 - 3) loses. Its initiative bonus (19: +3, 6: 0) would put him after WALKER, so the members who drew 7 or more and
+# CINDER (TIMASALIN's d6 is 6, theirs below it) go to 11 (bonus 0) too, and TIMASALIN keeps the first turn; ROLAND (3) is below him.
+ACID_LOST_DEXTERITY = {1: 6, 2: 11, 3: 11, 4: 11, 5: 11}
 ACID_CASES = {
-    # name: (node id, TIMASALIN's dexterity rewrite or None, draws past the first menu at the tail or None, RandSeed there or None)
+    # name: (node id, the members' dexterity rewrites or None, draws past the first menu at the tail or None, RandSeed there or None)
     "pools": (0x9C, None, 26, 0x3039FD9A),
     "disarm": (0x99, None, 15, 0x190B743F),
+    "lost": (0x99, ACID_LOST_DEXTERITY, None, None),
 }
 ACID_TIMASALIN_SLOT = 1                 # TIMASALIN's member index (the saved game's order: 1)
+ACID_TIMASALIN_ITEMS = 5               # TIMASALIN's items in the saved game
 ACID_DEXTERITY = 0x7F                   # the record's dexterity (COK_FIELD_SCORE + 3 * 2, the score's stride)
 ACID_DYING = 5                          # ROARK's status once TIMASALIN's strike leaves him dying (measured at scoping)
 ACID_LOST_HEAD = 0xB415                 # DS:b415: the lost weapons' list head (game->lost_weapons)
@@ -10115,22 +10121,26 @@ def acid_lost(box):
     return out
 
 
-def acid_run(keys):
-    """The run from the first menu: KEYS to the turn's tail (5045:066a), then WALKER's menu (5045:08cf). The lists, the cloud
-    list and the lost weapons are read at the next menu, as nothing changes them between the two."""
+def acid_run(keys, second=(MENU, "5045:08cf")):
+    """The run from the first menu: KEYS to the turn's tail (5045:066a), then the next combatant's stop (SECOND: WALKER's menu
+    5045:08cf, or the computer's dispatch 5045:0891 where a monster is next). The lists, the cloud list, the lost weapons and
+    every record's items are read at that stop, as nothing changes them between the two."""
     def run(box, menu, work, tag):
-        tail, nxt = cast_traps(box, menu["handle"], [(MOVE_TAIL, "5045:066a", keys, None), (MENU, "5045:08cf", None, None)])
+        tail, nxt = cast_traps(box, menu["handle"], [(MOVE_TAIL, "5045:066a", keys, None), (*second, None, None)])
         return dict(tail=tail, next=nxt, lists=[box.ds_byte(a) for a in THROES_LISTS],
-                    clouds=qcloud_clouds(box)["clouds"], lost=acid_lost(box))
+                    clouds=qcloud_clouds(box)["clouds"], lost=acid_lost(box),
+                    items=[drop_list(box, seg * 16 + off + 8) for (seg, off), _ in L.records(box)])
     return run
 
 
 def acid_case(v, work, opts, glb, name):
     node, dex, draws_want, seed_want = ACID_CASES[name]
-    changes = {} if dex is None else {ACID_TIMASALIN_SLOT: {ACID_DEXTERITY: dex}}
+    changes = {} if dex is None else {member: {ACID_DEXTERITY: d} for member, d in dex.items()}
     save = dqk_modify.modified({UNDEAD_C_ROARK: {2: (node, 0, 0xFF, 0)}}, changes)
     dungeon = hlib.replace(glb, JUMP, dqkecl.assemble(fight_block(lower=4)))
-    o = cast_original(work, dungeon, save, f"acid-{name}", opts.verbose, acid_run(ALLY_YES_KEYS))
+    # the lost case's turn list puts SHARKMAN (record 7, initiative 5) after TIMASALIN: its dispatch is the second stop
+    second = (MENU, "5045:08cf") if dex is None else (COMPUTER, "5045:0891")
+    o = cast_original(work, dungeon, save, f"acid-{name}", opts.verbose, acid_run(ALLY_YES_KEYS, second))
     m0, tail, nxt = o["menu"]["seed"], o["tail"], o["next"]
     draws = L.draws(m0, tail["seed"])
     print(f"the original ({name}): {draws} draws past the first menu, RandSeed {tail['seed']:#x}, lost {len(o['lost'])}",
@@ -10138,7 +10148,7 @@ def acid_case(v, work, opts, glb, name):
     if draws_want is not None:
         v.check(tail["seed"] == seed_want and draws == draws_want, f"the original's RandSeed at the tail ({name}) is "
                 f"{seed_want:#x}, {draws_want} draws past the first menu", f"{draws} draws, {tail['seed']:#x}")
-    v.check(nxt["seed"] == tail["seed"], f"WALKER's menu has the tail's RandSeed ({name})", f"{nxt['seed']:#x}")
+    v.check(nxt["seed"] == tail["seed"], f"the next stop has the tail's RandSeed ({name})", f"{nxt['seed']:#x}")
     v.check(o["lists"] == [0, 0, 0], f"the pending lists are empty at the tail ({name})", o["lists"])
     roark = tail["records"][UNDEAD_C_ROARK]
     v.check(rec_byte(roark, THROES_STATUS) == ACID_DYING and rec_byte(roark, HIT_POINTS) == 0,
@@ -10156,8 +10166,14 @@ def acid_case(v, work, opts, glb, name):
         v.check(all(n[0x20] == 0x46 and n[0x1F] == 0 and 1 <= n[0x1E] <= 6 and n[0x13] == 1 and n[9] != 0 for n in nodes),
                 f"each acid node is kind 0x46, level 0, 1 to 6 rounds, covered and saved ({name})",
                 [(n[0x20], n[0x1F], n[0x1E], n[0x13], n[9]) for n in nodes])
-    else:
+    elif dex is None:
         v.check(len(o["lost"]) == 0, f"the lost weapons at the tail ({name}): none", len(o["lost"]))
+    else:
+        lost = [bytes.fromhex(n["item"]) for n in o["lost"]]
+        timasalin = o["items"][ACID_TIMASALIN_SLOT]
+        v.check(len(lost) == 1 and lost[0][0x28:0x39].hex() not in timasalin and len(timasalin) == ACID_TIMASALIN_ITEMS - 1,
+                f"TIMASALIN's weapon is the one lost weapon at the tail, gone from his {ACID_TIMASALIN_ITEMS} items ({name})",
+                f"lost {o['lost']}, his items {timasalin}")
     entry = saved_entry(work / f"acid-{name}-save", save)
     p = turn_port(work, dungeon, f"acid-{name}", ALLY_YES_KEYS, entry=entry)
     mark = cast_mark(p, THROES_MARK)
@@ -10166,6 +10182,11 @@ def acid_case(v, work, opts, glb, name):
         return
     command_state(v, f"part 39g's {name} (turn mark {THROES_MARK})", tail, mark, m0)
     chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" ({name}, turn mark {THROES_MARK})")
+    items = mark["base"].with_suffix(".items")
+    ported = [line.split()[1:] for line in items.read_text().splitlines()
+              if line.split() and line.split()[0] != "pool"] if items.exists() else None
+    v.check(ported == o["items"], f"every record's items agree at the stop ({name}, eclplay's --items, the 17 bytes each)",
+            f"original {o['items']}, eclplay {ported}")
     path = mark["base"].with_suffix(".field")
     ported = parse_field(path)[3] if path.exists() else None
     v.check(ported == tail["field"]["cells"], f"eclplay's whole map at the stop is the original's ({name})",
