@@ -235,11 +235,16 @@ static void test_round_start_queen(void)
     CHECK(cok_combat_round_start(&game, c) && c->combat->movement == 6);
     CHECK(cok_character_add_effect(c, 0x96, 0, 0x10, false) != NULL);
     CHECK(cok_combat_round_start(&game, c) && c->combat->movement == 0x12);
-    /* A cloud under her: no items and no casting. */
+    /* A cloud under her (52db:0004: the marks' kind, 5837:0bd1, any of 0x1b-0x1d): no items and no casting. Acid (0x46) and
+     * Champions' cloud tile are no kind. */
     cok_ecl_set_var(vm, COK_VAR_RECORD_EFFECT, 0);
-    k->cells[5][5] = (uint8_t)rules.fight.cloud_tile;
-    CHECK(cok_combat_round_start(&game, c));
-    CHECK(c->combat->may_use == 0 && c->combat->may_cast == 0);
+    static const struct { uint8_t tile; bool cloud; } unders[] = {{0x1b, true}, {0x1c, true}, {0x1d, true}, {0x46, false},
+                                                                  {0x1e, false}};
+    for (size_t i = 0; i < sizeof unders / sizeof unders[0]; ++i) {
+        k->cells[5][5] = unders[i].tile;
+        CHECK(cok_combat_round_start(&game, c));
+        CHECK(c->combat->may_use == !unders[i].cloud && (!unders[i].cloud || c->combat->may_cast == 0));
+    }
     k->cells[5][5] = COK_COMBAT_FLOOR;
     CHECK(cok_combat_round_start(&game, c) && c->combat->may_use == 1);
     /* Ammunition: a weapon's type (the item's type at the rules' record offset) with flags 0x0a

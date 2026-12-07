@@ -809,6 +809,14 @@ bool cok_combat_round_start(cok_adventure *game, cok_character *c)
     bool cloud, puddle;
     if (!cok_combat_probe(combat, cok_game_rules(game), r, 8, &occupant, &terrain, &cloud, &puddle))
         return undefined(game, "a size past the footprints is read after them (6beb:0c9d)");
+    if (cok_game_rules(game)->combat.may_use_needs_no_cloud) {
+        /* dqk 52db:0004 reads the marks (5837:0bd1): a cloud is any of Dark Queen's kinds 0x1b-0x1d. */
+        uint8_t kind;
+        bool acid;
+        if (!cok_combat_marks(combat, cok_game_rules(game), r, 8, &kind, &acid))
+            return undefined(game, "a size past the footprints is read after them (6beb:0c9d)");
+        cloud = kind != 0;
+    }
     cr->may_cast = !cloud && (!cok_game_rules(game)->combat.may_cast_needs_spell ||
                               memorised_spell(L, r));
     /* dqk 52db:0004's +2: not in a cloud. */

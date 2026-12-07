@@ -10127,7 +10127,7 @@ QSQUARE_ROUND_TWO = {
     "cloudkill": {7: (1, {})},
     "blade": {7: (29, {})},
 }
-QSQUARE_ROUND_START_FIXED = False            # True once round.c's round start reads the kind (QSQUARE_ROUND_TWO joins)
+QSQUARE_ROUND_START_FIXED = True             # True once round.c's round start reads the kind (QSQUARE_ROUND_TWO joins)
 QSQUARE_IDS = (0x1E, 0x1F)                   # the cough and the nausea
 
 
