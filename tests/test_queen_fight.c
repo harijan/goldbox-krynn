@@ -14703,11 +14703,13 @@ static void test_beholder_kept(void)
  * 21: a save of the wrong type fails) or forced to fail (sea_fail, effect 0x76). The aim draws, so the seeds are searched
  * where the aim finds both b and c, as breath_seed does. */
 
-/* A type-1 save that is made (any roll but 1), with the type-0 and type-4 saves at 21 so no other type is made. */
+/* A type-1 save that is made (any roll but 1), with every other type's save (0, 2, 3, 4) at 21 so no other type is made. */
 static void gorgon_made(cok_character *x)
 {
     cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 1, 0);
     cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 0, 21);
+    cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 2, 21);
+    cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 3, 21);
     cok_field_set8_at(R->character, x->record, COK_FIELD_SAVING_THROW, 4, 21);
     cok_field_set8(R->character, x->record, COK_FIELD_SAVE_BONUS, 0);
 }
@@ -14747,6 +14749,7 @@ static void test_gorgon_breath(void)
     sea_fail(c);
     game.vm.seed = s;
     b_reset();
+    game.effects.rolls.damage_type = 0x10; /* left by an earlier run: the breath sets 0 (DS:bebd) */
     CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("breathes") && game.spell_target_count == 2 && n->value == 3);
     CHECK(LOGGED("is petrified by the gorgon's breath") && !LOGGED("is Unaffected"));
