@@ -14706,10 +14706,11 @@ static void touch_save(cok_character *x, uint8_t type, uint8_t value)
     cok_field_set8(R->character, x->record, COK_FIELD_SAVE_BONUS, 0);
 }
 
-/* 7e76:069f (0x41, the stone touch; ev 2, 3; applied_only): a failed type 1 save (a d20 of 1) turns the target to stone,
- * status 7, "is turned to stone" (cok_combat_kill). A made save (20) adds nothing, one draw. No combat record: nothing, no
- * draw (the block is tested). A NULL target is read through NULL by the save: undefined, cited (06d1). A removal does
- * nothing. Mutants: the save's type 4; the stone's status 6; applied_only dropped; the block test dropped. */
+/* 7e76:069f (0x41, the stone touch; ev 2, 3; applied_only): a failed type 1 save (a d20 of 10 against 11) turns the
+ * target to stone, status 7, "is turned to stone" (cok_combat_kill). A made save (12) adds nothing, one draw. No combat
+ * record: nothing, no draw (the block is tested). A NULL target is read through NULL by the save: undefined, cited
+ * (06d1). A removal does nothing. Mutants: the save's type 4; the save's bonus 2; the stone's status 6; applied_only
+ * dropped; the block test dropped. */
 static void test_touch_stone(void)
 {
     cok_character *a, *t;
@@ -14719,10 +14720,10 @@ static void test_touch_stone(void)
     a->combat->target = t->record;
     touch_save(t, 1, 11);
     CHECK(cok_character_add_effect(a, 0x41, 0, 0, false) != NULL);
-    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
     b_reset();
     CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
-    CHECK(game.effects.rolls.save_roll == 1 && game.effects.rolls.target == t->record);
+    CHECK(game.effects.rolls.save_roll == 10 && game.effects.rolls.target == t->record);
     CHECK(LOGGED("is turned to stone") && cok_field_u8(L, t->record, COK_FIELD_STATUS) == 7);
     CHECK(cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0);
     battle_clear();
@@ -14778,10 +14779,11 @@ static void test_touch_stone(void)
     battle_clear();
 }
 
-/* 7e76:0bc0 (0x81, the stunning touch; ev 2; applied_only): in a battle a failed type 1 save adds 0x82 to the target for 3
- * minutes, value 0, flag 0, "is stunned" (148f:252c, kind 0, not saved). A made save adds nothing. Outside a battle, nothing
- * and no draw. No combat record is read through NULL (cited, 0bd6); a NULL target through NULL (cited, 0bef). A removal does
- * nothing. Mutants: the minutes 0; the save's made case stuns; applied_only dropped; the mode test dropped. */
+/* 7e76:0bc0 (0x81, the stunning touch; ev 2; applied_only): in a battle a failed type 1 save adds 0x82 to the target
+ * for 3 minutes, value 0, flag 0, "is stunned" (148f:252c, kind 0, not saved; a d20 of 10 against 11). A made save (12)
+ * adds nothing. Outside a battle, nothing and no draw. No combat record is read through NULL (cited, 0bd6); a NULL
+ * target through NULL (cited, 0bef). A removal does nothing. Mutants: the minutes 0; the save's bonus 2; the save's
+ * made case stuns; applied_only dropped; the mode test dropped. */
 static void test_touch_stun(void)
 {
     cok_character *a, *t;
@@ -14790,7 +14792,7 @@ static void test_touch_stun(void)
     a->combat->target = t->record;
     touch_save(t, 1, 11);
     CHECK(cok_character_add_effect(a, 0x81, 0, 0, false) != NULL);
-    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 1});
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 10, 10});
     b_reset();
     CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
     cok_effect *stunned = cok_character_find_effect(t, 0x82);
@@ -14954,10 +14956,11 @@ static void test_touch_bite(void)
     battle_clear();
 }
 
-/* 7e76:0985 (0x68, the shock; ev 3; no flag test): in a battle the holder's record and target are read with no test (a NULL
- * record is read through NULL: cited, 0995; a NULL target is nothing). The damage type is 9 (left), a type 4 save with no
- * bonus, then 4d6 (counted, rolls.dice 4) and 148f:2214 with kind 2: full on a failed save ("takes N points of damage from
- * Fire": type 9's text), half on a made one. Outside a battle, nothing. Mutants: the kind 0; the dice 3d6; the save type 1. */
+/* 7e76:0985 (0x68, the shock; ev 3; no flag test): in a battle the holder's record and target are read with no test (a
+ * NULL record is read through NULL: cited, 0995; a NULL target is nothing). The damage type is 9 (left), a type 4 save
+ * with no bonus, then 4d6 (counted, rolls.dice 4) and 148f:2214 with kind 2: full on a failed save ("takes N points of
+ * damage from Fire": type 9's text), half on a made one (d20s of 10 and 12 against 11). Outside a battle, nothing.
+ * Mutants: the kind 0; the dice 3d6; the save type 1; the save's bonus 2. */
 static void test_touch_shock(void)
 {
     cok_character *a, *t;
@@ -14966,7 +14969,7 @@ static void test_touch_shock(void)
     a->combat->target = t->record;
     touch_save(t, 4, 11);
     CHECK(cok_character_add_effect(a, 0x68, 0, 0, false) != NULL);
-    uint32_t s = seed_from(1, (const unsigned[]){20, 1, 1});
+    uint32_t s = seed_from(1, (const unsigned[]){20, 10, 10});
     uint32_t x = s;
     cok_dice(&x, 1, 20);
     unsigned sum = cok_dice(&x, 4, 6);
@@ -14977,13 +14980,13 @@ static void test_touch_shock(void)
     CHECK(game.effects.rolls.dice == 4 && LOGGED("from Fire"));
     battle_clear();
 
-    /* A made save (20): the dice halved, the same type. */
+    /* A made save (12; a type 1 save would fail it): the dice halved, the same type. */
     duel(&a, &t);
     game.vm.mode = 5;
     a->combat->target = t->record;
     touch_save(t, 4, 11);
     CHECK(cok_character_add_effect(a, 0x68, 0, 0, false) != NULL);
-    s = seed_from(1, (const unsigned[]){20, 20, 20});
+    s = seed_from(1, (const unsigned[]){20, 12, 12});
     x = s;
     cok_dice(&x, 1, 20);
     sum = cok_dice(&x, 4, 6);
@@ -15026,10 +15029,11 @@ static void test_touch_shock(void)
     battle_clear();
 }
 
-/* 7e76:07c8 (0x4b, the giant bane; ev 4; applied_only): a giant target (creature flags' byte 1 with bit 1, +0xc8) takes the
- * damage word 6d6 counted plus the holder's strength damage bonus (177e:11f9, signed) and the attack roll goes up by one.
- * Not a giant (0, or bit 2 alone): nothing, no draw. No combat record: nothing. A NULL target is read through NULL (cited,
- * 07ee). A removal does nothing. Mutants: the giant bit 2; the bonus dropped; the attack roll not raised. */
+/* 7e76:07c8 (0x4b, the giant bane; ev 4; applied_only): a giant target (creature flags' byte 1 with bit 1, +0xc8) takes
+ * the damage word 6d6 counted plus the holder's strength damage bonus (177e:11f9, signed) and the attack roll goes up
+ * by one. Not a giant (0, or bit 2 alone): nothing, no draw. No combat record: nothing. A NULL target is read through
+ * NULL (cited, 07ee). A removal does nothing. Mutants: the giant bit 2; the bonus dropped; the bonus unsigned; the
+ * attack roll not raised. */
 static void test_touch_giant(void)
 {
     cok_character *a, *t;
@@ -15053,6 +15057,24 @@ static void test_touch_giant(void)
     CHECK(cok_effects_run(&game.effects, a, 0x4b, cok_character_find_effect(a, 0x4b)) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.amount16 == (int16_t)((int)sum + bonus) && game.effects.rolls.attack_roll == 21);
     CHECK(game.effects.rolls.dice == 6 && game.vm.seed == x);
+    battle_clear();
+
+    /* Strength 3: the bonus is negative and added signed (7e76:0811's cbw), not as a byte. */
+    duel(&a, &t);
+    game.vm.mode = 5;
+    a->combat->target = t->record;
+    cok_field_set8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 1, 1);
+    CHECK(cok_character_add_effect(a, 0x4b, 0, 0, false) != NULL);
+    cok_field_set8_at(L, a->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 3);
+    CHECK(cok_character_strength_bonus(a->record, R, true, &bonus, why, sizeof why));
+    CHECK(bonus < 0);
+    s = 77;
+    x = 77;
+    sum = cok_dice(&x, 6, 6);
+    game.vm.seed = s;
+    b_reset();
+    CHECK(cok_effects_run(&game.effects, a, 0x4b, cok_character_find_effect(a, 0x4b)) && game.vm.status == COK_ECL_OK);
+    CHECK(game.effects.rolls.amount16 == (int16_t)((int)sum + bonus));
     battle_clear();
 
     /* Bit 2 alone (not a giant): nothing, no draw. */
