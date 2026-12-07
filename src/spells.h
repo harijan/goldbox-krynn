@@ -472,6 +472,8 @@ typedef enum {
     /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
     COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
                                        (event 0x0e); no flag test */
+    /* part 38h: the natural attacks by form */
+    COK_FX_QUEEN_FORM_BLADE,        /* 0x74 (78e4:1df6): the blade by form, the damage roll and its text (event 4; no flag test) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

@@ -10,6 +10,7 @@
 #include "field.h"
 #include "items.h"
 #include "party.h"
+#include "queen_items.h"
 #include "queen_levels.h"
 #include "round.h"
 
@@ -2777,6 +2778,48 @@ static bool beholder_run(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 38h: the blade by form (78e4:1df6, 0x74; ev 4, the attacker's damage roll; no flag test). DS:b2ef, the form, is
+ * written 0 only (52db:1434, read at 52db:1afb as a count taken off an item's +0x35), so the port reads it as that 0
+ * (claws_form): the default, with no draw. Forms 1-6 (the case is form - 1) draw their dice (count, sides): Two-Handed
+ * Sword 1d10, Bastard Sword 2d4, Long Sword 1d8, Scimitar 1d8, Dagger 1d4, Spear 1d6. The damage word is the dice plus the
+ * holder's strength damage bonus (177e:11f9) plus 4, and the text "<name>+4" (the name's words, DS:3fa5 and the rest,
+ * which are item words 20, 16, 18, 13, 4 and 14) is in the battle's window (1a62:0311 from cells 0x17-0x26, rows 7-9:
+ * arguments 0x17, 7, 0x26, 9, grey, bg 0, clear 1, the text). The default prints the empty text, the window cleared. */
+static const uint8_t claws_form = 0; /* DS:b2ef, written 0 only (52db:1434): the one value the original reads */
+
+static bool claws_blade(cok_adventure *game, cok_character *c, unsigned form, char text[41])
+{
+    enum { CLAWS_NAMES = 6 };
+    static const struct { uint8_t count, sides, name; } blades[CLAWS_NAMES] = {
+        {1, 10, 20}, /* 1: Two-Handed Sword, DS:3fa5 */
+        {2, 4, 16},  /* 2: Bastard Sword, DS:3f95 */
+        {1, 8, 18},  /* 3: Long Sword, DS:3f9d */
+        {1, 8, 13},  /* 4: Scimitar, DS:3f89 */
+        {1, 4, 4},   /* 5: Dagger, DS:3f65 */
+        {1, 6, 14},  /* 6: Spear, DS:3f8d */
+    };
+    char why[200] = "";
+    int8_t bonus;
+    text[0] = '\0';
+    if (!cok_character_strength_bonus(c->record, cok_game_rules(game), true, &bonus, why, sizeof why)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s (dqk 78e4:1df6, 177e:11f9)", why);
+        return false;
+    }
+    if (form >= 1 && form <= CLAWS_NAMES) {
+        const unsigned k = form - 1;
+        uint8_t d = cok_dice(&game->vm.seed, blades[k].count, blades[k].sides);
+        set_damage(game, (int16_t)(d + bonus + 4));
+        snprintf(text, 41, "%s+4", queen_item_word(blades[k].name));
+    }
+    return cok_arena_report(game, text, (cok_text_window){0x17, 7, 0x26, 9});
+}
+
+/* The tests' entry to claws_blade: the form as the parameter the original's DS:b2ef would have, and the text out. */
+bool cok_dark_queen_claws_for_test(cok_adventure *game, cok_character *c, unsigned form, char text[41])
+{
+    return claws_blade(game, c, form, text);
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -3044,6 +3087,11 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
     case COK_FX_QUEEN_BEHOLDER:
         return beholder_run(game, c);
+    /* part 38h: the natural attacks by form (0x74, 78e4:1df6; ev 4) */
+    case COK_FX_QUEEN_FORM_BLADE: {
+        char text[41];
+        return claws_blade(game, c, claws_form, text);
+    }
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);
