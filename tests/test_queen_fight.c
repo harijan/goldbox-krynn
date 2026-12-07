@@ -17263,6 +17263,31 @@ static void test_aurak_mad(void)
     battle_clear();
 }
 
+/* 78e4:287d (0x98) at the computer's fight turn (event 0x0e, queen_fight's first dispatch): the test is status word +0x64 not 0,
+ * so any non-zero status revives the holder there, alive or not (decision 7: ported exactly). An active holder of status 1 or 6
+ * with 3 hit points goes mad: status 0, active 1, 20 hit points, the four adds, 0x98 gone, the memorised spells cleared. */
+static void test_aurak_mad_turn(void)
+{
+    static const uint8_t mad[] = {0xa0, 0xa1, 0xa2, 0xa3, 0};
+    cok_character *b, *c;
+    cok_effect *n;
+    for (uint8_t status = 1; status <= 6; status += 5) {
+        cok_character *d = breath_set(&b, &c, 0x98, 0xff, &n);
+        uint8_t *r = d->record;
+        aurak_memorised(d, 0x81);
+        cok_field_set8(R->character, r, COK_FIELD_STATUS, status);
+        cok_field_set8(R->character, r, COK_FIELD_HIT_POINTS, 3);
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, d, 0x0e) && game.vm.status == COK_ECL_OK);
+        CHECK(LOGGED("goes mad!"));
+        CHECK(cok_field_u8(R->character, r, COK_FIELD_STATUS) == 0 && cok_field_u8(R->character, r, COK_FIELD_ACTIVE) == 1);
+        CHECK(cok_field_u8(R->character, r, COK_FIELD_HIT_POINTS) == 20);
+        CHECK(aurak_chain(d, mad) && aurak_is(d, 0xa3, 6, 0xff, true));
+        CHECK(r[cok_field_offset(R->character, COK_FIELD_MEMORIZED)] == 0);
+        battle_clear();
+    }
+}
+
 /* 78e4:2e60 (0xa0, ev 0x0d; no flag test): "rises in a new form", 20 hit points; adds 0xa5, 0xd2, 0xa6 (3 minutes, value 0xff,
  * flag 0) and 0xa7, removes 0xa0, 0x97, 0xa1, 0xa2 and 0xa3 (the first of each id); the memorised spells stay. With 0xa3 held
  * (flag 1) and 0x97 too, 0xa3's removal runs its handler (a second 0xa5, the flag-1 0xa6 and 0xd5 added) and 0x97 goes with
@@ -17650,6 +17675,7 @@ int main(void)
     test_sea_damage_text();
     test_sea_regenerate();
     test_aurak_mad();
+    test_aurak_mad_turn();
     test_aurak_form();
     test_aurak_rage();
     test_aurak_spent();
