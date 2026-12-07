@@ -180,7 +180,7 @@ DQK_SPLIT = {
                   "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                   "effects_4", "effects_3", "undead_a", "undead_b", "undead_c", "undead_d", "mages",
                   "engulf", "golem_fire", "draconians", "greenfire", "breath_cone", "breath_bolt", "resist", "spiders",
-                  "spore", "shadow", "pudding", "sea", "beholder"],
+                  "spore", "shadow", "pudding", "sea", "beholder", "weapons"],
     "dqk_treasure": ["won", "fled", "lost", "pool", "bonus", "zero", "negative", "rest", "gentle",
                      "fledmix", "enemy", "enemyout", "enemyhigh", "take", "share", "gather", "overload",
                      "takeall", "items", "takeitems", "takeboth", "lost9"],
