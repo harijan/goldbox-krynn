@@ -519,6 +519,9 @@ typedef enum {
     /* part 38i: the side changes (dqk 7e76:09e8 and 78e4:227f, queen_effect.c's sides_*; no event lists hold them) */
     COK_FX_QUEEN_TURNCOAT,          /* 0x6b (7e76:09e8): the holder turns to the other side, both ways */
     COK_FX_QUEEN_BERSERK_SIDE,      /* 0x88 (78e4:227f): the turn to the other side in a battle, the removal clears it */
+    /* part 39c: the AURAK's blast (0xa6, 78e4:317f; queen_effect.c's blast_) and zap (0xa7, 78e4:3441) */
+    COK_FX_QUEEN_AURAK_BLAST,       /* 0xa6 (78e4:317f): a flag-1 removal explodes the holder (its kill) and hurts the area */
+    COK_FX_QUEEN_AURAK_ZAP,         /* 0xa7 (78e4:3441): the start of the holder's turn zaps the first enemy in its area */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

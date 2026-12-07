@@ -17178,6 +17178,131 @@ static void test_sides_removal_runs(void)
     battle_clear();
 }
 
+/* part 39c: the AURAK's blast (0xa6) and zap (0xa7). The holder H (side 0) at 5, 5; A, a member at 6, 5; B, a monster at 4, 5;
+ * C, a monster at 5, 6 that is inactive; D, a monster at 5, 4 holding 0xa6 (immune). Every record's type-4 save
+ *  is 0 (made unless the roll is 1); sea_fail makes a save fail. The immunity list is 0x98, 0xa0, 0xa6. */
+static void blast_fight(cok_character **h, cok_character **a, cok_character **b, cok_character **c, cok_character **d)
+{
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    *h = spore_member('H', 5, 5, 0);
+    *a = spore_member('A', 6, 5, 0);
+    *b = spore_member('B', 4, 5, 1);
+    *c = spore_member('C', 5, 6, 1);
+    *d = spore_member('D', 5, 4, 1);
+    cok_field_set8(R->character, (*c)->record, COK_FIELD_ACTIVE, 0);
+    /* 0xa6, not 0xa0, marks D: 0xa0 is on the death event's list (148f:00d4's 0x0d), so a shared 0xa0 near a dying holder runs
+     * its unported revival (39b); 0xa6 is immune the same way and no event lists it. */
+    CHECK(cok_character_add_effect(*d, 0xa6, 0, 0xff, false) != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+}
+
+static uint8_t blast_hp(const cok_character *c)
+{
+    return cok_field_u8(R->character, c->record, COK_FIELD_HIT_POINTS);
+}
+
+/* 78e4:317f (0xa6): the holder's node (0xa6, 0, 0xff, flag 1) removed: "explodes!" and the holder's status 8 (its kill), then each
+ * active record in the area takes 3d6 (16d8 with 0xbf) and a failed save of type 4 stuns it (0x35, "is stunned"). The inactive
+ * C takes nothing; D is immune to the stun (not to the damage). */
+static void test_blast_explodes(void)
+{
+    cok_character *h, *a, *b, *c, *d;
+    blast_fight(&h, &a, &b, &c, &d);
+    sea_fail(a);
+    sea_fail(b);
+    sea_fail(d);
+    cok_effect *e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL);
+    CHECK(cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes!") && cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 8);
+    CHECK(blast_hp(a) < 60 && blast_hp(a) >= 60 - 18 && blast_hp(b) < 60 && blast_hp(b) >= 60 - 18);
+    CHECK(blast_hp(d) < 60 && blast_hp(c) == 60);
+    CHECK(cok_character_find_effect(a, 0x35) != NULL && cok_character_find_effect(b, 0x35) != NULL);
+    CHECK(cok_character_find_effect(d, 0x35) == NULL && cok_character_find_effect(c, 0x35) == NULL);
+    CHECK(LOGGED("is stunned") && !LOGGED("gets zapped"));
+    /* With 0xbf held: 16d8 (at least 16 each). */
+    blast_fight(&h, &a, &b, &c, &d);
+    CHECK(cok_character_add_effect(h, 0xbf, 0, 0, false) != NULL);
+    sea_fail(a);
+    e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    CHECK(blast_hp(a) <= 60 - 16 && blast_hp(b) < 60);
+    /* A made save (B alone adjacent, no sea_fail): the last save's outcome is the record's (rolls.save_made); a made save leaves
+     * the record unstunned, a failed one stuns it. */
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    h = spore_member('H', 5, 5, 0);
+    b = spore_member('B', 4, 5, 1);
+    e = cok_character_add_effect(h, 0xa6, 0, 0xff, true);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("explodes!") && blast_hp(b) < 60);
+    bool made = game.effects.rolls.save_made != 0;
+    CHECK((cok_character_find_effect(b, 0x35) == NULL) == made);
+    battle_clear();
+}
+
+/* 78e4:317f's flag-0 node (0xa0's own 0xa6: 148f:017d runs no handler for it): removed, nothing happens. */
+static void test_blast_flag0(void)
+{
+    cok_character *h, *a, *b, *c, *d;
+    blast_fight(&h, &a, &b, &c, &d);
+    cok_effect *e = cok_character_add_effect(h, 0xa6, 0, 0xff, false);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, h, e, 0xa6) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("explodes!") && cok_field_u8(R->character, h->record, COK_FIELD_ACTIVE) == 1);
+    CHECK(cok_field_u8(R->character, h->record, COK_FIELD_STATUS) == 0 && blast_hp(a) == 60 && blast_hp(b) == 60);
+    CHECK(cok_character_find_effect(a, 0x35) == NULL && cok_character_find_effect(b, 0x35) == NULL);
+    battle_clear();
+}
+
+/* 78e4:3441 (0xa7, ev 0x0f, the holder's turn's start): the first enemy in the area is zapped: "gets zapped!", 2d6 (8d8 with
+ * 0xbf), and the holder's turn ends. The fight: the holder H (side 0) at 5, 5; a friend A at 6, 5 (skipped); an enemy B at 4, 5.
+ * With only the friend adjacent nothing happens and the turn goes on. */
+static void zap_fight(cok_character **h, cok_character **a, cok_character **b)
+{
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    *h = spore_member('H', 5, 5, 0);
+    *a = spore_member('A', 6, 5, 0);
+    *b = spore_member('B', 4, 5, 1);
+    CHECK(cok_character_add_effect(*h, 0xa7, 0, 0xff, false) != NULL);
+    (*h)->combat->initiative = 3;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+}
+
+static void test_blast_zap(void)
+{
+    cok_character *h, *a, *b;
+    zap_fight(&h, &a, &b);
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("gets zapped!") && h->combat->initiative == 0);
+    CHECK(blast_hp(b) < 60 && blast_hp(b) >= 60 - 12 && blast_hp(a) == 60);
+    /* 8d8 with 0xbf. */
+    zap_fight(&h, &a, &b);
+    CHECK(cok_character_add_effect(h, 0xbf, 0, 0, false) != NULL);
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(blast_hp(b) <= 60 - 8 && blast_hp(b) >= 60 - 64 && h->combat->initiative == 0);
+    /* Only a friend adjacent: nothing happens and the turn goes on. */
+    battle_clear();
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
+    h = spore_member('H', 5, 5, 0);
+    a = spore_member('A', 4, 5, 0);
+    CHECK(cok_character_add_effect(h, 0xa7, 0, 0xff, false) != NULL);
+    h->combat->initiative = 3;
+    log_text[0] = '\0';
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("gets zapped!") && h->combat->initiative == 3 && blast_hp(a) == 60);
+    battle_clear();
+}
+
 int main(void)
 {
     struct stat st;
@@ -17547,6 +17672,10 @@ int main(void)
     test_sides_turncoat();
     test_sides_berserk();
     test_sides_removal_runs();
+    /* part 39c: the AURAK's blast and zap */
+    test_blast_explodes();
+    test_blast_flag0();
+    test_blast_zap();
     cok_party_free(&game.party);
     puts("queen fight tests passed");
     return 0;

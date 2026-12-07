@@ -546,8 +546,9 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xa3] = {0x30c2, COK_FX_MISSING, "dqk 78e4:30c2"},
     [0xa4] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xa5] = {0x316c, COK_FX_CANCEL, NULL, 0}, /* 78e4:316c: cancels all (00a1(0)), no flag test; CHROMATIC DRAGN */
-    [0xa6] = {0x317f, COK_FX_MISSING, "dqk 78e4:317f"},
-    [0xa7] = {0x3441, COK_FX_MISSING, "dqk 78e4:3441"},
+    /* part 39c: the AURAK's blast (runs only on a flag-1 removal) and zap (the start of the holder's turn) (queen_effect.c) */
+    [0xa6] = {0x317f, COK_FX_QUEEN_AURAK_BLAST},
+    [0xa7] = {0x3441, COK_FX_QUEEN_AURAK_ZAP},
     [0xa8] = {0x35ca, COK_FX_QUEEN_FIRE_DICE}, /* 78e4:35ca: fire and magic damage plus the dice count (queen_effect.c) */
     [0xa9] = {0x35e8, COK_FX_QUEEN_BONUS_HALF}, /* 78e4:35e8: a weapon of bonus above 0 does half (queen_effect.c) */
     [0xaa] = {0x3620, COK_FX_QUEEN_MUMMY_ROT}, /* 78e4:3620: the MUMMY's disease (0xd7, 0xac), no flag test */
