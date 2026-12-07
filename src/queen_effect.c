@@ -83,7 +83,7 @@ bool queen_add_raw(cok_adventure *game, cok_character *c, uint8_t id, uint16_t m
 
 /* 78e4:00bf (c, id, value, minutes), "again": while the curing flag (DS:b184) is set, nothing is added
  * (*added false); otherwise the effect is added with flag 1 (add_raw). */
-static bool __attribute__((unused)) again(cok_adventure *game, cok_character *c, uint8_t id,
+static bool again(cok_adventure *game, cok_character *c, uint8_t id,
                                           uint8_t value, uint16_t minutes, bool *added)
 {
     *added = false;
@@ -2777,6 +2777,107 @@ static bool beholder_run(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 38d: the timers and the water. The four timers run when their node (flag 1) is removed: by the timer walk when its
+ * minutes run out (1396:019f, dark_queen.c's pass_time), by a cure, or by the battle's end. A removal by a cure sets the
+ * curing flag (DS:b184), so again adds nothing then. */
+
+/* 78e4:0df6 (0x3e, the constitution's effect) and 78e4:4ee7 (0xd7, the MUMMY's disease): the mending, no flag test. The node
+ * is re-added with its own id and value (again, flag 1) for its minutes: 60 for 0x3e, 0x3840 for 0xd7. The minutes are
+ * picked here by the id, not passed as the row's value (a uint8_t, where 0x3840 does not fit). Then one hit point is
+ * healed (148f:25f7 with flag 1: only below the maximum) and "is fully/partially healed" said (177e:187a) if it was.
+ * Outside a battle queen_healed stops, cited (dqk 5e22:0065), so a hurt holder whose node runs out in camp stops there.
+ * Any other id is not this routine's: a stop. No node: a stop. */
+static bool timers_mending(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    uint16_t minutes;
+    if (effect == NULL) return no_node(game, 0x3e, 0x0df6);
+    if (effect->id == 0x3e) minutes = 60;
+    else if (effect->id == 0xd7) minutes = 0x3840;
+    else {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x%02x runs the mending (dqk 78e4:0df6, 78e4:4ee7) "
+                                                    "with no minutes", effect->id);
+        return false;
+    }
+    bool added;
+    if (!again(game, c, effect->id, effect->value, minutes, &added)) return false;
+    if (!added) return true;
+    bool healed = false;
+    if (!cok_effects_heal(&game->effects, c, 1, true, &healed)) return cok_adventure_effect_failed(game);
+    return !healed || queen_healed(game, c);
+}
+
+/* 78e4:37aa (0xac, the MUMMY's rot; no flag test). While curing (DS:b184) nothing. Else "Rots..." (row 10, waited), the
+ * charisma (+0x83, unsigned) down by 2 above 3, then at least 3. Then the node's value (the rot's rounds: 0x20 a round)
+ * above 1 in rounds (unsigned idiv: value / 0x20 > 1) takes 0x20 off the node and re-adds it for 30 days (0xa8c0) with that
+ * value, else the holder dies: "Dies rots away" (148f:00d4, status 8). The node is the one being removed (017d runs its
+ * handler first), so its value written here is what again passes on. No node: a stop. */
+static bool timers_rot(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    enum { ROT_MINUTES = 0xa8c0, ROT_ROUND = 0x20, ROT_STATUS_DEAD = 8 };
+    if (effect == NULL) return no_node(game, 0xac, 0x37aa);
+    if (game->effects.rolls.curing != 0) return true;
+    if (!cok_arena_say(game, c, "Rots...", 10, true)) return false;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t charisma = cok_field_u8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA);
+    if (charisma > 3) charisma = (uint8_t)(charisma - 2);
+    if (charisma < 3) charisma = 3;
+    cok_field_set8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA, charisma);
+    if (effect->value / ROT_ROUND > 1) {
+        effect->value = (uint8_t)(effect->value - ROT_ROUND);
+        bool added;
+        return again(game, c, 0xac, effect->value, ROT_MINUTES, &added);
+    }
+    return cok_combat_kill(game, c, ROT_STATUS_DEAD, "Dies rots away");
+}
+
+/* 78e4:1b0b (0x6e, the paladin's cures back; no flag test but its own): runs only when the node is removed (flag 1, the
+ * removing flag [bp+0xe] nonzero). The class 3 (paladin) level (177e:2234: the byte, unsigned) divided by 5, plus 1,
+ * is the holder's cures (+0x88, COK_FIELD_KNIGHT_TIER: the field that names the byte, field.h). */
+static bool timers_cures(cok_adventure *game, cok_character *c, bool removing)
+{
+    if (!removing) return true;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    unsigned level = cok_field_u8_at(L, c->record, COK_FIELD_CLASS_LEVEL, 3);
+    cok_field_set8(L, c->record, COK_FIELD_KNIGHT_TIER, (uint8_t)(level / 5 + 1));
+    return true;
+}
+
+/* 78e4:2515 (0x95, underwater; event 4, the attacker's damage roll; no flag test). With the 0x96 effect on the holder (free
+ * action: 177e:1734), nothing. The item struck with (07d4, the selected member's weapon or ammunition) is NULL: nothing. A
+ * missile weapon of the holder (51c2:0cbf, its readied weapon's range above 1) makes the damage word 0. Else, an item whose
+ * type's byte 7 is not 0 (1 or 0x80: slashing and blunt) caps the damage word at the holder's damage bonus (+0x196, signed)
+ * plus 1, by the signed minimum (10d7:263c). The piercing type (byte 7 0) is untouched. A type past ITEMS reads past the
+ * table: a stop, cited, as type7_half does. */
+static bool timers_water(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (cok_character_find_effect(c, 0x96) != NULL) return true;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x2515, &a, &m)) return false;
+    if (m == NULL) return true;
+    bool missile;
+    if (!cok_combat_missile_weapon(&game->item_types, c, &missile)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (dqk 51c2:0cbf, "
+                                                    "78e4:2515)");
+        return false;
+    }
+    if (missile) {
+        set_damage(game, 0);
+        return true;
+    }
+    uint8_t kind = m[cok_game_rules(game)->item_record.type];
+    if (kind >= COK_ITEM_TYPES) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (DS:ae3e, "
+                                                    "dqk 78e4:2515)");
+        return false;
+    }
+    if (game->item_types.type[kind][7] == 0) return true;
+    int16_t cap = (int16_t)(cok_field_s8_at(L, c->record, COK_FIELD_DAMAGE_BONUS, 1) + 1);
+    if (game->effects.rolls.amount16 > cap) set_damage(game, cap);
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -2784,7 +2885,6 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     const cok_rules_effect *h = &cok_game_rules(game)->effects.handlers[fx->running];
     cok_rolls *r = &fx->rolls;
     const cok_character_layout *L = cok_game_rules(game)->character;
-    (void)removing, (void)effect;
     switch (kind) {
     /* effects-2: damage and rolls */
     case COK_FX_QUEEN_TYPE_CANCEL:
@@ -3044,6 +3144,15 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
     case COK_FX_QUEEN_BEHOLDER:
         return beholder_run(game, c);
+    /* part 38d: the mending 0x3e and 0xd7, the rot 0xac, the cures back 0x6e, the water 0x95 */
+    case COK_FX_QUEEN_MENDING:
+        return timers_mending(game, c, effect);
+    case COK_FX_QUEEN_ROT:
+        return timers_rot(game, c, effect);
+    case COK_FX_QUEEN_CURES_BACK:
+        return timers_cures(game, c, removing);
+    case COK_FX_QUEEN_UNDERWATER:
+        return timers_water(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

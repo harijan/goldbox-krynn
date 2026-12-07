@@ -12643,6 +12643,252 @@ static void test_sea_regenerate(void)
     battle_clear();
 }
 
+/* part 38d: the mending (78e4:0df6, 78e4:4ee7; a flag-1 removal re-adds the node by its id), the rot (78e4:37aa), the cures
+ * back (78e4:1b0b) and the underwater blow (78e4:2515). The removals run through cok_effects_remove (the handler with the
+ * removing flag, then the node unlinked), as the timer walk and the cures do. */
+static uint8_t timers_charisma(cok_character *c)
+{
+    return cok_field_u8_at(R->character, c->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA);
+}
+
+/* 78e4:0df6 (0x3e) and 78e4:4ee7 (0xd7), the mending, no flag test: the removal re-adds the node with its id and value
+ * (flag 1) for 60 minutes (0x3e) or 0x3840 (0xd7); a hurt holder in battle is healed by 1 ("is partially healed", 177e:187a);
+ * at full hit points nothing is healed or said; while curing (DS:b184) nothing is added at all; in camp a hurt holder stops
+ * at queen_healed (dqk 5e22:0065), the node re-added already. */
+static void test_timers_mending(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    cok_field_set8(R->character, a->record, COK_FIELD_MAX_HIT_POINTS, 12);
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 12);
+    /* Full hit points: re-added (60 minutes, value 0x21 passed on, flag 1), no heal, no text. */
+    cok_effect *e = cok_character_add_effect(a, 0x3e, 0, 0x21, true);
+    CHECK(e != NULL);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0x3e) && game.vm.status == COK_ECL_OK);
+    cok_effect *n = cok_character_find_effect(a, 0x3e);
+    CHECK(n != NULL && n->duration == 60 && n->value == 0x21 && n->on_remove);
+    CHECK(hp_of(a) == 12 && !LOGGED("healed"));
+    /* Hurt in battle: re-added, 1 hit point back, "is partially healed". */
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 9);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, n, 0x3e) && game.vm.status == COK_ECL_OK);
+    n = cok_character_find_effect(a, 0x3e);
+    CHECK(n != NULL && n->duration == 60 && n->value == 0x21 && hp_of(a) == 10 && LOGGED("is partially healed"));
+    /* While curing: nothing added, nothing healed, nothing said. */
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 9);
+    game.effects.rolls.curing = 1;
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, n, 0x3e) && game.vm.status == COK_ECL_OK);
+    game.effects.rolls.curing = 0;
+    CHECK(cok_character_find_effect(a, 0x3e) == NULL && hp_of(a) == 9 && !LOGGED("healed"));
+    /* 0xd7 (the MUMMY's disease): re-added for 0x3840 minutes, value 0xff, healed the same way. */
+    e = cok_character_add_effect(a, 0xd7, 0, 0xff, true);
+    CHECK(e != NULL);
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 11);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0xd7) && game.vm.status == COK_ECL_OK);
+    n = cok_character_find_effect(a, 0xd7);
+    CHECK(n != NULL && n->duration == 0x3840 && n->value == 0xff && n->on_remove && hp_of(a) == 12 &&
+          LOGGED("is fully healed"));
+    /* Camp, hurt: the heal's text is the camp's (queen_healed stops, cited); the node is re-added first. */
+    clear_effect(a, 0xd7);
+    /* Camp, hurt: the node is re-added, the heal is made, and its text stops (queen_healed, cited). */
+    duel(&a, &t);
+    game.vm.mode = 4;
+    cok_field_set8(R->character, a->record, COK_FIELD_MAX_HIT_POINTS, 12);
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 11);
+    e = cok_character_add_effect(a, 0x3e, 0, 0xff, true);
+    CHECK(e != NULL);
+    b_reset();
+    CHECK(!cok_effects_remove(&game.effects, a, e, 0x3e) && game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(game.error, "5e22:0065") != NULL && cok_character_find_effect(a, 0x3e) != NULL);
+    /* Camp, at full hit points: re-added, nothing said. */
+    duel(&a, &t);
+    game.vm.mode = 4;
+    cok_field_set8(R->character, a->record, COK_FIELD_MAX_HIT_POINTS, 12);
+    cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 12);
+    e = cok_character_add_effect(a, 0x3e, 0, 0xff, true);
+    CHECK(e != NULL);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0x3e) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(a, 0x3e) != NULL && !LOGGED("healed"));
+    battle_clear();
+}
+
+/* 78e4:37aa (0xac, the rot, no flag test): "Rots..." (waited), the charisma down by 2 above 3, then at least 3; the value
+ * above 0x3f (value / 0x20 > 1) takes 0x20 off and re-adds the node for 0xa8c0 minutes with that value; else the holder dies
+ * ("Dies rots away", status 8). While curing, nothing. Mutants: the charisma floor at 2, the death at value / 0x20 > 0. */
+static void test_timers_rot(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA, 12);
+    cok_effect *e = cok_character_add_effect(a, 0xac, 0, 0x7f, true);
+    CHECK(e != NULL);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0xac) && game.vm.status == COK_ECL_OK);
+    cok_effect *n = cok_character_find_effect(a, 0xac);
+    CHECK(LOGGED("Rots...") && timers_charisma(a) == 10);
+    CHECK(n != NULL && n->value == 0x5f && n->duration == 0xa8c0 && n->on_remove);
+    /* Value 0x5f: 2 rounds above 1, so again: 0x3f, 30 days. */
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, n, 0xac) && game.vm.status == COK_ECL_OK);
+    n = cok_character_find_effect(a, 0xac);
+    CHECK(n != NULL && n->value == 0x3f && timers_charisma(a) == 8);
+    /* Value 0x3f: the last round: the holder dies. */
+    cok_field_set8(R->character, a->record, COK_FIELD_STATUS, 0);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, n, 0xac) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("Dies rots away") && cok_field_u8(R->character, a->record, COK_FIELD_STATUS) == 8);
+    CHECK(cok_character_find_effect(a, 0xac) == NULL);
+    /* Charisma 4: 2, then 3; 3 stays 3. */
+    cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA, 4);
+    e = cok_character_add_effect(a, 0xac, 0, 0x7f, true);
+    CHECK(e != NULL);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0xac) && timers_charisma(a) == 3);
+    clear_effect(a, 0xac);
+    cok_field_set8(R->character, a->record, COK_FIELD_STATUS, 0);
+    cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA, 3);
+    e = cok_character_add_effect(a, 0xac, 0, 0x3f, true);
+    CHECK(e != NULL);
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0xac) && timers_charisma(a) == 3 &&
+          cok_field_u8(R->character, a->record, COK_FIELD_STATUS) == 8);
+    /* While curing: nothing, not even the text. */
+    cok_field_set8(R->character, a->record, COK_FIELD_STATUS, 0);
+    cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA, 12);
+    e = cok_character_add_effect(a, 0xac, 0, 0x7f, true);
+    CHECK(e != NULL);
+    game.effects.rolls.curing = 1;
+    b_reset();
+    CHECK(cok_effects_remove(&game.effects, a, e, 0xac) && game.vm.status == COK_ECL_OK);
+    game.effects.rolls.curing = 0;
+    CHECK(!LOGGED("Rots") && timers_charisma(a) == 12 && cok_character_find_effect(a, 0xac) == NULL);
+    battle_clear();
+}
+
+/* 78e4:1b0b (0x6e, the paladin's cures back): on a removal (flag 1) the holder's cures (+0x88, COK_FIELD_KNIGHT_TIER) are the
+ * class 3 (paladin) level by 5, plus 1: level 12 gives 3. A run that is not a removal does nothing. */
+static void test_timers_cures(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    cok_field_set8_at(R->character, a->record, COK_FIELD_CLASS_LEVEL, 3, 12);
+    cok_field_set8(R->character, a->record, COK_FIELD_KNIGHT_TIER, 0);
+    cok_effect *e = cok_character_add_effect(a, 0x6e, 0, 0, true); /* View's Cure adds it with flag 1 */
+    CHECK(e != NULL);
+    /* Not a removal: nothing. */
+    CHECK(cok_effects_run(&game.effects, a, 0x6e, e) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_KNIGHT_TIER) == 0);
+    /* A removal: 12 / 5 + 1 = 3. */
+    CHECK(cok_effects_remove(&game.effects, a, e, 0x6e) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_KNIGHT_TIER) == 3);
+    /* Level 4: 1; level 0: 1. */
+    cok_field_set8_at(R->character, a->record, COK_FIELD_CLASS_LEVEL, 3, 4);
+    e = cok_character_add_effect(a, 0x6e, 0, 0, true);
+    CHECK(e != NULL && cok_effects_remove(&game.effects, a, e, 0x6e));
+    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_KNIGHT_TIER) == 1);
+    battle_clear();
+}
+
+/* 78e4:2515 (0x95, the underwater blow; event 4, no flag test). Underwater, the attacker's damage word is capped at its
+ * damage bonus + 1 when it struck with a weapon whose type's byte 7 is not 0 (a slashing or blunt weapon): a bonus of 2
+ * caps 9 at 3, a bonus of -1 at 0; a piercing one (byte 7 0) is untouched; a missile weapon does 0; the 0x96 effect (free
+ * action) and no item leave the damage. A type past ITEMS is a stop. Mutants: the min as a max, the missile test on the
+ * item, the 0x96 test dropped. */
+static void test_timers_water(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 5;
+    enum { K = 3 }; /* an item type whose row is borrowed (restored at the end) */
+    uint8_t row[16];
+    memcpy(row, game.item_types.type[K], sizeof row);
+    game.item_types.type[K][14] = 0; /* no ammunition */
+    CHECK(cok_character_add_effect(a, 0x95, 0, 0, false) != NULL);
+    game.vm.character = a->record;
+    static const struct { uint8_t b7, bonus; int16_t amount, want; } cases[] = {
+        {1, 2, 9, 3}, {0x80, 2, 9, 3}, {1, 0xff, 9, 0}, {1, 2, 2, 2}, {0, 2, 9, 9}, {1, 2, -7, -7},
+    };
+    for (size_t k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        memcpy(game.item_types.type[K], row, sizeof row);
+        game.item_types.type[K][7] = cases[k].b7;
+        game.item_types.type[K][12] = 1; /* a melee weapon: range 1 */
+        game.item_types.type[K][14] = 0;
+        uc_weapon(a, K, 0);
+        cok_field_set8_at(R->character, a->record, COK_FIELD_DAMAGE_BONUS, 1, cases[k].bonus);
+        set_rolls(cases[k].amount, 0, 0);
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == cases[k].want && game.effects.rolls.amount == (uint8_t)cases[k].want);
+        a->slots[0] = 0;
+    }
+    /* A missile weapon (the readied weapon's range 2): 0, whatever its byte 7. */
+    memcpy(game.item_types.type[K], row, sizeof row);
+    game.item_types.type[K][7] = 1;
+    game.item_types.type[K][12] = 2;
+    uc_weapon(a, K, 0);
+    cok_field_set8_at(R->character, a->record, COK_FIELD_DAMAGE_BONUS, 1, 2);
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK && game.effects.rolls.amount16 == 0);
+    memcpy(game.item_types.type[K], row, sizeof row);
+    /* A bow (type K, flags 9: the arrows in slot 11, K + 1) on a fresh holder (no items of the cases above): the readied
+     * bow's range decides, not the struck arrows' (range 1, slashing): 0. */
+    battle_clear();
+    duel(&a, &t);
+    game.vm.mode = 5;
+    game.vm.character = a->record;
+    CHECK(cok_character_add_effect(a, 0x95, 0, 0, false) != NULL);
+    uint8_t next[16];
+    memcpy(next, game.item_types.type[K + 1], sizeof next);
+    game.item_types.type[K][7] = 1;
+    game.item_types.type[K][12] = 2;
+    game.item_types.type[K][14] = 9;
+    game.item_types.type[K + 1][7] = 1;
+    game.item_types.type[K + 1][12] = 1;
+    uc_weapon(a, K + 1, 0); /* the arrows, item 1 */
+    uc_weapon(a, K, 0);     /* the bow, item 2, readied */
+    a->slots[11] = 1;
+    cok_field_set8_at(R->character, a->record, COK_FIELD_DAMAGE_BONUS, 1, 2);
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK && game.effects.rolls.amount16 == 0);
+    memcpy(game.item_types.type[K + 1], next, sizeof next);
+    game.item_types.type[K][14] = 0;
+    a->slots[11] = 0;
+    a->slots[0] = 0;
+    /* 0x96 held (free action) with a slashing weapon readied: 9, the cap not applied. */
+    game.item_types.type[K][7] = 1;
+    game.item_types.type[K][12] = 1;
+    uc_weapon(a, K, 0);
+    CHECK(cok_character_add_effect(a, 0x96, 0, 0, false) != NULL);
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.effects.rolls.amount16 == 9);
+    clear_effect(a, 0x96);
+    /* No weapon readied: 9. */
+    a->slots[0] = 0;
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.effects.rolls.amount16 == 9);
+    /* A type past ITEMS: a stop. */
+    uc_weapon(a, 0x81, 0);
+    set_rolls(9, 0, 0);
+    b_reset();
+    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && strstr(game.effects.error, "past the table") != NULL);
+    a->slots[0] = 0;
+    b_reset();
+    clear_effect(a, 0x95);
+    memcpy(game.item_types.type[K], row, sizeof row);
+    battle_clear();
+}
+
 /* The stops: outside a battle the breath's list (dqk 78e4:259d outside combat, 5d71:07d7) and the bolts' aim (dqk
  * 2d99:0fd1, the camp's picker); with no one selected the aim reads 52db:1f78's caster through NULL (undefined). */
 static void test_aurak_stops(void)
@@ -15001,6 +15247,10 @@ int main(void)
     test_sea_acid();
     test_sea_damage_text();
     test_sea_regenerate();
+    test_timers_mending();
+    test_timers_rot();
+    test_timers_cures();
+    test_timers_water();
     /* part 37i: the BEHOLDER's rays and spells */
     test_beholder_rays();
     test_beholder_bands();

@@ -425,7 +425,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x3b] = {0x0d30, COK_FX_NOTHING}, /* does nothing: retf */
     [0x3c] = {0x0d8c, COK_FX_QUEEN_NEEDS_BONUS, .value = 3}, /* 78e4:0d8c -> 0d35(3): no damage below the bonus 3 (queen_effect.c) */
     [0x3d] = {0x0d99, COK_FX_MISSING, "dqk 78e4:0d99"},
-    [0x3e] = {0x0df6, COK_FX_MISSING, "dqk 78e4:0df6"},
+    [0x3e] = {0x0df6, COK_FX_QUEEN_MENDING}, /* 78e4:0df6: the constitution's effect re-added, a hit point healed (queen_effect.c); no flag test */
     [0x3f] = {0x0e3e, COK_FX_MISSING, "dqk 78e4:0e3e"},
     /* part 37b: the spiders' poison (7e76:05b9, the bonus 0 for 0x40 and 0xfe for 0x56), applied_only */
     [0x40] = {0x0e7d, COK_FX_QUEEN_POISON_BITE, .value = 0, .applied_only = true}, /* 78e4:0e7d (events 3 only) */
@@ -484,7 +484,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x6b] = {0x09e8, COK_FX_MISSING, "dqk 7e76:09e8"},
     [0x6c] = {0x0ad9, COK_FX_QUEEN_FIRE_TOUCH}, /* 7e76:0ad9: the fire touch, shared with 0x79 (queen_effect.c); no flag test */
     [0x6d] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
-    [0x6e] = {0x1b0b, COK_FX_MISSING, "dqk 78e4:1b0b"},
+    [0x6e] = {0x1b0b, COK_FX_QUEEN_CURES_BACK}, /* 78e4:1b0b: the paladin's cures on a removal (queen_effect.c); removing only */
     [0x6f] = {0x0b3c, COK_FX_QUEEN_TERROR}, /* 7e76:0b3c: terror in battle, its block cleared on removal */
     [0x70] = {0x1b39, COK_FX_QUEEN_FIRE_SHIELD, .applied_only = true}, /* 78e4:1b39: the fire shield (queen_effect.c) */
     [0x71] = {0x1bd5, COK_FX_MISSING, "dqk 78e4:1bd5"},
@@ -523,7 +523,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x92] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0x93] = {0x0d36, COK_FX_MISSING, "dqk 7e76:0d36"},
     [0x94] = {0x250b, COK_FX_QUEEN_NAUSEATED}, /* 78e4:250b: the attack roll 2 worse (queen_effect.c); no flag test */
-    [0x95] = {0x2515, COK_FX_MISSING, "dqk 78e4:2515"},
+    [0x95] = {0x2515, COK_FX_QUEEN_UNDERWATER}, /* 78e4:2515: the blow underwater (queen_effect.c); no flag test */
     [0x96] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     /* 78e4:259d: the AURAKs' breath and bolt (queen_effect.c). No list holds 0x97 and no code pushes it, so only a
      * flag-1 removal (148f:017d) reaches it: repo tests only, no flow. The handler never reads its removing flag: not
@@ -549,7 +549,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xa9] = {0x35e8, COK_FX_QUEEN_BONUS_HALF}, /* 78e4:35e8: a weapon of bonus above 0 does half (queen_effect.c) */
     [0xaa] = {0x3620, COK_FX_QUEEN_MUMMY_ROT}, /* 78e4:3620: the MUMMY's disease (0xd7, 0xac), no flag test */
     [0xab] = {0x36db, COK_FX_QUEEN_MUMMY_FEAR}, /* 78e4:36db: the MUMMY's fear, 0x34 for 1d4 (queen_effect.c); no flag test */
-    [0xac] = {0x37aa, COK_FX_MISSING, "dqk 78e4:37aa"},
+    [0xac] = {0x37aa, COK_FX_QUEEN_ROT}, /* 78e4:37aa: the rot, re-added while its value counts down (queen_effect.c); no flag test */
     /* part 37c: the SHAMBLING MOUND's damage (0xad, 0xae, 0xaf), its engulf (0xb0) and the GIANT SQUID's (0xd0, the same
      * routine with value 1); the smother (0xb1), held fast (0xb2) and squeeze (0xb3). None tests the removing flag: not
      * applied_only (queen_effect.c). */
@@ -595,7 +595,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0xd4] = {0x4e63, COK_FX_QUEEN_ANEMONE_ACID}, /* 78e4:4e63: the acid on the ANEMONE's striker (queen_effect.c, effect.c); no flag test */
     [0xd5] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xd6] = {0x0e24, COK_FX_MISSING, "dqk 7e76:0e24"},
-    [0xd7] = {0x4ee7, COK_FX_MISSING, "dqk 78e4:4ee7"},
+    [0xd7] = {0x4ee7, COK_FX_QUEEN_MENDING}, /* 78e4:4ee7: the MUMMY's disease's mending, the same routine (queen_effect.c); no flag test */
     [0xd8] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xd9] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0xda] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */

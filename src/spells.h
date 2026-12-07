@@ -472,6 +472,11 @@ typedef enum {
     /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
     COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
                                        (event 0x0e); no flag test */
+    /* part 38d: the timers (0x3e, 0xd7, 0xac, 0x6e: flag-1 removals) and the underwater blow (0x95) */
+    COK_FX_QUEEN_MENDING,           /* 0x3e (78e4:0df6), 0xd7 (78e4:4ee7): re-added by its id's minutes, a hit point healed */
+    COK_FX_QUEEN_ROT,               /* 0xac (78e4:37aa): the rot's charisma loss, re-added while the value counts down */
+    COK_FX_QUEEN_CURES_BACK,        /* 0x6e (78e4:1b0b): the paladin's cures on a flag-1 removal only */
+    COK_FX_QUEEN_UNDERWATER,        /* 0x95 (78e4:2515): the blow's damage underwater (event 4, no flag test) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 
