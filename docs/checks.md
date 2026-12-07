@@ -1106,6 +1106,8 @@ ROARK): the "ATTACK ALLY?" screen is compared with eclplay's last shot (the shie
 
 Repo only, no flow: part 38h (`dqk-38h-claws`) adds 0x74, the blade by form (`78e4:1df6`, event 4), which no shipped source adds (games.md, part 38h). Its repo tests are `test_claws_forms`, `_default`, `_row` and `_strike` in `tests/test_queen_fight.c`.
 
+`dqk-38i` (no flow: repo tests only): part 38i's side changes, the turncoat (0x6b, `7e76:09e8`) and the berserk side (0x88, `78e4:227f`), are checked by `test_sides_*` in `test_queen_fight.c` alone. Neither id is added by a shipped source (part 38's decision 3), so no DOSBox-X flow reaches them; the stops they cite (the empty list's stale pick, `dqk 7e76:0a79`; a battle with no block, `dqk 78e4:22c2`) are unmeasured.
+
 `view` (`view_check`, last in `commands`) is V at TIMASALIN's first menu (`view_original`: the menu trapped at `5045:0cd7`
 for the rebuilt menu, Escape typed on the sheet). Checked: the sheet's bar is "Items Drop Exit" (TIMASALIN has items and
 steel, so no Trade in combat), eclplay out of keys there, and the sheet's screen agrees with the original's (its mouse

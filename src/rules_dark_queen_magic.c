@@ -482,7 +482,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x68] = {0x0985, COK_FX_QUEEN_SHOCK_TOUCH}, /* 7e76:0985: 4d6 of type 9, a type 4 save halves (queen_effect.c, part 38f) */
     [0x69] = {0x1aa2, COK_FX_QUEEN_RANGER},
     [0x6a] = {0x1af9, COK_FX_HELD}, /* 78e4:1af9: 010d byte for byte, the turn ends */
-    [0x6b] = {0x09e8, COK_FX_MISSING, "dqk 7e76:09e8"},
+    [0x6b] = {0x09e8, COK_FX_QUEEN_TURNCOAT}, /* 7e76:09e8: the turn to the other side, and its removal (queen_effect.c) */
     [0x6c] = {0x0ad9, COK_FX_QUEEN_FIRE_TOUCH}, /* 7e76:0ad9: the fire touch, shared with 0x79 (queen_effect.c); no flag test */
     [0x6d] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */
     [0x6e] = {0x1b0b, COK_FX_QUEEN_CURES_BACK}, /* 78e4:1b0b: the paladin's cures on a removal (queen_effect.c); removing only */
@@ -511,7 +511,7 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
     [0x85] = {0x2152, COK_FX_QUEEN_MINION_BURST}, /* 78e4:2152: the FIRE MINION's burst (queen_effect.c); no event list holds it */
     [0x86] = {0x2214, COK_FX_QUEEN_COLD_DOUBLE}, /* 78e4:2214: the cold damage doubled (queen_effect.c); no flag test */
     [0x87] = {0x2228, COK_FX_QUEEN_FIRE_FED}, /* 78e4:2228: the fire heal by a byte sum, always cancelled (queen_effect.c) */
-    [0x88] = {0x227f, COK_FX_MISSING, "dqk 78e4:227f"},
+    [0x88] = {0x227f, COK_FX_QUEEN_BERSERK_SIDE}, /* 78e4:227f: the turn in a battle, the removal clears it (queen_effect.c) */
     [0x89] = {0x2391, COK_FX_QUEEN_STENCH}, /* 78e4:2391: the GHAST's stench, 0x94 on itself (queen_effect.c); no flag test */
     [0x8a] = {0x24a1, COK_FX_CANCEL, NULL, 0x23}, /* 78e4:24a1 cancels 0x23 (00a1), no flag test */
     [0x8b] = {0x24ae, COK_FX_QUEEN_POISON_BITE, .value = 0xfe}, /* 78e4:24ae: 7e76:05b9 with the bonus -2, no flag test (part 38f) */
