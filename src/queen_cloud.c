@@ -309,16 +309,13 @@ static bool qsquare_kind(cok_adventure *game, cok_character *c, bool save, uint8
 }
 
 /* 148f:12ab's acid (the marks' 0x46, after everything: for any kind, and with no kind (a pool alone)): 1d6 of acid (type 0x100,
- * the byte 0 as part 37h's acid does), no save. */
+ * the byte 0 as part 37h's acid does), no save. 16b4 leaves DS:bebd 0x100 (37h's 78e4 routine puts it back; 12ab does not). */
 static bool qsquare_acid(cok_adventure *game, cok_character *c)
 {
     cok_rolls *r = &game->effects.rolls;
-    uint8_t old = r->damage_type;
     r->damage_type = 0;
     uint16_t amount = cok_dice_count(&game->vm.seed, 1, 6, &r->dice);
-    bool ok = queen_cast_damage_typed(game, c, amount, 0, false, 0x100);
-    r->damage_type = old;
-    return ok;
+    return queen_cast_damage_typed(game, c, amount, 0, false, 0x100);
 }
 
 /* 148f:12ab (rec, save, round_end): a record that can act (+0x18b) reads its footprint's marks (cok_combat_marks, probe 8:

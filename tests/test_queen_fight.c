@@ -1888,6 +1888,36 @@ static void test_qsquare_blade(void)
     game.vm.seed = qsquare_seed(1);
     CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100);
+    /* The save is of type 4 (163a-165d): a 13 against a type 4 throw of 10 is made (nothing), where type 0's 20 would fail. */
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    cok_field_set8_at(L, m->record, COK_FIELD_SAVING_THROW, 0, 20);
+    cok_field_set8_at(L, m->record, COK_FIELD_SAVING_THROW, 4, 10);
+    game.vm.seed = qsquare_seed(13);
+    CHECK(queen_square(&game, m, true, false) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 100);
+    qsquare_fresh();
+}
+
+/* 148f:12ab at the round's end (rec, 0, 1): only the Stinking Cloud is skipped (12f0-12fc); Blade Barrier cuts with no save
+ * (save false) and Cloud Kill hurts again. */
+static void test_qsquare_round_end(void)
+{
+    const cok_character_layout *L = R->character;
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, false, true) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100);
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1c;
+    cok_field_set8(L, m->record, COK_FIELD_HIGHEST_LEVEL, 8);
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, false, true) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100 && game.effects.rolls.damage_type == 0x88);
     qsquare_fresh();
 }
 
@@ -1914,6 +1944,8 @@ static void test_qsquare_acid(void)
     game.vm.seed = qsquare_seed(20);
     CHECK(queen_square(&game, big, false, false) && game.vm.status == COK_ECL_OK);
     CHECK(cok_field_u8(L, big->record, COK_FIELD_HIT_POINTS) <= 98 && LOGGED("from Acid"));
+    /* 16b4: DS:bebd is left 0x100 (its byte 0), not put back to Cloud Kill's 0x88. */
+    CHECK(game.effects.rolls.damage_type == 0);
     /* Level 3 under the same footprint: the Cloud Kill kills first ("is killed", no hit points left), and the acid after it
      * deals nothing to the dead (148f:2214's active test): no acid text. */
     qsquare_fresh();
@@ -18456,6 +18488,7 @@ int main(void)
     test_qsquare_stinking();
     test_qsquare_cloudkill();
     test_qsquare_blade();
+    test_qsquare_round_end();
     test_qsquare_acid();
     test_qsquare_cough();
     test_qsquare_occupant();
