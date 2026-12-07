@@ -1601,6 +1601,1182 @@ static bool aurak_run(cok_adventure *game, cok_character *c, cok_effect *effect)
     return aurak_bolts(game, c);
 }
 
+/* part 37a: the IRON GOLEM and the fire monsters (dqk 78e4). Their statics are golem_ named (sibling sub-parts). */
+
+/* The acting record (DS:ad67, vm.character) as its combatant's character, a monster's too (selected_member reads the
+ * party only). NULL after a stop, where the battle lists none: the original reads the record through the pointer. */
+static cok_character *golem_attacker(cok_adventure *game, unsigned cite)
+{
+    uint8_t k = game->vm.character != NULL ? cok_combat_index(&game->combat, game->vm.character) : 0;
+    cok_character *a = k != 0 ? game->combat.combatant[k].character : NULL;
+    if (a == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk %04x reads the selected character (DS:ad67) with none "
+                                                    "in the battle", cite);
+    return a;
+}
+
+/* 78e4:1115 (0x4f, the IRON GOLEM; ev 6 and 9; no flag test). With fire (1) and magic (8): "Is Healed." (row 10, waited),
+ * and the hit points (a byte) take the sum of them and the damage word, added as a word (no wrap): the maximum (a byte) if
+ * that is below the sum, else the sum's low byte. Else, with electricity (4): 0x2a (Slow) added raw (148f:19c2: 3 minutes,
+ * value 0xff, flag 0; no event 9, no save), "is Slowed" (row 10, waited). The damage and the pending effect cancelled
+ * after either (00a1(0), always). */
+static bool golem_iron(cok_adventure *game, cok_character *c)
+{
+    enum { SLOW = 0x2a };
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if ((r->damage_type & 1) != 0 && (r->damage_type & 8) != 0) {
+        if (!cok_arena_say(game, c, "Is Healed.", 10, true)) return false;
+        uint16_t sum = (uint16_t)(cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) + (uint16_t)r->amount16);
+        uint16_t max = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+        uint8_t hp = max < sum ? (uint8_t)max : (uint8_t)sum;
+        cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, hp);
+    } else if ((r->damage_type & 4) != 0) {
+        if (!add_raw(game, c, SLOW, 3, 0xff, false)) return false;
+        if (!cok_arena_say(game, c, "is Slowed", 10, true)) return false;
+    }
+    cancel(game, 0);
+    return true;
+}
+
+/* 78e4:2214 (0x86, the FIRE MINION's cold; ev 6; no flag test): with cold (2) the damage word doubles (shl, a word). */
+static void golem_cold_double(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 2) != 0) set_damage(game, (int16_t)(r->amount16 * 2));
+}
+
+/* 78e4:2228 (0x87, the FIRE MINION's fire; ev 6; no flag test). With fire (1): with magic (8) too, "is healed" (row 10,
+ * waited) and the hit points take the damage's low byte added as a byte (a sum past 255 wraps), capped at the maximum
+ * (unsigned bytes). Then any fire is cancelled (00a1(0)), and only with fire. */
+static bool golem_fire_fed(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if ((r->damage_type & 1) == 0) return true;
+    if ((r->damage_type & 8) != 0) {
+        if (!cok_arena_say(game, c, "is healed", 10, true)) return false;
+        uint8_t hp = (uint8_t)(cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) + (uint8_t)r->amount16);
+        uint8_t max = cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
+        if (hp > max) hp = max;
+        cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, hp);
+    }
+    cancel(game, 0);
+    return true;
+}
+
+/* 78e4:1b39 (0x70, the fire shield; ev 5: the holder's damage roll; applied_only). The attacker (the acting record) at a
+ * distance of 2 or more (51c2:0b26, from the attacker) does nothing. Else the damage word doubles, and stays doubled: above
+ * 0 (signed), the attacker takes it as magic (damage type 8, spell 0x55, Fire Shield's), "gets zapped" (row 10, waited),
+ * as 148f:2214 with kind 0 and not saved. Then the damage type, the spell and the holder's own damage (the old word) are
+ * restored, whatever the cast did. A removal does nothing (its test). */
+static bool golem_fire_shield(cok_adventure *game, cok_character *c, bool removing)
+{
+    enum { FIRE_SHIELD_SPELL = 0x55 };
+    cok_rolls *r = &game->effects.rolls;
+    if (removing) return true;
+    cok_character *a = golem_attacker(game, 0x1b39);
+    if (a == NULL) return false;
+    char why[200] = "";
+    uint8_t d;
+    if (!game->effects.distance(&game->effects, a->record, c->record, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d >= 2) return true;
+    int16_t old = r->amount16;
+    set_damage(game, (int16_t)(old * 2));
+    if (r->amount16 <= 0) return true; /* the doubled damage is left as it is (the original's quirk) */
+    uint8_t type = r->damage_type, spell = r->spell;
+    r->damage_type = 8;
+    r->spell = FIRE_SHIELD_SPELL;
+    bool ok = cok_arena_say(game, a, "gets zapped", 10, true) &&
+              queen_cast_damage(game, a, (uint16_t)r->amount16, 0, false);
+    r->damage_type = type;
+    r->spell = spell;
+    set_damage(game, old);
+    return ok;
+}
+
+/* 78e4:2152 (0x85, the FIRE MINION's burst; on no event list: reached only by a repo test's cok_effects_run or a flag-1
+ * removal). The holder's cell is the spell's (DS:bd2c, bd49); queen_burst (radius 1, slot 0x19, sound 0x0c), then the
+ * combatants round the cell (5d71:07d7: range 1, any direction, the holder's size). From the second listed to the count
+ * (read again each time) each takes 1d6 of fire (damage type 1, the dice count kept) as 148f:2214, kind 0, not saved. */
+static bool golem_minion_burst(cok_adventure *game, cok_character *c)
+{
+    cok_combat *combat = &game->combat;
+    const cok_rules *rules = cok_game_rules(game);
+    cok_rolls *r = &game->effects.rolls;
+    game->spell_x = cok_combat_x(combat, c->record);
+    game->spell_y = cok_combat_y(combat, c->record);
+    if (!queen_burst(game, 1, 0x19, 0x0c)) return false;
+    if (!cok_combat_list(combat, rules, game->spell_x, game->spell_y, 1, 0xff, cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants round the FIRE MINION (dqk 78e4:2152, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    for (uint8_t k = 2; k <= combat->listed_count; ++k) {
+        cok_character *t = listed_record(game, k, "dqk 78e4:2152");
+        if (t == NULL) return false;
+        r->damage_type = 1;
+        uint16_t amount = cok_dice_count(&game->vm.seed, 1, 6, &r->dice);
+        if (!queen_cast_damage(game, t, amount, 0, false)) return false;
+    }
+    return true;
+}
+
+/* part 37b: the spiders' poison (0x40, 0x56) and the UMBER HULK's gaze (0x46). The statics are spider_ named (sibling
+ * sub-parts). */
+
+/* 7e76:05b9 (holder, bonus: a signed byte): the poisonous bite. The holder's combat record (+0x40) NULL returns at once.
+ * Else its target (+0x0b) is kept in DS:bce3 and read by 177e:1734 for 0x92: a target holding it takes its value on the
+ * bonus (a negative bonus becomes 0 instead). The target saves of type 0 with that bonus (148f:1886), then 0x37 is added
+ * with value 0xff and no minutes, "is POISONED" (kind 1: "is Unaffected" for a made save, 148f:252c), the pause
+ * (1a62:0949), and a target holding 0x37 is killed (148f:00d4: status 6, "is killed"). A target read through NULL is
+ * undefined. 0x37 itself does nothing (COK_FX_NOTHING). */
+static bool spider_poison(cok_adventure *game, cok_character *c, int8_t bonus)
+{
+    cok_combat_record *cr = c->combat;
+    if (cr == NULL) return true;
+    cok_rolls *r = &game->effects.rolls;
+    r->target = cr->target;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 7e76:05b9", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:05b9 reads the target through NULL (177e:1734)");
+        return false;
+    }
+    cok_effect *node = cok_character_find_effect(t, 0x92);
+    if (node != NULL) {
+        if (bonus < 0) bonus = 0;
+        else bonus = (int8_t)((uint8_t)bonus + node->value);
+    }
+    bool made;
+    if (!queen_save(game, t, 0, (uint8_t)bonus, &made)) return false;
+    if (!cok_cast_add_effect(game, t, 0x37, 0, 0xff, false, 1, made, "is POISONED")) return false;
+    cok_arena_pause(game);
+    if (cok_character_find_effect(t, 0x37) != NULL && !cok_combat_kill(game, t, 6, "is killed")) return false;
+    return true;
+}
+
+/* 78e4:0f6b (0x46; ev 0x0e: the computer's fight turn; applied_only): the UMBER HULK's gaze. The computer's targets for
+ * Poison (queen_targets, DS:c6ed; the caster is the selected member, DS:ad67, as the gaze's) are picked; the first target
+ * (DS:c5e3, kept in DS:bce3 before the done test) is gazed at only when it is at distance 1 (51c2:0b26, below 2). The damage
+ * type 0x10 is left in DS:bebd (0x7e's save reads it, 35a), "gazes..." is said with no wait (row 10), the missile (slot 0x14,
+ * 4 frames, delay 0x2d) flies from the holder's cell to the target's. A save of type 4 (bonus 0) made ends it, and a target
+ * holding 0x7e (immune) too. Else 1d10 + 2 minutes of 0x23 (confusion) with the value the holder's byte at +0x66 and flag 1
+ * (on removal), "stares blankly". The turn is not ended here. */
+static bool spider_gaze(cok_adventure *game, cok_character *c)
+{
+    enum { POISON = 0x44 };
+    cok_rolls *r = &game->effects.rolls;
+    cok_combat *combat = &game->combat;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the UMBER HULK's gaze outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(78e4:0f6b)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, POISON, true, &done)) return false;
+    cok_character *first = game->spell_targets[1];
+    r->target = first != NULL && first != &cok_arena_freed ? first->record : NULL;
+    if (game->vm.abort || !done) return true;
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    char why[200] = "";
+    uint8_t d;
+    if (!game->effects.distance(&game->effects, c->record, t->record, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d >= 2) return true;
+    r->damage_type = 0x10;
+    if (!cok_arena_say(game, c, "gazes...", 10, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x14)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                           cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 4, 0x2d))
+        return false;
+    bool made;
+    if (!queen_save(game, t, 4, 0, &made)) return false;
+    if (made || cok_character_find_effect(t, 0x7e) != NULL) return true;
+    uint8_t dice = cok_dice(&game->vm.seed, 1, 10);
+    uint16_t minutes = (uint16_t)(dice + 2);
+    uint8_t value = cok_field_u8(L, c->record, COK_FIELD_HOSTILE);
+    return cok_cast_add_effect(game, t, 0x23, minutes, value, true, 1, false, "stares blankly");
+}
+
+/* part 37c: the SHAMBLING MOUND's and the GIANT SQUID's engulf (0xb0, 0xd0), the mound's damage (0xad, 0xae, 0xaf), the
+ * smother (0xb1), held fast (0xb2) and the squeeze (0xb3). The engulf's three added effects are the target's 0xb2 (run at
+ * once), 0xb1 and the holder's 0xb3; the squeeze releases the target through 0xb2's and 0xb1's removals. */
+
+/* 148f:017d (id, no node): the first effect of id on c removed, its handler run first when the node asks for it. A failure
+ * ends the run, as the effects' own do (cok_adventure_effect_failed). */
+static bool engulf_remove(cok_adventure *game, cok_character *c, uint8_t id, cok_effect *node)
+{
+    return cok_effects_remove(&game->effects, c, node, id) || cok_adventure_effect_failed(game);
+}
+
+/* 78e4:58e5 (id, c, no node): the handler of id run for c with flag 0 (cok_effects_run). */
+static bool engulf_run_id(cok_adventure *game, cok_character *c, uint8_t id)
+{
+    return cok_effects_run(&game->effects, c, id, NULL) || cok_adventure_effect_failed(game);
+}
+
+/* Whether c can act (+0x18b, COK_FIELD_ACTIVE). */
+static bool engulf_active(cok_adventure *game, const cok_character *c)
+{
+    return cok_field_u8(cok_game_rules(game)->character, c->record, COK_FIELD_ACTIVE) != 0;
+}
+
+/* 78e4:3842 (0xad, the mound fed by lightning; ev 6; no flag test): with bit 2 of the damage type (DS:bebd: lightning) the
+ * damage and the pending effect are cancelled (00a1(0)), a d8 is drawn and not used (148f:1968(1, 8)), and the holder's hit
+ * points gain 8 (a byte add, no cap against its maximum). */
+static bool engulf_shock(cok_adventure *game, cok_character *c)
+{
+    if ((game->effects.rolls.damage_type & 4) == 0) return true;
+    cancel(game, 0);
+    (void)cok_dice(&game->vm.seed, 1, 8);
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_field_set8(L, c->record, COK_FIELD_HIT_POINTS, (uint8_t)(cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) + 8));
+    return true;
+}
+
+/* 78e4:386c (0xae, the mound's save; ev 5, 6; no flag test): with fire or cold (bits 0 and 1 of the damage type) the holder
+ * makes a save of type 4, bonus 0 (148f:1886). A made save takes the damage to 0 where the spell's save kind (its word at
+ * +0x0a, queen_spell_word) is not 0, as read: a kind of 1 and of 2 alike. Else the damage word is halved, signed (idiv). At
+ * event 5 the spell is whatever the last cast left. */
+static bool engulf_save(cok_adventure *game, cok_character *c)
+{
+    enum { SPELL_SAVE_KIND = 0x0a };
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 3) == 0) return true;
+    bool made;
+    if (!queen_save(game, c, 4, 0, &made)) return false;
+    if (made && queen_spell_word(game, r->spell, SPELL_SAVE_KIND) != 0) {
+        set_damage(game, 0);
+        return true;
+    }
+    set_damage(game, (int16_t)(r->amount16 / 2));
+    return true;
+}
+
+/* 78e4:3842's neighbour 78e4:38c4 (0xaf, the mound's slam; ev 5; no flag test): the damage word halved, signed (idiv). */
+static bool engulf_half(cok_adventure *game)
+{
+    set_damage(game, (int16_t)(game->effects.rolls.amount16 / 2));
+    return true;
+}
+
+/* 78e4:38d5 (0xb0, the SHAMBLING MOUND; value 0) and 78e4:4a8d (0xd0, the GIANT SQUID; value 1, which first draws a d10 and
+ * goes on at 5 or more, 40% of the time: 148f:1968(1, 10) > 4 returns). Events 2 and 3; no flag test. The blow that hit in
+ * slot 1 this attack (rolls.hits[0]) must be 2; then the holder's combat target t must be active and hold neither 0xb2,
+ * 0xb1 nor 0x96 (the do-nothing effect). Then the holder says "engulfs NAME" (squid: "constricts NAME", row 12, waited), 0xb2
+ * is added to t with value t's combatant index (5837:0b79, flag 0) and its handler run at once (78e4:58e5), 0xb1 is added to
+ * t with 2d4 (flag 0) and 0xb3 to the holder with t's index (flag 1). The target and the block are read through NULL by the
+ * original when the test passes: a stop, cited. The hits test comes before any read of them, as the original's reads of
+ * the pointers do not matter until it passes. */
+static bool engulf_run(cok_adventure *game, cok_character *c, bool squid)
+{
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    const char *cite = squid ? "dqk 78e4:4a8d (effect 0xd0)" : "dqk 78e4:38d5 (effect 0xb0)";
+    if (squid && cok_dice(&game->vm.seed, 1, 10) > 4) return true;
+    if (r->hits[0] != 2) return true;
+    cok_combat_record *cr = hit_block(game, c, cite);
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, cite, &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s reads the target's record through NULL", cite);
+        return false;
+    }
+    if (!engulf_active(game, t)) return true;
+    if (cok_character_find_effect(t, 0xb2) != NULL) return true;
+    if (cok_character_find_effect(t, 0xb1) != NULL) return true;
+    if (cok_character_find_effect(t, 0x96) != NULL) return true;
+    char name[16], text[64];
+    cok_field_name(L, t->record, name);
+    snprintf(text, sizeof text, squid ? "constricts %s" : "engulfs %s", name);
+    if (!cok_arena_say(game, c, text, 12, true)) return false;
+    uint8_t slot = cok_combat_index(&game->combat, t->record);
+    if (!add_raw(game, t, 0xb2, 0, slot, false)) return false;
+    if (!engulf_run_id(game, t, 0xb2)) return false;
+    if (!add_raw(game, t, 0xb1, 0, cok_dice(&game->vm.seed, 2, 4), false)) return false;
+    return add_raw(game, c, 0xb3, 0, slot, true);
+}
+
+/* 78e4:3a1f (0xb1, the smother; ev 0x0f; no flag test; the holder is the victim): its value is the turns left; at 0 the
+ * holder "Suffocates" (status 6, 148f:00d4), else the value counts down. */
+static bool engulf_smother(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    if (effect == NULL) return no_node(game, 0xb1, 0x3a1f);
+    if (effect->value == 0) return cok_combat_kill(game, c, 6, "Suffocates");
+    --effect->value;
+    return true;
+}
+
+/* 7e76:0dc6 (0xb2, held fast; ev 0x12, the round's start, per record; no flag test): the holder's combat block's movement
+ * left is 0 (the block's byte 7; with no block, nothing). The original's DS:b7f5 test (the rate's clear, 0dd9-0de6) never
+ * runs: b7f5 is only written 0 (52db:0edf, 5045:2a5e, 38c3), so rolls.rate is left as it is. */
+static void engulf_held(cok_character *c)
+{
+    if (c->combat != NULL) c->combat->movement = 0;
+}
+
+/* 78e4:3a4d (0xb3, the squeeze; value: the target's combatant index; events 0x0d (a death, anyone's) and 0x0e (the holder's
+ * fight turn), and its flag-1 removal). The target t is the combatant at the index (DS:b2f8, 1-based); with none, the
+ * removal (148f:017d, the node still linked) runs this again: undefined where the node's flag is 1 (stopped, cited), else
+ * the node is removed. The squeeze (not removing, both active): the holder's two attack slots (attacks left 2 and 0, slot 1's
+ * dice 2d8: 2 dice of 8 sides), one attack on t from behind (52db:18d6, no item) and the turn ended (51c2:0c11); then if t
+ * is down: 0xb3 off the holder (the release below runs first), 0xb2 and 0xb1 off t. The release: 0xb2 off t, t's movement
+ * again (177e:0a5f, the battle's variables), 0xb1 off t; then, while the holder is active and this is a removal, nothing
+ * more; else the node's flag is cleared and 0xb3 removed. A removal with the holder down, or a removal of a node held
+ * by its own handler, is the original's list walk past the node (0000:0005): the port's remove fails there, as usual. */
+static bool engulf_squeeze(cok_adventure *game, cok_character *c, bool removing, cok_effect *effect)
+{
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (effect == NULL) return no_node(game, 0xb3, 0x3a4d);
+    cok_character *t = effect->value <= COK_COMBATANTS ? game->combat.combatant[effect->value].character : NULL;
+    r->target = t != NULL ? t->record : NULL;
+    if (t == NULL) {
+        if (!effect->on_remove) return engulf_remove(game, c, 0xb3, effect);
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3af9: the squeeze's target is no combatant, so the removal "
+                                                    "(148f:017d) runs this again with its node still linked: undefined");
+        return false;
+    }
+    if (!removing && engulf_active(game, c) && engulf_active(game, t)) {
+        cok_field_set8_at(L, c->record, COK_FIELD_ATTACKS_LEFT, 1, 2);
+        cok_field_set8_at(L, c->record, COK_FIELD_ATTACKS_LEFT, 2, 0);
+        cok_field_set8_at(L, c->record, COK_FIELD_DICE, 1, 2);
+        cok_field_set8_at(L, c->record, COK_FIELD_DICE_SIDES, 1, 8);
+        bool over = false;
+        if (!cok_combat_attack(game, c, t, true, 0, &over)) return false;
+        cok_combat_end_turn(c);
+        if (engulf_active(game, t)) return true;
+        return engulf_remove(game, c, 0xb3, NULL) && engulf_remove(game, t, 0xb2, NULL) &&
+               engulf_remove(game, t, 0xb1, NULL);
+    }
+    /* The release: 0xb2 off t, t's movement again (3ab4: its block through NULL is undefined), 0xb1 off t. */
+    if (!engulf_remove(game, t, 0xb2, NULL)) return false;
+    if (t->combat == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3ab4 writes the movement through the target's NULL block");
+        return false;
+    }
+    uint8_t movement = 0;
+    if (!cok_combat_movement(game, t, &movement)) return false;
+    t->combat->movement = movement;
+    if (!engulf_remove(game, t, 0xb1, NULL)) return false;
+    if (removing && engulf_active(game, c)) return true;
+    effect->on_remove = false;
+    return engulf_remove(game, c, 0xb3, effect);
+}
+
+/* part 37f: the GAS SPORE's burst 0xb6, touch 0xb8 and disease 0xb9 (dqk 78e4:3bda, 3d76, 3e15). The statics are spore_ named
+ * (sibling sub-parts). */
+
+/* The combatant of index n (the combat's table, DS:b2f8 + 4 * n): NULL with a stop for an index past the table or a
+ * combatant with no record, read through NULL by the original. */
+static cok_character *spore_combatant(cok_adventure *game, uint8_t n, const char *routine)
+{
+    cok_character *t = n <= COK_COMBATANTS ? game->combat.combatant[n].character : NULL;
+    if (t == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a combatant (index %u) is past the combatants or has no record, read "
+                                                    "through NULL (%s)", n, routine);
+    return t;
+}
+
+/* 78e4:3bda, the explosion (the holder is not marked by a touch: no 0xc2). "explodes." (row 10, waited), then the combatants
+ * within 2 of the holder's cell (5d71:07d7, any direction, its size) are listed. Their indices from the second on are copied
+ * to a frame of eight words first (the saves below may list again; [bp-0x16], with 177e:1734's node pointer at [bp-6] right
+ * after it), so more than 9 listed is undefined: the ninth and tenth words copied are the node pointer, which each 0xb7 test
+ * overwrites before they are read. Each of them makes a save of type 2 (148f:1886, bonus 0; the other spores' too), and one
+ * without 0xb7 (the spore's mark) takes 6d6 (148f:199e, 148f:2214's kind 2: a made save halves it). The holder is then inactive
+ * with status 6 (00d4 has set both before the event; the same values) and its body is drawn (5837:0d55, the port's
+ * cok_arena_kill). The kill draws it again after the event (148f:00d4 at 0141-0154, attack.c's report): with kill_finds_body
+ * that second draw is a no-op only where a body was laid (a party member's); a monster's (combat +0x14 set) is drawn twice, in
+ * the original as here. The holder's list is not saved (the list starts at the second). Outside a battle the list reads the
+ * battle's freed tables: a stop. */
+static bool spore_explode(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the GAS SPORE's burst outside a battle (the battle's list)",
+                                     "dqk 78e4:3bda outside combat (5d71:07d7)");
+    if (!cok_arena_say(game, c, "explodes.", 10, true)) return false;
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 2, 0xff,
+                         cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around the GAS SPORE (dqk 78e4:3bda, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    unsigned count = combat->listed_count;
+    if (count > 9) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3bda copies more than 8 listed records into its frame (the "
+                                                    "rest overlay 177e:1734's node pointer)");
+        return false;
+    }
+    if (count > 1) {
+        uint8_t frame[8];
+        for (unsigned k = 2; k <= count; ++k) frame[k - 2] = combat->listed[k].index;
+        for (unsigned k = 1; k < count; ++k) {
+            cok_character *t = spore_combatant(game, frame[k - 1], "dqk 78e4:3bda");
+            if (t == NULL) return false;
+            bool made;
+            if (!queen_save(game, t, 2, 0, &made)) return false;
+            if (cok_character_find_effect(t, 0xb7) != NULL) continue;
+            uint8_t total = cok_dice_count(&game->vm.seed, 6, 6, &r->dice);
+            if (!queen_cast_damage(game, t, total, 2, made)) return false;
+        }
+    }
+    cok_field_set8(rules->character, c->record, COK_FIELD_ACTIVE, 0);
+    cok_combat_set_field_word(rules, c->record, COK_FIELD_STATUS, 6);
+    cok_arena_reachable also = cok_cast_reachable(game);
+    return cok_arena_kill(game, c, COK_ARENA_STALE_UNKNOWN, &also);
+}
+
+/* 78e4:3bda (0xb6; ev 0x0d, the holder's death inside cok_combat_kill). A holder with 0xc2 (it has touched: 0xb8) does
+ * nothing here; the pending lists run either way (849a:000c). */
+static bool spore_burst(cok_adventure *game, cok_character *c)
+{
+    if (cok_character_find_effect(c, 0xc2) == NULL && !spore_explode(game, c)) return false;
+    return cok_combat_pending_lists(game, "dqk 78e4:3bda");
+}
+
+/* 78e4:3d76 (0xb8; ev 2 and 3: the attacker after its blow, from attack.c's event_hit). The target t is the holder's combat
+ * record's target (+0x40, then +0x0b), kept in DS:bce3 (rolls.target); a NULL combat record or target is read through NULL
+ * (undefined, cited). Unless t holds 0x4c (the OTYUGH, immune), t gets disease 0xb9 (0x5a0 minutes, value 0xff, flag 1: a
+ * day, added raw) and "is Diseased" (row 10, waited). Then the holder gets 0xc2 (no minutes, value 0xff, flag 1: the spore
+ * marked, so its death makes no burst) and dies (148f:00d4 with the empty text, status 6). */
+static bool spore_touch(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (c->combat == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3d76 reads the holder's combat block (+0x40) through NULL");
+        return false;
+    }
+    cok_character *t;
+    if (!hit_target(game, c->combat->target, "dqk 78e4:3d76", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3d76 reads the blow's target (+0x0b) through NULL");
+        return false;
+    }
+    r->target = t->record;
+    if (cok_character_find_effect(t, 0x4c) == NULL) {
+        if (!add_raw(game, t, 0xb9, 0x5a0, 0xff, true)) return false;
+        if (!cok_arena_say(game, t, "is Diseased", 10, true)) return false;
+    }
+    if (!add_raw(game, c, 0xc2, 0, 0xff, true)) return false;
+    return cok_combat_kill(game, c, 6, "");
+}
+
+/* 78e4:3e15 (0xb9; on no event list: the flag-1 removal only, by the timer's end or Cure Disease and Heal, which remove it
+ * with 148f:017d after "is Cured", and the removal runs this). Removing, the holder dies: 148f:00d4 with "dies from disease"
+ * (status 6). Not removing, nothing. A cure kills the holder too, as the original does (measured). */
+static bool spore_disease(cok_adventure *game, cok_character *c, bool removing)
+{
+    if (!removing) return true;
+    return cok_combat_kill(game, c, 6, "dies from disease");
+}
+
+/* part 37d: the FIRESHADOW's immolation (0xa1, 78e4:2f61; ev 0x0f) and its ray (0xc6, 78e4:45e2; ev 0x0e). The
+ * statics are shadow_ named (sibling sub-parts). */
+
+/* The record of a combatant (DS:b2f8 + 4 * n, its character), NULL after a stop where n names none. */
+static cok_character *shadow_record(cok_adventure *game, uint8_t n)
+{
+    cok_character *t = n <= COK_COMBATANTS ? game->combat.combatant[n].character : NULL;
+    if (t == NULL)
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "a combatant copied into the FIRESHADOW's frame (dqk 78e4:2f61) "
+                                                    "has no record, read through NULL");
+    return t;
+}
+
+/* 78e4:2f61 (0xa1, the FIRESHADOW's immolation; ev 0x0f, the start of the holder's turn, no flag test). The list round
+ * the holder (5d71:07d7 at its cell, range 1, any direction, its size) is made first; "immolates" (row 10, waited) is
+ * said always, nobody near or not. Then its entries from the second are copied into an 8-word frame: more than 9 listed
+ * writes past it in the original, so it stops (undefined). Each copied record that can act (+0x18b) takes DS:bebd 1
+ * (fire) and, on the other side from the holder (51c2:08fd, the words +0x66), 1d6 of damage, kind 0 and no save
+ * (148f:2214). Magic resistance is the party's business at event 6 (36e), not this routine's. Outside a battle the
+ * say is the camp's and the list reads the freed tables: a stop. */
+static bool shadow_immolate(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    enum { SHADOW_FRAME = 8 };
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the FIRESHADOW's immolation outside a battle (the camp's text, then the "
+                                           "battle's list)", "dqk 78e4:2f61 outside combat (177e:156e, 5d71:07d7)");
+    if (!cok_combat_list(combat, rules, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 1, 0xff,
+                         cok_combat_size(combat, c->record))) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the list of combatants around the FIRESHADOW (dqk 78e4:2f61, "
+                                                    "5d71:07d7) reads past its tables");
+        return false;
+    }
+    if (!cok_arena_say(game, c, "immolates", 10, true)) return false;
+    /* The count is read once, after the say (2fba: SI = DS:c2dd - 1 bounds the second loop). The damage's events (event
+     * 6, a death's 0x0d) may list again and change DS:c2dd: the original's loop does not see that, and a larger count
+     * here would read past the frame. */
+    unsigned count = combat->listed_count;
+    if (count > SHADOW_FRAME + 1) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:2f61 copies more than 8 listed records into its frame");
+        return false;
+    }
+    uint8_t frame[SHADOW_FRAME];
+    for (unsigned k = 2; k <= count; ++k) frame[k - 2] = combat->listed[k].index;
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    for (unsigned k = 1; k < count; ++k) {
+        cok_character *t = shadow_record(game, frame[k - 1]);
+        if (t == NULL) return false;
+        if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0) continue;
+        r->damage_type = 1;
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) continue;
+        uint16_t amount = cok_dice_count(&game->vm.seed, 1, 6, &r->dice);
+        if (!queen_cast_damage(game, t, amount, 0, false)) return false;
+    }
+    return true;
+}
+
+/* The ray after its value is set (the rest of 78e4:45e2 from 4616 on). The aim is the computer's Hold Person (0x17,
+ * queen_targets) by the selected member (DS:ad67, as the dragons' breath does), and the line runs from the holder's
+ * cell to the spell's (queen_cone, width 1 and length 13: the locals at [bp-0x3] and [bp-0x2]). Every target must be
+ * on the other side from the holder (the words +0x66): one on the holder's side cancels the ray (no words, no damage,
+ * no turn end, the value kept). Else "flashes ray" (row 10, waited), the holder turns to the first target (5837:16dd),
+ * the panel, the pose (image 1), the missile (slot 0x13, 1 frame, delay 0x1e) from the holder's cell to the first
+ * target's. Each target (a NULL one skipped) makes a save of type 3 (bonus 0, 148f:1886), takes 4d4 (drawn per target)
+ * of damage, kind 0 (a made save does not halve, 148f:2214), and one at 0 hit points "is disintegrated" (status 8, no
+ * body). The value drops by one and the turn ends. */
+static bool shadow_ray_fire(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    enum { SHADOW_RAY_HOLD_PERSON = 0x17 };
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_combat *combat = &game->combat;
+    cok_rolls *r = &game->effects.rolls;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the FIRESHADOW's ray outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(78e4:45e2)");
+        return false;
+    }
+    r->damage_type = 0;
+    bool done;
+    if (!queen_targets(game, caster, SHADOW_RAY_HOLD_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, 1, 13)) return false;
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    bool on_side = true;
+    for (unsigned k = 1; k <= game->spell_target_count; ++k) {
+        cok_character *t = game->spell_targets[k];
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "the ray's target is read through NULL (dqk 78e4:4681)");
+            return false;
+        }
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) on_side = false;
+    }
+    if (game->spell_target_count == 0 || !on_side) return true;
+    if (!cok_arena_say(game, c, "flashes ray", 10, true)) return false;
+    cok_character *t1 = queen_first_target(game);
+    if (t1 == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t1, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the ray's first target (dqk 5837:16dd, "
+                                                    "78e4:45e2), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                           cok_combat_x(combat, t1->record), cok_combat_y(combat, t1->record), 1, 0x1e))
+        return false;
+    for (unsigned k = 1; k <= game->spell_target_count; ++k) {
+        cok_character *t = game->spell_targets[k];
+        if (t == NULL) continue;
+        bool made;
+        if (!queen_save(game, t, 3, 0, &made)) return false;
+        uint16_t amount = cok_dice_count(&game->vm.seed, 4, 4, &r->dice);
+        if (!queen_cast_damage(game, t, amount, 0, made)) return false;
+        if (cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 0 &&
+            !cok_combat_kill(game, t, 8, "is disintegrated"))
+            return false;
+    }
+    node->value = (uint8_t)(node->value - 1);
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* 78e4:45e2 (0xc6, the FIRESHADOW's ray; ev 0x0e, the computer's fight turn, no flag test). In a round that is a
+ * multiple of 6 (rolls.round % 6 == 0), or where the value is above 1, the value is set to 1. A value of 0 does
+ * nothing (no draw, no aim). Otherwise the images flag is set for the run and cleared at its end (the aim clears it
+ * too). */
+static bool shadow_ray_run(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (node == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the FIRESHADOW's ray (dqk 78e4:45e2) is run with no effect");
+        return false;
+    }
+    if (r->round % 6 == 0 || node->value > 1) node->value = 1;
+    if (node->value == 0) return true;
+    r->images = 1;
+    bool ok = shadow_ray_fire(game, node, c);
+    r->images = 0;
+    return ok;
+}
+
+/* part 37e: the FIRESHADOW's skin (0xc5), its green touch (0xc9) and the green fire (0xc4). The statics are greenfire_ named
+ * (sibling sub-parts). */
+
+/* 78e4:4596 (0xc5, the shadow's skin; ev 5: the target's damage roll; no flag test). The holder is the struck FIRESHADOW and the
+ * attacker the selected member (DS:ad67): from a distance above 1 (51c2:0b26, the hook) the damage is kept. Else the item the
+ * blow is struck with (07d4, struck_item: the weapon, or its ammunition) with no bonus (+0x30 0) does no damage, or no item is
+ * readied. A cursed bonus (0xff) is not 0, so it passes. No selected member with the distance read: a stop (07d4). */
+static bool greenfire_skin(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_character *a = selected_member(game);
+    char why[200] = "";
+    uint8_t d = 0;
+    if (!game->effects.distance(&game->effects, c->record, a != NULL ? a->record : NULL, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d > 1) return true;
+    cok_character *s;
+    const uint8_t *m;
+    if (!struck_item(game, 0x4596, &s, &m)) return false;
+    if (m == NULL || m[rules->item_record.bonus] == 0) set_damage(game, 0);
+    return true;
+}
+
+/* 78e4:4873 (0xc9, the green touch; ev 4: the attacker's damage roll, before the damage is taken; no flag test). The holder's
+ * combat target (+0x40, then +0x0b, NULL read through: a stop) makes a save of type 4, bonus 0 (148f:1886): made, nothing. Else
+ * 0xc4 is added for one minute, value 0, flag 1 (148f:19c2), unless the target has one (177e:1734). With damage (DS:ae55 not 0)
+ * the target says "is engulfed in green fire!" when its hit points are 0 (already down), else "is turning to green fire!"
+ * (row 10, waited). */
+static bool greenfire_touch(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_combat_record *cr = hit_block(game, c, "dqk 78e4:4873 (effect 0xc9)");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 78e4:4873 (effect 0xc9)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4879 reads the holder's target (+0x0b) through NULL "
+                                                    "(78e4:4873)");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 4, 0, &made)) return false;
+    if (made) return true;
+    if (cok_character_find_effect(t, 0xc4) == NULL && !add_raw(game, t, 0xc4, 1, 0, true)) return false;
+    if (r->amount16 == 0) return true;
+    const char *text = cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 0 ? "is engulfed in green fire!"
+                                                                              : "is turning to green fire!";
+    return cok_arena_say(game, t, text, 10, true);
+}
+
+/* 78e4:445c (0xc4, the green fire; flag 1, no flag test): run when its node's minutes run out (dark_queen.c's pass_time,
+ * through cok_effects_remove; 0xc9 adds it, and it re-adds itself). A holder of status 4 or 5 becomes 6 first. At 0 hit
+ * points, or at or above its maximum (+0x89, unsigned), nothing more: no burn, no re-add. The minutes are 1 in a battle
+ * (vm.mode 5), else 10. A cure in progress (rolls.curing, DS:b184): nothing, no re-add. The rest flag DS:b7fb (set around
+ * the camp's 1396:0d7d at 7070:2b88 and 2cc0, not modelled) is 0 in modes 5, 3, 0 and 10, the modes pass_time lets 0xc4
+ * through, so the burn always runs here. The burn: the damage type fire (DS:bebd 1), 1d8 counted (148f:199e) as damage of
+ * kind 0, not saved (148f:2214). With damage left and status not 3: a holder at 0 hit points gets status 6 where it is 4
+ * or 5, and says "is engulfed by green fire!" in a battle (row 10, waited), else is killed with it (148f:00d4, status 6);
+ * one with hit points says "is turning to green fire!". Then, with hit points, the re-add (again, 78e4:00bf: value 0xff,
+ * flag 1, unless curing). */
+static bool greenfire_burn(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t status = cok_field_u8(L, c->record, COK_FIELD_STATUS);
+    if (status == 4 || status == 5) cok_field_set8(L, c->record, COK_FIELD_STATUS, 6);
+    uint8_t hp = cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS);
+    if (hp == 0 || hp >= cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS)) return true;
+    uint16_t minutes = game->vm.mode == 5 ? 1 : 10;
+    if (r->curing != 0) return true;
+    r->damage_type = 1;
+    uint8_t total = cok_dice_count(&game->vm.seed, 1, 8, &r->dice);
+    if (!queen_cast_damage(game, c, total, 0, false)) return false;
+    status = cok_field_u8(L, c->record, COK_FIELD_STATUS);
+    if (r->amount16 != 0 && status != 3) {
+        if (cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) == 0) {
+            if (status == 4 || status == 5) cok_field_set8(L, c->record, COK_FIELD_STATUS, 6);
+            if (game->vm.mode == 5) {
+                if (!cok_arena_say(game, c, "is engulfed by green fire!", 10, true)) return false;
+            } else if (!cok_combat_kill(game, c, 6, "is engulfed by green fire!")) {
+                return false;
+            }
+        } else if (!cok_arena_say(game, c, "is turning to green fire!", 10, true)) {
+            return false;
+        }
+    }
+    if (cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) == 0) return true;
+    bool added;
+    return again(game, c, 0xc4, 0xff, minutes, &added);
+}
+
+/* part 37g (the BLACK PUDDING, the DISIR and the NPCs' save): the dissolving touch 0xba, the skin 0xc1, the DISIR's hide 0xcd
+ * and venom 0xce, the crippled 0xcf, and the hardy save 0x61 (TASSLEHOFF, DAWNSHINE). Helpers named pudding_. */
+
+/* The name a character's record holds, as the original's sprintf reads it (t + 0x68, a C string in the Dark Queen's records:
+ * cok_field_name, not the stored-length form, which would drop the first letter). */
+static void pudding_name(cok_adventure *game, const cok_character *c, char name[16])
+{
+    cok_field_name(cok_game_rules(game)->character, c->record, name);
+}
+
+/* 78e4:3e36 (0xba, the BLACK PUDDING's dissolving touch; ev 4; no flag test). The holder's combat target t (+0x0b of its
+ * record, neither pointer tested in the original: a stop here). Its items are walked in order: each readied armour (an
+ * item whose type's first byte is 2) sets found. An item whose bonus (signed) is above the threshold (-1 for the types
+ * 0x23, 0x24 and 0x26, else 0) loses one bonus: "is Disolving" (row 10, waited). Else the item is "Dissolves" (said) and
+ * removed (177e:13d2). The original then reads the next item from the freed one (+0), which is undefined: the port stops
+ * there, after the say and the removal. Found with nothing removed: the damage is 0. */
+static bool pudding_dissolve(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const char *routine = "dqk 78e4:3e36 (effect 0xba)";
+    cok_combat_record *cr = hit_block(game, c, routine);
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, routine, &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3e36 reads a NULL target's item list (+0x08)");
+        return false;
+    }
+    bool found = false;
+    for (size_t i = 0; i < t->item_count; ++i) {
+        uint8_t *it = t->items[i];
+        if (it[rules->item_record.readied] == 0) continue;
+        uint8_t kind = it[rules->item_record.type];
+        if (kind >= COK_ITEM_TYPES) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (DS:ae3e, "
+                                                        "dqk 78e4:3e36)");
+            return false;
+        }
+        if (game->item_types.type[kind][0] != 2) continue;
+        found = true;
+        int threshold = (kind == 0x23 || kind == 0x24 || kind == 0x26) ? -1 : 0;
+        char name[16], text[80];
+        pudding_name(game, t, name);
+        if ((int8_t)it[rules->item_record.bonus] > threshold) {
+            it[rules->item_record.bonus] = (uint8_t)(it[rules->item_record.bonus] - 1);
+            snprintf(text, sizeof text, "is Disolving %s's armor!", name);
+            if (!cok_arena_say(game, c, text, 10, true)) return false;
+            continue;
+        }
+        snprintf(text, sizeof text, "Dissolves %s's armor!", name);
+        if (!cok_arena_say(game, c, text, 10, true)) return false;
+        cok_character_remove_item(t, i);
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3f30 reads the next item from the armour 177e:13d2 freed");
+        return false;
+    }
+    if (found) set_damage(game, 0);
+    return true;
+}
+
+/* 78e4:4223 (0xc1, the BLACK PUDDING's skin; ev 5; no flag test). needs_bonus (0d35) with need 0xff first: a weapon of
+ * bonus 0xff passes, else the damage is 0, and with no weapon the race and level clause passes (needs_bonus's). Then the
+ * struck item (07d4) is looked up again: none, and no magic (damage type bit 8), makes the damage 0. */
+static bool pudding_skin(cok_adventure *game)
+{
+    if (!needs_bonus(game, 0xff)) return false;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x4223, &a, &m)) return false;
+    if (m == NULL && (game->effects.rolls.damage_type & 8) == 0) set_damage(game, 0);
+    return true;
+}
+
+/* 78e4:49c2 (0xcd, the DISIR's hide; ev 6 and 0x0c; no flag test). Fire (damage type bit 1): the damage word is a fifth
+ * less (signed idiv by 5, then times 4, the shifts) and the save is 4 better. At 0x0c the damage may be stale: as read. */
+static void pudding_hide(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if ((r->damage_type & 1) == 0) return;
+    int16_t fifth = (int16_t)(r->amount16 / 5);
+    set_damage(game, (int16_t)(uint16_t)((uint16_t)fifth << 2));
+    r->save_roll = (uint8_t)(r->save_roll + 4);
+}
+
+/* 78e4:49e4 (0xce, the DISIR's venom; ev 2 and 3; no flag test). The holder's combat target t saves (type 0, bonus 0);
+ * made, nothing. Else "is crippled by venom." (said to t, row 10, waited), any 0xcf on t removed (the first, flag 0), and a
+ * new 0xcf on t for 1d4 minutes, value 0xff, flag 0. A NULL target is read by the save: a stop, cited. */
+static bool pudding_venom(cok_adventure *game, cok_character *c)
+{
+    const char *routine = "dqk 78e4:49e4 (effect 0xce)";
+    cok_combat_record *cr = hit_block(game, c, routine);
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, routine, &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4a05 (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 0, 0, &made)) return false;
+    if (made) return true;
+    if (!cok_arena_say(game, t, "is crippled by venom.", 10, true)) return false;
+    if (!(cok_effects_remove(&game->effects, t, NULL, 0xcf) || cok_adventure_effect_failed(game))) return false;
+    uint8_t minutes = cok_dice(&game->vm.seed, 1, 4);
+    return add_raw(game, t, 0xcf, minutes, 0xff, false);
+}
+
+/* 78e4:4a68 (0xcf, crippled; ev 0x10; the removing flag is tested inside, so not applied_only). Not removing: the holder's
+ * attack roll is one less (a byte, dec). Removing: the first 0xcf on the holder is removed (148f:017d, no handler run for a
+ * flag-0 node). */
+static bool pudding_crippled(cok_adventure *game, cok_character *c, bool removing)
+{
+    if (!removing) {
+        cok_rolls *r = &game->effects.rolls;
+        r->attack_roll = (uint8_t)(r->attack_roll - 1);
+        return true;
+    }
+    return cok_effects_remove(&game->effects, c, NULL, 0xcf) || cok_adventure_effect_failed(game);
+}
+
+/* 78e4:140c (0x61, TASSLEHOFF's and DAWNSHINE's hardy save; ev 0x0c; applied_only, so a removal does nothing). Types 4 and 2
+ * only. The holder's constitution gives the bonus the bands of effect.c's h_constitution_save (0x5e) give: 1 for 4-6, 2 for
+ * 7-10, 3 for 11-13, 4 for 14-17, 5 for 18-20. Outside those the original adds an uninitialized local: the port stops, as
+ * h_constitution_save does. */
+static bool pudding_hardy(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (r->save_type != 4 && r->save_type != 2) return true;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t con = cok_field_u8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION), bonus;
+    if (con >= 4 && con <= 6)
+        bonus = 1;
+    else if (con >= 7 && con <= 10)
+        bonus = 2;
+    else if (con >= 11 && con <= 13)
+        bonus = 3;
+    else if (con >= 14 && con <= 17)
+        bonus = 4;
+    else if (con >= 18 && con <= 20)
+        bonus = 5;
+    else {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:140c adds an uninitialized local for constitution %u "
+                                                    "(its [bp-1], read at 1485)", con);
+        return false;
+    }
+    r->save_roll = (uint8_t)(r->save_roll + bonus);
+    return true;
+}
+
+/* part 37h: the EYE OF THE DEEP's blinding ray (0xd1), the GIANT ANEMONE's sting (0xd3) and acid (0xd4), and the
+ * troll's regeneration (0xb5). The statics are sea_ named (sibling sub-parts). */
+
+/* 78e4:4bec (0xd1, the EYE OF THE DEEP's ray; ev 0x0e: the computer's fight turn, no flag test; the node is not used).
+ * The aim is the computer's Hold Person (0x17, queen_targets) by the selected member; not done, nothing. The cone of
+ * width 2 and length 3 (queen_cone) from the EYE's cell to the spell's. Each target must be on the other side (the
+ * breath's side test): one of the EYE's side, or no target, leaves the turn as it is, with no words. Else "gazes"
+ * (row 10, waited), the EYE turns to the first target, the panel, the pose, and the missile (slot 0x13, 1 frame, delay
+ * 0x1e) flies from the EYE's cell to the first target's. Each target saves by type 0 (no bonus); then 0x34 for 2d4
+ * minutes, value 0xff, flag 0, its save of kind 1 with the result: "is stunned by the Eye of the Deep's Blinding Ray"
+ * (a made save: "is Unaffected"). The turn ends. The images flag (DS:c280) is set for the run and cleared at its end,
+ * and the damage type is 0 (DS:bebd). A NULL target in the side test is read through NULL: a stop, cited. */
+static bool sea_eye_fire(cok_adventure *game, cok_character *c)
+{
+    enum { HOLD_PERSON = 0x17, STUN = 0x34 };
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the EYE OF THE DEEP's ray outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(dqk 78e4:4c30)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, HOLD_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, 2, 3)) return false;
+    /* The side test (78e4:4c96): every target on the other side from the EYE (51c2:08fd, 1 where its side word is 0). */
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "the ray's target is read through NULL (dqk 78e4:4c9b)");
+            return false;
+        }
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) done = false;
+    }
+    if (game->spell_target_count == 0 || !done) return true;
+    if (!cok_arena_say(game, c, "gazes", 10, true)) return false;
+    cok_character *t1 = queen_first_target(game);
+    if (t1 == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t1, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the ray's first target (dqk 5837:16dd, "
+                                                    "78e4:4bec), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, x, y, cok_combat_x(combat, t1->record), cok_combat_y(combat, t1->record), 1, 0x1e))
+        return false;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) continue;
+        bool made;
+        if (!queen_save(game, t, 0, 0, &made)) return false;
+        uint16_t minutes = cok_dice(&game->vm.seed, 2, 4);
+        if (!cok_cast_add_effect(game, t, STUN, minutes, 0xff, false, 1, made,
+                                 "is stunned by the Eye of the Deep's Blinding Ray"))
+            return false;
+    }
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* 78e4:4bec's flags around sea_eye_fire: the images flag (DS:c280) set, the damage type 0 (DS:bebd), and the images
+ * flag cleared at every exit. */
+static bool sea_eye_ray(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    r->images = 1;
+    r->damage_type = 0;
+    bool ok = sea_eye_fire(game, c);
+    r->images = 0;
+    return ok;
+}
+
+/* 78e4:4def (0xd3, the GIANT ANEMONE's sting; ev 2 and 3: the attacker after its blow, no flag test). The holder's
+ * combat target (+0x40, then +0x0b: the one its blow struck), kept in DS:bce3 (rolls.target), saves by type 0 (no
+ * bonus): made, nothing, and no draw. Else 1d6 is drawn and added to the damage word (DS:ae55; the blow is dealt and
+ * reported before these events, so nothing reads the sum), then 0x34 for 3d6 minutes, value 0x0c, flag 0, its save of
+ * kind 1 not made: "paralyzed by poison". No combat record, or no target (the save reads it): a stop, cited. */
+static bool sea_sting(cok_adventure *game, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_combat_record *cr = hit_block(game, c, "dqk 78e4:4df5");
+    if (cr == NULL) return false;
+    cok_character *t;
+    if (!hit_target(game, cr->target, "dqk 78e4:4def", &t)) return false;
+    r->target = cr->target;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4e10 (148f:1886) reads a NULL target's saving throw");
+        return false;
+    }
+    bool made;
+    if (!queen_save(game, t, 0, 0, &made)) return false;
+    if (made) return true;
+    set_damage(game, (int16_t)(r->amount16 + (int16_t)cok_dice(&game->vm.seed, 1, 6)));
+    uint16_t minutes = cok_dice(&game->vm.seed, 3, 6);
+    return cok_cast_add_effect(game, t, 0x34, minutes, 0x0c, false, 1, false, "paralyzed by poison");
+}
+
+/* 78e4:4e63 (0xd4, the GIANT ANEMONE's acid; ev 2 and 3, no flag test). The event finds the node on the attacker's
+ * combat target (0512's 0xd4, effect.c's acting_holder), so it runs when a blow strikes an ANEMONE, and 0369 passes
+ * the selected record: the attacker (52db:18d6 selects it for the strike), measured (BALTHIR's strike at an ANEMONE,
+ * flow sea). The selected member (DS:ad67) is the target (DS:bce3). Its combat record's target (+0x0b, through +0x40) must
+ * be within 1 (51c2:0b26, the distance in squares: 2 a straight step, 3 a diagonal, halved by the hook), else nothing.
+ * A damage word above 15 (signed) is nothing. Else "is squirted by anemone's acid!" (row 10, waited) and 3d4 (counted)
+ * on the selected member with the damage type as the word 0x100 (acid; the byte is 0 here, DS:bebd restored after).
+ * Stops, cited: no selected member, its combat record or its target read through NULL. */
+static bool sea_acid(cok_adventure *game)
+{
+    cok_rolls *r = &game->effects.rolls;
+    cok_character *s = selected_member(game);
+    if (s == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4e67 reads the selected member (DS:ad67) with none");
+        return false;
+    }
+    r->target = s->record;
+    if (s->combat == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4e84 reads the selected's combat record (+0x40) through NULL");
+        return false;
+    }
+    if (s->combat->target == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:4e84 reads the selected's target (+0x0b) through NULL");
+        return false;
+    }
+    char why[200] = "";
+    uint8_t d = 0;
+    if (!game->effects.distance(&game->effects, s->combat->target, s->record, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d > 1) return true;
+    if ((int16_t)r->amount16 > 15) return true;
+    if (!cok_arena_say(game, s, "is squirted by anemone's acid!", 10, true)) return false;
+    uint8_t old = r->damage_type;
+    r->damage_type = 0; /* the word 0x100's low byte: no handler tests a bit above 0xff, so 0 reads as 0x100 does */
+    uint16_t amount = cok_dice_count(&game->vm.seed, 3, 4, &r->dice);
+    bool ok = queen_cast_damage_typed(game, s, amount, 0, false, 0x100);
+    r->damage_type = old;
+    return ok;
+}
+
+/* 78e4:3baa (0xb5, the troll's regeneration; ev 0x13: the round's end, per record, no flag test). With enemies still up
+ * (combat.sides[1], DS:b7f3, above 0), the holder is healed by 1 if hurt (148f:25f7, only_hurt), and a healed holder
+ * says "is fully healed" or "is partially healed" (177e:187a). */
+static bool sea_regenerate(cok_adventure *game, cok_character *c)
+{
+    if (game->combat.sides[1] == 0) return true;
+    bool healed = false;
+    if (!cok_effects_heal(&game->effects, c, 1, true, &healed)) return cok_adventure_effect_failed(game);
+    return !healed || queen_healed(game, c);
+}
+
+/* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, the event 0x0e of 0x75; the handler table's stub 2d99:10a3
+ * jumps to it). The turn's prologue of its fight (queen_fight runs the event first, then goes on: the rays do not end the
+ * turn). Each of up to four acts (count 4) reads the target, its distance (51c2:0b26, the hook, a NULL target too), and
+ * does the first of: the disintegrate ray (2 or less), the flesh to stone (3), the death ray (4) and Cause Serious Wounds
+ * (5), each once a turn, each a missile and a save (a failed save kills, the words of 148f:00d4), then a repick; else the
+ * spells Fear, Slow and Sleep, each once, in that order, as the computer's casts (queen_cast, ai and announce); else
+ * nothing. The loop ends at count 0 or with no target. */
+
+/* 52db:4edb (the ray's missile, the slot 0x13): the holder's cell to the target's, one frame, delay 0x1e. */
+static bool beholder_missile(cok_adventure *game, cok_character *c, cok_character *t)
+{
+    enum { BEHOLDER_SLOT = 0x13, BEHOLDER_DELAY = 0x1e };
+    cok_combat *combat = &game->combat;
+    if (!cok_arena_missile_frames(game, BEHOLDER_SLOT)) return false;
+    return cok_arena_missile(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record),
+                             cok_combat_x(combat, t->record), cok_combat_y(combat, t->record), 1, BEHOLDER_DELAY);
+}
+
+/* 52db:4f32 (flag, range, holder, done): done is set (true), then the pick (3d9e pushed as (holder, 0xff, 0, flag, 0):
+ * cok_combat_pick_target with range 0xff, its flag 0, no allies, and 4f32's flag as 3d9e's force). A target found is
+ * sighted from the holder's cell (5d71:0328, the range its limit): seen clears done. The range is the act's distance at
+ * a repick; the first pick of the turn passes the original's [bp-8], not yet set there, which the port takes as 0. done
+ * only matters to queen_cast, which sets it again (queen_targets), so the value is never read by the turn. */
+static bool beholder_pick(cok_adventure *game, cok_character *c, bool flag, uint16_t range, bool *done)
+{
+    cok_combat *combat = &game->combat;
+    const cok_rules *rules = cok_game_rules(game);
+    *done = true;
+    bool found;
+    if (!cok_combat_pick_target(game, c, 0xff, false, flag, &found)) return false;
+    if (!found) return true;
+    cok_character *t = NULL;
+    if (!hit_target(game, block(c)->target, "dqk 52db:4f32 (effect 0x75)", &t)) return false;
+    if (t == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:4f32 (effect 0x75) picks a target with none held");
+        return false;
+    }
+    int8_t x0 = cok_combat_x(combat, c->record), y0 = cok_combat_y(combat, c->record);
+    int8_t x1 = cok_combat_x(combat, t->record), y1 = cok_combat_y(combat, t->record);
+    bool seen = false;
+    if (!cok_combat_sight(combat, rules, x0, y0, &x1, &y1, &range, &seen)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "sight (5d71:0328) reads a cell past the terrain table "
+                                                    "(dqk 52db:4f32, effect 0x75)");
+        return false;
+    }
+    if (seen) *done = false;
+    return true;
+}
+
+/* One act (52db:504c..52c4) at t, the target the turn's loop read, at distance dist. used is the turn's bits of the rays
+ * and spells already done; a ray's act repicks (flag 0) after its kill; a spell's act does not. */
+static bool beholder_act(cok_adventure *game, cok_character *c, cok_character *t, uint8_t dist, uint8_t *used,
+                         bool *done)
+{
+    enum {
+        BEHOLDER_DISINTEGRATE = 1, BEHOLDER_STONE = 2, BEHOLDER_DEATH = 4, BEHOLDER_WOUNDS = 8,
+    };
+    cok_rolls *r = &game->effects.rolls;
+    bool made;
+    if (dist <= 2 && (*used & BEHOLDER_DISINTEGRATE) == 0) {
+        *used |= BEHOLDER_DISINTEGRATE;
+        if (!cok_arena_say(game, c, "fires a disintegrate ray", 10, true)) return false;
+        if (!beholder_missile(game, c, t)) return false;
+        if (!queen_save(game, t, 3, 0, &made)) return false;
+        if (!made && !cok_combat_kill(game, t, 8, "is disintegrated")) return false;
+        return beholder_pick(game, c, false, dist, done);
+    }
+    if (dist <= 3 && (*used & BEHOLDER_STONE) == 0) {
+        *used |= BEHOLDER_STONE;
+        if (!cok_arena_say(game, c, "fires a flesh to stone ray", 10, true)) return false;
+        if (!beholder_missile(game, c, t)) return false;
+        if (!queen_save(game, t, 1, 0, &made)) return false;
+        if (!made && !cok_combat_kill(game, t, 7, "is Stoned")) return false;
+        return beholder_pick(game, c, false, dist, done);
+    }
+    if (dist <= 4 && (*used & BEHOLDER_DEATH) == 0) {
+        r->damage_type = 0x48; /* DS:bebd = 0x48 (0x40 | 8): the death ray's type, set before its save */
+        *used |= BEHOLDER_DEATH;
+        if (!cok_arena_say(game, c, "fires a death ray", 10, true)) return false;
+        if (!beholder_missile(game, c, t)) return false;
+        if (!queen_save(game, t, 0, 0, &made)) return false;
+        if (!made && !cok_combat_kill(game, t, 6, "is killed")) return false;
+        return beholder_pick(game, c, false, dist, done);
+    }
+    if (dist <= 5 && (*used & BEHOLDER_WOUNDS) == 0) {
+        *used |= BEHOLDER_WOUNDS;
+        if (!cok_arena_say(game, c, "Causes Serious Wounds", 10, true)) return false;
+        if (!beholder_missile(game, c, t)) return false;
+        r->spell = 0x42; /* DS:b2ea: the spell whose caster level and text the damage takes */
+        uint16_t amount = (uint16_t)(cok_dice_count(&game->vm.seed, 2, 8, &r->dice) + 1);
+        if (!queen_cast_damage(game, t, amount, 0, false)) return false;
+        return beholder_pick(game, c, false, dist, done);
+    }
+    /* Fear (0x54), Slow (0x37), Sleep (0x15): each once, in this order, the bits 0x10, 0x20, 0x40. */
+    static const struct {
+        uint8_t bit, spell;
+    } spells[] = {{0x10, 0x54}, {0x20, 0x37}, {0x40, 0x15}};
+    for (unsigned k = 0; k < sizeof spells / sizeof spells[0]; ++k) {
+        if ((*used & spells[k].bit) != 0) continue;
+        r->spell = spells[k].spell; /* DS:b2ea before 849a:145b */
+        if (!queen_cast(game, spells[k].spell, true, true, done)) return false;
+        *used |= spells[k].bit;
+        return true;
+    }
+    return true;
+}
+
+/* 52db:4fd1 (0x75; no flag test): the turn's prologue on the holder c (its combat record: the block's target is
+ * cleared, then the pick with flag 1), and the acts of the loop (count 4, DS:bebd 8 at each act's top). */
+static bool beholder_run(cok_adventure *game, cok_character *c)
+{
+    enum { BEHOLDER_ACTS = 4 };
+    cok_rolls *r = &game->effects.rolls;
+    cok_combat_record *cr = hit_block(game, c, "dqk 52db:4fd1 (effect 0x75)");
+    if (cr == NULL) return false;
+    uint8_t used = 0, count = BEHOLDER_ACTS;
+    bool done = true;
+    cr->target = NULL;
+    if (!beholder_pick(game, c, true, 0, &done)) return false;
+    for (;;) {
+        r->damage_type = 8; /* DS:bebd = 8 */
+        cok_character *t = NULL;
+        if (!hit_target(game, cr->target, "dqk 52db:4fd1 (effect 0x75)", &t)) return false;
+        char why[200] = "";
+        uint8_t dist = 0;
+        if (!game->effects.distance(&game->effects, c->record, cr->target, &dist, why, sizeof why, game)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+            return false;
+        }
+        --count;
+        if (t == NULL) break;
+        if (!beholder_act(game, c, t, dist, &used, &done)) return false;
+        if (count == 0 || cr->target == NULL) break;
+    }
+    return true;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -1789,6 +2965,85 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
     /* part 36f: the AURAKs' breath and energy bolt (0x97, a flag-1 removal only; no flag test) */
     case COK_FX_QUEEN_AURAK:
         return aurak_run(game, c, effect);
+    /* part 37a: the IRON GOLEM 0x4f, the FIRE MINION's cold 0x86, fire 0x87, the fire shield 0x70 and the burst 0x85 */
+    case COK_FX_QUEEN_GOLEM:
+        return golem_iron(game, c);
+    case COK_FX_QUEEN_COLD_DOUBLE:
+        golem_cold_double(game);
+        return true;
+    case COK_FX_QUEEN_FIRE_FED:
+        return golem_fire_fed(game, c);
+    case COK_FX_QUEEN_FIRE_SHIELD:
+        return golem_fire_shield(game, c, removing);
+    case COK_FX_QUEEN_MINION_BURST:
+        return golem_minion_burst(game, c);
+    /* part 37b: the spiders' poison (0x40, 0x56: 7e76:05b9, the value the bonus) and the UMBER HULK's gaze (0x46) */
+    case COK_FX_QUEEN_POISON_BITE:
+        return spider_poison(game, c, (int8_t)h->value);
+    case COK_FX_QUEEN_HULK_GAZE:
+        return spider_gaze(game, c);
+    /* part 37c: the SHAMBLING MOUND's and the GIANT SQUID's engulf, the mound's damage, the smother, held fast and the
+     * squeeze (0xad, 0xae, 0xaf, 0xb0, 0xd0, 0xb1, 0xb2, 0xb3) */
+    case COK_FX_QUEEN_MOUND_SHOCK:
+        return engulf_shock(game, c);
+    case COK_FX_QUEEN_MOUND_SAVE:
+        return engulf_save(game, c);
+    case COK_FX_QUEEN_HALF:
+        return engulf_half(game);
+    case COK_FX_QUEEN_ENGULF:
+        return engulf_run(game, c, h->value != 0);
+    case COK_FX_QUEEN_SMOTHER:
+        return engulf_smother(game, c, effect);
+    case COK_FX_QUEEN_HELD_FAST:
+        engulf_held(c);
+        return true;
+    case COK_FX_QUEEN_SQUEEZE:
+        return engulf_squeeze(game, c, removing, effect);
+    /* part 37f: the GAS SPORE's burst 0xb6, touch 0xb8, and disease 0xb9 (a flag-1 removal) */
+    case COK_FX_QUEEN_SPORE_BURST:
+        return spore_burst(game, c);
+    case COK_FX_QUEEN_SPORE_TOUCH:
+        return spore_touch(game, c);
+    case COK_FX_QUEEN_SPORE_DISEASE:
+        return spore_disease(game, c, removing);
+    /* part 37d: the FIRESHADOW's immolation 0xa1 (78e4:2f61) and its ray 0xc6 (78e4:45e2) */
+    case COK_FX_QUEEN_IMMOLATE:
+        return shadow_immolate(game, c);
+    case COK_FX_QUEEN_SHADOW_RAY:
+        return shadow_ray_run(game, effect, c);
+    /* part 37e: the FIRESHADOW's skin 0xc5, green touch 0xc9 and green fire 0xc4 */
+    case COK_FX_QUEEN_SHADOW_SKIN:
+        return greenfire_skin(game, c);
+    case COK_FX_QUEEN_GREEN_TOUCH:
+        return greenfire_touch(game, c);
+    case COK_FX_QUEEN_GREEN_FIRE:
+        return greenfire_burn(game, c);
+    /* part 37g: the BLACK PUDDING's touch 0xba and skin 0xc1, the DISIR's hide 0xcd and venom 0xce, crippled 0xcf, the hardy save 0x61 */
+    case COK_FX_QUEEN_DISSOLVE:
+        return pudding_dissolve(game, c);
+    case COK_FX_QUEEN_PUDDING_SKIN:
+        return pudding_skin(game);
+    case COK_FX_QUEEN_DISIR_HIDE:
+        pudding_hide(game);
+        return true;
+    case COK_FX_QUEEN_DISIR_VENOM:
+        return pudding_venom(game, c);
+    case COK_FX_QUEEN_CRIPPLED:
+        return pudding_crippled(game, c, removing);
+    case COK_FX_QUEEN_HARDY_SAVE:
+        return pudding_hardy(game, c);
+    /* part 37h: the EYE OF THE DEEP's ray 0xd1, the GIANT ANEMONE's sting 0xd3 and acid 0xd4, the troll's regeneration 0xb5 */
+    case COK_FX_QUEEN_EYE_RAY:
+        return sea_eye_ray(game, c);
+    case COK_FX_QUEEN_ANEMONE_STING:
+        return sea_sting(game, c);
+    case COK_FX_QUEEN_ANEMONE_ACID:
+        return sea_acid(game);
+    case COK_FX_QUEEN_REGENERATE:
+        return sea_regenerate(game, c);
+    /* part 37i: the BEHOLDER's rays and spells (0x75, 52db:4fd1; event 0x0e) */
+    case COK_FX_QUEEN_BEHOLDER:
+        return beholder_run(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

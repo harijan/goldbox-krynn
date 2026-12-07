@@ -737,8 +737,10 @@ typedef struct {
     const cok_rules_breath *breaths;
     unsigned breath_count;
     /* Dark Queen (dqk 0369's and 02ed's differences; 0 or NULL in the others). The
-     * id whose handler gets the selected character's record (DS:ad67, the one acting)
-     * in place of the caller's, when the target holds it (0369's 0xd4). */
+     * id looked for on the combat target of the record the event is for (0512's 0xd4,
+     * 148f:0742: an attacker's blow finds it on the one struck), whose handler gets the
+     * selected character's record (DS:ad67, the one acting) in place of the holder's
+     * (0369's 0xd4). */
     uint8_t acting_id;
     /* 02ed's magic resistance (dqk; part 36e): run whenever an effect is pending or the
      * damage is magic, with no test of the amount; its chance is the resistance plus 5 for

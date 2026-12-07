@@ -428,6 +428,50 @@ typedef enum {
     /* part 36f: the AURAKs' breath and energy bolt (repo tests only) */
     COK_FX_QUEEN_AURAK,             /* 0x97 (78e4:259d): the AURAKs' breath and energy bolt; only a flag-1
                                        removal (148f:017d) reaches it */
+    /* part 37a: the IRON GOLEM and the fire monsters (dqk 78e4) */
+    COK_FX_QUEEN_GOLEM,             /* 0x4f (78e4:1115): the IRON GOLEM's fire heal (a word sum), slow, always cancel */
+    COK_FX_QUEEN_COLD_DOUBLE,       /* 0x86 (78e4:2214): the FIRE MINION's cold doubled */
+    COK_FX_QUEEN_FIRE_FED,          /* 0x87 (78e4:2228): the FIRE MINION's fire heal (a byte sum), always cancel */
+    COK_FX_QUEEN_FIRE_SHIELD,       /* 0x70 (78e4:1b39): the fire shield zaps an adjacent attacker with doubled damage */
+    COK_FX_QUEEN_MINION_BURST,      /* 0x85 (78e4:2152): the FIRE MINION's burst of 1d6 fire (no event list: repo tests) */
+    /* part 37b: the spiders' poison (0x40, 0x56) and the UMBER HULK's gaze (0x46) */
+    COK_FX_QUEEN_POISON_BITE,       /* 0x40 (78e4:0e7d), 0x56 (78e4:129a): the poisonous bite, 7e76:05b9 (queen_effect.c) */
+    COK_FX_QUEEN_HULK_GAZE,         /* 0x46 (78e4:0f6b): the UMBER HULK's gaze, confusion for a failed save (event 0x0e) */
+    /* part 37c: the SHAMBLING MOUND's and the GIANT SQUID's engulf, the mound's damage, the smother, held
+     * fast and the squeeze (dqk 78e4:3842, 386c, 38c4, 38d5, 4a8d, 3a1f, 3a4d, 7e76:0dc6) */
+    COK_FX_QUEEN_MOUND_SHOCK,       /* 0xad (78e4:3842): lightning cancelled, a d8 unused, +8 hit points (ev 6) */
+    COK_FX_QUEEN_MOUND_SAVE,        /* 0xae (78e4:386c): fire or cold halved, a made save of a spell kind 0 (ev 5, 6) */
+    COK_FX_QUEEN_HALF,              /* 0xaf (78e4:38c4): the damage halved, signed (ev 5) */
+    COK_FX_QUEEN_ENGULF,            /* 0xb0 (value 0, 78e4:38d5), 0xd0 (value 1, 78e4:4a8d): the engulf (ev 2, 3) */
+    COK_FX_QUEEN_SMOTHER,           /* 0xb1 (78e4:3a1f): suffocates when its value runs out (ev 0x0f) */
+    COK_FX_QUEEN_HELD_FAST,         /* 0xb2 (7e76:0dc6): the held's movement 0 at the round's start (ev 0x12) */
+    COK_FX_QUEEN_SQUEEZE,           /* 0xb3 (78e4:3a4d): the squeeze on the fight turn and at a death (ev 0x0d, 0x0e) */
+    /* part 37f: the GAS SPORE's burst 0xb6, touch 0xb8 and disease 0xb9 (queen_effect.c) */
+    COK_FX_QUEEN_SPORE_BURST,       /* 0xb6 (78e4:3bda): the spore's death explodes on the combatants within 2 */
+    COK_FX_QUEEN_SPORE_TOUCH,       /* 0xb8 (78e4:3d76): the spore's blow disease 0xb9 on the target, the spore dies */
+    COK_FX_QUEEN_SPORE_DISEASE,     /* 0xb9 (78e4:3e15): a flag-1 removal (the timer's end, or a cure) kills the holder */
+    /* part 37d: the FIRESHADOW's immolation and ray */
+    COK_FX_QUEEN_IMMOLATE,          /* 0xa1 (78e4:2f61): the FIRESHADOW's immolation at the start of its turn: 1d6 of fire */
+    COK_FX_QUEEN_SHADOW_RAY,        /* 0xc6 (78e4:45e2): the FIRESHADOW's ray, a line 1 wide and 13 long, 4d4 per target */
+    /* part 37e: the FIRESHADOW's skin and green touch (queen_effect.c) */
+    COK_FX_QUEEN_SHADOW_SKIN,       /* 0xc5 (78e4:4596): the shadow's skin, a blow from beside with no weapon bonus does 0 */
+    COK_FX_QUEEN_GREEN_TOUCH,       /* 0xc9 (78e4:4873): a failed type 4 save adds 0xc4 (one minute) and says "green fire" */
+    COK_FX_QUEEN_GREEN_FIRE,        /* 0xc4 (78e4:445c): the green fire's burn on its timer's removal, and its re-add */
+    /* part 37g: the BLACK PUDDING, the DISIR and the NPCs' save */
+    COK_FX_QUEEN_DISSOLVE,          /* 0xba (78e4:3e36): the PUDDING's touch dissolves readied armour (event 4) */
+    COK_FX_QUEEN_PUDDING_SKIN,      /* 0xc1 (78e4:4223): the PUDDING's skin, no damage but from a weapon of bonus 0xff */
+    COK_FX_QUEEN_DISIR_HIDE,        /* 0xcd (78e4:49c2): fire damage a fifth less, the save 4 better (events 6, 0x0c) */
+    COK_FX_QUEEN_DISIR_VENOM,       /* 0xce (78e4:49e4): a failed save cripples the target with 0xcf (events 2, 3) */
+    COK_FX_QUEEN_CRIPPLED,          /* 0xcf (78e4:4a68): the attack roll 1 worse; removing removes a 0xcf (event 0x10) */
+    COK_FX_QUEEN_HARDY_SAVE,        /* 0x61 (78e4:140c): the constitution's bonus to a type 4 or 2 save (event 0x0c) */
+    /* part 37h: the EYE OF THE DEEP's ray, the GIANT ANEMONE's sting and acid, the troll's regeneration */
+    COK_FX_QUEEN_EYE_RAY,           /* 0xd1 (78e4:4bec): the EYE's blinding ray at each fight turn: a type 0 save, 0x34 */
+    COK_FX_QUEEN_ANEMONE_STING,     /* 0xd3 (78e4:4def): the ANEMONE's sting after a blow: 1d6 more, 0x34 on a failed save */
+    COK_FX_QUEEN_ANEMONE_ACID,      /* 0xd4 (78e4:4e63): the acid on one striking the ANEMONE, word type 0x100 */
+    COK_FX_QUEEN_REGENERATE,        /* 0xb5 (78e4:3baa): the troll's regeneration at the round's end */
+    /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
+    COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
+                                       (event 0x0e); no flag test */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

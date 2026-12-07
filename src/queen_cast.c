@@ -88,7 +88,7 @@ static const queen_cast_words words = {
 };
 
 /* The types the text names, by the DS word the test of each is (1, 2, 4, 0x100: acid, which the byte
- * type cannot hold; no spell here has it). */
+ * type cannot hold; 0xd4's acid is the only one that has it). */
 static const unsigned from_type[4] = {1, 2, 4, 0x100};
 
 static bool undefined(cok_adventure *game, const char *what)
@@ -304,6 +304,14 @@ static bool lost_spell(cok_adventure *game, cok_character *c)
 bool queen_cast_damage(cok_adventure *game, cok_character *t, uint16_t amount, uint8_t save_kind,
                        bool saved)
 {
+    return queen_cast_damage_typed(game, t, amount, save_kind, saved, game->effects.rolls.damage_type);
+}
+
+/* 148f:2214 with the damage type as a word (DS:bebd; the text's test reads all of it). Events 6, 0x14 and the
+ * damage are the byte's (r->damage_type), so a word above 0xff is passed as its byte by a caller that sets it so. */
+bool queen_cast_damage_typed(cok_adventure *game, cok_character *t, uint16_t amount, uint8_t save_kind,
+                             bool saved, uint16_t type)
+{
     const cok_character_layout *L = cok_game_rules(game)->character;
     const cok_rules *R = cok_game_rules(game);
     cok_rolls *r = &game->effects.rolls;
@@ -323,15 +331,14 @@ bool queen_cast_damage(cok_adventure *game, cok_character *t, uint16_t amount, u
         return cok_adventure_not_yet(game, "damage outside combat (the camp's text and wait)",
                                      "dqk 148f:2214 outside combat");
     /* "takes N points of damage " (N as the word; 1 is "takes 1 point of damage "), then the
-     * type's source. The type's byte is tested as the original tests it: 1, 2, 4 and 0x100 (acid,
-     * which a byte cannot hold), then "from Magic" where (type & 8) == type. */
+     * type's source. The type word is tested as the original tests it: (type & 0xfff7) is 1, 2, 4 or
+     * 0x100 (acid), then "from Magic" where (type & 8) == type. */
     char text[256];
     if (r->amount16 == 1) snprintf(text, sizeof text, "%s", words.takes_one);
     else snprintf(text, sizeof text, "takes %d%s", (int)r->amount16, words.points);
-    unsigned type = r->damage_type;
     bool sourced = false;
     for (unsigned i = 0; i < 4 && !sourced; ++i)
-        if ((type & 0xf7) == from_type[i]) {
+        if ((type & 0xfff7u) == from_type[i]) {
             strcat(text, words.from[i]);
             sourced = true;
         }

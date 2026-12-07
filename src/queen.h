@@ -286,6 +286,11 @@ bool queen_touch(cok_adventure *game, cok_character **slot, bool *hit);
  * "Goes Down" and the death. False where the run stopped. */
 bool queen_cast_damage(cok_adventure *game, cok_character *t, uint16_t amount, uint8_t save_kind,
                        bool saved);
+/* queen_cast_damage with the damage type as the word type (DS:bebd, 148f:2214's text): the source named for type
+ * (1 fire, 2 cold, 4 electricity, 0x100 acid, 0xfff7's masking of 8, else magic, where (type & 8) == type). The
+ * events read the damage type from rolls.damage_type, the byte, which the caller sets. Part 37h's acid (78e4:4e63). */
+bool queen_cast_damage_typed(cok_adventure *game, cok_character *t, uint16_t amount, uint8_t save_kind,
+                             bool saved, uint16_t type);
 /* 177e:187a: "is fully healed" or "is partially healed" said on c's row 10 with its wait (in combat). */
 bool queen_healed(cok_adventure *game, cok_character *c);
 /* 7fd8:00f8, Cure Light Wounds, and 7fd8:050a, Magic Missile, for the selected caster and the targets

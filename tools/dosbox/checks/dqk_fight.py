@@ -243,7 +243,8 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_b3", "band_b4", "band_b5", "band_c1", "band_c2", "band_c3", "band_c4", "band_c5", "band_c6",
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
-                 "undead_b", "undead_c", "undead_d", "mages", "draconians", "breath_cone", "breath_bolt", "resist")
+                 "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -1761,26 +1762,37 @@ COMPUTER = (0x5045, 0x0891)     # the computer's dispatch: push [bp+8] before it
 TAIL_SECONDS = 120
 
 
-def to_menu(box):
+def to_menu(box, computer_first=False):
     """The first turn's command menu (step 4, part 10b) in an entered box, RandSeed set: the
     turn's trap (5045:078b, held) is given back, and 5045:08cf, the party's dispatch, is spun in
     the same copies (EB FE over its two bytes at +0x144, the routine's entry). The state is read
     at the turn (078b) and at the menu (08cf), and DS:ad67, the selected record, at the menu. Then
     08cf is given back, the menu drawn and waiting (the emulation paused). The returned keys are
     snapshot's, at the menu (placement's), with the turn's state as `turn`, the menu spin's
-    `menu_held`, `menu_polls`, `menu_traps`, `handle` (078b's copies) and `purges`."""
+    `menu_held`, `menu_polls`, `menu_traps`, `handle` (078b's copies) and `purges`. COMPUTER_FIRST: menu_from_turn's."""
     purges_at_seed = purges(box)
     box.keys("\\r")                 # the 'monsters' PRESS KEY (field_original's keys)
     box.settled(tolerance=64)
     box.keys("\\r")                 # the 'loaded' PRESS KEY
     box.settled(tolerance=64)
     box.keys("\\r")                 # SETUP MONSTERS, APPROACH, COMBAT: the battle begins
-    return menu_from_turn(box, purges_at_seed)
+    return menu_from_turn(box, purges_at_seed, computer_first)
 
 
-def menu_from_turn(box, purges_at_seed):
+def party_turn(box):
+    """DS:ad67, the selected record, is a party member's (its +0x18c, the computer's byte, 0: undead_b_original's test)."""
+    seg, off = (int(x, 16) for x in selected(box).split(":"))
+    return box.read(seg * 16 + off + 0x18C, 1)[0] == 0
+
+
+def menu_from_turn(box, purges_at_seed, computer_first=False):
     """to_menu's stop once the key that begins the battle is typed: 5045:078b trapped (at_placement),
-    then 08cf in its copies, as to_menu says. Shared with the walk flow."""
+    then 08cf in its copies, as to_menu says. Shared with the walk flow. COMPUTER_FIRST: the first
+    turn is a computer's (a DARK WIZARD's fireball before BALTHIR's menu). Its texts' timed waits
+    (1df9:052a) stop the polls as the spin does, so 08cf's 1.5 s hold alone reads "held" in the
+    middle of that turn, with draws still to come (the golem_fire wizard case read 2553-2556 draws
+    from the seed where the menu is at 2724). Then the hold is taken again until DS:ad67 is a party
+    member's (party_turn) and RandSeed stays put over it."""
     handle = at_placement(box)      # the placement made (placed), the turn's spin held
     box.settled(tolerance=64)
     held, polls, polls_held = L.held(box, handle)
@@ -1791,6 +1803,12 @@ def menu_from_turn(box, purges_at_seed):
         box.write(addr, b"\xeb\xfe")
     L.untrap(box, handle)           # 078b given back: the turn runs on to 08cf
     menu_held, menu_polls, menu_polls_held = L.held(box, menu, seconds=1.5)
+    end, seed = time.monotonic() + COMBAT_SECONDS, None
+    while computer_first and not (menu_held and party_turn(box) and box.ds_dword(L.DS_SEED) == seed):
+        if time.monotonic() > end:
+            raise cokbox.BoxError(f"the party's first menu (5045:08cf) is not held in {COMBAT_SECONDS} s")
+        seed = box.ds_dword(L.DS_SEED)
+        menu_held, menu_polls, menu_polls_held = L.held(box, menu, seconds=1.5)
     at_menu = snapshot(box)
     selected = "%04x:%04x" % (box.ds_word(0xAD69), box.ds_word(0xAD67))
     box.write_paused(menu)
@@ -2944,14 +2962,16 @@ def stop_state(box):
     return st
 
 
-def melee_port(work, patched, name, keys):
+def melee_port(work, patched, name, keys, items=False):
     """eclplay's run of the melee flow to the stop after KEYS E keys (the first menu's "\\r\\r" first):
-    the files its state is read from (base: field, records, blocks, turns, effects, bmp) and its last line."""
+    the files its state is read from (base: field, records, blocks, turns, effects, bmp; items, with ITEMS) and its last
+    line."""
     base = work / f"port-{name}"
     variables, last = port(work, patched, name=name, typed="\\r\\r" + "E" * keys,
                            field=base.with_suffix(".field"), records=base.with_suffix(".records"),
                            blocks=base.with_suffix(".blocks"), turns=base.with_suffix(".turns"),
-                           screen=base.with_suffix(".bmp"), effects=base.with_suffix(".effects"))
+                           screen=base.with_suffix(".bmp"), effects=base.with_suffix(".effects"),
+                           items=base.with_suffix(".items") if items else None)
     return dict(base=base, vars=variables, last=last)
 
 
@@ -4900,13 +4920,14 @@ def cast_run_abort(box, menu, work, tag):
     return out
 
 
-def cast_original(work, patched, data, tag, verbose, run):
-    """The original's run of the fixture DATA (the saved game) from BALTHIR's first menu (to_menu), then RUN's steps."""
+def cast_original(work, patched, data, tag, verbose, run, computer_first=False):
+    """The original's run of the fixture DATA (the saved game) from BALTHIR's first menu (to_menu, COMPUTER_FIRST as its),
+    then RUN's steps."""
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=900,
                     files={**L.files(patched), "SAVE/SAVGAMA.QSV": data}) as box:
         enter(box)
         box.set_seed(SEED)
-        menu = to_menu(box)
+        menu = to_menu(box, computer_first)
         out = run(box, menu, work, tag)
     out["menu"] = menu
     return out
@@ -7932,10 +7953,11 @@ def undead_b_wait(box, traps, where):
     raise cokbox.BoxError(f"the original's trap at {where} is not reached after {TAIL_SECONDS} s")
 
 
-def undead_b_original(work, patched, tag, counts, verbose):
+def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E"):
     """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
-    given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen. Returns the
-    first menu and the states by count."""
+    given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen, and with ITEMS
+    each record's item list (drop_list). FIRST is the keys typed at the first menu (E by default; part 37h's strike types
+    AIM_TARGET_KEYS there, counted as one). Returns the first menu and the states by count."""
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
                     files=L.files(patched)) as box:
         enter(box)
@@ -7944,7 +7966,7 @@ def undead_b_original(work, patched, tag, counts, verbose):
         handle = menu["handle"]
         t_menu = arm(box, handle, MENU)
         t_comp = arm(box, handle, COMPUTER)
-        box.keys("E")
+        box.keys(first)
         typed, stops, out = 1, 0, {}
         while True:
             stops += 1
@@ -7961,6 +7983,8 @@ def undead_b_original(work, patched, tag, counts, verbose):
             if verbose:
                 print(f"  {tag}: menu after {typed} E, {sel}, seed {box.ds_dword(L.DS_SEED):#x}", flush=True)
             st = stop_state(box) if typed in counts else None
+            if st is not None and items:
+                st["items"] = [drop_list(box, seg * 16 + off + 8) for (seg, off), _ in L.records(box)]
             L.untrap(box, t_menu)
             box.settled(quiet=1.0, tolerance=0)
             if st is not None:
@@ -8258,12 +8282,12 @@ MAGES_AC = 0x18E                        # a record's armour class (+0x18e); AC b
 MAGES_ARMOUR_AC = 11                    # the struck wizard's AC gain: 50 -> 61 (0x11 raises it to 0x39, then 0x7a's 4)
 
 
-def mages_strike(v, work, block, opts, name, changes, what):
+def mages_strike(v, work, block, opts, name, changes, what, computer_first=False):
     """BALTHIR's node 1 (changes), his strike at the monster by Aim's Target (AIM_TARGET_KEYS), the next menu (WALKER's)
     compared with eclplay's stop after the same keys (RandSeed, records, combat blocks, turn list, effect chains, screen).
-    Returns the original's first menu and the stop."""
+    Returns the original's first menu and the stop. COMPUTER_FIRST: to_menu's (a monster acts before BALTHIR)."""
     save = dqk_modify.modified(changes, {})
-    o = cast_original(work, block, save, f"mages-{name}", opts.verbose, undead_b_strike_run)
+    o = cast_original(work, block, save, f"mages-{name}", opts.verbose, undead_b_strike_run, computer_first)
     entry = saved_entry(work / f"mages-{name}-save", save)
     s = o["next"]
     tag = f"{what} (WALKER's menu)"
@@ -8343,6 +8367,232 @@ def mages(v, work, opts):
     mages_armour(v, work, thenol, opts)
 
 
+# Part 37c (the SHAMBLING MOUND's damage and engulf, dqk 78e4:3842, 386c, 38c4, 38d5, and the GIANT SQUID's, 4a8d), the flow
+# engulf. Cases, each the original against eclplay (command_state, chains_agree) taken by number:
+# - mound cold: band b4's Cone of Cold (cone_save, mage level 9) at SHAMBLING MOUND 2 (record 7, the real fixture, MONCHA 39),
+#   band_a1_run's keys (C, C, E, N, T, as band_b4's): the mound's 0xae halves the cone on a failed save, 49 -> 41; MOUND 1 keeps 49.
+#   The tail is 31 draws past BALTHIR's menu (RandSeed 8af21e39). Turn mark 03.
+# - mound strike: BALTHIR's strike at MOUND 2 by Aim's Target (AIM_TARGET_KEYS, saved game A unchanged): the mound's 0xaf
+#   halves the 7 to 3, 49 -> 46; WALKER's menu is 4 draws past BALTHIR's (RandSeed 1ad549da).
+# - mound engulf: SHAMBLING MOUND x2, E at every menu: MOUND 1 engulfs WALKER between 21 and 22 E (0xb0 on its two blows
+#   in slot 1): WALKER holds 0xb2 and 0xb1, MOUND 1 0xb3, at 22 E and 24 E (engulf_mound); at 25 E (WALKER's turn begun) his
+#   0xb1 has counted down to 1; by 29 E MOUND 1's squeeze (0xb3 on its fight turn) has dropped him with its first blow: his
+#   0xb2 and 0xb1 and the mound's 0xb3 are gone and the mound's turn ended there (the squeeze's own 51c2:0c11).
+# - squid: GIANT SQUID x2 (MONCHA 17), E at every menu (undead_b_original with the counts 10 and 12), eclplay's stops by number.
+#   At 10 E WALKER KEYS (record 5) holds 0xb2 (held fast) and 0xb1 (smothering) and SQUID 2 (record 7) 0xb3 (the squeeze).
+#   At 12 E WALKER is dead (0 hit points, inactive) with no 0xb2 (the kill's battle-only removal) and 0xb1 and 0xb3 still
+#   there: the squeeze did not kill him (its release would have removed 0xb1 and 0xb3). docs/checks.md has the reading.
+ENGULF_MOUND = 39                       # MONCHA 39, SHAMBLING MOUND (LOAD MONSTER x2)
+ENGULF_SQUID = 17                       # MONCHA 17, GIANT SQUID
+ENGULF_MOUND_HP = 0x31                  # the SHAMBLING MOUND's hit points at the menu (49)
+ENGULF_COLD_TAIL = (31, 0x8AF21E39)     # the tail after T (Cone of Cold at MOUND 2): 31 draws past BALTHIR's menu
+ENGULF_COLD_MARK = "03"                 # eclplay's turn mark of the tail (as band_b4's and mages_cold's)
+ENGULF_COLD_HP = (ENGULF_MOUND_HP, 41)  # MOUND 2 (record 7) 49 -> 41: the cone halved on a failed save (0xae)
+ENGULF_STRIKE = (4, 0x1AD549DA)         # WALKER's menu after BALTHIR's strike at MOUND 2: 4 draws past BALTHIR's menu
+ENGULF_STRIKE_HP = (ENGULF_MOUND_HP, 46)  # MOUND 2 after the strike: 49 -> 46 (the 7 halved by 0xaf)
+ENGULF_SQUID_COUNTS = (10, 12)          # the menus compared: after 10 E and after 12 E
+ENGULF_ACTIVE = 0x18B                   # a record's ACTIVE byte (+0x18b)
+ENGULF_SQUID_WALKER = CAST_WALKER       # record 5, WALKER KEYS: the one the squid's engulf and smother hold
+ENGULF_MOUND_COUNTS = (22, 24, 25, 29)  # the engulf by 22 E (21 E has none), 24 E, 25 E (0xb1 2 -> 1), 29 E (the squeeze)
+ENGULF_MOUND_SMOTHER = {22: 2, 24: 2, 25: 1}  # WALKER's 0xb1 value: 2d4 = 2, less 1 at his turn's start (event 0x0f)
+ENGULF_MOUND_SQUEEZE = 29               # the menu after MOUND 1's squeeze (ROLAND's): RandSeed e1816a5b, 16 draws past 25 E
+ENGULF_MOUND_HOLDER = 6                 # record 6, MOUND 1: the holder (0xb3)
+ENGULF_MOUND_HOLDER_SLOT = 6            # WALKER's combatant index (5837:0b79): the value of 0xb2 and 0xb3
+ENGULF_MOUND_WALKER_HP = 5              # WALKER at 22 E (the mound's two blows)
+
+
+def engulf_cold(v, work, mound, opts):
+    """Cone of Cold at MOUND 2 (record 7): band_a1's keys and the cone's save (cone_save) with the mound fixture. The tail is 31
+    draws past BALTHIR's menu; the 0xae halves the cone on a failed save, MOUND 2 49 -> 41, MOUND 1 (record 6) keeps 49."""
+    save = cone_save()
+    o = cast_original(work, mound, save, "engulf-cold", opts.verbose, band_a1_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / "engulf-cold-save", save)
+    tail = o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == ENGULF_COLD_TAIL, f"the original's tail after T (Cone of Cold at MOUND 2) is "
+            f"{ENGULF_COLD_TAIL[0]} draws past BALTHIR's menu, at {ENGULF_COLD_TAIL[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    v.check(tail["cell"] == BAND_B4_CELL, f"at the tail the cone's cell is {BAND_B4_CELL} (MOUND 2's)", f"{tail['cell']}")
+    hp = {r: (rec_byte(o["menu"]["records"][r], HIT_POINTS), rec_byte(tail["records"][r], HIT_POINTS))
+          for r in (6, CAST_SHARKMAN_2)}
+    v.check(hp == {6: (ENGULF_MOUND_HP, ENGULF_MOUND_HP), CAST_SHARKMAN_2: (ENGULF_MOUND_HP, ENGULF_COLD_HP[1])},
+            f"MOUND 2's hit points go from {ENGULF_MOUND_HP} to {ENGULF_COLD_HP[1]} and MOUND 1's stay {ENGULF_MOUND_HP} "
+            "(the 0xae's half on a failed save)", f"{hp}")
+    p = turn_port(work, mound, "engulf-cold", MAGES_CONE_KEYS, entry=entry)
+    mark = undead_a_mark(v, p, ENGULF_COLD_MARK, "Cone of Cold's tail", MAGES_CONE_KEYS)
+    if mark is None:
+        return
+    command_state(v, f"Cone of Cold at MOUND 2 (turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Cone of Cold, MOUND, turn mark {mark['number']})")
+    print(f"eclplay (engulf, cold) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def engulf_strike(v, work, mound, opts):
+    """BALTHIR's strike at MOUND 2 (saved game A unchanged, AIM_TARGET_KEYS): the next menu (WALKER's) 4 draws past BALTHIR's,
+    and MOUND 2 from 49 to 46 (the 7 halved by 0xaf); eclplay's stop after the same keys (mages_strike)."""
+    first, s = mages_strike(v, work, mound, opts, "mound", {}, "BALTHIR's strike at MOUND 2 (the half 0xaf)")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == ENGULF_STRIKE, f"the original's RandSeed at WALKER's menu is {ENGULF_STRIKE[0]} draws past "
+            f"BALTHIR's, at {ENGULF_STRIKE[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp == ENGULF_STRIKE_HP, f"MOUND 2's hit points go from {ENGULF_STRIKE_HP[0]:#x} to {ENGULF_STRIKE_HP[1]:#x} "
+            "(the strike's 7 halved) in the original", f"{hp[0]:#x} -> {hp[1]:#x}")
+
+
+def engulf_chain_ids(chain):
+    """The effect ids of a record's chain."""
+    return [n[0] for n in chain]
+
+
+def engulf_stops(v, work, patched, name, counts, label, opts):
+    """The original's menus after each count of E (undead_b_original), each against eclplay's stop after the same keys by
+    number (RandSeed, records, combat blocks, turn list, effect chains, screen). Returns the original's run."""
+    o = undead_b_original(work, patched, name, counts, opts.verbose)
+    prev = o["menu"]["seed"]
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {label}'s fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"{name}-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        prev = s["seed"]
+        print(f"eclplay ({name}, {k} E) ends {p['last']!r}", flush=True)
+    return o
+
+
+def engulf_squid(v, work, squid, opts):
+    """GIANT SQUID x2, E at every menu, compared at 10 E and 12 E (engulf_stops). The original's squeeze state is checked at
+    each: SQUID 2 holds 0xb3; at 10 E WALKER holds 0xb2 and 0xb1; at 12 E WALKER is dead, 0xb2 gone, 0xb1 and 0xb3 stay."""
+    o = engulf_stops(v, work, squid, "engulf-squid", ENGULF_SQUID_COUNTS, "GIANT SQUID", opts)
+    for k in ENGULF_SQUID_COUNTS:
+        s = o["stops"].get(k)
+        if s is None:
+            continue
+        tag = f"the GIANT SQUID's fight, the menu after {k} E"
+        walker = engulf_chain_ids(s["chains"][ENGULF_SQUID_WALKER])
+        squeezed = engulf_chain_ids(s["chains"][CAST_SHARKMAN_2])
+        v.check(0xB3 in squeezed, f"SQUID 2 holds 0xb3 (the squeeze) at {tag} in the original", f"{squeezed}")
+        if k == 10:
+            v.check(0xB2 in walker and 0xB1 in walker, f"WALKER holds 0xb2 and 0xb1 at {tag} in the original", f"{walker}")
+        else:
+            hp = rec_byte(s["records"][ENGULF_SQUID_WALKER], HIT_POINTS)
+            active = rec_byte(s["records"][ENGULF_SQUID_WALKER], ENGULF_ACTIVE)
+            v.check(hp == 0 and active == 0 and 0xB2 not in walker and 0xB1 in walker,
+                    f"WALKER is dead at {tag}, with no 0xb2 and 0xb1 still there (the kill's battle-only removal)",
+                    f"hp {hp}, active {active}, {walker}")
+
+
+def engulf_mound(v, work, mound, opts):
+    """SHAMBLING MOUND x2, E at every menu, compared at 22, 24, 25 and 29 E (engulf_stops). In the original MOUND 1 (record 6)
+    engulfs WALKER (record 5) with its two blows in slot 1 between 21 and 22 E: WALKER holds 0xb2 (held fast, value 6: his own
+    combatant index) and 0xb1 (smothering, value 2), at 5 hit points from 22, and MOUND 1 holds 0xb3 (the squeeze, value 6,
+    flag 1). At 25 E (WALKER's turn begun, event 0x0f) his 0xb1 is 1. Between 25 and 29 E MOUND 1's squeeze (event 0x0e) drops
+    him with its first blow: 0xb2 and 0xb1 off him, 0xb3 off the mound, and the mound's turn ended (ROLAND's menu next)."""
+    o = engulf_stops(v, work, mound, "engulf-mound", ENGULF_MOUND_COUNTS, "SHAMBLING MOUND", opts)
+    for k in ENGULF_MOUND_COUNTS:
+        s = o["stops"].get(k)
+        if s is None:
+            continue
+        tag = f"the SHAMBLING MOUND's fight, the menu after {k} E"
+        walker = s["chains"][ENGULF_SQUID_WALKER]
+        held = [n for n in walker if n[0] == 0xB2]
+        smother = [n for n in walker if n[0] == 0xB1]
+        squeeze = [n for n in s["chains"][ENGULF_MOUND_HOLDER] if n[0] == 0xB3]
+        hp = rec_byte(s["records"][ENGULF_SQUID_WALKER], HIT_POINTS)
+        if k == ENGULF_MOUND_SQUEEZE:
+            active = rec_byte(s["records"][ENGULF_SQUID_WALKER], ENGULF_ACTIVE)
+            v.check(hp == 0 and active == 0 and not held and not smother and not squeeze,
+                    f"MOUND 1's squeeze dropped WALKER by {tag} in the original: no 0xb2 or 0xb1 on him, no 0xb3 on the mound",
+                    f"hp {hp}, active {active}, walker {walker}, holder {s['chains'][ENGULF_MOUND_HOLDER]}")
+            continue
+        v.check(len(held) == 1 and held[0][2] == ENGULF_MOUND_HOLDER_SLOT and len(smother) == 1 and
+                smother[0][2] == ENGULF_MOUND_SMOTHER[k] and squeeze == [[0xB3, 0, ENGULF_MOUND_HOLDER_SLOT, 1]],
+                f"WALKER holds 0xb2 (value {ENGULF_MOUND_HOLDER_SLOT}) and 0xb1 (value {ENGULF_MOUND_SMOTHER[k]}), and MOUND 1 "
+                f"holds 0xb3 (value {ENGULF_MOUND_HOLDER_SLOT}, flag 1) at {tag} in the original",
+                f"walker {walker}, holder {s['chains'][ENGULF_MOUND_HOLDER]}")
+        if k == ENGULF_MOUND_COUNTS[0]:
+            v.check(hp == ENGULF_MOUND_WALKER_HP, f"WALKER's hit points are {ENGULF_MOUND_WALKER_HP} at {tag} in the original",
+                    f"{hp}")
+
+
+def engulf(v, work, opts):
+    """Part 37c, the flow engulf: the mound's Cone of Cold (0xae), its strike (0xaf), the SHAMBLING MOUND's engulf (0xb0, 0xb1,
+    0xb2, 0xb3) and the GIANT SQUID's (0xd0), against eclplay's stops by number."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    mound = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=ENGULF_MOUND)))
+    squid = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=ENGULF_SQUID)))
+    engulf_cold(v, work, mound, opts)
+    engulf_strike(v, work, mound, opts)
+    engulf_mound(v, work, mound, opts)
+    engulf_squid(v, work, squid, opts)
+# Part 37i (the BEHOLDER's rays and spells, dqk 52db:4fd1 on event 0x0e of 0x75), the flow beholder: the real BEHOLDER x2
+# (MONCHA 4, x11, magic resistance 255) on the open ground, E typed at every party menu (undead_b_original). Measured in the
+# original (the scoping probe probe37.py breath 4 10, 2026-12-06): RandSeed 0xce7f005e after 1 E (no draws), 0x4133259c after
+# 2 E (186 draws past the first menu), 0x0e7702bb after 6 E (237), unchanged at 10 E. At 2 E every party member holds 0x2a
+# (Slow: 9 minutes, value 6, flag 0) and WALKER (record 5) goes 69 -> 59 (the CSW's 2d8 + 1 = 10 is the likely reading); at 6 E
+# the six 0x2a nodes have 8 minutes. Nobody is disintegrated, stoned or killed by 6 E. The menus after 2 and 6 E are compared
+# with eclplay's stops after as many E (RandSeed, records, blocks, turn list, effect chains, the screen).
+# Unmeasured: the disintegrate, flesh to stone and death rays (no band reached them), the pick's sight, Fear and Sleep.
+BEHOLDER = 4                    # the BEHOLDER (MONCHA 4), two on the open ground: records 6 and 7
+BEHOLDER_COUNTS = (2, 6)        # E typed before the menus compared
+BEHOLDER_DRAGONS = (6, 7)       # the BEHOLDERs' records in the list
+BEHOLDER_SEEDS = {2: 0x4133259C, 6: 0x0E7702BB}     # RandSeed at the menus (measured 2026-12-06)
+BEHOLDER_DRAWS = {2: 186, 6: 237}                    # RandSeed draws past the first menu at those menus
+BEHOLDER_SLOW = 0x2A            # Slow's node (the party's chains after 2 E)
+BEHOLDER_WALKER = 5             # WALKER's record in the party list
+BEHOLDER_HP = {2: 59}           # WALKER's hit points at the menu after 2 E (69 at the first menu)
+
+
+def beholder_fight(v, work, patched, opts):
+    """The BEHOLDER's fight: the original's menus after 2 and 6 E (undead_b_original) against eclplay's stops after as many E,
+    RandSeed and draws, the party's 0x2a nodes, WALKER's hit points, and the state (records, blocks, chains, the screen)."""
+    o = undead_b_original(work, patched, "beholder", BEHOLDER_COUNTS, opts.verbose)
+    base = o["menu"]["seed"]
+    prev = base
+    for k in BEHOLDER_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the BEHOLDER's fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        draws = L.draws(base, s["seed"])
+        v.check(s["seed"] == BEHOLDER_SEEDS[k] and draws == BEHOLDER_DRAWS[k],
+                f"the original's RandSeed at {tag} is {BEHOLDER_SEEDS[k]:#x}, {BEHOLDER_DRAWS[k]} draws past the first "
+                "menu", f"{draws} draws, {s['seed']:#x}")
+        slow = [n for i in range(PARTY) for n in s["chains"][i] if n[0] == BEHOLDER_SLOW]
+        if k == 2:
+            v.check(len(slow) == PARTY and all(list(n[1:]) == [9, 6, 0] for n in slow),
+                    f"every party member holds 0x2a (Slow: 9 minutes, value 6, flag 0) at {tag}", f"{slow}")
+        else:
+            v.check(len(slow) == PARTY and all(n[1] == 8 for n in slow),
+                    f"the six 0x2a nodes have 8 minutes at {tag}", f"{slow}")
+        if k in BEHOLDER_HP:
+            hp = rec_byte(s["records"][BEHOLDER_WALKER], HIT_POINTS)
+            v.check(hp == BEHOLDER_HP[k], f"WALKER's hit points at {tag} are {BEHOLDER_HP[k]} (69 at the first menu)",
+                    f"{rec_byte(o['menu']['records'][BEHOLDER_WALKER], HIT_POINTS)} -> {hp}")
+        p = melee_port(work, patched, f"beholder-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, prev)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        print(f"eclplay (beholder, {k} E) ends {p['last']!r}", flush=True)
+        prev = s["seed"]
+
+
+def beholder(v, work, opts):
+    """Part 37i's flow beholder: the BEHOLDER x2's rays and spells (beholder_fight: the menus after 2 and 6 E against eclplay's
+    stops)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=BEHOLDER)))
+    beholder_fight(v, work, patched, opts)
+
+
 # Part 36d (the draconians' living powers, dqk 78e4:3f58 and 4830): the BAAZ's grip 0xbb (event 5: a strike that hits the holder
 # for a multiple of 3 may lose the attacker's weapon, after a d20 against the attacker's dexterity less 3) and the KAPAK's venom
 # 0xc7 (events 2 and 3: the holder's hit paralyses its target unless the target saves, type 4). Two cases, each the original's
@@ -8415,6 +8665,198 @@ def draconians(v, work, opts):
                   dungeon=hlib.replace(glb, JUMP, dqkecl.assemble(fight_block())))
     draconians_grip(v, work, opts, blocks)
     draconians_venom(v, work, opts, blocks)
+
+
+# Part 37e (the FIRESHADOW's melee: the skin 0xc5, flow greenfire). The skin is measured: BALTHIR's strike at FIRESHADOW 2
+# (record 7, MONCHA 40) by AIM_TARGET_KEYS; the next menu (WALKER's) is 4 draws past BALTHIR's first (probe realstrike 40,
+# RandSeed 0x1ad549da), and FIRESHADOW 2 goes from 62 to 55 (BALTHIR's weapon has a bonus, so the skin keeps the blow).
+# Not in this flow's skin case: the bare case (a bonus-0 or unreadied weapon: 0 damage; unmeasured). The FIRESHADOW's own melee
+# (the touch 0xc9 and 0xc4, after 37d's merge) is greenfire_melee below; the burn at the next round's end is not reached by it,
+# and the repo tests (test_queen_fight.c's test_greenfire_*) cover the burn's rules.
+GREENFIRE_FIRESHADOW = 40               # MONCHA 40, FIRESHADOW (x9, magic resistance 50)
+GREENFIRE_FIRESHADOW_2 = 7              # the second FIRESHADOW's record in the list (the struck one)
+GREENFIRE_SKIN_DRAWS = (4, 0x1AD549DA)  # WALKER's menu after BALTHIR's strike: 4 draws past his first, at this RandSeed
+GREENFIRE_SKIN_HP = (62, 55)            # FIRESHADOW 2's hit points before and after the strike (the skin keeps the damage)
+
+
+def greenfire_strike(v, work, block, opts):
+    """BALTHIR's strike at FIRESHADOW 2 by AIM_TARGET_KEYS (no change to saved game A): the original's next menu (WALKER's)
+    against eclplay's stop after the same keys (RandSeed, records, combat blocks, turn list, effect chains, screen)."""
+    save = dqk_modify.modified({}, {})
+    o = cast_original(work, block, save, "greenfire-skin", opts.verbose, undead_b_strike_run)
+    entry = saved_entry(work / "greenfire-skin-save", save)
+    first, s = o["menu"], o["next"]
+    tag = "BALTHIR's strike at FIRESHADOW 2 (the skin 0xc5; WALKER's menu)"
+    p = command_port(work, block, "greenfire-skin", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, first["seed"])
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (greenfire, skin) ends {p['last']!r}", flush=True)
+    return first, s
+
+
+def greenfire_skin(v, work, fireshadow, opts):
+    """The skin 0xc5 on BALTHIR's strike at FIRESHADOW 2: the next menu's draws and FIRESHADOW 2's hit points (62 -> 55, kept),
+    and its chain holds 0xc5 (the skin's node, flag 0)."""
+    first, s = greenfire_strike(v, work, fireshadow, opts)
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == GREENFIRE_SKIN_DRAWS, "the original's RandSeed at WALKER's menu is "
+            f"{GREENFIRE_SKIN_DRAWS[0]} draws past BALTHIR's, at {GREENFIRE_SKIN_DRAWS[1]:#x}",
+            f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][GREENFIRE_FIRESHADOW_2], HIT_POINTS), rec_byte(s["records"][GREENFIRE_FIRESHADOW_2], HIT_POINTS))
+    v.check(hp == GREENFIRE_SKIN_HP, f"FIRESHADOW 2's hit points go from {GREENFIRE_SKIN_HP[0]} to {GREENFIRE_SKIN_HP[1]} in the "
+            "original (the skin keeps a blow from beside)", f"{hp[0]} -> {hp[1]}")
+    v.check(any(n[0] == 0xC5 for n in s["chains"][GREENFIRE_FIRESHADOW_2]),
+            "FIRESHADOW 2 holds 0xc5 in the original", f"{s['chains'][GREENFIRE_FIRESHADOW_2]}")
+
+
+# The FIRESHADOW's melee (part 37e, the touch 0xc9 and the green fire 0xc4): the pair (MONCHA 40, records 6 and 7) on the
+# open ground, E typed at every party menu, no strike of ours. Measured in the original (the probe of 2026-12-06, undead_b_original
+# at 1 to 12 E): the menus up to 11 E have no 0xc4 node; at 12 E record 5 holds 0xc4 (one minute, value 255, flag 1: the
+# touch's node, not yet burned) and its hit points fall from 69 to 33 (record 3 from 96 to 82, the FIRESHADOW's strikes). The
+# first menu's RandSeed is 0xce7f005e; at 12 E it is GREENFIRE_MELEE_SEED. The burn at the next round's end is not reached here.
+GREENFIRE_MELEE_COUNT = 12              # E typed before the menu compared (the first with a member struck)
+GREENFIRE_MELEE_SEED = 0xDC324493       # RandSeed at that menu (measured in the original)
+GREENFIRE_MELEE_HP = {3: (96, 82), 5: (69, 33)}   # the records' hit points at 11 E and at 12 E (the strikes)
+GREENFIRE_MELEE_TOUCH = 5               # the member the touch went to (0xc4 on this record)
+
+
+def greenfire_melee(v, work, fireshadow, opts):
+    """The FIRESHADOW pair's melee (E at every menu to 12): the original's menu after 12 E (undead_b_original) against eclplay's
+    stop after the same keys (RandSeed, records, combat blocks, turn list, effect chains, screen). Also the touch's 0xc4 on
+    record 5 (1 minute, flag 1) and the hit points (GREENFIRE_MELEE_HP)."""
+    o = undead_b_original(work, fireshadow, "greenfire-melee", (GREENFIRE_MELEE_COUNT - 1, GREENFIRE_MELEE_COUNT), opts.verbose)
+    base = o["menu"]["seed"]
+    s = o["stops"][GREENFIRE_MELEE_COUNT]
+    tag = f"the FIRESHADOW pair's melee, the menu after {GREENFIRE_MELEE_COUNT} E"
+    draws = L.draws(base, s["seed"])
+    v.check(s["seed"] == GREENFIRE_MELEE_SEED, f"the original's RandSeed at {tag} is {GREENFIRE_MELEE_SEED:#x}, {draws} draws "
+            "past the first menu", f"{s['seed']:#x}, {draws} draws")
+    hp = {i: (rec_byte(o["stops"][GREENFIRE_MELEE_COUNT - 1]["records"][i], HIT_POINTS), rec_byte(s["records"][i], HIT_POINTS))
+          for i in GREENFIRE_MELEE_HP}
+    v.check(all(hp[i] == GREENFIRE_MELEE_HP[i] for i in GREENFIRE_MELEE_HP),
+            "the struck records' hit points at 11 E and at 12 E are " + str(GREENFIRE_MELEE_HP), f"{hp}")
+    touch = [n for n in s["chains"][GREENFIRE_MELEE_TOUCH] if n[0] == 0xC4]
+    v.check(touch == [[0xC4, 1, 255, 1]], f"record {GREENFIRE_MELEE_TOUCH} holds 0xc4 (one minute, value 255, flag 1) and "
+            "no other in the original", f"{touch}")
+    p = melee_port(work, fireshadow, "greenfire-melee", GREENFIRE_MELEE_COUNT)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    command_state(v, tag, s, p, base)
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (greenfire, melee) ends {p['last']!r}", flush=True)
+
+
+def greenfire(v, work, opts):
+    """Part 37e's flow greenfire: the FIRESHADOW's skin 0xc5 on BALTHIR's strike, and the FIRESHADOW pair's melee (the touch
+    0xc9 and 0xc4 at 12 E), each against eclplay (see the blocks above)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    fireshadow = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GREENFIRE_FIRESHADOW)))
+    greenfire_skin(v, work, fireshadow, opts)
+    greenfire_melee(v, work, fireshadow, opts)
+# Part 37g (the BLACK PUDDING's skin 0xc1 and dissolving touch 0xba, the DISIR's venom 0xce and hide 0xcd, crippled 0xcf), the
+# flow pudding. Three cases, each against eclplay (RandSeed, records, blocks, turn list, effect chains, the screen):
+# - skin: the real BLACK PUDDING (MONCHA 1: 0x62 0x06 0xc1 0xba) on the open ground, BALTHIR's strike at it by Aim's Target
+#   (AIM_TARGET_KEYS, draconians_venom's shape, saved game A unchanged): the struck pudding (record 7) keeps its hit points
+#   (0xc1: no weapon of bonus 0xff). The next menu (WALKER's) is measured 4 draws past BALTHIR's (RandSeed 0x1ad549da).
+# - dissolve: the same PUDDINGs with E at every menu (undead_b_original, the counts of E); a touch on a member wearing readied
+#   armour removes or lowers it (0xba). Unmeasured: the first count compared, and any removal stops eclplay (the undefined
+#   stop), which the flow reports.
+# - disir: two DISIRs (MONCHA 93: 0xcd 0xce) with E at every menu; a failed save cripples a member (0xce: 0xcf on him). The
+#   fire (0xcd) needs a fire caster and has no case here: the repo tests have it.
+PUDDING_MONSTER = 1                     # MONCHA 1, the BLACK PUDDING
+PUDDING_STRUCK = CAST_SHARKMAN_2        # record 7: BLACK PUDDING 2, struck by BALTHIR's strike
+PUDDING_STRUCK_HP = 45                  # its hit points before and after the strike (measured: no damage)
+PUDDING_SKIN_SEED = 0x1AD549DA          # WALKER's menu after BALTHIR's strike (4 draws past his, measured by the probes)
+PUDDING_DISSOLVE_COUNTS = (12,)         # E at every menu, the menus compared (measure a short run first)
+PUDDING_DISIR = 93                      # MONCHA 93, DISIR (0xcd 0xce)
+PUDDING_DISIR_COUNTS = (12,)            # E at every menu, the menus compared (measure a short run first)
+PUDDING_CRIPPLED = 0xCF
+
+
+def pudding_skin(v, work, opts, wild):
+    """0xc1 on the real BLACK PUDDING (wild, AIM_TARGET_KEYS): WALKER's menu, against eclplay's stop after the same keys."""
+    save = dqk_modify.modified({}, {})
+    o = cast_original(work, wild, save, "pudding-skin", opts.verbose, undead_b_strike_run)
+    m0, s = o["menu"]["seed"], o["next"]
+    draws = L.draws(m0, s["seed"])
+    v.check(draws == 4 and s["seed"] == PUDDING_SKIN_SEED, f"WALKER's menu after BALTHIR's strike at the PUDDING is "
+            f"{PUDDING_SKIN_SEED:#x}, 4 draws past his", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(o["menu"]["records"][PUDDING_STRUCK], HIT_POINTS), rec_byte(s["records"][PUDDING_STRUCK], HIT_POINTS))
+    v.check(hp == (PUDDING_STRUCK_HP, PUDDING_STRUCK_HP), f"BLACK PUDDING 2 (record {PUDDING_STRUCK}) keeps its hit points "
+            f"{PUDDING_STRUCK_HP} (0xc1: no damage)", f"{hp[0]:#x} -> {hp[1]:#x}")
+    v.check(any(n[0] == 0xC1 for n in s["chains"][PUDDING_STRUCK]), "BLACK PUDDING 2 holds 0xc1 in the original",
+            f"{s['chains'][PUDDING_STRUCK]}")
+    entry = saved_entry(work / "pudding-skin-save", save)
+    p = command_port(work, wild, "pudding-skin", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, "eclplay stops at WALKER's menu after the strike at the PUDDING "
+            "(out of keys)", p["last"])
+    tag = "BALTHIR's strike at a BLACK PUDDING (WALKER's menu)"
+    command_state(v, tag, s, p, m0)
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (pudding, skin) ends {p['last']!r}", flush=True)
+
+
+def pudding_counts(v, work, opts, wild, name, counts, items=False):
+    """The original's menus after the counts of E (undead_b_original) against eclplay's stops after as many E (undead_b_real's
+    shape without its drains): RandSeed, records, blocks, turn list, effect chains, the screen; with ITEMS every record's
+    items (the 17 bytes each: the dissolve's lowered bonuses). Returns the original's stops."""
+    o = undead_b_original(work, wild, f"pudding-{name}", counts, opts.verbose, items=items)
+    prev = o["menu"]["seed"]
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name}'s fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, wild, f"pudding-{name}-{k}", k, items=items)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        if items:
+            ported = [line.split()[1:] for line in p["base"].with_suffix(".items").read_text().splitlines()
+                      if line.split() and line.split()[0] != "pool"]
+            v.check(ported == s["items"], f"every record's items agree at {tag} (eclplay's --items, the 17 bytes each)",
+                    f"original {s['items']}, eclplay {ported}")
+            said = (work / f"port-pudding-{name}-{k}.txt").read_text().count("is Disolving")
+            v.check(said > 0, f"eclplay's touches lower some armour by {tag} (\"is Disolving\": the items compared are touched)",
+                    f"{said} said")
+        prev = s["seed"]
+        print(f"eclplay ({name}, {k} E) ends {p['last']!r}", flush=True)
+    return o["stops"]
+
+
+def pudding_dissolve(v, work, opts, glb):
+    """0xba: the real BLACK PUDDINGs with E at every menu (the first count's touch is the measured one)."""
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=PUDDING_MONSTER)))
+    pudding_counts(v, work, opts, wild, "dissolve", PUDDING_DISSOLVE_COUNTS, items=True)
+
+
+def pudding_disir(v, work, opts, glb):
+    """0xce and 0xcf: two real DISIRs with E at every menu, the menus compared. Nobody is crippled by 12 E in the original,
+    so 0xcf is printed as a note, not checked (repo tests only)."""
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=PUDDING_DISIR)))
+    stops = pudding_counts(v, work, opts, wild, "disir", PUDDING_DISIR_COUNTS)
+    last = stops.get(max(PUDDING_DISIR_COUNTS))
+    if last is not None:
+        # Not a check: at 12 E nobody is crippled in the original (the 0xcf cripple is repo-tested only).
+        crippled = [i for i in range(PARTY) if any(n[0] == PUDDING_CRIPPLED for n in last["chains"][i])]
+        print(f"note: 0xcf (crippled) held at the DISIRs' menu after {max(PUDDING_DISIR_COUNTS)} E in the original: "
+              f"records {crippled} (none expected: repo tests only)", flush=True)
+
+
+def pudding(v, work, opts):
+    """Part 37g's flow pudding: the BLACK PUDDING's skin (0xc1), its dissolve (0xba) and the DISIR's venom (0xce, 0xcf)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=PUDDING_MONSTER)))
+    pudding_skin(v, work, opts, wild)
+    pudding_dissolve(v, work, opts, glb)
+    pudding_disir(v, work, opts, glb)
 
 
 # Part 36a (the dragons' cone breath, dqk 7e76:12a1 on event 0x0e), the flow breath_cone. Two cases:
@@ -8515,6 +8957,69 @@ def breath_cone(v, work, opts):
     breath_cone_chromatic(v, work, opts)
 
 
+# Part 37d (the FIRESHADOW's ray, 78e4:45e2 on event 0x0e), the flow shadow. The FIRESHADOW pair (MONCHA 40, magic resistance
+# 50; records 6 and 7) on the open ground, E typed at every party menu (undead_b_original, counts 2 and 6). Measured in the
+# original (the scoping probe probe37.py `breath 40 10`, 2026-12-06): RandSeed 0xce7f005e at the first menu, 0xe3aa8e72 at 2 E
+# (44 draws), 0x858111c2 at 6 E (92 draws; still that at 10 E). At 2 E one ray goes through TIMASALIN and BALTHIR (61 -> 51,
+# 106 -> 96) and FIRESHADOW 2 (record 7)'s 0xc6 value 0xff -> 0 (fired). At 6 E FIRESHADOW 1 (record 6)'s value is 1: set, not
+# fired (its aim did not pass, or an ally was in the line). Not in this flow: the immolation 0xa1 (78e4:2f61; no measured damage,
+# the say is the only thing seen before the melee). The melee ids 0xc9 0xc5 0xc4 (part 37e's) are ported too, and flow
+# greenfire measures 0xc5; the scoping found no FIRESHADOW melee in the first 10 E here. Each menu is compared with
+# eclplay's stop after as many E (RandSeed, records, blocks, turn list, effect chains, the whole screen).
+SHADOW_FIRESHADOW = 40                  # the FIRESHADOW (LOAD MONSTER 40, x9), two on the open ground: records 6 and 7
+SHADOW_FIRESHADOWS = (6, 7)
+SHADOW_COUNTS = (2, 6)                  # E typed before the menus compared
+SHADOW_SEEDS = {2: 0xE3AA8E72, 6: 0x858111C2}           # RandSeed at the menus (measured 2026-12-06)
+SHADOW_DRAWS = {2: 44, 6: 92}           # RandSeed draws past the first menu at those menus
+SHADOW_RAY = 0xC6                       # the ray's node, kept by each FIRESHADOW's record
+SHADOW_NODES = {2: {7: [0]}, 6: {6: [1]}}                # the ray's values on the records named, at each menu
+SHADOW_HP_FIRST = {1: 61, 3: 106}       # TIMASALIN and BALTHIR at the first menu (the party's records 1 and 3)
+SHADOW_HP = {2: {1: 51, 3: 96}}         # the same two at the menu after 2 E (the one ray through both)
+
+
+def shadow_ray(v, work, wild, opts):
+    """The ray: the original's menus after 2 and 6 E (undead_b_original) against eclplay's stops after as many E."""
+    patched = wild[SHADOW_FIRESHADOW]
+    o = undead_b_original(work, patched, "shadow", SHADOW_COUNTS, opts.verbose)
+    base = o["menu"]["seed"]
+    prev = base
+    first = tuple(rec_byte(o["menu"]["records"][i], HIT_POINTS) for i in range(PARTY))
+    for k in SHADOW_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the FIRESHADOW's fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        draws = L.draws(base, s["seed"])
+        v.check(s["seed"] == SHADOW_SEEDS[k] and draws == SHADOW_DRAWS[k],
+                f"the original's RandSeed at {tag} is {SHADOW_SEEDS[k]:#x}, {SHADOW_DRAWS[k]} draws past the first menu",
+                f"{draws} draws, {s['seed']:#x}")
+        values = {i: [n[2] for n in s["chains"][i] if n[0] == SHADOW_RAY] for i in SHADOW_FIRESHADOWS}
+        want = SHADOW_NODES[k]
+        v.check(all(values[i] == want[i] for i in want), f"the ray's values at {tag} are {want} (records "
+                f"{SHADOW_FIRESHADOWS}, the others unmeasured)", f"{values}")
+        hp = tuple(rec_byte(s["records"][i], HIT_POINTS) for i in range(PARTY))
+        if k in SHADOW_HP:
+            v.check(all(first[i] == SHADOW_HP_FIRST[i] for i in SHADOW_HP_FIRST) and
+                    all(hp[i] == SHADOW_HP[k][i] for i in SHADOW_HP[k]),
+                    f"at {tag} TIMASALIN and BALTHIR are at {SHADOW_HP[k]} (from {SHADOW_HP_FIRST}), one ray through both",
+                    f"{first} -> {hp}")
+        p = melee_port(work, patched, f"shadow-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, prev)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        print(f"eclplay (shadow, {k} E) ends {p['last']!r}", flush=True)
+        prev = s["seed"]
+
+
+def shadow(v, work, opts):
+    """Part 37d's flow shadow: the FIRESHADOW pair's ray (the menus after 2 and 6 E against eclplay's stops)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = {SHADOW_FIRESHADOW: hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SHADOW_FIRESHADOW)))}
+    shadow_ray(v, work, wild, opts)
+
+
 # Part 36b, the flow breath_bolt: the dragons' lightning (7e76:10ab, 0x5b) on the open ground, with two BLUE DRAGONs (MONCHA
 # 82, records 6 and 7). Measured in the original (the scoping probe probe36.py breath 82, 2026-12-06): the first menu's RandSeed
 # 0xce7f005e; the dragons cast in the early rounds (spells 0x37 0x21 0x22 0x0f); BLUE DRAGON 2 (record 7) breathes first in
@@ -8564,6 +9069,466 @@ def breath_bolt(v, work, opts):
                 f"{hp}")
         prev = s["seed"]
         print(f"eclplay (breath bolt, {k} E) ends {p['last']!r}", flush=True)
+
+
+# Part 37a (the IRON GOLEM and the fire monsters: 78e4:0d8c 210a 1347 10f3 1115 2214 2228 1b39 2152), the flow golem_fire. Five
+# cases, each the original's stop against eclplay's stop after the same keys, or its turn mark taken by number:
+# - cold: BALTHIR's Cone of Cold (cone_save, band_a1_run's keys C, C, E, N, T) at IRON GOLEM 2 (record 7, MONCHA 23, the real
+#   fixture): 0x4f cancels the cone's damage and gives no heal or slow (type 0x0a): both golems keep 80.
+# - minion cold: the same cone at FIRE MINION 2 (MONCHA 70): 0x86 doubles the cold, so FIRE MINION 2 goes 27 -> 0 (status 6,
+#   inactive) and FIRE MINION 1 keeps 27.
+# - golem strike: BALTHIR's strike at IRON GOLEM 2 by Aim's Target (AIM_TARGET_KEYS, undead_b_strike_run): 0x3c's need 3 is
+#   not met by BALTHIR's weapon, so no damage; the next menu (WALKER's) is 4 draws past BALTHIR's first (RandSeed 1ad549da).
+# - wizard strike: BALTHIR's strike at DARK WIZARD 2 (MONCHA 50) by Aim's Target. A DARK WIZARD (initiative 9) acts first:
+#   its fireball at the party (BALTHIR 106 -> 61, 'CINDER' killed) comes before BALTHIR's first menu, which is waited for by
+#   to_menu's computer_first (the fireball's timed texts stop the polls, so the plain 1.5 s hold read the seed mid-fireball:
+#   2553-2556 draws, a flake). The 6 draws from BALTHIR's menu to WALKER's are the strike, which takes one of DARK WIZARD 2's
+#   images (0x1c 0x74 -> 0x54, "lost an image": the damage cancelled before 0x70 in the chain), so 0x70 runs on 0 damage and
+#   zaps no one (no stop: the row runs). The zap itself is repo-tested (test_golem_fire_shield).
+# - minion fire: Fireball (undead_c's fire keys C, C, E, T): T takes the aim's first target, BALTHIR's own cell, so the burst
+#   hits the party (as undead_c's fire: the same 127 draws and RandSeed) and no FIRE MINION; 0x87 is not reached here (repo
+#   tests: test_golem_fire_fed). The case checks that the minions' chains and records stay the original's.
+GOLEM_IRON = 23                         # MONCHA 23, IRON GOLEM (LOAD MONSTER x3)
+GOLEM_MINION = 70                       # MONCHA 70, FIRE MINION (LOAD MONSTER x5)
+GOLEM_WIZARD = 50                       # MONCHA 50, DARK WIZARD (LOAD MONSTER x18)
+GOLEM_CONE_TAIL = {                     # the tail after T (Cone of Cold): draws past BALTHIR's menu, and RandSeed
+    "iron": (25, 0x28390BDF),
+    "minion": (40, 0xFF9D6E76),
+}
+GOLEM_CONE_HP = {                       # record: (before, after) at the tail; record 7 is the second monster
+    "iron": {6: (80, 80), CAST_SHARKMAN_2: (80, 80)},
+    "minion": {6: (27, 27), CAST_SHARKMAN_2: (27, 0)},
+}
+GOLEM_STRIKE_DRAWS = (4, 0x1AD549DA)    # IRON GOLEM 2: WALKER's menu 4 draws past BALTHIR's first (the strike's draws)
+GOLEM_STRIKE_HP = (80, 80)              # IRON GOLEM 2 keeps 80: BALTHIR's weapon bonus is below 3 (0x3c, no damage)
+GOLEM_WIZARD_FIRST = 0xF48EB1E5         # RandSeed at BALTHIR's first menu: 2724 draws from SEED (after the first wizard's fireball)
+GOLEM_WIZARD_DRAWS = (6, 0xAF3B9CEF)    # WALKER's menu: 6 draws past BALTHIR's first (the strike), RandSeed af3b9cef
+GOLEM_WIZARD_HP = {6: 37, CAST_SHARKMAN_2: 37, CAST_BALTHIR: 61}   # at both menus: the wizards 37; BALTHIR 61 (the fireball)
+GOLEM_WIZARD_NODE = (0x74, 0x54)        # DARK WIZARD 2's 0x1c (Mirror Image) value: one image lost to the strike (its damage cancelled)
+GOLEM_FIRE_KEYS = "CCET"                # undead_c's fire keys: Fireball memorised, C, C, E, T (cast_run_clw)
+GOLEM_FIRE_MARK = "03"                  # eclplay's turn mark of the fire's tail (undead_c's fire)
+
+
+def golem_cone(v, work, block, opts, name):
+    """Cone of Cold at the second monster (record 7) of block: the original's tail after T (GOLEM_CONE_TAIL), the records'
+    hit points (GOLEM_CONE_HP), the status and activity of a fallen minion, then eclplay's turn mark 03 by number (RandSeed,
+    records, blocks, turn list, effect chains)."""
+    save = cone_save()
+    o = cast_original(work, block, save, f"golem-{name}-cold", opts.verbose, band_a1_run)
+    m0 = o["menu"]["seed"]
+    entry = saved_entry(work / f"golem-{name}-cold-save", save)
+    tail = o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    want = GOLEM_CONE_TAIL[name]
+    v.check((draws, tail["seed"]) == want, f"the original's tail after T (Cone of Cold at {name} 2) is {want[0]} draws past "
+            f"BALTHIR's menu, at {want[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    v.check(tail["cell"] == BAND_B4_CELL, f"at the tail the cone's cell is {BAND_B4_CELL} (the second monster's)", f"{tail['cell']}")
+    hp = {r: (rec_byte(o["menu"]["records"][r], HIT_POINTS), rec_byte(tail["records"][r], HIT_POINTS)) for r in GOLEM_CONE_HP[name]}
+    v.check(hp == GOLEM_CONE_HP[name], f"the {name} golems' hit points at the tail are {GOLEM_CONE_HP[name]} (record 6 and 7)",
+            f"{hp}")
+    if name == "minion":
+        status = rec_byte(tail["records"][CAST_SHARKMAN_2], STATUS_AT)
+        active = rec_byte(tail["records"][CAST_SHARKMAN_2], ACTIVE_AT)
+        v.check((status, active) == (6, 0), "FIRE MINION 2 falls with status 6 and inactive (the cone doubled)",
+                f"status {status}, active {active}")
+    p = turn_port(work, block, f"golem-{name}-cold", MAGES_CONE_KEYS, entry=entry)
+    mark = undead_a_mark(v, p, MAGES_COLD_MARK, f"Cone of Cold at {name} 2's tail", MAGES_CONE_KEYS)
+    if mark is None:
+        return
+    command_state(v, f"Cone of Cold at {name} 2 (turn mark {mark['number']})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (Cone of Cold, {name}, turn mark {mark['number']})")
+    print(f"eclplay (golem_fire, {name} cold) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def golem_strike(v, work, iron, opts):
+    """BALTHIR's strike at IRON GOLEM 2 (record 7) by Aim's Target: the next menu (WALKER's) is 4 draws past BALTHIR's first, and
+    the golem keeps 80 (the need of 0x3c: BALTHIR's bonus is below 3, so no damage)."""
+    first, s = mages_strike(v, work, iron, opts, "golem", {}, "BALTHIR's strike at IRON GOLEM 2 (the need 0x3c)")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == GOLEM_STRIKE_DRAWS, f"the original's RandSeed at WALKER's menu is {GOLEM_STRIKE_DRAWS[0]} draws "
+            f"past BALTHIR's, at {GOLEM_STRIKE_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = (rec_byte(first["records"][CAST_SHARKMAN_2], HIT_POINTS), rec_byte(s["records"][CAST_SHARKMAN_2], HIT_POINTS))
+    v.check(hp == GOLEM_STRIKE_HP, f"IRON GOLEM 2's hit points stay {GOLEM_STRIKE_HP[0]} (no damage: the need)", f"{hp}")
+
+
+def golem_wizard(v, work, wizard, opts):
+    """BALTHIR's strike at DARK WIZARD 2 (record 7) by Aim's Target. A DARK WIZARD acts first (its fireball: BALTHIR 106 -> 61),
+    so BALTHIR's first menu is waited for past that turn (to_menu's computer_first). The next menu is 6 draws past his first
+    (the strike); at both menus the wizards are at 37 and BALTHIR at 61; DARK WIZARD 2's 0x1c node goes 0x74 -> 0x54 between
+    them (one image lost: the strike's damage cancelled before 0x70, which then zaps no one)."""
+    first, s = mages_strike(v, work, wizard, opts, "wizard", {}, "BALTHIR's strike at DARK WIZARD 2 (the fire shield 0x70)",
+                            computer_first=True)
+    v.check(first["seed"] == GOLEM_WIZARD_FIRST, f"the original's RandSeed at BALTHIR's first menu is {GOLEM_WIZARD_FIRST:#x} "
+            "(after the first DARK WIZARD's fireball)", f"{first['seed']:#x}")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == GOLEM_WIZARD_DRAWS, f"the original's RandSeed at WALKER's menu is {GOLEM_WIZARD_DRAWS[0]} draws "
+            f"past BALTHIR's, at {GOLEM_WIZARD_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = [{r: rec_byte(m["records"][r], HIT_POINTS) for r in GOLEM_WIZARD_HP} for m in (first, s)]
+    v.check(hp == [GOLEM_WIZARD_HP] * 2, f"at BALTHIR's and WALKER's menus the wizards are at 37 and BALTHIR at 61 (record 6, "
+            "7, 3)", f"{hp}")
+    node = [[n[2] for n in m["chains"][CAST_SHARKMAN_2] if n[0] == 0x1C] for m in (first, s)]
+    v.check(node == [[GOLEM_WIZARD_NODE[0]], [GOLEM_WIZARD_NODE[1]]], f"DARK WIZARD 2's Mirror Image node goes from value "
+            f"{GOLEM_WIZARD_NODE[0]:#x} at BALTHIR's menu to {GOLEM_WIZARD_NODE[1]:#x} at WALKER's", f"{node}")
+
+
+def golem_minion_fire(v, work, minion, opts):
+    """Fireball (undead_c's fire keys) with FIRE MINION x2 on the ground: T aims at BALTHIR's own cell, so the burst hits the
+    party, not the minions (0x87 is not reached: repo tests). The original's stop is printed (v.ok); eclplay's turn mark 03 is
+    compared by number."""
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: UNDEAD_C_FIREBALL}})
+    o = cast_original(work, minion, save, "golem-minion-fire", opts.verbose, undead_c_run(GOLEM_FIRE_KEYS))
+    m0, stop = o["menu"]["seed"], o["stop"]
+    draws = L.draws(m0, stop["seed"])
+    hp = {r: (rec_byte(o["menu"]["records"][r], HIT_POINTS), rec_byte(stop["records"][r], HIT_POINTS)) for r in (6, CAST_SHARKMAN_2)}
+    v.ok("golem_fire (minion fire): the original's stop", f"{draws} draws, RandSeed {stop['seed']:#x}, hit points {hp}, "
+         f"DS:b7f4 {o['b7f4']}")
+    entry = saved_entry(work / "golem-minion-fire-save", save)
+    p = turn_port(work, minion, "golem-minion-fire", GOLEM_FIRE_KEYS, entry=entry)
+    mark = undead_a_mark(v, p, GOLEM_FIRE_MARK, "Fireball's tail at FIRE MINION 2", GOLEM_FIRE_KEYS)
+    if mark is None:
+        return
+    command_state(v, f"Fireball at FIRE MINION 2 (turn mark {mark['number']})", stop, mark, m0)
+    chains_agree(v, stop["chains"], mark["base"].with_suffix(".effects"), f" (Fireball, FIRE MINION, turn mark {mark['number']})")
+    print(f"eclplay (golem_fire, minion fire) ends {p['last']!r} at turn mark {mark['number']}", flush=True)
+
+
+def golem_fire(v, work, opts):
+    """Part 37a's flow golem_fire: the IRON GOLEM's cold, the FIRE MINION's cold, the IRON GOLEM's strike, the DARK WIZARD's
+    strike (the fire shield) and Fireball at the FIRE MINION, each against eclplay."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    iron = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GOLEM_IRON)))
+    minion = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GOLEM_MINION)))
+    wizard = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=GOLEM_WIZARD)))
+    golem_cone(v, work, iron, opts, "iron")
+    golem_cone(v, work, minion, opts, "minion")
+    golem_strike(v, work, iron, opts)
+    golem_wizard(v, work, wizard, opts)
+    golem_minion_fire(v, work, minion, opts)
+
+
+# Part 37b (the spiders' poison and the UMBER HULK's gaze, `dqk-37b-spiders`): the real WHISPER SPIDER x2 (MONCHA 3: 0x56 on
+# its hits) and UMBER HULK x2 (MONCHA 12: 0x46 on the computer's turn) on the open ground (wild_block(*WILD_GROUNDS[0],
+# monster=...)), E typed at every party menu, each computer dispatch given back at once (undead_b_original). The state is
+# compared with eclplay's stop after as many E (the marks taken by number, as undead_b's). WALKER KEYS (record 5) is the
+# WHISPER's poisoned target at 6 E: 0x37 (0, 0xff, flag 0), hit points 0, inactive, status 6 (killed). BALTHIR holds the
+# UMBER HULK's confusion at 10 E: 0x23 for 12 minutes, value 1, flag 1 (the 1d10 + 2, the holder's side byte). Not measured
+# here: the gaze on 0x7e and the second-slot 0x40 (ENORMOUS SPIDER); repo tests cover them (test_spiders_gaze, test_spiders_bite).
+SPIDER_REAL = {                 # name: (MONCHA id, the counts of E typed before the menus compared)
+    "whisper": (3, (2, 6)),
+    "hulk": (12, (10,)),
+}
+SPIDER_POISONED = 5             # WALKER KEYS: the record whose poisoning is checked at 6 E (the list's index: CAST_WALKER)
+SPIDER_BITE = (0x37, 0, 0xFF, 0)  # the poison's node: id, minutes, value, flag (78e4:0e7d's 7e76:05b9, 148f:252c)
+SPIDER_GAZE = (0x23, 12, 1, 1)  # the gaze's node on BALTHIR at 10 E: id, minutes (1d10 + 2), value (the side byte), flag
+SPIDER_HP, SPIDER_ACTIVE, SPIDER_STATUS = 0x198, 0x18B, 0x64   # the record's byte offsets (rules_dark_queen.c)
+
+
+def spiders_check(v, name, state):
+    """The original's state at the last menu compared: the poison and the record it kills, or the confusion on BALTHIR."""
+    if name == "whisper":
+        rec = bytes.fromhex(state["records"][SPIDER_POISONED])
+        chain = [list(n) for n in state["chains"][SPIDER_POISONED]]
+        v.check(SPIDER_BITE in [tuple(n) for n in chain] and rec[SPIDER_HP] == 0 and rec[SPIDER_ACTIVE] == 0 and
+                rec[SPIDER_STATUS] == 6, "WALKER KEYS is poisoned and killed in the original (0x37, no hit points, inactive, "
+                "status 6)", f"{chain}, hit points {rec[SPIDER_HP]}, active {rec[SPIDER_ACTIVE]}, status {rec[SPIDER_STATUS]}")
+    else:
+        chain = [tuple(n) for n in state["chains"][CAST_BALTHIR]]
+        v.check(SPIDER_GAZE in chain, "BALTHIR is confused by the UMBER HULK's gaze in the original (0x23, 12 minutes, value 1, "
+                "flag 1)", f"{chain}")
+
+
+def spiders_real(v, work, wild, opts, name):
+    """One real monster: the original's menus after the counts of E against eclplay's stops after as many E (RandSeed, records,
+    blocks, turn list, effect chains, screen), and the effect checked at the last menu (spiders_check)."""
+    monster, counts = SPIDER_REAL[name]
+    patched = wild[monster]
+    o = undead_b_original(work, patched, f"spiders-{name}", counts, opts.verbose)
+    prev = o["menu"]["seed"]
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name.upper()}'s fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"spiders-{name}-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        prev = s["seed"]
+        print(f"eclplay ({name}, {k} E) ends {p['last']!r}", flush=True)
+    last = o["stops"].get(max(counts))
+    if last is not None:
+        spiders_check(v, name, last)
+
+
+def spiders(v, work, opts):
+    """Part 37b, the flow spiders: the real WHISPER SPIDER (SPIDER_REAL, 0x56) and UMBER HULK (0x46) against eclplay's stops."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = {monster: hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=monster)))
+            for monster, _ in SPIDER_REAL.values()}
+    for name in SPIDER_REAL:
+        spiders_real(v, work, wild, opts, name)
+
+
+# Part 37f, the GAS SPORE (dqk 78e4:3bda the burst 0xb6 on its death, 3e15 the disease 0xb9 on a flag-1 removal). The touch 0xb8
+# (3d76) is the repo tests' only: no short run reaches a spore's blow. Two cases, each the original's state against eclplay's
+# by number (never RandSeed alone):
+# - burst: BALTHIR's strike at GAS SPORE 2 (record 7, 1 hit point) by Aim's Target (AIM_TARGET_KEYS) on the open ground, saved game A
+#   unchanged. The spore dies, its 0xb6 explodes on the combatants within 2: WALKER's menu is 37 draws past BALTHIR's (RandSeed
+#   bbe9a2e3); GAS SPORE 2 goes 1 -> 0, inactive, status 6; BALTHIR 106 -> 95 (the burst's 6d6, halved by his save); no one else
+#   changes (GAS SPORE 1 holds 0xb7, or is out of range).
+# - cure: 0xb9 (0x5a0 minutes, value 0xff, flag 1) on BALTHIR's node 1, Heal memorised and his hit points 0x50 (band c6's save),
+#   C, C, T on the open ground (band_c4_enlarge_run). Cure Disease's and Heal's "is Cured" removes it and the removal kills him:
+#   the tail is 14 draws past the menu (RandSeed 5a5d8ae8), BALTHIR 0 hit points, status 6, inactive, no 0xb9.
+SPORE_MONSTER = 6                       # MONCHA 6, GAS SPORE (one in the fight)
+SPORE_2 = 7                             # GAS SPORE 2's record (the party's six, then the monsters in order)
+SPORE_BURST_NEXT = (37, 0xBBE9A2E3)     # WALKER's menu after BALTHIR's strike: 37 draws past his, at this RandSeed
+SPORE_BURST_BALTHIR = (106, 95)         # BALTHIR's hit points before and after the burst
+SPORE_BURST_SPORE = (1, 0)              # GAS SPORE 2's hit points before and after its strike
+SPORE_BURST_STATUS = 6                  # its status word after the death
+SPORE_DISEASE = (0xB9, 0x5A0, 0xFF, 1)  # the disease node on BALTHIR's node 1 (a day, flag 1)
+SPORE_CURE_TAIL = (14, 0x5A5D8AE8)      # the tail after C, C, T: 14 draws past the menu, at this RandSeed
+SPORE_CURE_MARK = "01"                  # eclplay's turn mark of the tail (it is the turn's first, as band c6's Heal)
+
+
+def spore_burst(v, work, opts):
+    """The burst (0xb6) on BALTHIR's strike at GAS SPORE 2: WALKER's menu against eclplay's stop after the same keys (RandSeed,
+    records, blocks, turn list, effect chains, screen), the hit points of the strike and the burst."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SPORE_MONSTER)))
+    save = dqk_modify.modified({}, {})
+    o = cast_original(work, wild, save, "spore-burst", opts.verbose, undead_b_strike_run)
+    m0, s = o["menu"]["seed"], o["next"]
+    tag = "BALTHIR's strike at GAS SPORE 2 (WALKER's menu)"
+    draws = L.draws(m0, s["seed"])
+    v.check((draws, s["seed"]) == SPORE_BURST_NEXT, f"the original's RandSeed at WALKER's menu after the burst is "
+            f"{SPORE_BURST_NEXT[0]} draws past BALTHIR's menu, at {SPORE_BURST_NEXT[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    before, after = o["menu"]["records"], s["records"]
+    hp = {r: (rec_byte(before[r], HIT_POINTS), rec_byte(after[r], HIT_POINTS)) for r in range(len(before))}
+    changed = {r: pair for r, pair in hp.items() if pair[0] != pair[1]}
+    v.check(changed == {CAST_BALTHIR: SPORE_BURST_BALTHIR, SPORE_2: SPORE_BURST_SPORE},
+            f"only BALTHIR ({SPORE_BURST_BALTHIR[0]} -> {SPORE_BURST_BALTHIR[1]}) and GAS SPORE 2 "
+            f"({SPORE_BURST_SPORE[0]} -> {SPORE_BURST_SPORE[1]}) change hit points at the burst in the original",
+            f"{ {r: (f'{a:#x}', f'{b:#x}') for r, (a, b) in changed.items()} }")
+    v.check(rec_byte(after[SPORE_2], STATUS_AT) == SPORE_BURST_STATUS and rec_byte(after[SPORE_2], ACTIVE_AT) == 0,
+            "GAS SPORE 2 is status 6 and inactive after the burst in the original",
+            f"status {rec_byte(after[SPORE_2], STATUS_AT)}, active {rec_byte(after[SPORE_2], ACTIVE_AT)}")
+    entry = saved_entry(work / "spore-burst-save", save)
+    p = command_port(work, wild, "spore-burst", AIM_TARGET_KEYS, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, m0)
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (spore, burst) ends {p['last']!r}", flush=True)
+
+
+def spore_cure(v, work, opts):
+    """0xb9 on BALTHIR's node 1 with Heal memorised (band c6's save): C, C, T on the open ground. Its tail against eclplay's turn
+    mark 01 (Heal's cure removes the disease, and the removal kills him)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    save = dqk_modify.modified({CAST_BALTHIR: {1: SPORE_DISEASE}},
+                               {CAST_BALTHIR: {CAST_MEMO: BAND_C6_HEAL, HIT_POINTS: BAND_C6_HEAL_HP}})
+    o = cast_original(work, wild, save, "spore-cure", opts.verbose, band_c4_enlarge_run)
+    m0, tail = o["menu"]["seed"], o["tail"]
+    draws = L.draws(m0, tail["seed"])
+    v.check((draws, tail["seed"]) == SPORE_CURE_TAIL, f"the original's tail after T (Heal, cured of the spore's disease) is "
+            f"{SPORE_CURE_TAIL[0]} draws past BALTHIR's menu, at {SPORE_CURE_TAIL[1]:#x}", f"{draws} draws, {tail['seed']:#x}")
+    recs = tail["records"]
+    v.check(rec_byte(recs[CAST_BALTHIR], HIT_POINTS) == 0 and rec_byte(recs[CAST_BALTHIR], STATUS_AT) == 6 and
+            rec_byte(recs[CAST_BALTHIR], ACTIVE_AT) == 0 and all(n[0] != SPORE_DISEASE[0] for n in tail["chains"][CAST_BALTHIR]),
+            "BALTHIR is at 0 hit points, status 6, inactive, and holds no 0xb9 at the tail in the original",
+            f"hp {rec_byte(recs[CAST_BALTHIR], HIT_POINTS):#x}, {tail['chains'][CAST_BALTHIR]}")
+    entry = saved_entry(work / "spore-cure-save", save)
+    p = turn_port(work, wild, "spore-cure", "CCT", entry=entry)
+    mark = cast_mark(p, SPORE_CURE_MARK)
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, f"eclplay writes BALTHIR's turn mark ({SPORE_CURE_MARK}) after C, C and T", p["last"])
+        return
+    command_state(v, f"Heal's cure of the spore's disease (turn mark {SPORE_CURE_MARK})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" (spore cure, turn mark {SPORE_CURE_MARK})")
+    print(f"eclplay (spore, cure) ends {p['last']!r} at turn mark {SPORE_CURE_MARK}", flush=True)
+
+
+def spore(v, work, opts):
+    """Part 37f, the flow spore: the burst 0xb6 on GAS SPORE 2's death (BALTHIR's strike), and the disease 0xb9's death on its cure
+    (Heal). The touch 0xb8 is the repo tests' (see the comment above)."""
+    spore_burst(v, work, opts)
+    spore_cure(v, work, opts)
+# Part 37h, the flow sea: the EYE OF THE DEEP (0xd1, 78e4:4bec: its ray at each fight turn), the GIANT ANEMONE's sting
+# (0xd3, 78e4:4def: on its own blows) and acid (0xd4, 78e4:4e63: 0512 finds it on the attacker's combat target, so a blow
+# that strikes an ANEMONE squirts the striker) and the 2 HEADED TROLL's regeneration (0xb5, 78e4:3baa: at the round's end).
+# Four cases, each the original against eclplay by number of keys:
+# - eye: two EYE OF THEs (MONCHA 15) on the open ground, E at every party menu: the states after 3, 6 and 11 E against
+#   melee_port's stops after the same E. Measured in the original (probe37.py breath 15 12, 2026-12-06): RandSeed 90, 136
+#   and 204 draws past the first menu; WALKER KEYS (record 5) holds 0x34 at 3 E with 6 minutes and value 6: the EYE's own
+#   Hold Person (0x17, cast in round 1, 849a:1e0d's value the caster level 6), not the ray; at 6 E WALKER is 69 -> 0 and
+#   inactive (slain helpless); BALTHIR 106 -> 101 by 11 E. The ray never fires here (its aim, 0x17's computer targets,
+#   is not done at either EYE's fight turns, in both): this case compares 0xd1's no-ray path only; the ray itself is
+#   repo-tested (test_sea_eye).
+# - anemone: BALTHIR's strike at GIANT ANEMONE 2 (MONCHA 16, Aim's Target: mages_strike, no changes): ANEMONE 2 (record 7)
+#   72 -> 65 by the blow (4 draws), then the acid on BALTHIR (the selected, his target next to him, 7 <= 15): "is squirted
+#   by anemone's acid!" and 3d4 = 9 "from Acid", BALTHIR 106 -> 97; WALKER's menu 13 draws past BALTHIR's (RandSeed
+#   949f681b). Measured with traps (reviewer, 2026-12-06): 78e4:4e63 and 4e97 are reached at 4 draws with DS:ad67 =
+#   BALTHIR; the sting (0xd3, 78e4:4def) is not run (it is on the attacker's own chain). ANEMONE 1 (record 6) keeps 72;
+#   nobody holds 0x34.
+# - sting: BALTHIR steps next to ANEMONE 2 and ends his turn (E after): the ANEMONE strikes him five times, the third and fifth
+#   sting (0xd3: the holder's combat target, type-0 save failed, 1d6 more, 0x34 for 3d6 minutes, value 0x0c); compared at
+#   ROLAND's menu and the next (sea_sting).
+# - troll: BALTHIR's strike at 2 HEADED TROLL 2 (MONCHA 42): the next menu 4 draws past the first (RandSeed 1ad549da), TROLL 2
+#   (record 7) 45 -> 28. The round's end: the menu after the strike and 5 more E (BALTHIR's next menu, round 2), where TROLL 2
+#   is back at 29 (one hit point, 0xb5).
+SEA_EYE = 15                              # MONCHA 15, EYE OF THE DEEP (LOAD MONSTER x10 in the scripts)
+SEA_ANEMONE = 16                          # MONCHA 16, GIANT ANEMONE (x9)
+SEA_TROLL = 42                            # MONCHA 42, 2 HEADED TROLL (x5)
+SEA_EYE_COUNTS = (3, 6, 11)               # E typed before the menus compared
+SEA_EYE_DRAWS = {3: (90, 0x39C291FC), 6: (136, 0x98BA8316), 11: (204, 0x52FFBAD2)}   # RandSeed draws and seed there
+SEA_STUN = 0x34                           # the paralysis (78e4:010d's turn end) Hold Person, the ray and the sting add
+SEA_EYE_STUN = [0x34, 6, 6, 0]            # WALKER KEYS's node at 3 E in the original: the EYE's Hold Person (level 6)
+SEA_EYE_HP_FIRST = {CAST_WALKER: 69, CAST_BALTHIR: 106}
+SEA_EYE_HP = {6: {CAST_WALKER: 0}, 11: {CAST_BALTHIR: 101}}
+SEA_EYE_ACTIVE = 0x18B                    # a record's active byte (0 for one who is down)
+SEA_SECOND = 7                            # the second monster's record (SHARKMAN 2's place)
+SEA_ANEMONE_DRAWS = (13, 0x949F681B)
+SEA_ANEMONE_HP = {CAST_BALTHIR: (106, 97), SEA_SECOND: (72, 65), 6: (72, 72)}
+SEA_TROLL_DRAWS = (4, 0x1AD549DA)
+SEA_TROLL_HP = (45, 28)
+SEA_TROLL_ROUND = 6                       # the keys typed at the round's end: the strike and 5 E
+SEA_TROLL_REGEN = 29                      # TROLL 2 at the round's end (28 + one hit point back)
+
+
+def sea_eye(v, work, glb, opts):
+    """The eye's flow: the original's menus after 3, 6 and 11 E (undead_b_original, E at each party menu) against eclplay's
+    stops after the same E (melee_port): RandSeed, records, blocks, turn list, effect chains and screen; the counts' facts
+    (SEA_EYE_*) in the original."""
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SEA_EYE)))
+    o = undead_b_original(work, patched, "sea-eye", SEA_EYE_COUNTS, opts.verbose)
+    first = o["menu"]
+    hp = {r: rec_byte(first["records"][r], HIT_POINTS) for r in SEA_EYE_HP_FIRST}
+    v.check(hp == SEA_EYE_HP_FIRST, f"the party's hit points at the first menu in the original are {SEA_EYE_HP_FIRST}",
+            f"{hp}")
+    for k in SEA_EYE_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the EYE OF THE DEEP's fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = melee_port(work, patched, f"sea-eye-{k}", k)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, first["seed"])
+        v.check((draws, s["seed"]) == SEA_EYE_DRAWS[k], f"the original's RandSeed at {tag} is {SEA_EYE_DRAWS[k][0]} draws "
+                f"past the first menu, at {SEA_EYE_DRAWS[k][1]:#x}", f"{draws} draws, {s['seed']:#x}")
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        if k == 3:
+            stun = [list(n) for n in s["chains"][CAST_WALKER] if n[0] == SEA_STUN]
+            v.check(stun == [SEA_EYE_STUN], f"WALKER KEYS holds the EYE's Hold Person 0x34 (6 minutes, value 6: the caster "
+                    f"level, flag 0) in the original at {tag}",
+                    f"{stun}")
+        for r, want in SEA_EYE_HP.get(k, {}).items():
+            got = rec_byte(s["records"][r], HIT_POINTS)
+            if want == 0:
+                v.check(got == 0 and rec_byte(s["records"][r], SEA_EYE_ACTIVE) == 0,
+                        f"record {r} is down (0 hit points, inactive) in the original at {tag}", f"{got}")
+            else:
+                v.check(got == want, f"record {r}'s hit points at {tag} in the original are {want}", f"{got}")
+        print(f"eclplay (sea eye, {k} E) ends {p['last']!r}", flush=True)
+
+
+def sea_anemone(v, work, glb, opts):
+    """BALTHIR's strike at GIANT ANEMONE 2 (mages_strike with no changes): the next menu (WALKER's) against eclplay's stop after
+    the same keys, the draws, the hit points (BALTHIR's blow on ANEMONE 2, the acid on BALTHIR) and no 0x34 anywhere."""
+    block = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SEA_ANEMONE)))
+    first, s = mages_strike(v, work, block, opts, "anemone", {},
+                            "BALTHIR's strike at GIANT ANEMONE 2 (the acid on the striker)")
+    draws = L.draws(first["seed"], s["seed"])
+    v.check((draws, s["seed"]) == SEA_ANEMONE_DRAWS, f"the original's RandSeed at WALKER's menu after the strike is "
+            f"{SEA_ANEMONE_DRAWS[0]} draws past BALTHIR's, at {SEA_ANEMONE_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+    hp = {r: (rec_byte(first["records"][r], HIT_POINTS), rec_byte(s["records"][r], HIT_POINTS)) for r in SEA_ANEMONE_HP}
+    v.check(hp == SEA_ANEMONE_HP, "the hit points after the strike in the original are "
+            f"{ {r: f'{a} -> {b}' for r, (a, b) in SEA_ANEMONE_HP.items()} }", f"{ {r: f'{a} -> {b}' for r, (a, b) in hp.items()} }")
+    held = [i for i, chain in enumerate(s["chains"]) if any(n[0] == SEA_STUN for n in chain)]
+    v.check(not held, "no one holds 0x34 at WALKER's menu after the strike in the original", f"records {held}")
+
+
+def sea_troll(v, work, glb, opts):
+    """BALTHIR's strike at 2 HEADED TROLL 2 (Aim's Target), the next menu (WALKER's: 4 draws past his, TROLL 2 45 -> 28), and
+    the round's end: the menu after the strike and 5 E (BALTHIR's next menu), where TROLL 2 has one hit point back (0xb5).
+    eclplay's stops after the same keys are compared (RandSeed, records, blocks, turn list, effect chains, screen)."""
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SEA_TROLL)))
+    o = undead_b_original(work, patched, "sea-troll", (1, SEA_TROLL_ROUND), opts.verbose, first=AIM_TARGET_KEYS)
+    first = o["menu"]
+    for k, tag, typed in ((1, "the next menu after BALTHIR's strike at 2 HEADED TROLL 2 (WALKER's)", AIM_TARGET_KEYS),
+                          (SEA_TROLL_ROUND, "the round's end (BALTHIR's next menu, after the strike and 5 E)",
+                           AIM_TARGET_KEYS + "E" * (SEA_TROLL_ROUND - 1))):
+        s = o["stops"].get(k)
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = command_port(work, patched, f"sea-troll-{k}", typed, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, first["seed"])
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        if k == 1:
+            v.check((draws, s["seed"]) == SEA_TROLL_DRAWS, f"the original's RandSeed at {tag} is {SEA_TROLL_DRAWS[0]} draws "
+                    f"past BALTHIR's menu, at {SEA_TROLL_DRAWS[1]:#x}", f"{draws} draws, {s['seed']:#x}")
+            hp = (rec_byte(first["records"][SEA_SECOND], HIT_POINTS), rec_byte(s["records"][SEA_SECOND], HIT_POINTS))
+            v.check(hp == SEA_TROLL_HP, f"TROLL 2 (record {SEA_SECOND}) goes {SEA_TROLL_HP[0]} -> {SEA_TROLL_HP[1]} at the "
+                    "strike in the original", f"{hp[0]} -> {hp[1]}")
+        else:
+            hp = rec_byte(s["records"][SEA_SECOND], HIT_POINTS)
+            v.check(hp == SEA_TROLL_REGEN, f"TROLL 2 (record {SEA_SECOND}) is at {SEA_TROLL_REGEN} hit points at {tag} in "
+                    "the original (one back by 0xb5)", f"{hp}")
+        print(f"eclplay (sea troll, {k} keys) ends {p['last']!r}", flush=True)
+
+
+SEA_STING_FIRST = "\\#51\\#51\\#51DE"    # BALTHIR's three steps next to ANEMONE 2, Done, End (one count)
+SEA_STING_COUNTS = (5, 6)                 # ROLAND's menu (round 1's last party menu), then the next one (TIMASALIN's)
+SEA_STING_HP = 95                         # BALTHIR at 5: 106 less five blows of the ANEMONE (1, 3, 4, 1, 2)
+SEA_STING_NODE = {5: [0x34, 11, 0x0C, 0], 6: [0x34, 10, 0x0C, 0]}   # BALTHIR's sting (the second, 3d6 = 11 minutes)
+
+
+def sea_sting(v, work, glb, opts):
+    """The anemone's own blows (0xd3, the sting): BALTHIR steps next to GIANT ANEMONE 2 and ends his turn, E at every party menu
+    after. The ANEMONE (initiative 6, after WALKER) strikes him five times (1, 3, 4, 1, 2); the third and the fifth sting
+    ("paralyzed by poison": 0x34, value 0x0c, the second replacing the first), so at ROLAND's menu (5 counts) BALTHIR has 95 and
+    [0x34, 11, 0x0c, 0], and 10 minutes at the next menu (6). Measured 2026-12-06 (reviewer). The original's menus after 5 and 6
+    counts against eclplay's stops after the same keys (RandSeed, records, blocks, turn list, effect chains, screen)."""
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=SEA_ANEMONE)))
+    o = undead_b_original(work, patched, "sea-sting", SEA_STING_COUNTS, opts.verbose, first=SEA_STING_FIRST)
+    first = o["menu"]
+    for k in SEA_STING_COUNTS:
+        tag = f"the GIANT ANEMONE's fight, the menu after BALTHIR's End and {k - 1} E"
+        s = o["stops"].get(k)
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = command_port(work, patched, f"sea-sting-{k}", SEA_STING_FIRST + "E" * (k - 1), effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, first["seed"])
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        hp = rec_byte(s["records"][CAST_BALTHIR], HIT_POINTS)
+        v.check(hp == SEA_STING_HP, f"BALTHIR has {SEA_STING_HP} hit points at {tag} in the original", f"{hp}")
+        stun = [list(n) for n in s["chains"][CAST_BALTHIR] if n[0] == SEA_STUN]
+        v.check(stun == [SEA_STING_NODE[k]], f"BALTHIR holds the sting's 0x34 {SEA_STING_NODE[k]} at {tag} in the original",
+                f"{stun}")
+        print(f"eclplay (sea sting, {k} keys) ends {p['last']!r}", flush=True)
+
+
+def sea(v, work, opts):
+    """Part 37h's flow sea: the eye's fight (sea_eye), the acid on a strike at the anemone (sea_anemone), the anemone's own
+    blow (sea_sting) and the troll's regeneration (sea_troll), each against eclplay."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    sea_eye(v, work, glb, opts)
+    sea_anemone(v, work, glb, opts)
+    sea_sting(v, work, glb, opts)
+    sea_troll(v, work, glb, opts)
 
 
 def main():
@@ -8695,14 +9660,32 @@ def main():
         undead_d(v, work, opts)
     if "mages" in flows:
         mages(v, work, opts)
+    if "engulf" in flows:
+        engulf(v, work, opts)
+    if "golem_fire" in flows:
+        golem_fire(v, work, opts)
     if "draconians" in flows:
         draconians(v, work, opts)
+    if "greenfire" in flows:
+        greenfire(v, work, opts)
     if "breath_cone" in flows:
         breath_cone(v, work, opts)
     if "breath_bolt" in flows:
         breath_bolt(v, work, opts)
+    if "shadow" in flows:
+        shadow(v, work, opts)
     if "resist" in flows:
         resist(v, work, opts)
+    if "spiders" in flows:
+        spiders(v, work, opts)
+    if "spore" in flows:
+        spore(v, work, opts)
+    if "pudding" in flows:
+        pudding(v, work, opts)
+    if "sea" in flows:
+        sea(v, work, opts)
+    if "beholder" in flows:
+        beholder(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()
