@@ -1784,14 +1784,15 @@ static void test_dark_queen_stats(void)
     cok_field_set8(L, r, COK_FIELD_HIT_POINTS, 5);
     CHECK(cok_effects_ability(&dfx, c, 4) && r[0x89] == 6 && r[0x198] == 5 + 2 && r[0x81] == 16);
     CHECK(cok_character_find_effect(c, 0x3e) == NULL);
-    /* Constitution 20 adds 0x3e (60 minutes, value 0xff, flag 1); dropping to 19 runs its
-     * handler (78e4:0df6, not ported): the stop, cited, and the effect is still there. */
+    /* Constitution 20 adds 0x3e (60 minutes, value 0xff, flag 1); dropping to 19 runs its handler (78e4:0df6, the mending,
+     * queen_effect.c). This harness has no game, so no hook: the stop names the own routine, and the effect is still there.
+     * The ported mending (the re-add, the heal) is checked in test_queen_fight.c (test_timers_mending). */
     cok_field_set8_at(L, r, COK_FIELD_SCORE_BASE, 4, 20);
     CHECK(cok_effects_ability(&dfx, c, 4) && cok_character_find_effect(c, 0x3e) != NULL);
     cok_effect *endurance = cok_character_find_effect(c, 0x3e);
     CHECK(endurance->duration == 60 && endurance->value == 0xff && endurance->on_remove);
     cok_field_set8_at(L, r, COK_FIELD_SCORE_BASE, 4, 19);
-    CHECK(!cok_effects_ability(&dfx, c, 4) && strstr(dfx.error, "78e4:0df6") != NULL);
+    CHECK(!cok_effects_ability(&dfx, c, 4) && strstr(dfx.error, "0df6") != NULL && strstr(dfx.error, "no hook") != NULL);
     CHECK(cok_character_find_effect(c, 0x3e) != NULL);
     /* Without its flag the node goes with no handler (the cited stop is not in its way). */
     cok_character_find_effect(c, 0x3e)->on_remove = false;

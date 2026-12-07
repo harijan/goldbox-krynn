@@ -545,8 +545,13 @@ From part 35 (the undead, 2026-12-05):
   0x8f) and MUMMY (0xab at the setup) wait for the pair merges with 35a and
   35d; 0x84 and 0xaa are run from BALTHIR's node 1 in the flow.
 - **35b: the MUMMY's 0xd7 and 0xac are added raw** (`78e4:3620`, flag 1).
-  Their routines (`78e4:4ee7`, `37aa`) are part 38's (38d); a victim stops when
-  either counts down (10 and 30 days) or is removed.
+  Ported in part 38d (`78e4:4ee7` the mending, `37aa` the rot, queen_effect.c): each re-adds itself when it counts down (10 and 30 days).
+- **38d: the camp's rot drew RandSeed in the original, not in eclplay: fixed** (flow `timers`, checks.md). 8 draws (0x3039 ->
+  0xed699511): 177e:156e's camp shape draws one random(1000) per character of "Rots..." while the text is slow (1a62:0311's
+  1df9:052a) and one for the speed's wait (1a62:0960); the port said it through `cok_arena_say`, which outside a battle is COK's
+  camp say (no draws). The rot now says it with `cok_dark_queen_camp_say`; its death outside a battle (the kill's camp text, the
+  same shape) stops, cited (`dqk 78e4:382a outside combat`). `cok_combat_kill` outside a battle has the same gap for any Dark
+  Queen death in camp (0xb9's "dies from disease" too): unmeasured, open.
 - **35b: PROGRAM 3 still cites the drain** (`dark_queen.c`'s
   `program_cite`, `78e4:17dd`). The drain is ported for battles; outside
   one its say takes the camp's shape (177e:156e), as the strength drain's

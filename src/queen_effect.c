@@ -83,7 +83,7 @@ bool queen_add_raw(cok_adventure *game, cok_character *c, uint8_t id, uint16_t m
 
 /* 78e4:00bf (c, id, value, minutes), "again": while the curing flag (DS:b184) is set, nothing is added
  * (*added false); otherwise the effect is added with flag 1 (add_raw). */
-static bool __attribute__((unused)) again(cok_adventure *game, cok_character *c, uint8_t id,
+static bool again(cok_adventure *game, cok_character *c, uint8_t id,
                                           uint8_t value, uint16_t minutes, bool *added)
 {
     *added = false;
@@ -3095,6 +3095,202 @@ static bool weapons_vorpal(cok_adventure *game, cok_character *c)
     return cok_combat_kill(game, t, 6, "is beheaded");
 }
 
+/* part 38d: the timers and the water. The four timers run when their node (flag 1) is removed: by the timer walk when its
+ * minutes run out (1396:019f, dark_queen.c's pass_time), by a cure, or by the battle's end. A removal by a cure sets the
+ * curing flag (DS:b184), so again adds nothing then. */
+
+/* 78e4:0df6 (0x3e, the constitution's effect) and 78e4:4ee7 (0xd7, the MUMMY's disease): the mending, no flag test. The node
+ * is re-added with its own id and value (again, flag 1) for its minutes: 60 for 0x3e, 0x3840 for 0xd7. The minutes are
+ * picked here by the id, not passed as the row's value (a uint8_t, where 0x3840 does not fit). Then one hit point is
+ * healed (148f:25f7 with flag 1: only below the maximum) and "is fully/partially healed" said (177e:187a) if it was.
+ * Outside a battle queen_healed stops, cited (dqk 5e22:0065), so a hurt holder whose node runs out in camp stops there.
+ * Any other id is not this routine's: a stop. No node: a stop. */
+static bool timers_mending(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    uint16_t minutes;
+    if (effect == NULL) return no_node(game, 0x3e, 0x0df6);
+    if (effect->id == 0x3e) minutes = 60;
+    else if (effect->id == 0xd7) minutes = 0x3840;
+    else {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "effect 0x%02x runs the mending (dqk 78e4:0df6, 78e4:4ee7) "
+                                                    "with no minutes", effect->id);
+        return false;
+    }
+    bool added;
+    if (!again(game, c, effect->id, effect->value, minutes, &added)) return false;
+    if (!added) return true;
+    bool healed = false;
+    if (!cok_effects_heal(&game->effects, c, 1, true, &healed)) return cok_adventure_effect_failed(game);
+    return !healed || queen_healed(game, c);
+}
+
+/* 78e4:37aa (0xac, the MUMMY's rot; no flag test). While curing (DS:b184) nothing. Else "Rots..." (row 10, waited), the
+ * charisma (+0x83, unsigned) down by 2 above 3, then at least 3. Then the node's value (the rot's rounds: 0x20 a round)
+ * above 1 in rounds (unsigned idiv: value / 0x20 > 1) takes 0x20 off the node and re-adds it for 30 days (0xa8c0) with that
+ * value, else the holder dies: "Dies rots away" (148f:00d4, status 8). The node is the one being removed (017d runs its
+ * handler first), so its value written here is what again passes on. No node: a stop. */
+static bool timers_rot(cok_adventure *game, cok_character *c, cok_effect *effect)
+{
+    enum { ROT_MINUTES = 0xa8c0, ROT_ROUND = 0x20, ROT_STATUS_DEAD = 8 };
+    if (effect == NULL) return no_node(game, 0xac, 0x37aa);
+    if (game->effects.rolls.curing != 0) return true;
+    /* 177e:156e: in a battle the arena's say; outside one (the usual case: the node lasts 30 days) the camp's shape, whose
+     * text and wait draw (one per character while the text is slow, one for the wait: 8 for "Rots..."), measured by the
+     * flow timers. cok_arena_say outside a battle is COK's camp say, which draws none. */
+    if (game->vm.mode == 5) {
+        if (!cok_arena_say(game, c, "Rots...", 10, true)) return false;
+    } else {
+        cok_dark_queen_camp_say(game, c->record, "Rots...", true);
+    }
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t charisma = cok_field_u8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA);
+    if (charisma > 3) charisma = (uint8_t)(charisma - 2);
+    if (charisma < 3) charisma = 3;
+    cok_field_set8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA, charisma);
+    if (effect->value / ROT_ROUND > 1) {
+        effect->value = (uint8_t)(effect->value - ROT_ROUND);
+        bool added;
+        return again(game, c, 0xac, effect->value, ROT_MINUTES, &added);
+    }
+    /* The death outside a battle: 148f:00d4's say is 177e:156e's camp shape (its slow text's draws), which cok_combat_kill
+     * (cok_arena_say outside a battle: COK's camp say) does not draw: a stop, cited, until the kill's camp text is ported. */
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the rot's death outside a battle (the kill's camp text and its draws)",
+                                     "dqk 78e4:382a outside combat (148f:00d4, 177e:156e)");
+    return cok_combat_kill(game, c, ROT_STATUS_DEAD, "Dies rots away");
+}
+
+/* 78e4:1b0b (0x6e, the paladin's cures back; no flag test but its own): runs only when the node is removed (flag 1, the
+ * removing flag [bp+0xe] nonzero). The class 3 (paladin) level (177e:2234: the byte, unsigned) divided by 5, plus 1,
+ * is the holder's cures (+0x88, COK_FIELD_KNIGHT_TIER: the field that names the byte, field.h). */
+static bool timers_cures(cok_adventure *game, cok_character *c, bool removing)
+{
+    if (!removing) return true;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    unsigned level = cok_field_u8_at(L, c->record, COK_FIELD_CLASS_LEVEL, 3);
+    cok_field_set8(L, c->record, COK_FIELD_KNIGHT_TIER, (uint8_t)(level / 5 + 1));
+    return true;
+}
+
+/* 78e4:2515 (0x95, underwater; event 4, the attacker's damage roll; no flag test). With the 0x96 effect on the holder (free
+ * action: 177e:1734), nothing. The item struck with (07d4, the selected member's weapon or ammunition) is NULL: nothing. A
+ * missile weapon of the holder (51c2:0cbf, its readied weapon's range above 1) makes the damage word 0. Else, an item whose
+ * type's byte 7 is not 0 (1 or 0x80: slashing and blunt) caps the damage word at the holder's damage bonus (+0x196, signed)
+ * plus 1, by the signed minimum (10d7:263c). The piercing type (byte 7 0) is untouched. A type past ITEMS reads past the
+ * table: a stop, cited, as type7_half does. */
+static bool timers_water(cok_adventure *game, cok_character *c)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (cok_character_find_effect(c, 0x96) != NULL) return true;
+    cok_character *a;
+    const uint8_t *m;
+    if (!struck_item(game, 0x2515, &a, &m)) return false;
+    if (m == NULL) return true;
+    bool missile;
+    if (!cok_combat_missile_weapon(&game->item_types, c, &missile)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (dqk 51c2:0cbf, "
+                                                    "78e4:2515)");
+        return false;
+    }
+    if (missile) {
+        set_damage(game, 0);
+        return true;
+    }
+    uint8_t kind = m[cok_game_rules(game)->item_record.type];
+    if (kind >= COK_ITEM_TYPES) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "an item type past ITEMS reads past the table (DS:ae3e, "
+                                                    "dqk 78e4:2515)");
+        return false;
+    }
+    if (game->item_types.type[kind][7] == 0) return true;
+    int16_t cap = (int16_t)(cok_field_s8_at(L, c->record, COK_FIELD_DAMAGE_BONUS, 1) + 1);
+    if (game->effects.rolls.amount16 > cap) set_damage(game, cap);
+    return true;
+}
+
+/* 78e4:425b after the value is spent: the aim is the computer's Hold Person (queen_targets, as the EYE's): outside a
+ * battle the camp's targets are a stop (2d99:0fd1); with no one selected the caster is read through NULL: a stop. Not
+ * done, nothing more. The cone of width 2 and length 6 (queen_cone) from the GORGON's cell to the spell's. Each target
+ * must be on the other side (the breath's side test; a NULL target there is read through NULL, a stop, cited), else the
+ * turn is kept with no words. Else "breathes" (row 10, waited), the GORGON turns to the first target, the panel, the
+ * pose, and the missile (slot 0x13, 1 frame, delay 0x1e) flies from its cell to the first target's. Each target (a NULL
+ * one is skipped) saves by type 1 (no bonus); a failed save kills it with status 7 (cok_combat_kill: "is petrified by the
+ * gorgon's breath", then event 0x0d, before the next target). The turn ends. */
+static bool gorgon_fire(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    enum { HOLD_PERSON = 0x17, STONE = 7 };
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    (void)node;
+    if (game->vm.mode != 5)
+        return cok_adventure_not_yet(game, "the GORGON's stone breath outside a battle (DS:c6ed, the camp's targets)",
+                                     "dqk 2d99:0fd1");
+    cok_character *caster = selected_member(game);
+    if (caster == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 52db:1f78 reads the caster (DS:ad67) with none selected "
+                                                    "(dqk 78e4:425b)");
+        return false;
+    }
+    bool done;
+    if (!queen_targets(game, caster, HOLD_PERSON, true, &done)) return false;
+    if (game->vm.abort || !done) return true;
+    int8_t x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    if (!queen_cone(game, x, y, game->spell_x, game->spell_y, 2, 6)) return false;
+    /* The side test (78e4:42dd): every target on the other side from the GORGON (as the EYE's). */
+    unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "the breath's target is read through NULL (dqk 78e4:42e3)");
+            return false;
+        }
+        if (cok_combat_field_word(rules, t->record, COK_FIELD_HOSTILE) != other) done = false;
+    }
+    if (game->spell_target_count == 0 || !done) return true;
+    if (!cok_arena_say(game, c, "breathes", 10, true)) return false;
+    cok_character *t1 = queen_first_target(game);
+    if (t1 == NULL) return false;
+    uint8_t dir;
+    if (!cok_combat_direction(combat, c, t1, &dir)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no direction's wedge holds the breath's first target (dqk "
+                                                    "5837:16dd, 78e4:425b), where the original loops for ever");
+        return false;
+    }
+    if (!cok_arena_panel(game, c)) return false;
+    if (!cok_arena_pose(game, c, dir, 1, false)) return false;
+    if (!cok_arena_missile_frames(game, 0x13)) return false;
+    if (!cok_arena_missile(game, x, y, cok_combat_x(combat, t1->record), cok_combat_y(combat, t1->record), 1, 0x1e))
+        return false;
+    for (unsigned i = 1; i <= game->spell_target_count; ++i) {
+        cok_character *t = game->spell_targets[i];
+        if (t == NULL) continue;
+        bool made;
+        if (!queen_save(game, t, 1, 0, &made)) return false;
+        if (!made && !cok_combat_kill(game, t, STONE, "is petrified by the gorgon's breath")) return false;
+    }
+    cok_combat_end_turn(c);
+    return true;
+}
+
+/* part 38c: the GORGON's stone breath (dqk 78e4:425b, 0xcb; ev 0x0e: the computer's fight turn, no flag test). A value
+ * of 0 does nothing (no draw, the flag never set). Else the value is spent (node->value - 1) before the aim, whether or not
+ * the breath fires. The damage type is 0 (DS:bebd) and the images flag (DS:c280) is set for the run, cleared at its end. */
+static bool gorgon_breath(cok_adventure *game, cok_effect *node, cok_character *c)
+{
+    cok_rolls *r = &game->effects.rolls;
+    if (node == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the GORGON's stone breath (dqk 78e4:425b) is run with no effect");
+        return false;
+    }
+    if (node->value == 0) return true;
+    node->value = (uint8_t)(node->value - 1);
+    r->images = 1;
+    r->damage_type = 0;
+    bool ok = gorgon_fire(game, node, c);
+    r->images = 0;
+    return ok;
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -3393,6 +3589,18 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return weapons_slayer(game, c);
     case COK_FX_QUEEN_VORPAL:
         return weapons_vorpal(game, c);
+    /* part 38d: the mending 0x3e and 0xd7, the rot 0xac, the cures back 0x6e, the water 0x95 */
+    case COK_FX_QUEEN_MENDING:
+        return timers_mending(game, c, effect);
+    case COK_FX_QUEEN_ROT:
+        return timers_rot(game, c, effect);
+    case COK_FX_QUEEN_CURES_BACK:
+        return timers_cures(game, c, removing);
+    case COK_FX_QUEEN_UNDERWATER:
+        return timers_water(game, c);
+    /* part 38c: the GORGON's stone breath (0xcb, 78e4:425b; event 0x0e) */
+    case COK_FX_QUEEN_GORGON_BREATH:
+        return gorgon_breath(game, effect, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

@@ -472,6 +472,12 @@ typedef enum {
     /* part 37i: the BEHOLDER's rays and spells (dqk 52db:4fd1, through the stub 2d99:10a3) */
     COK_FX_QUEEN_BEHOLDER,          /* 0x75 (52db:4fd1): the rays, the spells and the pick of its fight turn
                                        (event 0x0e); no flag test */
+    /* part 38a: the power-0 weapons (their items' effects, readied: queen_view.c's queen_item_power) */
+    COK_FX_QUEEN_HOOPAK,            /* 0x83 (7e76:0c28): the Hoopak's bonus and range (events 4 and 0x0a); no flag test */
+    COK_FX_QUEEN_DISRUPT,           /* 0x93 (7e76:0d36): the Mace of Disruption's doubling and kill (event 4; applied_only) */
+    COK_FX_QUEEN_DRAGONLANCE,       /* 0xc8 (7e76:0ded): the Footman's Dragonlance's damage on a dragon (event 4) */
+    COK_FX_QUEEN_DRAGON_SLAYER,     /* 0xd6 (7e76:0e24): the Dragon Slayer's damage and roll (events 4 and 0x0b) */
+    COK_FX_QUEEN_VORPAL,            /* 0x73 (7e76:0b74): the vorpal blade's beheading on a critical (event 2; applied_only) */
     /* part 38b: the worn items (0x3d, 0x59, 0x4a, 0x4e, 0x45) and the spells' guards (0x25, 0x3f, 0x78, 0x20) */
     COK_FX_QUEEN_FIRE_RESIST,       /* 0x3d (78e4:0d99): the fire damage less 2 a pass, floored at the dice; cancelled unless magic */
     COK_FX_QUEEN_DISPLACED,         /* 0x59 (78e4:12f3): the first attack in a battle misses (the attack roll 0xff) */
@@ -482,12 +488,13 @@ typedef enum {
     COK_FX_QUEEN_MINOR_GLOBE,       /* 0x3f (78e4:0e3e): a spell of level 3 or below with magic cancelled */
     COK_FX_QUEEN_TERRIFIED,         /* 0x78 (78e4:20ab): the damage 2 less (floored at 0), the attack roll 2 less; no flag test */
     COK_FX_QUEEN_DISPEL_EVIL,       /* 0x20 (7e76:028c): dispels an evil target that fails a type 4 save (queen_effect.c) */
-    /* part 38a: the power-0 weapons (their items' effects, readied: queen_view.c's queen_item_power) */
-    COK_FX_QUEEN_HOOPAK,            /* 0x83 (7e76:0c28): the Hoopak's bonus and range (events 4 and 0x0a); no flag test */
-    COK_FX_QUEEN_DISRUPT,           /* 0x93 (7e76:0d36): the Mace of Disruption's doubling and kill (event 4; applied_only) */
-    COK_FX_QUEEN_DRAGONLANCE,       /* 0xc8 (7e76:0ded): the Footman's Dragonlance's damage on a dragon (event 4) */
-    COK_FX_QUEEN_DRAGON_SLAYER,     /* 0xd6 (7e76:0e24): the Dragon Slayer's damage and roll (events 4 and 0x0b) */
-    COK_FX_QUEEN_VORPAL,            /* 0x73 (7e76:0b74): the vorpal blade's beheading on a critical (event 2; applied_only) */
+    /* part 38c: the GORGON's stone breath (dqk 78e4:425b) */
+    COK_FX_QUEEN_GORGON_BREATH,     /* 0xcb (78e4:425b): the GORGON's cone at each fight turn, a failed save kills (ev 0x0e) */
+    /* part 38d: the timers (0x3e, 0xd7, 0xac, 0x6e: flag-1 removals) and the underwater blow (0x95) */
+    COK_FX_QUEEN_MENDING,           /* 0x3e (78e4:0df6), 0xd7 (78e4:4ee7): re-added by its id's minutes, a hit point healed */
+    COK_FX_QUEEN_ROT,               /* 0xac (78e4:37aa): the rot's charisma loss, re-added while the value counts down */
+    COK_FX_QUEEN_CURES_BACK,        /* 0x6e (78e4:1b0b): the paladin's cures on a flag-1 removal only */
+    COK_FX_QUEEN_UNDERWATER,        /* 0x95 (78e4:2515): the blow's damage underwater (event 4, no flag test) */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

@@ -30,6 +30,11 @@ void cok_dark_queen_wait(cok_adventure *game, unsigned ms);
  * after a kill is not made (queen_cast.c). */
 void cok_dark_queen_speed_wait(cok_adventure *game);
 
+/* 177e:156e outside a battle: a member's say in the camp's shape (its name on row 18, the text from row 19 with the text's
+ * delay and its draws), then with wait the speed's wait (one draw) and the camp's text cleared (177e:1665). The battle's
+ * shape is cok_arena_say's (mode 5); cok_arena_say outside a battle is COK's camp say, without the Dark Queen's draws. */
+void cok_dark_queen_camp_say(cok_adventure *game, const uint8_t *c, const char *text, bool wait);
+
 /* The random scroll (6c70:1a83, 1a4e): its 17 bytes into entry, drawing from *seed (RandSeed).
  * TREASURE ITEMS' id 0xff and STOCK TREASURE's stock 0xff (part 40) make it. */
 void cok_dark_queen_random_scroll(const cok_rules *rules, uint32_t *seed,
