@@ -337,7 +337,7 @@ helpers in between. They are rough.
   | Sub-part | Ids (event lists) | Routines, bytes | Flow's fixture |
   | --- | --- | --- | --- |
   | 38a `dqk-38a-weapons`: the power-0 weapons | 0x83 (4, 0x0a), 0x93 (4), 0xc8 (4), 0xd6 (4, 0x0b), 0x73 (2) | `7e76:0c28` `0d36` `0ded` `0e24` `0b74`: 5, ~650 | BALTHIR's node (the item's effect) striking SHARKMAN 64, RED DRAGON 45, BLACK DRAGON 46, SKEL WARRIOR 24, FIRESHADOW 40 |
-  | 38b `dqk-38b-worn`: the worn items and the spells' guards | 0x3d (6, 0x0c), 0x59 (8, 0x10), 0x4a (0x12), 0x4e (none), 0x45 (1, 0x10), 0x25 (1, 0x10), 0x3f (6, 9), 0x78 (4, 0x0a), 0x20 (2, 3) | `78e4:0d99` `12f3` `10e0` `1106` `0f33` `20ab` `0e3e`, `7e76:058c` `028c`: 9, ~570 | members' nodes against SHARKMAN 64 and FIRE MINION 70 (0x20) |
+  | 38b `dqk-38b-worn`: the worn items and the spells' guards | 0x3d (6, 0x0c), 0x59 (8, 0x10), 0x4a (0x12), 0x4e (none), 0x45 (1, 0x10), 0x25 (1, 0x10), 0x3f (6, 9), 0x78 (4, 0x0a), 0x20 (2, 3) | `78e4:0d99` `12f3` `10e0` `1106` `0f33` `20ab` `0e3e`, `7e76:058c` `028c`: 9, ~570 | BALTHIR's node 1 striking FIRE MINION 2 (0x20) and SHARKMAN 2 (0x78); repo tests for the rest |
   | 38c `dqk-38c-gorgon`: the GORGON's stone breath | 0xcb (0x0e) | `78e4:425b`: 1, 513 | GORGON 20 (its 0xc3 adds 0xcb at the set-up) |
   | 38d `dqk-38d-timers`: the timers and the water | 0x3e 0xd7 0xac 0x6e (flag-1 removals), 0x95 (4) | `78e4:0df6` `4ee7` `37aa` `1b0b` `2515`: 5, ~480 | members' nodes with 1 minute (the `timer` flow's shape); underwater SHARKMAN (var 0x3c) |
   | 38e `dqk-38e-gazes`: the stoning and paralysing gazes | 0x3a 0x72 (0x0e) | `78e4:0b50` `1c12`: 2, ~960 | none: repo tests only |
@@ -462,7 +462,7 @@ From part 32 (spell band c, 2026-11-22):
   stopped. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
   35a ported 0x8a 0x8d 0x8e 0x8f 0x9e.) Parts 36a and 36c ported 0xa5 (the
   cancel, `78e4:316c`) and 0x7b (the mind guard, `78e4:20dd`, in the mages flow);
-  part 37a ported 0x4c 0x4f 0x5d. Only 0x3f (part 38) remains: 38b ports it.
+  part 37a ported 0x4c 0x4f 0x5d. Part 38b ported 0x3f (the minor globe, `78e4:0e3e`; repo tests only, no flow), so no id on event 9's list is unported now: this finding is closed.
 - **From part 36c:** the source of 0x7b is Mind Blank: spell 0x7a's record
   (DS:27e9 + 0x16 * 0x7a) has 0x7b at +0x0e, the effect the apply adds (read
   in part 38's scoping, not measured). The
