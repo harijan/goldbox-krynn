@@ -411,4 +411,9 @@ bool queen_square(cok_adventure *game, cok_character *c, bool save, bool round_e
 bool queen_cloud_lay(cok_adventure *game);
 bool queen_clouds_age(cok_adventure *game, bool dispelled);
 
+/* part 39g, the KAPAK's acid pool (queen_cloud.c, 78e4:2b7e): the pool of acid on the cell x, y for the holder c (a node of
+ * kind 0x46 first in the list, 1d6 rounds, the arena centred on c). queen_effect.c's 0x9c lays nine of them. False where
+ * the run stopped. */
+bool queen_acid_pool(cok_adventure *game, cok_character *c, int x, int y);
+
 #endif

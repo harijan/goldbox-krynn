@@ -528,6 +528,10 @@ typedef enum {
     /* part 39c: the AURAK's blast (0xa6, 78e4:317f; queen_effect.c's blast_) and zap (0xa7, 78e4:3441) */
     COK_FX_QUEEN_AURAK_BLAST,       /* 0xa6 (78e4:317f): a flag-1 removal explodes the holder (its kill) and hurts the area */
     COK_FX_QUEEN_AURAK_ZAP,         /* 0xa7 (78e4:3441): the start of the holder's turn zaps the first enemy in its area */
+    /* part 39g: the KAPAK's acid pools (0x9c, 78e4:2d38, and queen_cloud.c's pool 78e4:2b7e) and the lost weapon (0x99,
+     * 78e4:2949, the disarm); neither tests its removing flag */
+    COK_FX_QUEEN_ACID_POOLS,        /* 0x9c (78e4:2d38): a holder at 0 hit points or inactive lays acid pools round its square */
+    COK_FX_QUEEN_DISARM,            /* 0x99 (78e4:2949): a killer at distance 1 may lose the weapon it struck with */
     COK_FX_HANDLERS
 } cok_effect_handler;
 

@@ -3905,6 +3905,72 @@ static bool blast_zap(cok_adventure *game, cok_character *c)
     return true;
 }
 
+/* part 39g: the KAPAK's acid pools (0x9c, 78e4:2d38) and the lost weapon (0x99, 78e4:2949, the disarm). Neither tests its
+ * removing flag. Their stops are cited by the rows. */
+
+/* 78e4:2d38 (0x9c, the KAPAK's acid; ev 0x0d, a death): a holder at 0 hit points (+0x198) or inactive (+0x18b) lays acid pools
+ * round its square. For dx from -1 to 1 (outer), dy from -1 to 1, each cell draws 1d2 (1df9:044d, always, the centre too) and
+ * takes a pool where the draw is 1 or the cell is the centre, on the map (x 0-49, y 0-24), on open ground (the map byte's
+ * terrain costs 1). Then "dissolves into acid!" on row 10, not waited. The pools are queen_cloud.c's queen_acid_pool. */
+static bool acid_pools(cok_adventure *game, cok_character *c)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    cok_combat *combat = &game->combat;
+    if (cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) != 0 && cok_field_u8(L, c->record, COK_FIELD_ACTIVE) != 0)
+        return true;
+    int x = cok_combat_x(combat, c->record), y = cok_combat_y(combat, c->record);
+    for (int dx = -1; dx <= 1; ++dx)
+        for (int dy = -1; dy <= 1; ++dy) {
+            uint16_t draw = cok_tp_random(&game->vm.seed, 2);
+            if (draw != 1 && !(dx == 0 && dy == 0)) continue;
+            int nx = x + dx, ny = y + dy;
+            if (nx < 0 || nx >= COK_COMBAT_WIDTH || ny < 0 || ny >= COK_COMBAT_HEIGHT) continue;
+            uint8_t tile = combat->cells[ny][nx];
+            if (tile >= cok_data_count(rules->data, COK_DATA_TERRAIN, 0)) {
+                cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", "terrain past the table is read (78e4:2d38's 6197 table)");
+                return false;
+            }
+            if (cok_combat_terrain(rules, tile).cost != 1) continue;
+            if (!queen_acid_pool(game, c, nx, ny)) return false;
+        }
+    return cok_arena_say(game, c, "dissolves into acid!", 10, false);
+}
+
+/* 78e4:2949 (0x99, the disarm; ev 0x0d, a death): the struck item (07d4, the selected member k, the killer) is looked up and one
+ * d20 drawn (always). The killer's dexterity (+0x7f) less 3 (signed) above the roll returns; a spell being cast returns; no
+ * item returns; a cursed item (+0x34) returns; a pending list running (DS:b257, DS:c6f2, DS:c6f3: the throes' flags) returns.
+ * The distance from the killer to the holder (51c2:0b26) must be exactly 1, else returns. "loses his weapon" (row 10, waited),
+ * then a spiritual hammer (type 6, named 0x79) returns; else draconian_lose (78e4:4050's, which 0xbb shares). The weapon goes to
+ * the lost weapons, so a battle's end after it stops at 75cc:1297 (part 16's list). */
+static bool acid_disarm(cok_adventure *game, cok_character *c)
+{
+    enum { ACID_ITEM_TYPE = 0x28, ACID_ITEM_NAME = 0x2b, ACID_ITEM_FLAG = 0x34 };
+    cok_rolls *r = &game->effects.rolls;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    cok_combat *combat = &game->combat;
+    cok_character *k;
+    const uint8_t *m;
+    if (!struck_item(game, 0x2949, &k, &m)) return false;
+    uint8_t roll = cok_dice(&game->vm.seed, 1, 20);
+    if ((int)roll < (int)cok_field_u8_at(L, k->record, COK_FIELD_SCORE, COK_SCORE_DEXTERITY) - 3) return true;
+    if (r->spell != 0) return true;
+    if (m == NULL) return true;
+    if (m[ACID_ITEM_FLAG] != 0) return true;
+    for (unsigned j = 0; j < 3; ++j)
+        if (combat->throes_running[j]) return true;
+    char why[200] = "";
+    uint8_t d = 0;
+    if (!game->effects.distance(&game->effects, k->record, c->record, &d, why, sizeof why, game)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", why);
+        return false;
+    }
+    if (d != 1) return true;
+    if (!cok_arena_say(game, k, "loses his weapon", 10, true)) return false;
+    if (m[ACID_ITEM_TYPE] == 6 && m[ACID_ITEM_NAME] == 0x79) return true;
+    return draconian_lose(game, k, m);
+}
+
 bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok_effect *effect,
                            cok_character *c)
 {
@@ -4272,6 +4338,11 @@ bool cok_dark_queen_effect(cok_adventure *game, uint8_t kind, bool removing, cok
         return !removing || blast_explode(game, c);
     case COK_FX_QUEEN_AURAK_ZAP:
         return blast_zap(game, c);
+    /* part 39g: the KAPAK's acid pools (0x9c) and the disarm (0x99) */
+    case COK_FX_QUEEN_ACID_POOLS:
+        return acid_pools(game, c);
+    case COK_FX_QUEEN_DISARM:
+        return acid_disarm(game, c);
     default:
         cok_adventure_fail(game, COK_ECL_UNDEFINED,
                            "effect kind %u (dqk %04x) has no Dark Queen routine", kind, h->address);

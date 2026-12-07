@@ -1150,7 +1150,7 @@ static void test_magic_ids(void)
      * queen_effect.c); 38h's 0x74 (the blade by form, queen_effect.c); 38i's 0x6b (the turncoat) and 0x88 (the berserk side),
      * queen_effect.c; part 39b's 0x98 and 0xa0 (the AURAK's rising, one routine), 0xa2 (the rage) and 0xa3 (the spent
      * timer, a flag-1 removal), queen_effect.c; part 39c's 0xa6 (the AURAK's blast) and 0xa7 (the AURAK's zap),
-     * queen_effect.c. The list is in id order. */
+     * queen_effect.c; part 39g's 0x99 (the disarm) and 0x9c (the KAPAK's acid pools), queen_effect.c. The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
         {0x06, 0x78e4, 0x0184},
@@ -1233,7 +1233,9 @@ static void test_magic_ids(void)
         {0xb5, 0x78e4, 0x3baa},
         {0xb6, 0x78e4, 0x3bda}, {0xb8, 0x78e4, 0x3d76}, {0xb9, 0x78e4, 0x3e15},
         /* part 39a: the death throes, the adders of the pending lists (78e4:2b1e, 4147, 41a7; queen_lists.c) */
+        {0x99, 0x78e4, 0x2949},
         {0x9a, 0x78e4, 0x2b1e},
+        {0x9c, 0x78e4, 0x2d38},
         /* part 37g: the BLACK PUDDING's touch (78e4:3e36) and skin (78e4:4223) */
         {0xba, 0x78e4, 0x3e36},
         {0xbb, 0x78e4, 0x3f58},
