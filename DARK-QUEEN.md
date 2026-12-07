@@ -419,6 +419,17 @@ The user chose on 2026-10-26:
 
 ## Open findings
 
+From part 39d (dqk-39d-qclouds):
+
+- **The icon slots 0x98-0x9c are closed as the scratch slots.** `5045:00fb-0111`'s
+  `204c:004d(k)` for k 0x98..0x9c are the mirror and the missile frames, not cloud
+  icons: `cok_dark_queen_battle_icons` leaves them (a comment, no code). Nothing
+  reads them after the battle, so the stale scratch-slot stop in `queen_arena.c`
+  stays as it is.
+- **The DOSBox-X flow `qclouds` is not in the repo.** Stinking Cloud's lay killed
+  the box at the tail's wait twice (`OSError: [Errno 5]`); the draft is not committed.
+  The lay and the aging are repo-tested only so far (see games.md, part 39d).
+
 From part 38f (dqk-38f-touches, 2026-12-07):
 
 - **0x91 is in no event list.** Part 38's split (and this brief) put 0x91 on
