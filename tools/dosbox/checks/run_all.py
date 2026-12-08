@@ -183,7 +183,7 @@ DQK_SPLIT = {
                   "spore", "shadow", "pudding", "sea", "beholder", "worn",
                   "weapons", "timers", "gorgon", "throes", "aurak",
                   "blast",
-                  "qclouds", "qsquare",
+                  "qclouds", "qsquare", "acid",
                   # part 39f
                   "dispel_clouds"],
     "dqk_treasure": ["won", "fled", "lost", "pool", "bonus", "zero", "negative", "rest", "gentle",

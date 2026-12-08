@@ -1585,6 +1585,16 @@ static uint8_t qcloud_wall(void)
     return 0;
 }
 
+/* A terrain value whose cost is cost, its tile in the dungeon's set (below 0x1a: the arena draws it; 26's tile 0x26 is not
+ * loaded in the tests' battle, and 44 (tile 0x0c) is the first that is). */
+static uint8_t qcloud_cost(uint8_t cost)
+{
+    for (unsigned v = 1; v < cok_data_count(R->data, COK_DATA_TERRAIN, 0); ++v)
+        if (cok_combat_terrain(R, (uint8_t)v).cost == cost && cok_combat_terrain(R, (uint8_t)v).tile < 0x1a) return (uint8_t)v;
+    CHECK(!"no terrain of that cost in the table");
+    return 0;
+}
+
 /* The cell of node p's k (1-9), by the table DS:6341 and the steps. */
 static int qcloud_x(const cok_combat_cloud *p, unsigned k)
 {
@@ -11896,6 +11906,267 @@ static uint32_t breath_seed(uint8_t id, const char *word, unsigned want_b, unsig
     return 0;
 }
 
+/* Part 39g (queen_effect.c's acid_pools and acid_disarm, queen_cloud.c's queen_acid_pool): the KAPAK's acid pools 0x9c
+ * (78e4:2d38, ev 0x0d) and the lost weapon 0x99 (78e4:2949, the disarm, ev 0x0d). */
+
+struct acid_cell {
+    int x, y;
+    uint8_t age;
+};
+
+/* The pools the routine lays for a holder at x, y from seed, from the map as it is now: the cells dx outer and dy inner, each
+ * drawing 1d2 first, a pool where the draw is 1 or the cell is the centre, on the map and on cost-1 ground, with its 1d6 drawn
+ * then. Returns their count, the seed after them in *after. */
+static unsigned acid_sim(uint32_t seed, int x, int y, struct acid_cell *out, uint32_t *after)
+{
+    unsigned n = 0;
+    for (int dx = -1; dx <= 1; ++dx)
+        for (int dy = -1; dy <= 1; ++dy) {
+            uint16_t r = cok_tp_random(&seed, 2);
+            if (r != 1 && !(dx == 0 && dy == 0)) continue;
+            int nx = x + dx, ny = y + dy;
+            if (!qcloud_on_map(nx, ny) || cok_combat_terrain(R, game.combat.cells[ny][nx]).cost != 1) continue;
+            out[n].x = nx;
+            out[n].y = ny;
+            out[n].age = cok_dice(&seed, 1, 6);
+            ++n;
+        }
+    *after = seed;
+    return n;
+}
+
+/* The acid node (kind 0x46) on cell x, y, or NULL; and the count of nodes in the list. */
+static cok_combat_cloud *acid_node(int x, int y)
+{
+    for (cok_combat_cloud *p = game.combat.clouds; p != NULL; p = p->next)
+        if (p->tile == 0x46 && p->x == x && p->y == y) return p;
+    return NULL;
+}
+
+static unsigned acid_count(void)
+{
+    unsigned n = 0;
+    for (const cok_combat_cloud *p = game.combat.clouds; p != NULL; p = p->next) ++n;
+    return n;
+}
+
+/* A battle with the floor and a holder (a party record, a combatant) at x, y with its hit points and activity, and the effect id
+ * on it (0x9c or 0x99). */
+static cok_character *acid_holder(int8_t x, int8_t y, uint8_t hit_points, uint8_t active, uint8_t id)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    game.vm.mode = 5;
+    cok_character *h = record('K', 0, 0);
+    place(h, x, y);
+    cok_field_set8(R->character, h->record, COK_FIELD_HIT_POINTS, hit_points);
+    cok_field_set8(R->character, h->record, COK_FIELD_ACTIVE, active);
+    CHECK(cok_character_add_effect(h, id, 0, 0, false) != NULL);
+    b_reset();
+    return h;
+}
+
+/* 78e4:2d38 (0x9c): a holder at 0 hit points or inactive lays a pool on each cell the draws and the terrain allow, the centre
+ * always; an active holder with hit points lays none and draws nothing. Each node: the holder as caster, its cell, kind 0x46,
+ * level 0, 1d6 rounds, covered and saved as the floor (the terrain under it); the map cells 0x46; "dissolves into acid!" (no
+ * wait); the holder's own 0x9c kept. Edges: a holder in the corner (x and y off the map are skipped) and at the far corner; a
+ * wall (cost 0xff) skipped. Mutants (each caught by a seed or a holder here): the centre's draw not exempt (the centre's draw
+ * is 1 on no seed below), the cost test `<=` 1 (floor is 1: a wall is not), the hit point test alone (a holder at 0 hit
+ * points that is active lays), the map write only when covered (the floor is covered: not seen here; test_acid_pool_body
+ * covers the wall), and the centre's pool missing. */
+static void test_acid_pools(void)
+{
+    /* An active holder with hit points: nothing, no draw, no words. */
+    cok_character *h = acid_holder(10, 10, 5, 1, 0x9c);
+    game.vm.seed = 12345;
+    uint32_t keep = game.vm.seed;
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(acid_count() == 0 && game.vm.seed == keep && !LOGGED("dissolves"));
+    CHECK(cok_character_find_effect(h, 0x9c) != NULL);
+
+    /* A holder at 0 hit points, and one inactive at 5 hit points: both lay the pools the seed gives. */
+    static const struct {
+        int8_t x, y;
+        uint8_t hit_points, active;
+    } holders[] = {{10, 10, 0, 1}, {10, 10, 5, 0}, {0, 0, 0, 1}, {49, 24, 0, 1}};
+    for (size_t i = 0; i < sizeof holders / sizeof holders[0]; ++i) {
+        for (uint32_t s = 1; s <= 8; ++s) {
+            h = acid_holder(holders[i].x, holders[i].y, holders[i].hit_points, holders[i].active, 0x9c);
+            /* a wall beside the holder, on the cell (9, 9) or (x + 1, y) where the map allows: the cost test skips it */
+            int wx = holders[i].x == 0 ? 1 : holders[i].x - 1, wy = holders[i].y == 0 ? 1 : holders[i].y - 1;
+            game.combat.cells[wy][wx] = qcloud_wall();
+            /* a cost-2 cell (rough ground, not open: the test is cost == 1, not < 0xff) beside it, on the other side */
+            int cx = holders[i].x + 1 < COK_COMBAT_WIDTH ? holders[i].x + 1 : holders[i].x - 1;
+            game.combat.cells[holders[i].y][cx] = qcloud_cost(2);
+            game.vm.seed = s;
+            struct acid_cell want[9];
+            uint32_t after = 0;
+            unsigned n = acid_sim(s, holders[i].x, holders[i].y, want, &after);
+            CHECK(cok_effects_dispatch(&game.effects, h, 0x0d) && game.vm.status == COK_ECL_OK);
+            CHECK(acid_count() == n && game.vm.seed == after && LOGGED("dissolves into acid!"));
+            CHECK(acid_node(holders[i].x, holders[i].y) != NULL); /* the centre: always */
+            CHECK(cok_character_find_effect(h, 0x9c) != NULL);
+            CHECK(game.combat.cells[wy][wx] != 0x46 && game.combat.cells[holders[i].y][cx] != 0x46);
+            for (unsigned k = 0; k < n; ++k) {
+                cok_combat_cloud *p = acid_node(want[k].x, want[k].y);
+                CHECK(p != NULL && p->caster == h->record && p->level == 0 && p->age == want[k].age);
+                CHECK(p->tile == 0x46 && p->covered[1] == 1 && p->saved[1] == COK_COMBAT_FLOOR);
+                CHECK(game.combat.cells[want[k].y][want[k].x] == 0x46);
+            }
+        }
+    }
+    qcloud_reset();
+}
+
+/* A pool laid on a cell with a cloud over it keeps the terrain under the cloud (the floor), and is covered; a pool on a wall (no
+ * cloud) is not covered, keeps the wall as its saved terrain, and still takes the map cell (0x46 whether covered or not). */
+static void test_acid_pool_body(void)
+{
+    const uint8_t wall = qcloud_wall();
+    cok_character *h = acid_holder(10, 10, 0, 1, 0x9c);
+    qcloud_caster(11, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(game.combat.cells[10][11] == 0x1d);
+    game.vm.seed = 7;
+    CHECK(queen_acid_pool(&game, h, 11, 10) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *p = acid_node(11, 10);
+    CHECK(p != NULL && p->covered[1] == 1 && p->saved[1] == COK_COMBAT_FLOOR && game.combat.cells[10][11] == 0x46);
+    CHECK(p->age >= 1 && p->age <= 6 && p->level == 0 && p->caster == h->record);
+
+    game.combat.cells[9][12] = wall;
+    CHECK(queen_acid_pool(&game, h, 12, 9) && game.vm.status == COK_ECL_OK);
+    p = acid_node(12, 9);
+    CHECK(p != NULL && p->covered[1] == 0 && p->saved[1] == wall && game.combat.cells[9][12] == 0x46);
+    qcloud_reset();
+}
+
+/* Set up for the disarm: the killer a (the selected member, dexterity dex) at 5, 5, the holder t (its 0x99) at tx, 5, the
+ * battle, the seed left to the caller. */
+static void acid_disarm_setup(cok_character **a, cok_character **t, uint8_t dex, int8_t tx)
+{
+    duel_at(a, t, tx, 5);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(*t, 0x99, 0, 0, false) != NULL);
+    game.vm.character = (*a)->record;
+    set_rolls(0, 0, 0);
+    game.effects.rolls.spell = 0;
+    cok_field_set8_at(R->character, (*a)->record, COK_FIELD_SCORE, COK_SCORE_DEXTERITY, dex);
+    b_reset();
+}
+
+/* 78e4:2949 (0x99): one d20 always; the killer's dexterity less 3 above it or equal loses; a spell, no weapon, a cursed weapon,
+ * a pending list running and a distance other than 1 keep it (after the d20 only: the distance keeps with no words); "loses his
+ * weapon" (waited: one draw more) and the weapon unreadied, copied to the lost weapons with its owner, removed, slot 0 cleared;
+ * a spiritual hammer (type 6, named 0x79) is said and kept. Mutants: the dexterity without the 3 (a d20 of 7 at dex 10 loses),
+ * the distance `<= 1` (distance 2 keeps), the pending flags not read (a running list keeps), the dexterity without the 3 (see
+ * above). */
+static void test_acid_disarm(void)
+{
+    cok_character *a, *t;
+    /* the d20 of 7 at dexterity 10 (10 - 3): loses */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    uint8_t before[COK_ITEM_SIZE];
+    memcpy(before, a->items[0], sizeof before);
+    before[0x32] = 0;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 7});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&want, 1000);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("loses his weapon") && game.vm.seed == want);
+    CHECK(a->item_count == 0 && a->slots[0] == 0);
+    CHECK(game.lost_weapon_count == 1 && game.lost_weapons[0].owner == a->record);
+    CHECK(memcmp(game.lost_weapons[0].item, before, sizeof before) == 0);
+    dr_end();
+
+    /* a d20 of 6 at dexterity 10: keeps, one draw, nothing said */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 6});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1 && game.lost_weapon_count == 0);
+    dr_end();
+
+    /* a spell being cast: one draw, nothing */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.effects.rolls.spell = 0x20;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+    dr_end();
+
+    /* no weapon: one draw, nothing */
+    acid_disarm_setup(&a, &t, 10, 6);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want);
+    dr_end();
+
+    /* a cursed weapon (+0x34): one draw, nothing */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 0x12, 0, 1, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+    dr_end();
+
+    /* a pending list running (each of the three flags, DS:b257, c6f2, c6f3): one draw, nothing */
+    for (unsigned j = 0; j < 3; ++j) {
+        acid_disarm_setup(&a, &t, 10, 6);
+        dr_weapon(a, 0x12, 0, 0, 0);
+        game.combat.throes_running[j] = true;
+        game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+        want = after_draws(game.vm.seed, 1, 20);
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+        CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+        game.combat.throes_running[j] = false;
+        dr_end();
+    }
+
+    /* distance 0 (the holder on the killer's cell, not reachable in play): the d20 drawn, no words, nothing lost */
+    acid_disarm_setup(&a, &t, 10, 5);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+    dr_end();
+
+    /* distance 2: the d20 drawn, no words, nothing lost */
+    acid_disarm_setup(&a, &t, 10, 7);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+    dr_end();
+
+    /* a spiritual hammer (type 6, named 0x79): said, the d20 and the wait drawn, kept */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 6, 0, 0, 0x79);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&want, 1000);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("loses his weapon") && game.vm.seed == want);
+    CHECK(a->item_count == 1 && a->slots[0] == 1 && game.lost_weapon_count == 0);
+    dr_end();
+}
+
 /* Round 0, the RED DRAGON (0x54) at value 0xff: round 0 sets the count to 3 and the breath takes one (2 left). b's save
  * made takes half of d's 6 (3 hit points), c's failed takes all 6, both saves of type 3. The turn ends (initiative 0),
  * the images flag is clear, and the seed is the aim's draws then the two saves'. */
@@ -18863,6 +19134,10 @@ int main(void)
     test_draconians_grip_negative();
     test_draconians_venom();
     test_draconians_stops();
+    /* part 39g: the acid pools (0x9c) and the disarm (0x99) */
+    test_acid_pools();
+    test_acid_pool_body();
+    test_acid_disarm();
     test_breath_cone_fire();
     test_breath_cone_value();
     test_breath_cone_side();

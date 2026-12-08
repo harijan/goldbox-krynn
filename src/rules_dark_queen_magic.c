@@ -533,10 +533,10 @@ const cok_rules_effect cok_dark_queen_effect_handlers[0xe6] = {
      * applied_only. */
     [0x97] = {0x259d, COK_FX_QUEEN_AURAK},
     [0x98] = {0x287d, COK_FX_QUEEN_AURAK_RISES}, /* 78e4:287d: the AURAK goes mad and is put back (queen_effect.c); events 0x0d, 0x0e */
-    [0x99] = {0x2949, COK_FX_MISSING, "dqk 78e4:2949"},
+    [0x99] = {0x2949, COK_FX_QUEEN_DISARM}, /* 78e4:2949: the killer at distance 1 may lose its weapon (queen_effect.c, part 39g) */
     [0x9a] = {0x2b1e, COK_FX_QUEEN_THROES}, /* 78e4:2b1e: the BOZAK's death adds it to the pending list 0 (queen_lists.c, part 39a) */
     [0x9b] = {0x213a, COK_FX_QUEEN_PARALYZE}, /* 78e4:213a: 0x84's routine */
-    [0x9c] = {0x2d38, COK_FX_MISSING, "dqk 78e4:2d38"},
+    [0x9c] = {0x2d38, COK_FX_QUEEN_ACID_POOLS}, /* 78e4:2d38: the KAPAK's acid pools (queen_effect.c, part 39g) */
     [0x9d] = {0}, /* no store fills it */
     [0x9e] = {0x2e53, COK_FX_CANCEL, NULL, 0x34}, /* 78e4:2e53 cancels 0x34 (00a1), no flag test: the same as 24dd */
     [0x9f] = {0x4f2f, COK_FX_NOTHING}, /* does nothing: retf */

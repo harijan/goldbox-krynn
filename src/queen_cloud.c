@@ -341,3 +341,47 @@ bool queen_square(cok_adventure *game, cok_character *c, bool save, bool round_e
     if (!ok) return false;
     return !acid || qsquare_acid(game, c);
 }
+
+/* part 39g: the KAPAK's acid pool of one cell (78e4:2b7e, from 0x9c's nine cells: queen_effect.c's acid_pools). A node of
+ * kind 0x46 for the holder c goes first in the list (DS:c2d6), its rounds 1d6 (the draw comes before the cell's reads),
+ * its level 0. Cell 1 is the cell x, y: its terrain under it (cok_cloud_under) is saved, and it is covered unless that is 0
+ * or a wall (cost 0xff). The map cell takes 0x46 whether covered or not (the covered write in the original is the same
+ * byte). The arena is centred on c (forced, margin 8): the original's last call, once per pool. No text. */
+bool queen_acid_pool(cok_adventure *game, cok_character *c, int x, int y)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_combat *combat = &game->combat;
+    /* 1df9:02fc takes the node from the pool of 0x46 slots, as queen_cloud_lay's check says: 0x9c's nine pools may run it out. */
+    unsigned used = 0;
+    for (const cok_combat_cloud *q = combat->clouds; q != NULL; q = q->next) ++used;
+    if (used >= QCLOUD_POOL)
+        return qcloud_undefined(game, "an acid pool laid with the pool's 0x46 nodes in use: 1df9:02fc gives NULL and 78e4:2b7e "
+                                      "writes the node at 0000:0000");
+    cok_combat_cloud *p = calloc(1, sizeof *p);
+    if (p == NULL) return qcloud_undefined(game, "out of memory laying an acid pool");
+    p->caster = c->record;
+    p->x = (int8_t)x;
+    p->y = (int8_t)y;
+    p->tile = QCLOUD_POOL;
+    p->level = 0;
+    p->age = cok_dice(&game->vm.seed, 1, 6);
+    uint8_t terrain = combat->cells[y][x];
+    if (terrain >= cok_data_count(rules->data, COK_DATA_TERRAIN, 0)) {
+        free(p);
+        return qcloud_undefined(game, "terrain past the table is read (78e4:2b7e's 6197 table)");
+    }
+    uint8_t under = cok_cloud_under(game, (int8_t)x, (int8_t)y, terrain);
+    if (under != 0 && under >= cok_data_count(rules->data, COK_DATA_TERRAIN, 0)) {
+        free(p);
+        return qcloud_undefined(game, "terrain past the table is read under an acid pool (78e4:2b7e's 6197 table)");
+    }
+    p->covered[1] = under != 0 && cok_combat_terrain(rules, under).cost < 0xff;
+    p->saved[1] = under;
+    if (!qcloud_set(game, x, y, QCLOUD_POOL)) {
+        free(p);
+        return false;
+    }
+    p->next = combat->clouds;
+    combat->clouds = p;
+    return cok_arena_centre(game, cok_combat_x(combat, c->record), cok_combat_y(combat, c->record), 0xff, 8);
+}
