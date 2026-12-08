@@ -396,7 +396,7 @@ From part 37f (the GAS SPORE, 2026-12-06):
 From part 36d (the draconians' grip and venom, 2026-12-06):
 
 - **The grip's loss is unmeasured in DOSBox-X.** The repo tests (`test_draconians_grip_lose`) cover it, and the flow `draconians` measures the keep (the d20 below dex - 3, TIMASALIN's weapon kept). A fixture for a real loss (ROARK's dexterity unchanged, another attacker, or the real ENCHANTED BAAZ 87 struck by BALTHIR on the open ground) was not tried.
-- **A won battle after a loss stops at `75cc:1297`** (`dark_queen.c`: "dqk 75cc:1297 (a weapon lost in combat goes back)", part 16's list). A grip that takes a weapon leaves it in `game->lost_weapons`, and the battle's end then stops; no flow reaches that end, so the stop is only seen in the repo tests (`test_monster.c`).
+- **A won battle after a loss stops at `75cc:1297`** (`dark_queen.c`: "dqk 75cc:1297 (a weapon lost in combat goes back)", part 16's list). A grip that takes a weapon leaves it in `game->lost_weapons`, and the battle's end then stops; no flow reaches that end, so the stop is only seen in the repo tests (`test_monster.c`). Part 39g's disarm (0x99, `78e4:2949`, `acid_disarm` in `queen_effect.c`) is a second way in: it takes the weapon through `draconian_lose` too. Its flow `acid` measures a loss (`lost`, `checks.md`) but not the won battle's end, so the stop stays seen only in the repo tests.
 - **The venom's failed save** (3d6 drawn and never read, then the holder's paralysis on its target) is in the repo tests only: the shipped fixtures' save is made.
 
 ## Size
@@ -419,6 +419,35 @@ The user chose on 2026-10-26:
 
 ## Open findings
 
+From part 39e (dqk-39e-qsquare):
+
+- **Closed (fixed in e01154b): the round's start ignores Dark Queen's clouds.** round.c's `cok_combat_round_start` now takes the cloud from the footprint's marks (`cok_combat_marks`, as 52db:0004 does) under `may_use_needs_no_cloud`, so a record in her cloud at a round's start no longer keeps may cast and may use, and the qsquare round-two menus agree.
+- **The minor globe does not stop Blade Barrier.** The brief's 0x3f guard on
+  the square's event 9 cancels magic of level 3 and below only; Blade Barrier is
+  level 6, so only the greater globe (0x28, below 8) zeroes the cut.
+- 39d's open "combatant dedupe" (7fd8:0b0e) is now tested (`test_qsquare_occupant`).
+
+From part 39d (dqk-39d-qclouds):
+
+- **The icon slots 0x98-0x9c are closed as the scratch slots.** `5045:00fb-0111`'s
+  `204c:004d(k)` for k 0x98..0x9c are the mirror and the missile frames, not cloud
+  icons: `cok_dark_queen_battle_icons` leaves them (a comment, no code). Nothing
+  reads them after the battle, so the stale scratch-slot stop in `queen_arena.c`
+  stays as it is.
+- **The cloud spells' "box deaths" were the harness, not the original.** The two
+  scoping probes and the implementer's two drafts ended with `OSError: [Errno 5]`
+  because each waited for a trap that its keys never reached (Stinking Cloud's
+  cursor left the spell's range of 3, so Manual offered no Target and T did nothing;
+  Cloud Kill and Blade Barrier begin casting at C, C, so their Aim comes at a later
+  turn), and DOSBox-X's `-time-limit` (cokbox's `timeout`, counted in the game's
+  seconds: about seven times the host's in a turbo box) ended the box with status 0
+  first. The original lays and ages all three (flow `qclouds`, AGREES). `Box.read`
+  now raises a BoxError naming the ended box and its time limit.
+- **The cloud pool holds 0x46 nodes.** `1df9:02fc` takes a node from DS:b3d4
+  (649e:00a0(0x46), set at the start); with all in use it gives NULL and the lay
+  writes the node over the interrupt table at 0000:0000. The port stops there
+  (undefined); unreached in play.
+
 From part 38f (dqk-38f-touches, 2026-12-07):
 
 - **0x91 is in no event list.** Part 38's split (and this brief) put 0x91 on
@@ -433,7 +462,7 @@ From part 37h (dqk-37h-sea, 2026-12-06):
 
 - **0xd4 is looked for on the attacker's target** (148f:0742): 0512's events 2 and 3 pass 0369 the address of the attacker's combat target (+0x40, then +0x0b) for 0xd4 alone, so the acid runs when a blow strikes a GIANT ANEMONE, on the striker (0369 passes DS:ad67, which 52db:18d6 sets to the attacker): BALTHIR's strike at ANEMONE 2 does 7, then "is squirted by anemone's acid!" and 3d4 = 9 "from Acid" on him (measured with traps at 78e4:4e63 and 4e97, DS:ad67 BALTHIR; the sting 0xd3 does not run there). The port's `effect.c` (`acting_holder`, under the rules' `acting_id`, which only the Dark Queen sets) now does the same; the flow `sea` agrees (13 draws). The sting 0xd3 runs on the ANEMONE's own blows, at its combat target (the flow's sting case agrees: two stings on BALTHIR).
 - **The stun's value 6** at the flow's 3 E is not the EYE's ray: it is the EYE's own Hold Person (0x17, round 1), whose node value is the caster level (849a:1e0d), as band c1's [0x34, 14, 10, 0] is BALTHIR's level 10. The ray (0xd1) never fires in that fight (its aim is not done at either EYE's turns, in both): it is repo-tested only.
-- **148f:16b4** (the unported trap routine) also writes the damage type 0x100, as the acid does: when it is ported, use `queen_cast_damage_typed` (queen_cast.c) for its text, not the byte.
+- **148f:16b4** is the square test's acid (12ab's last branch), closed by part 39e: `queen_square`'s acid uses `queen_cast_damage_typed` (type 0x100, the byte 0).
 
 Things the step 4 reviews found that no part has taken yet, each with the part
 that should pick it up. Planned stops (cited in the code) are not repeated
@@ -495,12 +524,16 @@ From part 32 (spell band c, 2026-11-22):
   reached in real play: 0x38 appends its 0x19 at the end of the chain, so
   Dispel on a holder whose chain ends [.., 0x38, 0x19] stops. If a play-through
   meets it, measure the original before changing the stop.
-- **Dispel Magic's clouds** (part 39f): besides the cited `7fd8:12cc`, `10d9`
-  reads `DS:c7e5` stale when the caster's level is below the cloud's.
-  Its writers are Enlarge (`7fd8:02fd`), Sleep (`061c`), Dispel's own
-  loop over the targets' effects (`11b7`, the same cast) and Death Spell
-  (`3140`). `queen_band_c.c` keeps the loop's value as an unused local
-  `stale`.
+- **Dispel Magic's clouds** (part 39f): ported (`queen_band_c.c`'s
+  `dispel_clouds`, flow `dispel_clouds`); the stop `7fd8:12cc` is gone.
+  What remains: `10d9` reads `DS:c7e5` when the caster's level is below the
+  cloud's. When this cast's targets' loop tried an effect (`11b7`, the
+  port's `stale`) that is exact; when it tried none, the byte is what an
+  earlier spell left (Enlarge `7fd8:02fd`, Sleep `061c`, Death Spell
+  `3140`; not in a saved game, 0 at the start), and the port stops,
+  undefined and cited (decision 4). Keeping the byte game-wide would remove
+  the stop (four writers). Not measured: the flow's caster is above the
+  cloud's level.
 - **Event 9's list** holds 0x3f 0x4c 0x4f 0x5d, whose rows were
   still `COK_FX_MISSING`, so a Haste, Slow or other event-9 target holding one
   stopped. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part

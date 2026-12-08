@@ -26,7 +26,10 @@ goes on where it was saved). It starts its own `Xvfb` and `dosbox-x`
 (core normal, `cycles=fixed 20000`, no EMS, XMS or UMBs, `nosound` unless
 recording), runs `HOOK.COM`, then `START.EXE` with the arguments given
 (`Woof`, `x Helm`), and kills both when it ends, after `timeout` seconds
-at most whatever the game does (`-time-limit` too). `pre_commands` are DOS
+at most whatever the game does (`-time-limit` too: DOSBox-X counts those in
+the game's seconds, so a turbo box reaches them several times sooner by the
+host's clock, 60 in about 8; it then ends with status 0, and a read of its
+memory raises BoxError saying so). `pre_commands` are DOS
 commands the autoexec runs in `C:\COK` before `START.EXE` (`ATTRIB +H
 KRYNN.CFG`), `files` more files written there, `mapper` a mapper file's
 text in place of DOSBox-X's default bindings. Under a heavy load DOSBox-X's

@@ -390,8 +390,9 @@ static void test_stuck(void)
     battle_clear();
 }
 
-/* 5bb8:06b0's square (148f:12ab(c, 0, 0)): a cloud of kind 0x1b, 0x1c or 0x1d, or acid, stops at a
- * step (cited); at the round's end (148f:12ab(rec, 0, 1)) kind 0x1d does not, and the rest do. */
+/* 5bb8:06b0's square (148f:12ab(c, 0, 0)) and the round's end (148f:12ab(rec, 0, 1)), part 39e's port: a cloud of kind 0x1b,
+ * 0x1c or 0x1d, or acid, runs its branch at a step and at the round's end, and kind 0x1d does nothing at the round's end.
+ * No stop is cited at 148f:12ab any more (the branches' own results are test_queen_fight.c's). */
 static void test_square(void)
 {
     static const uint8_t cells[] = {0x1b, 0x1c, 0x1d, 0x46};
@@ -400,14 +401,17 @@ static void test_square(void)
         cok_character *m = record('M', 1, 0);
         place(m, 10, 10);
         game.combat.cells[10][10] = cells[i];
-        CHECK(!cok_round_square(&game, m, false, false) && game.vm.status == COK_ECL_UNPORTED &&
-              strstr(game.error, "148f:12ab") != NULL);
-        game.vm.status = COK_ECL_OK;
         game.error[0] = '\0';
-        bool stops = cells[i] != 0x1d;
-        CHECK(cok_round_square(&game, m, false, true) == !stops &&
-              game.vm.status == (stops ? COK_ECL_UNPORTED : COK_ECL_OK));
+        (void)cok_round_square(&game, m, false, false);
+        CHECK(strstr(game.error, "148f:12ab") == NULL);
         game.vm.status = COK_ECL_OK;
+        game.vm.abort = false;
+        game.error[0] = '\0';
+        bool done = cok_round_square(&game, m, false, true);
+        CHECK(strstr(game.error, "148f:12ab") == NULL);
+        if (cells[i] == 0x1d) CHECK(done && game.vm.status == COK_ECL_OK);
+        game.vm.status = COK_ECL_OK;
+        game.vm.abort = false;
         game.error[0] = '\0';
     }
     battle_clear();

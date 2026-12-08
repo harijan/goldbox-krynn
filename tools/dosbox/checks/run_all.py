@@ -182,7 +182,10 @@ DQK_SPLIT = {
                   "engulf", "golem_fire", "draconians", "greenfire", "breath_cone", "breath_bolt", "resist", "spiders",
                   "spore", "shadow", "pudding", "sea", "beholder", "worn",
                   "weapons", "timers", "gorgon", "throes", "aurak",
-                  "blast"],
+                  "blast",
+                  "qclouds", "qsquare", "acid",
+                  # part 39f
+                  "dispel_clouds"],
     "dqk_treasure": ["won", "fled", "lost", "pool", "bonus", "zero", "negative", "rest", "gentle",
                      "fledmix", "enemy", "enemyout", "enemyhigh", "take", "share", "gather", "overload",
                      "takeall", "items", "takeitems", "takeboth", "lost9"],

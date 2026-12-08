@@ -577,7 +577,8 @@ class Box:
     Pascal's RandSeed, set as the game first waits for a key (the title's
     first picture), after startup's Randomize. wav: a path to record the
     sound to (F12+W), from start to close.
-    timeout: seconds before the run is killed, whatever it is doing.
+    timeout: seconds before the run is killed, whatever it is doing (DOSBox-X's
+    -time-limit: the game's seconds, which turbo runs several times faster).
     pre_commands: DOS commands the autoexec runs in C:\\COK before START.EXE
     (e.g. "ATTRIB +H KRYNN.CFG"); files: {name: bytes} written into C:\\COK.
     mapper: a mapper file's text (e.g. `jaxis_0_0- "key 4"` binds the A key's
@@ -963,9 +964,31 @@ class Box:
     # -------------------------------------------------- memory
 
     def read(self, addr, size):
-        """SIZE bytes of the guest's memory from linear address ADDR."""
-        self._mem.seek(self.base + addr)
-        return self._mem.read(size)
+        """SIZE bytes of the guest's memory from linear address ADDR. BoxError (_gone) once DOSBox-X has ended."""
+        try:
+            self._mem.seek(self.base + addr)
+            data = self._mem.read(size)
+        except OSError as e:
+            raise self._gone(e) from e
+        if len(data) != size:
+            raise self._gone(f"{len(data)} bytes read of {size}")
+        return data
+
+    def _gone(self, why):
+        """The error for a read of the guest's memory after DOSBox-X ended (the read fails with EIO or comes back short):
+        DOSBox-X's status, and the time limit the box was given. -time-limit counts the game's seconds (PIC ticks), not the
+        host's: a turbo box reaches TIMEOUT several times faster (60 game seconds in about 8 host seconds, measured 2026-12-07),
+        so a flow left waiting for a trap the game never reaches ends there, status 0, with no quit to DOS."""
+        status = self.dosbox.poll() if self.dosbox is not None else None
+        if status is None and self.dosbox is not None:
+            try:
+                status = self.dosbox.wait(2)
+            except subprocess.TimeoutExpired:
+                status = None
+        state = "still running" if status is None else f"ended, status {status}"
+        return BoxError(f"the guest's memory cannot be read ({why}); DOSBox-X {state}; its -time-limit is {int(self.timeout)} "
+                        f"s of the game's time{', turbo' if self.turbo else ''} (a wait for a trap the game never reaches "
+                        f"ends there)")
 
     def write(self, addr, data):
         self._mem.seek(self.base + addr)

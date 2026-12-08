@@ -12,6 +12,7 @@
 #include "data.h"
 #include "dark_queen.h"
 #include "ecl.h"
+#include "effect.h"
 #include "party.h"
 #include "queen.h"
 #include "queen_levels.h"
@@ -1566,6 +1567,640 @@ static void test_under_cloud(void)
     battle_clear();
 }
 
+/* battle_clear with the clouds freed (the lists are the battle's; battle_clear leaves them). */
+static void qcloud_reset(void)
+{
+    cok_cloud_free(&game.combat);
+    battle_clear();
+}
+
+/* Part 39d (queen_cloud.c): the cloud spells' lay (queen_cloud_lay, 7fd8:09c4) and the aging of combat->clouds
+ * (queen_clouds_age, 148f:2817 and its 2766 re-lay), with Dark Queen's kinds (0x1d, 0x1c, 0x1b). The map is the battle's floor;
+ * the caster is not a combatant unless a test places it (a combatant on a cell goes to the square test, which stops). */
+static uint8_t qcloud_wall(void)
+{
+    for (unsigned v = 1; v < cok_data_count(R->data, COK_DATA_TERRAIN, 0); ++v)
+        if (cok_combat_terrain(R, (uint8_t)v).cost == 0xff) return (uint8_t)v;
+    CHECK(!"no wall terrain in the table");
+    return 0;
+}
+
+/* A terrain value whose cost is cost, its tile in the dungeon's set (below 0x1a: the arena draws it; 26's tile 0x26 is not
+ * loaded in the tests' battle, and 44 (tile 0x0c) is the first that is). */
+static uint8_t qcloud_cost(uint8_t cost)
+{
+    for (unsigned v = 1; v < cok_data_count(R->data, COK_DATA_TERRAIN, 0); ++v)
+        if (cok_combat_terrain(R, (uint8_t)v).cost == cost && cok_combat_terrain(R, (uint8_t)v).tile < 0x1a) return (uint8_t)v;
+    CHECK(!"no terrain of that cost in the table");
+    return 0;
+}
+
+/* The cell of node p's k (1-9), by the table DS:6341 and the steps. */
+static int qcloud_x(const cok_combat_cloud *p, unsigned k)
+{
+    return p->x + cok_step_x[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, k)];
+}
+
+static int qcloud_y(const cok_combat_cloud *p, unsigned k)
+{
+    return p->y + cok_step_y[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, k)];
+}
+
+static bool qcloud_on_map(int x, int y)
+{
+    return x >= 0 && x < COK_COMBAT_WIDTH && y >= 0 && y < COK_COMBAT_HEIGHT;
+}
+
+/* A caster record (not a combatant) with the spell's cell at x, y and the spell cast. */
+static cok_character *qcloud_caster(int8_t x, int8_t y, uint8_t spell)
+{
+    cok_character *a = record('A', 0, 0);
+    game.vm.character = a->record;
+    game.spell_x = x;
+    game.spell_y = y;
+    game.effects.rolls.spell = spell;
+    return a;
+}
+
+static unsigned qcloud_count(const char *text)
+{
+    unsigned n = 0;
+    for (const char *p = log_text; (p = strstr(p, text)) != NULL; p += strlen(text)) ++n;
+    return n;
+}
+
+/* 7fd8:09c4 for Stinking Cloud (4 cells, 0x1d), Cloud Kill (9, 0x1c) and Blade Barrier (4, 0x1b, rounds three times the level):
+ * the node first in the list, its caster, cell, level and rounds; each cell on the map covered and laid, the terrain under it
+ * kept (floor), the cells 5-9 of the others not; off the map (x 50 or -1) not covered; a wall kept, not covered; a body's cell
+ * kept as the body's cell says; a second cloud over the first keeps the terrain under the first (not its kind) and goes first. */
+static void test_qcloud_lay(void)
+{
+    const uint8_t wall = qcloud_wall();
+    static const struct {
+        uint8_t spell, tile, cells;
+    } kinds[] = {{0x22, 0x1d, 4}, {0x5b, 0x1c, 9}, {0x65, 0x1b, 4}};
+    for (size_t i = 0; i < sizeof kinds / sizeof kinds[0]; ++i) {
+        qcloud_reset();
+        game.combat.active = true;
+        cok_character *a = qcloud_caster(10, 10, kinds[i].spell);
+        uint8_t lv = 0;
+        CHECK(queen_spell_level(&game, kinds[i].spell, true, &lv));
+        CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+        cok_combat_cloud *p = game.combat.clouds;
+        CHECK(p != NULL && p->next == NULL && p->caster == a->record && p->x == 10 && p->y == 10);
+        CHECK(p->level == lv && p->tile == kinds[i].tile);
+        CHECK(p->age == (kinds[i].spell == 0x65 ? (uint8_t)(lv * 3) : lv));
+        for (unsigned k = 1; k <= 9; ++k) {
+            int x = qcloud_x(p, k), y = qcloud_y(p, k);
+            bool laid = k <= kinds[i].cells && qcloud_on_map(x, y);
+            CHECK(p->covered[k] == laid);
+            if (k <= kinds[i].cells && qcloud_on_map(x, y)) {
+                CHECK(p->saved[k] == COK_COMBAT_FLOOR && game.combat.cells[y][x] == kinds[i].tile);
+            } else if (qcloud_on_map(x, y)) {
+                CHECK(game.combat.cells[y][x] == COK_COMBAT_FLOOR); /* not laid */
+            }
+        }
+        qcloud_reset();
+    }
+    /* The edge: Cloud Kill at x 49 (the east cells are past the map's 50 columns) and at x 0 (the west cells are -1). */
+    qcloud_reset();
+    game.combat.active = true;
+    qcloud_caster(49, 10, 0x5b);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *p = game.combat.clouds;
+    CHECK(p != NULL && p->x == 49);
+    for (unsigned k = 1; k <= 9; ++k)
+        CHECK(p->covered[k] == qcloud_on_map(qcloud_x(p, k), qcloud_y(p, k)));
+    CHECK(!p->covered[2] && !p->covered[3] && p->covered[1]);
+    qcloud_reset();
+    game.combat.active = true;
+    qcloud_caster(0, 10, 0x5b);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    p = game.combat.clouds;
+    for (unsigned k = 1; k <= 9; ++k)
+        CHECK(p->covered[k] == qcloud_on_map(qcloud_x(p, k), qcloud_y(p, k)));
+    qcloud_reset();
+    /* A wall (cost 0xff) on cell 2 (Stinking Cloud's east cell): kept, not covered, the map keeps the wall. */
+    game.combat.active = true;
+    game.combat.cells[10][11] = wall;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    p = game.combat.clouds;
+    CHECK(!p->covered[2] && p->saved[2] == wall && game.combat.cells[10][11] == wall && p->covered[1]);
+    qcloud_reset();
+    /* A body's cell (cell 4, south: 10, 11) with the body's cell floor: the terrain kept is the body's (cok_cloud_under). */
+    game.combat.active = true;
+    game.combat.cells[11][10] = COK_COMBAT_BODY;
+    game.combat.body[0].character = game.party.count > 0 ? game.party.members[0] : NULL;
+    game.combat.body[0].x = 10;
+    game.combat.body[0].y = 11;
+    game.combat.body[0].cell = COK_COMBAT_FLOOR;
+    game.combat.bodies = 1;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    p = game.combat.clouds;
+    CHECK(p->covered[4] && p->saved[4] == COK_COMBAT_FLOOR && game.combat.cells[11][10] == 0x1d);
+    qcloud_reset();
+    /* Over the first: the second's saved terrain for the shared cells is the first's kept floor, and the second is the head. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *first = game.combat.clouds;
+    qcloud_caster(11, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *second = game.combat.clouds;
+    CHECK(second != first && second->next == first && first->next == NULL);
+    CHECK(second->saved[1] == COK_COMBAT_FLOOR && second->covered[1]);
+    CHECK(game.combat.cells[10][11] == 0x1d);
+    qcloud_reset();
+}
+
+/* Part 39e (queen_cloud.c's queen_square, 148f:12ab, and queen_effect.c's cough, 7e76:01fb). A pinned d20 decides the saves:
+ * a 20 saves and a 1 fails (queen_save), whatever the bonuses; 13 with a saving throw of type 0 at 10 is a save at bonus 0
+ * and a failure at -4. */
+static uint32_t qsquare_seed(unsigned d20)
+{
+    const unsigned dice[] = {20, d20, d20};
+    return seed_from(1, dice);
+}
+
+/* A fresh battle (the clouds freed, the party freed by battle_clear), in mode 5 (the battle's). */
+static void qsquare_fresh(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    game.effects.in_battle = true; /* the held and the other battle-only effects (cok_effects) */
+    game.vm.mode = 5;
+    game.error[0] = '\0';
+    game.vm.status = COK_ECL_OK;
+    game.vm.abort = false;
+    log_text[0] = '\0';
+}
+
+/* A party member on the battle's map at x, y with footprint size, active, with its may-use and may-cast set and 100 hit points. */
+static cok_character *qsquare_member(int8_t x, int8_t y, uint8_t size)
+{
+    cok_character *m = record('S', 0, 0);
+    cok_field_set8(R->character, m->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, m->record, COK_FIELD_HIT_POINTS, 100);
+    place_sized(m, x, y, size);
+    m->combat->may_use = 1;
+    m->combat->may_cast = 1;
+    return m;
+}
+
+/* 148f:12ab on the stinking cloud: the made save ("starts to cough", 0x1e, its handler: "is coughing", the item and spell
+ * uses off, -2 armour), the failed one (0x1f, held), a spell being cast lost, undead, held 0x1f or 0x8f, +0xc8 bits 0x18,
+ * the round's end, and the selected member kept. */
+static void test_qsquare_stinking(void)
+{
+    const cok_character_layout *L = R->character;
+    char err[300];
+    qsquare_fresh();
+    cok_character *a = qsquare_member(10, 10, 1);
+    cok_character *b = qsquare_member(3, 3, 1);
+    game.combat.cells[10][10] = 0x1d;
+    CHECK(cok_character_stats(a, R, &game.item_types, err, sizeof err));
+    uint8_t ac = cok_field_u8(L, a->record, COK_FIELD_AC), behind = cok_field_u8(L, a->record, COK_FIELD_AC_BEHIND);
+    game.vm.character = b->record;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, a, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("starts to cough") && !LOGGED("chokes and gags") && LOGGED("is coughing"));
+    CHECK(cok_character_find_effect(a, 0x1e) != NULL && cok_character_find_effect(a, 0x1f) == NULL);
+    CHECK(a->combat->may_use == 0 && a->combat->may_cast == 0);
+    CHECK(cok_field_u8(L, a->record, COK_FIELD_AC) == (uint8_t)(ac - 2));
+    CHECK(cok_field_u8(L, a->record, COK_FIELD_AC_BEHIND) == (uint8_t)(behind - 2));
+    CHECK(game.vm.character == b->record && game.effects.rolls.damage_type == 8);
+    /* A member casting a spell: "lost a spell", the spell forgotten and the turn ended (after the cough). */
+    qsquare_fresh();
+    a = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1d;
+    a->combat->spell = 0x5b;
+    a->combat->initiative = 5;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, a, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("starts to cough") && LOGGED("lost a spell"));
+    CHECK(a->combat->spell == 0 && a->combat->initiative == 0);
+    /* The save failed: "chokes and gags from nausea", 0x1f held and not the cough. */
+    qsquare_fresh();
+    cok_character *f = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1d;
+    game.vm.seed = qsquare_seed(1);
+    CHECK(queen_square(&game, f, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("chokes and gags from nausea") && !LOGGED("starts to cough"));
+    CHECK(cok_character_find_effect(f, 0x1f) != NULL && cok_character_find_effect(f, 0x1e) == NULL);
+    CHECK(f->combat->may_use == 1 && f->combat->may_cast == 1);
+    /* Nothing: undead (the word +0x5c), holding 0x1f or 0x8f, +0xc8 with 0x08 or 0x10 (the 0x18 bits). */
+    cok_character *u;
+    const unsigned skip[] = {1, 2, 3, 4, 5};
+    for (unsigned n = 0; n < sizeof skip / sizeof skip[0]; ++n) {
+        qsquare_fresh();
+        u = qsquare_member(10, 10, 1);
+        game.combat.cells[10][10] = 0x1d;
+        game.vm.seed = qsquare_seed(20);
+        if (n == 0) cok_field_set8(R->character, u->record, COK_FIELD_UNDEAD, 1);
+        if (n == 1) CHECK(queen_add_raw(&game, u, 0x1f, 0, 0xff, false));
+        if (n == 2) CHECK(queen_add_raw(&game, u, 0x8f, 0, 0xff, false));
+        if (n == 3) cok_field_set8_at(R->character, u->record, COK_FIELD_CREATURE_FLAGS, 1, 0x08);
+        if (n == 4) cok_field_set8_at(R->character, u->record, COK_FIELD_CREATURE_FLAGS, 1, 0x10);
+        CHECK(queen_square(&game, u, false, false) && game.vm.status == COK_ECL_OK);
+        CHECK(!LOGGED("starts to cough") && !LOGGED("chokes and gags"));
+        CHECK(cok_character_find_effect(u, 0x1e) == NULL && game.effects.rolls.damage_type == 8);
+    }
+    /* At the round's end the stinking cloud does nothing (12f0-12fc). */
+    qsquare_fresh();
+    u = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1d;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, u, false, true) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("starts to cough") && cok_character_find_effect(u, 0x1e) == NULL);
+    qsquare_fresh();
+}
+
+/* 148f:12ab's Cloud Kill (0x1c): level 3 dies ("is Poisoned", 0x37 for good, "is killed"); level 5 and 6 by a save (type 0 at
+ * -4 and at 0) that a failed save dies by; level 7 and up takes 1d10 of damage type 0x88 and does not die; creature flags 0x10
+ * (+0xc8) nothing. */
+static void test_qsquare_cloudkill(void)
+{
+    const cok_character_layout *L = R->character;
+    static const struct {
+        uint8_t level, roll;
+        bool dies;
+    } cases[] = {{3, 1, true}, {5, 20, false}, {5, 1, true}, {6, 20, false}, {6, 1, true}, {5, 13, true}, {6, 13, false}};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        qsquare_fresh();
+        cok_character *m = qsquare_member(10, 10, 1);
+        game.combat.cells[10][10] = 0x1c;
+        cok_field_set8(L, m->record, COK_FIELD_HIGHEST_LEVEL, cases[i].level);
+        cok_field_set8_at(L, m->record, COK_FIELD_SAVING_THROW, 0, 10);
+        game.vm.seed = qsquare_seed(cases[i].roll);
+        CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+        bool died = cok_field_u8(L, m->record, COK_FIELD_STATUS) == 6;
+        CHECK(died == cases[i].dies);
+        CHECK(LOGGED("is Poisoned") == cases[i].dies && (cok_character_find_effect(m, 0x37) != NULL) == cases[i].dies);
+        CHECK(LOGGED("is killed") == cases[i].dies);
+    }
+    for (unsigned lv = 7; lv <= 8; ++lv) {
+        qsquare_fresh();
+        cok_character *big = qsquare_member(10, 10, 1);
+        game.combat.cells[10][10] = 0x1c;
+        cok_field_set8(L, big->record, COK_FIELD_HIGHEST_LEVEL, (uint8_t)lv);
+        game.vm.seed = qsquare_seed(1); /* no save is drawn for 7 and up: a failed one would not matter */
+        CHECK(queen_square(&game, big, false, false) && game.vm.status == COK_ECL_OK);
+        CHECK(cok_field_u8(L, big->record, COK_FIELD_HIT_POINTS) < 100 && cok_field_u8(L, big->record, COK_FIELD_STATUS) == 0);
+        CHECK(game.effects.rolls.damage_type == 0x88 && !LOGGED("is Poisoned"));
+    }
+    qsquare_fresh();
+    cok_character *flagged = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1c;
+    cok_field_set8(L, flagged->record, COK_FIELD_HIGHEST_LEVEL, 3);
+    cok_field_set8_at(L, flagged->record, COK_FIELD_CREATURE_FLAGS, 1, 0x10);
+    CHECK(queen_square(&game, flagged, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is Poisoned") && cok_field_u8(L, flagged->record, COK_FIELD_STATUS) == 0);
+    qsquare_fresh();
+}
+
+/* 148f:12ab's Blade Barrier (0x1b): the amount 0xff through event 9 (the minor globe, 0x3f, zeroes it: nothing), then "is cut by
+ * knives" and 8d8 unless the save (type 4, on a save) is made. */
+static void test_qsquare_blade(void)
+{
+    const cok_character_layout *L = R->character;
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100);
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, true, false) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 100);
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    game.vm.seed = qsquare_seed(1);
+    CHECK(queen_square(&game, m, true, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is cut by knives"));
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    CHECK(queen_add_raw(&game, m, 0x28, 0, 0xff, false));
+    game.vm.seed = qsquare_seed(1);
+    CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 100);
+    /* The minor globe (0x3f) cancels spells of level 3 or below only (worn_globe): Blade Barrier is level 6, so it cuts. */
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    CHECK(queen_add_raw(&game, m, 0x3f, 0, 0xff, false));
+    game.vm.seed = qsquare_seed(1);
+    CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100);
+    /* The save is of type 4 (163a-165d): a 13 against a type 4 throw of 10 is made (nothing), where type 0's 20 would fail. */
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    cok_field_set8_at(L, m->record, COK_FIELD_SAVING_THROW, 0, 20);
+    cok_field_set8_at(L, m->record, COK_FIELD_SAVING_THROW, 4, 10);
+    game.vm.seed = qsquare_seed(13);
+    CHECK(queen_square(&game, m, true, false) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 100);
+    qsquare_fresh();
+}
+
+/* 148f:12ab at the round's end (rec, 0, 1): only the Stinking Cloud is skipped (12f0-12fc); Blade Barrier cuts with no save
+ * (save false) and Cloud Kill hurts again. */
+static void test_qsquare_round_end(void)
+{
+    const cok_character_layout *L = R->character;
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1b;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, false, true) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is cut by knives") && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100);
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x1c;
+    cok_field_set8(L, m->record, COK_FIELD_HIGHEST_LEVEL, 8);
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, false, true) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100 && game.effects.rolls.damage_type == 0x88);
+    qsquare_fresh();
+}
+
+/* 148f:12ab's acid (0x46): 1d6 of acid (the type 0x100) with no centring and no kind; with Cloud Kill's cell too, both. */
+static void test_qsquare_acid(void)
+{
+    const cok_character_layout *L = R->character;
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 1);
+    game.combat.cells[10][10] = 0x46;
+    game.effects.rolls.damage_type = 0;
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, m, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100 && LOGGED("from Acid"));
+    CHECK(game.effects.rolls.damage_type == 0);
+    qsquare_fresh();
+    cok_character *big = qsquare_member(10, 10, 2);
+    for (unsigned j = 0; j < 8; ++j) {
+        int8_t dx, dy;
+        if (!cok_combat_footprint(R, 2, j, &dx, &dy)) continue;
+        game.combat.cells[10 + dy][10 + dx] = j == 0 ? 0x46 : 0x1c;
+    }
+    cok_field_set8(L, big->record, COK_FIELD_HIGHEST_LEVEL, 8);
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, big, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, big->record, COK_FIELD_HIT_POINTS) <= 98 && LOGGED("from Acid"));
+    /* 16b4: DS:bebd is left 0x100 (its byte 0), not put back to Cloud Kill's 0x88. */
+    CHECK(game.effects.rolls.damage_type == 0);
+    /* Level 3 under the same footprint: the Cloud Kill kills first ("is killed", no hit points left), and the acid after it
+     * deals nothing to the dead (148f:2214's active test): no acid text. */
+    qsquare_fresh();
+    cok_character *dead = qsquare_member(10, 10, 2);
+    for (unsigned j = 0; j < 8; ++j) {
+        int8_t dx, dy;
+        if (!cok_combat_footprint(R, 2, j, &dx, &dy)) continue;
+        game.combat.cells[10 + dy][10 + dx] = j == 0 ? 0x46 : 0x1c;
+    }
+    cok_field_set8(L, dead->record, COK_FIELD_HIGHEST_LEVEL, 3);
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_square(&game, dead, false, false) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, dead->record, COK_FIELD_STATUS) == 6 && LOGGED("is killed"));
+    CHECK(cok_field_u8(L, dead->record, COK_FIELD_HIT_POINTS) == 0 && !LOGGED("from Acid"));
+    qsquare_fresh();
+}
+
+/* 7e76:01fb (events 0x0b and 0x0f): nothing outside a battle, nothing with no combat record; in a battle "is coughing" (only
+ * where may-use was set), the uses off, the armour 2 less. */
+static void test_qsquare_cough(void)
+{
+    const cok_character_layout *L = R->character;
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 1);
+    CHECK(queen_add_raw(&game, m, 0x1e, 0, 0xff, false));
+    char err[300];
+    CHECK(cok_character_stats(m, R, &game.item_types, err, sizeof err));
+    uint8_t ac = cok_field_u8(L, m->record, COK_FIELD_AC);
+    game.vm.mode = 0;
+    CHECK(cok_effects_dispatch(&game.effects, m, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(m->combat->may_use == 1 && cok_field_u8(L, m->record, COK_FIELD_AC) == ac);
+    game.vm.mode = 5;
+    game.vm.character = m->record;
+    CHECK(cok_effects_dispatch(&game.effects, m, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is coughing") && m->combat->may_use == 0 && m->combat->may_cast == 0);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_AC) == (uint8_t)(ac - 2));
+    /* With no item use left, the cough says nothing (the may-use test), and still stops the casting. */
+    log_text[0] = '\0';
+    m->combat->may_cast = 1;
+    CHECK(cok_effects_dispatch(&game.effects, m, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is coughing") && m->combat->may_cast == 0);
+    /* A holder with no combat record: nothing. */
+    cok_character *bare = record('T', 0, 0);
+    log_text[0] = '\0';
+    CHECK(queen_add_raw(&game, bare, 0x1e, 0, 0xff, false));
+    CHECK(cok_effects_dispatch(&game.effects, bare, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("is coughing"));
+    qsquare_fresh();
+}
+
+/* The stinking cloud's occupant once (queen_cloud_lay's dedupe): a size-2 footprint over two of the cloud's cells gets the
+ * square once (one cough, pinned to a made save). */
+static void test_qsquare_occupant(void)
+{
+    qsquare_fresh();
+    cok_character *m = qsquare_member(10, 10, 2);
+    int covered = 0;
+    for (unsigned j = 0; j < 8; ++j) {
+        int8_t dx, dy;
+        if (!cok_combat_footprint(R, 2, j, &dx, &dy)) continue;
+        int x = 10 + dx, y = 10 + dy;
+        /* the stinking cloud's cells: 10,10 (the centre), 11,10 (east), 11,11 (south-east), 10,11 (south) */
+        if ((x == 10 && y == 10) || (x == 11 && y == 10) || (x == 11 && y == 11) || (x == 10 && y == 11)) ++covered;
+    }
+    CHECK(covered >= 2);
+    qcloud_caster(10, 10, 0x22);
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(qcloud_count("starts to cough") == 1 && cok_character_find_effect(m, 0x1e) != NULL);
+    qsquare_fresh();
+}
+
+/* A party member on the spell's centre (cell 1 of Stinking Cloud) is an occupant: the cloud is laid, and its square runs at
+ * the lay (part 39e: a made save, pinned, "starts to cough"; the square's stinking branch, not a stop). */
+static void test_qcloud_occupant(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    cok_character *a = record('A', 0, 0);
+    place(a, 10, 10);
+    cok_field_set8(R->character, a->record, COK_FIELD_ACTIVE, 1);
+    game.vm.character = a->record;
+    game.spell_x = 10;
+    game.spell_y = 10;
+    game.effects.rolls.spell = 0x22;
+    game.error[0] = '\0';
+    log_text[0] = '\0';
+    game.vm.seed = qsquare_seed(20);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(game.combat.clouds != NULL && game.combat.clouds->covered[1]);
+    CHECK(qcloud_count("starts to cough") == 1 && cok_character_find_effect(a, 0x1e) != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    qcloud_reset();
+}
+
+/* 148f:2817 (not dispelled) on a node of 3 rounds: 2, then 1, then gone at the third round's end: its cells back to the terrain
+ * kept, "The air clears a little..." once. A Blade Barrier: "The blade barrier is gone" then "The air clears a little...". A
+ * body (not taken back) on a cell takes the body's tile (0x1f). Two overlapping clouds, the first going: the second's cells are
+ * laid again (2766); the first's own cells that the second does not cover are the floor. A node of rounds 0x80 keeps and
+ * counts down to 0x7f (unsigned). */
+static void test_qcloud_age(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *p = game.combat.clouds;
+    p->age = 3;
+    log_text[0] = '\0';
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == p && p->age == 2);
+    CHECK(game.combat.pools == NULL && game.combat.cells[10][10] == 0x1d && !LOGGED("The air clears"));
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == p && p->age == 1);
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && game.combat.cells[10][11] == COK_COMBAT_FLOOR);
+    CHECK(qcloud_count("The air clears a little...") == 1 && !LOGGED("blade barrier"));
+    qcloud_reset();
+
+    /* A body on the centre when it goes: its tile (0x1f) on the cell, the others' floor. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    p = game.combat.clouds;
+    p->age = 1;
+    game.combat.body[0].character = game.party.count > 0 ? game.party.members[0] : NULL;
+    game.combat.body[0].x = 10;
+    game.combat.body[0].y = 10;
+    game.combat.body[0].cell = COK_COMBAT_FLOOR;
+    game.combat.bodies = 1;
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_BODY && game.combat.cells[10][11] == COK_COMBAT_FLOOR);
+    qcloud_reset();
+
+    /* A Blade Barrier: the blade's text first, then the air's. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x65);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    game.combat.clouds->age = 1;
+    log_text[0] = '\0';
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == NULL);
+    const char *blade = strstr(log_text, "The blade barrier is gone");
+    const char *air = strstr(log_text, "The air clears a little...");
+    CHECK(blade != NULL && air != NULL && blade < air);
+    qcloud_reset();
+
+    /* Two overlapping clouds: (10, 10) with age 1 goes; the second at (11, 10) (age 5) keeps its cells, laid again. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *first = game.combat.clouds;
+    first->age = 1;
+    qcloud_caster(11, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *second = game.combat.clouds;
+    second->age = 5;
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == second && second->next == NULL);
+    /* map rows are y: (10, 10) and (10, 11) are the first's alone (floor); (11, 10) and (11, 11) are the second's again */
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && game.combat.cells[11][10] == COK_COMBAT_FLOOR);
+    CHECK(game.combat.cells[10][11] == 0x1d && game.combat.cells[11][11] == 0x1d);
+    qcloud_reset();
+
+    /* An unsigned count: a node of 0x80 rounds keeps (no signed test) and counts down. */
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    game.combat.clouds->age = 0x80;
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds != NULL && game.combat.clouds->age == 0x7f);
+    qcloud_reset();
+}
+
+/* The lay's edges: a cell of terrain 0 is kept and not covered (5837:137a gives 0: 7fd8:0b6c's under > 0); the screen is
+ * centred on the spell's cell (5837:0846, forced) as cok_arena_centre alone centres it; a body taken back (its record NULL:
+ * 148f:2817's test at 2913) is not a body when the cloud goes (the cell takes the terrain kept, not 0x1f); and the pool's 0x46
+ * nodes in use stop the next lay (1df9:02fc's NULL, written at 0000:0000), the 0x46th itself laid. */
+static void test_qcloud_edges(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    game.combat.cells[10][11] = 0;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(!game.combat.clouds->covered[2] && game.combat.clouds->saved[2] == 0 && game.combat.cells[10][11] == 0);
+    qcloud_reset();
+
+    game.combat.active = true;
+    game.combat.view_x = 0;
+    game.combat.view_y = 0;
+    CHECK(cok_arena_centre(&game, 30, 20, 0xff, 8));
+    int8_t vx = game.combat.view_x, vy = game.combat.view_y;
+    CHECK(vx != 0 || vy != 0);
+    qcloud_reset();
+    game.combat.active = true;
+    game.combat.view_x = 0;
+    game.combat.view_y = 0;
+    qcloud_caster(30, 20, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(game.combat.view_x == vx && game.combat.view_y == vy);
+    qcloud_reset();
+
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    game.combat.clouds->age = 1;
+    game.combat.body[0].character = NULL;
+    game.combat.body[0].x = 10;
+    game.combat.body[0].y = 10;
+    game.combat.body[0].cell = COK_COMBAT_FLOOR;
+    game.combat.bodies = 1;
+    CHECK(queen_clouds_age(&game, false) && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR);
+    qcloud_reset();
+
+    game.combat.active = true;
+    for (unsigned n = 1; n <= 0x46; ++n) {
+        qcloud_caster(10, 10, 0x22);
+        CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    }
+    qcloud_caster(10, 10, 0x22);
+    game.error[0] = '\0';
+    CHECK(!queen_cloud_lay(&game) && game.vm.status == COK_ECL_UNDEFINED && strstr(game.error, "1df9:02fc") != NULL);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    qcloud_reset();
+}
+
+/* queen_clouds_age (dispelled true, Dispel Magic's, 39f's): a node marked 0xff goes, its cells back; the others keep their
+ * rounds (no count down). */
+static void test_qcloud_dispel(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    qcloud_caster(10, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *gone = game.combat.clouds;
+    gone->age = 0xff;
+    qcloud_caster(20, 10, 0x5b);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *kept = game.combat.clouds;
+    kept->age = 4;
+    CHECK(queen_clouds_age(&game, true) && game.combat.clouds == kept && kept->next == NULL && kept->age == 4);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && game.combat.cells[10][20] == 0x1c);
+    CHECK(queen_clouds_age(&game, true) && game.combat.clouds == kept && kept->age == 4);
+    qcloud_reset();
+}
+
 /* Battle-only effects (148f:1b66 = cok_combat_battle_only): the list's effect goes, and berserk
  * with the NPC's byte 0xb3 turns the record back to the party (hostile word 0); not without. Leaving
  * (148f:1a69 = cok_combat_leave): inactive, its status, hit points 0 (unless it runs, 3), it leaves
@@ -2144,9 +2779,10 @@ static void test_plain_apply(void)
         bool d4 = id == 0x6d || id == 0x75 || id == 0x7b; /* queen_band_d.c's d4 */
         bool d5 = id == 0x78 || id == 0x79; /* queen_band_d.c's d5 */
         bool d6 = id == 0x7e || id == 0x71; /* queen_band_d.c's d6 */
+        bool cl = id == 0x22 || id == 0x5b || id == 0x65; /* part 39d: queen_cloud.c's lay (queen_area.c's switch) */
         CHECK((queen_spell_handler((uint8_t)id) != NULL) ==
               (plain || a2 || id == 0x03 || id == 0x0f || a3 || b2 || b3 || id == 0x5c || id == 0x7c || c1 || c2 || c3 ||
-               c4 || c5 || c6 || c7 || d1 || d2 || d3 || d4 || d5 || d6)); /* 0x5c: band b4, 0x7c: b5 */
+               c4 || c5 || c6 || c7 || d1 || d2 || d3 || d4 || d5 || d6 || cl)); /* 0x5c: band b4, 0x7c: b5 */
     }
     CHECK(queen_spell_handler(0x4b) == NULL); /* Raise Dead: 7fd8:219f, unported (the tests' stand-in for Monster Summoning) */
     cok_character *a, *t;
@@ -7892,8 +8528,8 @@ static void test_band_c7_dispel_removal(void)
 }
 
 /* Dispel Magic's clouds (mode 5): a cloud terrain (0x1d or 0x1c) among the 9 cells round the spell's cell with no cloud on
- * the map is centred on the spell's cell (the view moves; no stop). With a cloud (combat.clouds) it stops (part 39). Other
- * terrain: nothing. */
+ * the map is centred on the spell's cell (the view moves; no stop). Part 39f: with a cloud elsewhere (not one of its cells
+ * the spell reaches) nothing is drawn and the cloud stays; the cloud walk's dispel is test_dispelc_*. Other terrain: nothing. */
 static void test_band_c7_dispel_clouds(void)
 {
     cok_character *a = holds_caster();
@@ -7908,23 +8544,204 @@ static void test_band_c7_dispel_clouds(void)
     game.combat.view_x = 15; /* the view's centre (18, 18) within 3 of the spell's cell: margin 3 keeps it */
     game.combat.view_y = 15;
     CHECK(c4_run(0x2e) && game.combat.view_x == 15 && game.combat.view_y == 15);
+    /* A cloud node at (0, 0), out of the spell's reach: no draw (seed 9 kept), the node kept (rounds 0). */
     cok_combat_cloud node;
     memset(&node, 0, sizeof node);
     game.combat.clouds = &node;
     game.vm.status = COK_ECL_OK;
     game.error[0] = '\0';
-    CHECK(!c4_run(0x2e) && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "Dispel Magic's clouds") != NULL);
+    game.vm.seed = 9;
+    CHECK(c4_run(0x2e) && game.vm.status == COK_ECL_OK && game.vm.seed == 9 && game.combat.clouds == &node && node.age == 0);
     game.combat.clouds = NULL;
+    battle_clear();
+}
+
+/* Part 39f (7fd8:1271-13b2 and 7fd8:10d9): the cloud walk of Dispel Magic in a battle. A node of tile and level lev at x, y, on
+ * the heap (queen_clouds_age frees it when it goes), rounds 5, its nine cells covered with the floor kept under them (a cloud
+ * cell on the map is always covered: the view draws it from the floor; an uncovered cloud terrain has no tile in the test's set).
+ * The terrain on the map is the test's (set by each test). */
+static cok_combat_cloud *dispelc_cloud(int8_t x, int8_t y, uint8_t tile, uint8_t lev)
+{
+    cok_combat_cloud *p = calloc(1, sizeof *p);
+    CHECK(p != NULL);
+    p->x = x;
+    p->y = y;
+    p->tile = tile;
+    p->level = lev;
+    p->age = 5;
+    for (unsigned k = 1; k <= 9; ++k) { /* covered: the drawing takes the floor under a covered cell (cok_cloud_under) */
+        p->covered[k] = 1;
+        p->saved[k] = COK_COMBAT_FLOOR;
+    }
+    p->next = game.combat.clouds;
+    game.combat.clouds = p;
+    return p;
+}
+
+/* Dispel Magic (0x2e) by the caster a at x, y with no targets, the seed set: the walk alone. */
+static bool dispelc_run(cok_character *a, int8_t x, int8_t y, uint32_t seed)
+{
+    game.spell_x = x;
+    game.spell_y = y;
+    set_targets(a, 0x2e, NULL, 0);
+    game.vm.seed = seed;
     game.vm.status = COK_ECL_OK;
     game.error[0] = '\0';
-    game.combat.cells[20][20] = 0x1a;
-    game.combat.cells[20][21] = 0x1c; /* not the spell's cell: still a cloud terrain among the 9 */
-    game.combat.clouds = &node;
-    CHECK(!c4_run(0x2e) && game.vm.status == COK_ECL_UNPORTED);
-    game.combat.clouds = NULL;
+    return c4_run(0x2e);
+}
+
+/* 7fd8:10d9's chance and the walk's take: a Stinking Cloud of level 5 at (10, 10) (its cell, the spell's, 0x1d) and Dispel
+ * Magic at (10, 10) by a caster of level 9: 50 plus 5 a level over (9 - 5) is 70. A d100 of 70 or under takes it (gone, its
+ * cell back, "The air clears a little..."); 71 keeps it (rounds unchanged, no count down). The walk draws once. */
+static void test_dispelc_taken(void)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    cok_character *a = holds_caster();
+    c4_level(a, 9);
+    game.combat.cells[10][10] = 0x1d;
+    cok_combat_cloud *p = dispelc_cloud(10, 10, 0x1d, 5);
+    log_text[0] = '\0';
+    CHECK(dispelc_run(a, 10, 10, seed_from(1, (const unsigned[]){100, 1, 70})) && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && qcloud_count("The air clears a little...") == 1);
+    game.combat.cells[10][10] = 0x1d;
+    p = dispelc_cloud(10, 10, 0x1d, 5);
+    log_text[0] = '\0';
+    CHECK(dispelc_run(a, 10, 10, seed_from(1, (const unsigned[]){100, 71, 71})) && game.combat.clouds == p);
+    CHECK(p->age == 5 && p->next == NULL && game.combat.cells[10][10] == 0x1d && !LOGGED("The air clears"));
+    qcloud_reset();
+    battle_clear();
+}
+
+/* Part 39f (7fd8:1271's cells): the spell's neighbour cell k 0-8 is tested by its terrain (0x1d: 4 cells of the node, 0x1c:
+ * 9). Aimed at (11, 10) with a 0x1d node at (10, 10): the neighbour (11, 9) (k 0, the north) of terrain 0x1d reaches the
+ * node's cells 1-4 only, so the node's cell 9 (11, 9) is not tried: no draw. The same with the neighbour of terrain 0x1c: the
+ * cell 9 is tried: one draw (kept at a roll of 100). A 0x1c node matched by two cells (the spell's cell and the cell south of
+ * it, both 0x1c) draws twice. */
+static void test_dispelc_cells(void)
+{
+    qcloud_reset();
+    cok_character *a = holds_caster();
+    c4_level(a, 9);
+    cok_combat_cloud *p = dispelc_cloud(10, 10, 0x1d, 5);
+    game.combat.cells[9][11] = 0x1d;
+    CHECK(dispelc_run(a, 11, 10, 77) && game.vm.seed == 77 && p->age == 5);
+    game.combat.cells[9][11] = 0x1c;
+    uint32_t one = seed_from(1, (const unsigned[]){100, 100, 100}), want = one;
+    cok_dice(&want, 1, 100);
+    CHECK(dispelc_run(a, 11, 10, one) && game.vm.seed == want && p->age == 5);
+    game.combat.cells[9][11] = COK_COMBAT_FLOOR;
+    qcloud_reset();
+    a = holds_caster(); /* the reset frees the party: the caster again */
+    c4_level(a, 9);
+
+    /* A Cloud Kill's node (0x1c) at (10, 10): the spell's cell (10, 10) and the cell south of it (10, 11), both 0x1c, each
+     * tries the node's cell (10, 10) and (10, 11): two draws. */
+    p = dispelc_cloud(10, 10, 0x1c, 5);
+    game.combat.cells[10][10] = 0x1c;
+    game.combat.cells[11][10] = 0x1c;
+    /* Both draws keep the node (rounds 5): the seed shows two draws. */
+    uint32_t two = seed_from(2, (const unsigned[]){100, 100, 100, 100, 100, 100}), twant = two;
+    cok_dice(&twant, 1, 100);
+    cok_dice(&twant, 1, 100);
+    CHECK(dispelc_run(a, 10, 10, two) && game.vm.seed == twant && p->age == 5);
+    qcloud_reset();
+    game.combat.cells[10][10] = COK_COMBAT_FLOOR;
+    game.combat.cells[11][10] = COK_COMBAT_FLOOR;
+    battle_clear();
+}
+
+/* Part 39f (7fd8:1271-13b2): the walk draws for every matching cell, a node already taken (rounds 0xff) included: 1358 marks it
+ * and nothing skips it. A Stinking Cloud of level 5 at (10, 10) with its four cells 0x1d on the map (10, 10), (11, 10), (11, 11),
+ * (10, 11), Dispel Magic at (10, 10) by a caster of level 9 (chance 70): the walk reaches the node from the neighbours east (k 2),
+ * south-east (3), south (4) and the spell's own cell (8): four draws. The first takes it (a roll of 70 or under); the other three
+ * still draw. The node goes, its cells back, and the bar's "The air clears a little..." draws once more (177e:153c). */
+static void test_dispelc_again(void)
+{
+    qcloud_reset();
+    cok_character *a = holds_caster();
+    c4_level(a, 9);
+    dispelc_cloud(10, 10, 0x1d, 5);
+    game.combat.cells[10][10] = game.combat.cells[10][11] = game.combat.cells[11][11] = game.combat.cells[11][10] = 0x1d;
+    uint32_t seed = seed_from(1, (const unsigned[]){100, 1, 70}), want = seed;
+    for (unsigned n = 0; n < 5; ++n) cok_dice(&want, 1, 100); /* the walk's four, the notice's one */
+    CHECK(dispelc_run(a, 10, 10, seed) && game.vm.seed == want && game.combat.clouds == NULL);
+    CHECK(game.combat.cells[10][10] == COK_COMBAT_FLOOR && game.combat.cells[11][11] == COK_COMBAT_FLOOR);
+    qcloud_reset();
+    battle_clear();
+}
+
+/* Part 39f (7fd8:10d9's stale DS:c7e5): a cloud of level 7 at (10, 10) (0x1d) against a caster of level 3 is a chance of
+ * 50 - 2 * (c7e5 - 3), c7e5 the stale byte: the last effect level this cast tried. A target holding an effect of value 5 is
+ * tried first (its chance is 46 too, its d100 of 100 keeps it); so the stale is 5 and the cloud's chance 46, not 42 (the
+ * node's own level 7). A roll of 46 takes the cloud; 47 keeps it. With no effect tried (no targets), the walk stops, cited.
+ * With equal levels (7 against 7, nothing tried) the chance is 50 and nothing is read. */
+static void test_dispelc_stale(void)
+{
+    qcloud_reset();
+    cok_character *a = holds_caster();
+    c4_level(a, 3);
+    game.combat.cells[10][10] = 0x1d;
+    cok_character *t = c4_target('T', 6, 6, 0);
+    CHECK(cok_character_add_effect(t, 0x0d, 0, 5, false) != NULL);
+    cok_combat_cloud *p = dispelc_cloud(10, 10, 0x1d, 7);
+    set_targets(a, 0x2e, (cok_character *[]){t}, 1);
+    game.spell_x = 10;
+    game.spell_y = 10;
+    game.vm.seed = seed_from(2, (const unsigned[]){100, 100, 100, 100, 46, 46});
+    CHECK(c4_run(0x2e) && c4_count(t, 0x0d) == 1 && game.combat.clouds == NULL);
+    battle_clear();
+
+    a = holds_caster();
+    c4_level(a, 3);
+    game.combat.cells[10][10] = 0x1d;
+    t = c4_target('T', 6, 6, 0);
+    CHECK(cok_character_add_effect(t, 0x0d, 0, 5, false) != NULL);
+    p = dispelc_cloud(10, 10, 0x1d, 7);
+    set_targets(a, 0x2e, (cok_character *[]){t}, 1);
+    game.spell_x = 10;
+    game.spell_y = 10;
+    game.vm.seed = seed_from(2, (const unsigned[]){100, 100, 100, 100, 47, 47});
+    CHECK(c4_run(0x2e) && c4_count(t, 0x0d) == 1 && game.combat.clouds == p && p->age == 5);
+    qcloud_reset();
+    battle_clear();
+
+    /* Nothing tried: the byte is not known to the port (an earlier spell left it): stopped before the draw, cited. */
+    a = holds_caster();
+    c4_level(a, 3);
+    game.combat.cells[10][10] = 0x1d;
+    p = dispelc_cloud(10, 10, 0x1d, 7);
+    game.vm.seed = 5;
+    CHECK(!dispelc_run(a, 10, 10, 5) && game.vm.status == COK_ECL_UNDEFINED && strstr(game.error, "7fd8:10d9") != NULL);
+    CHECK(game.vm.seed == 5 && game.combat.clouds == p && p->age == 5);
     game.vm.status = COK_ECL_OK;
-    game.combat.cells[20][21] = COK_COMBAT_FLOOR;
-    game.combat.cells[20][20] = COK_COMBAT_FLOOR;
+    game.error[0] = '\0';
+    qcloud_reset();
+    battle_clear();
+
+    /* Equal levels, nothing tried: the chance is 50, no read: a roll of 50 takes it. */
+    a = holds_caster();
+    c4_level(a, 7);
+    game.combat.cells[10][10] = 0x1d;
+    dispelc_cloud(10, 10, 0x1d, 7);
+    CHECK(dispelc_run(a, 10, 10, seed_from(1, (const unsigned[]){100, 50, 50})) && game.combat.clouds == NULL);
+    battle_clear();
+}
+
+/* Part 39f (7fd8:1271's terrain test): a Blade Barrier (0x1b) and a pool (0x46) under the spell are never dispelled: the walk
+ * draws nothing for them and the node (a Stinking Cloud at the spell's cell, of level 5 against 9) stays with its rounds. */
+static void test_dispelc_kinds(void)
+{
+    qcloud_reset();
+    cok_character *a = holds_caster();
+    c4_level(a, 9);
+    cok_combat_cloud *p = dispelc_cloud(10, 10, 0x1b, 5);
+    game.combat.cells[10][10] = 0x1b;
+    CHECK(dispelc_run(a, 10, 10, 77) && game.vm.seed == 77 && game.combat.clouds == p && p->age == 5);
+    game.combat.cells[10][10] = 0x46;
+    CHECK(dispelc_run(a, 10, 10, 77) && game.vm.seed == 77 && game.combat.clouds == p && p->age == 5);
+    CHECK(game.combat.cells[10][10] == 0x46);
+    qcloud_reset();
     battle_clear();
 }
 
@@ -11087,6 +11904,267 @@ static uint32_t breath_seed(uint8_t id, const char *word, unsigned want_b, unsig
     }
     CHECK(!"no seed in 1..2000 finds the cone's targets with that outcome");
     return 0;
+}
+
+/* Part 39g (queen_effect.c's acid_pools and acid_disarm, queen_cloud.c's queen_acid_pool): the KAPAK's acid pools 0x9c
+ * (78e4:2d38, ev 0x0d) and the lost weapon 0x99 (78e4:2949, the disarm, ev 0x0d). */
+
+struct acid_cell {
+    int x, y;
+    uint8_t age;
+};
+
+/* The pools the routine lays for a holder at x, y from seed, from the map as it is now: the cells dx outer and dy inner, each
+ * drawing 1d2 first, a pool where the draw is 1 or the cell is the centre, on the map and on cost-1 ground, with its 1d6 drawn
+ * then. Returns their count, the seed after them in *after. */
+static unsigned acid_sim(uint32_t seed, int x, int y, struct acid_cell *out, uint32_t *after)
+{
+    unsigned n = 0;
+    for (int dx = -1; dx <= 1; ++dx)
+        for (int dy = -1; dy <= 1; ++dy) {
+            uint16_t r = cok_tp_random(&seed, 2);
+            if (r != 1 && !(dx == 0 && dy == 0)) continue;
+            int nx = x + dx, ny = y + dy;
+            if (!qcloud_on_map(nx, ny) || cok_combat_terrain(R, game.combat.cells[ny][nx]).cost != 1) continue;
+            out[n].x = nx;
+            out[n].y = ny;
+            out[n].age = cok_dice(&seed, 1, 6);
+            ++n;
+        }
+    *after = seed;
+    return n;
+}
+
+/* The acid node (kind 0x46) on cell x, y, or NULL; and the count of nodes in the list. */
+static cok_combat_cloud *acid_node(int x, int y)
+{
+    for (cok_combat_cloud *p = game.combat.clouds; p != NULL; p = p->next)
+        if (p->tile == 0x46 && p->x == x && p->y == y) return p;
+    return NULL;
+}
+
+static unsigned acid_count(void)
+{
+    unsigned n = 0;
+    for (const cok_combat_cloud *p = game.combat.clouds; p != NULL; p = p->next) ++n;
+    return n;
+}
+
+/* A battle with the floor and a holder (a party record, a combatant) at x, y with its hit points and activity, and the effect id
+ * on it (0x9c or 0x99). */
+static cok_character *acid_holder(int8_t x, int8_t y, uint8_t hit_points, uint8_t active, uint8_t id)
+{
+    qcloud_reset();
+    game.combat.active = true;
+    game.vm.mode = 5;
+    cok_character *h = record('K', 0, 0);
+    place(h, x, y);
+    cok_field_set8(R->character, h->record, COK_FIELD_HIT_POINTS, hit_points);
+    cok_field_set8(R->character, h->record, COK_FIELD_ACTIVE, active);
+    CHECK(cok_character_add_effect(h, id, 0, 0, false) != NULL);
+    b_reset();
+    return h;
+}
+
+/* 78e4:2d38 (0x9c): a holder at 0 hit points or inactive lays a pool on each cell the draws and the terrain allow, the centre
+ * always; an active holder with hit points lays none and draws nothing. Each node: the holder as caster, its cell, kind 0x46,
+ * level 0, 1d6 rounds, covered and saved as the floor (the terrain under it); the map cells 0x46; "dissolves into acid!" (no
+ * wait); the holder's own 0x9c kept. Edges: a holder in the corner (x and y off the map are skipped) and at the far corner; a
+ * wall (cost 0xff) skipped. Mutants (each caught by a seed or a holder here): the centre's draw not exempt (the centre's draw
+ * is 1 on no seed below), the cost test `<=` 1 (floor is 1: a wall is not), the hit point test alone (a holder at 0 hit
+ * points that is active lays), the map write only when covered (the floor is covered: not seen here; test_acid_pool_body
+ * covers the wall), and the centre's pool missing. */
+static void test_acid_pools(void)
+{
+    /* An active holder with hit points: nothing, no draw, no words. */
+    cok_character *h = acid_holder(10, 10, 5, 1, 0x9c);
+    game.vm.seed = 12345;
+    uint32_t keep = game.vm.seed;
+    CHECK(cok_effects_dispatch(&game.effects, h, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(acid_count() == 0 && game.vm.seed == keep && !LOGGED("dissolves"));
+    CHECK(cok_character_find_effect(h, 0x9c) != NULL);
+
+    /* A holder at 0 hit points, and one inactive at 5 hit points: both lay the pools the seed gives. */
+    static const struct {
+        int8_t x, y;
+        uint8_t hit_points, active;
+    } holders[] = {{10, 10, 0, 1}, {10, 10, 5, 0}, {0, 0, 0, 1}, {49, 24, 0, 1}};
+    for (size_t i = 0; i < sizeof holders / sizeof holders[0]; ++i) {
+        for (uint32_t s = 1; s <= 8; ++s) {
+            h = acid_holder(holders[i].x, holders[i].y, holders[i].hit_points, holders[i].active, 0x9c);
+            /* a wall beside the holder, on the cell (9, 9) or (x + 1, y) where the map allows: the cost test skips it */
+            int wx = holders[i].x == 0 ? 1 : holders[i].x - 1, wy = holders[i].y == 0 ? 1 : holders[i].y - 1;
+            game.combat.cells[wy][wx] = qcloud_wall();
+            /* a cost-2 cell (rough ground, not open: the test is cost == 1, not < 0xff) beside it, on the other side */
+            int cx = holders[i].x + 1 < COK_COMBAT_WIDTH ? holders[i].x + 1 : holders[i].x - 1;
+            game.combat.cells[holders[i].y][cx] = qcloud_cost(2);
+            game.vm.seed = s;
+            struct acid_cell want[9];
+            uint32_t after = 0;
+            unsigned n = acid_sim(s, holders[i].x, holders[i].y, want, &after);
+            CHECK(cok_effects_dispatch(&game.effects, h, 0x0d) && game.vm.status == COK_ECL_OK);
+            CHECK(acid_count() == n && game.vm.seed == after && LOGGED("dissolves into acid!"));
+            CHECK(acid_node(holders[i].x, holders[i].y) != NULL); /* the centre: always */
+            CHECK(cok_character_find_effect(h, 0x9c) != NULL);
+            CHECK(game.combat.cells[wy][wx] != 0x46 && game.combat.cells[holders[i].y][cx] != 0x46);
+            for (unsigned k = 0; k < n; ++k) {
+                cok_combat_cloud *p = acid_node(want[k].x, want[k].y);
+                CHECK(p != NULL && p->caster == h->record && p->level == 0 && p->age == want[k].age);
+                CHECK(p->tile == 0x46 && p->covered[1] == 1 && p->saved[1] == COK_COMBAT_FLOOR);
+                CHECK(game.combat.cells[want[k].y][want[k].x] == 0x46);
+            }
+        }
+    }
+    qcloud_reset();
+}
+
+/* A pool laid on a cell with a cloud over it keeps the terrain under the cloud (the floor), and is covered; a pool on a wall (no
+ * cloud) is not covered, keeps the wall as its saved terrain, and still takes the map cell (0x46 whether covered or not). */
+static void test_acid_pool_body(void)
+{
+    const uint8_t wall = qcloud_wall();
+    cok_character *h = acid_holder(10, 10, 0, 1, 0x9c);
+    qcloud_caster(11, 10, 0x22);
+    CHECK(queen_cloud_lay(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(game.combat.cells[10][11] == 0x1d);
+    game.vm.seed = 7;
+    CHECK(queen_acid_pool(&game, h, 11, 10) && game.vm.status == COK_ECL_OK);
+    cok_combat_cloud *p = acid_node(11, 10);
+    CHECK(p != NULL && p->covered[1] == 1 && p->saved[1] == COK_COMBAT_FLOOR && game.combat.cells[10][11] == 0x46);
+    CHECK(p->age >= 1 && p->age <= 6 && p->level == 0 && p->caster == h->record);
+
+    game.combat.cells[9][12] = wall;
+    CHECK(queen_acid_pool(&game, h, 12, 9) && game.vm.status == COK_ECL_OK);
+    p = acid_node(12, 9);
+    CHECK(p != NULL && p->covered[1] == 0 && p->saved[1] == wall && game.combat.cells[9][12] == 0x46);
+    qcloud_reset();
+}
+
+/* Set up for the disarm: the killer a (the selected member, dexterity dex) at 5, 5, the holder t (its 0x99) at tx, 5, the
+ * battle, the seed left to the caller. */
+static void acid_disarm_setup(cok_character **a, cok_character **t, uint8_t dex, int8_t tx)
+{
+    duel_at(a, t, tx, 5);
+    game.vm.mode = 5;
+    CHECK(cok_character_add_effect(*t, 0x99, 0, 0, false) != NULL);
+    game.vm.character = (*a)->record;
+    set_rolls(0, 0, 0);
+    game.effects.rolls.spell = 0;
+    cok_field_set8_at(R->character, (*a)->record, COK_FIELD_SCORE, COK_SCORE_DEXTERITY, dex);
+    b_reset();
+}
+
+/* 78e4:2949 (0x99): one d20 always; the killer's dexterity less 3 above it or equal loses; a spell, no weapon, a cursed weapon,
+ * a pending list running and a distance other than 1 keep it (after the d20 only: the distance keeps with no words); "loses his
+ * weapon" (waited: one draw more) and the weapon unreadied, copied to the lost weapons with its owner, removed, slot 0 cleared;
+ * a spiritual hammer (type 6, named 0x79) is said and kept. Mutants: the dexterity without the 3 (a d20 of 7 at dex 10 loses),
+ * the distance `<= 1` (distance 2 keeps), the pending flags not read (a running list keeps), the dexterity without the 3 (see
+ * above). */
+static void test_acid_disarm(void)
+{
+    cok_character *a, *t;
+    /* the d20 of 7 at dexterity 10 (10 - 3): loses */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    uint8_t before[COK_ITEM_SIZE];
+    memcpy(before, a->items[0], sizeof before);
+    before[0x32] = 0;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 7});
+    uint32_t want = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&want, 1000);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("loses his weapon") && game.vm.seed == want);
+    CHECK(a->item_count == 0 && a->slots[0] == 0);
+    CHECK(game.lost_weapon_count == 1 && game.lost_weapons[0].owner == a->record);
+    CHECK(memcmp(game.lost_weapons[0].item, before, sizeof before) == 0);
+    dr_end();
+
+    /* a d20 of 6 at dexterity 10: keeps, one draw, nothing said */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 1, 6});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1 && game.lost_weapon_count == 0);
+    dr_end();
+
+    /* a spell being cast: one draw, nothing */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.effects.rolls.spell = 0x20;
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+    dr_end();
+
+    /* no weapon: one draw, nothing */
+    acid_disarm_setup(&a, &t, 10, 6);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want);
+    dr_end();
+
+    /* a cursed weapon (+0x34): one draw, nothing */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 0x12, 0, 1, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+    dr_end();
+
+    /* a pending list running (each of the three flags, DS:b257, c6f2, c6f3): one draw, nothing */
+    for (unsigned j = 0; j < 3; ++j) {
+        acid_disarm_setup(&a, &t, 10, 6);
+        dr_weapon(a, 0x12, 0, 0, 0);
+        game.combat.throes_running[j] = true;
+        game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+        want = after_draws(game.vm.seed, 1, 20);
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+        CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+        game.combat.throes_running[j] = false;
+        dr_end();
+    }
+
+    /* distance 0 (the holder on the killer's cell, not reachable in play): the d20 drawn, no words, nothing lost */
+    acid_disarm_setup(&a, &t, 10, 5);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+    dr_end();
+
+    /* distance 2: the d20 drawn, no words, nothing lost */
+    acid_disarm_setup(&a, &t, 10, 7);
+    dr_weapon(a, 0x12, 0, 0, 0);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(!LOGGED("loses") && game.vm.seed == want && a->item_count == 1);
+    dr_end();
+
+    /* a spiritual hammer (type 6, named 0x79): said, the d20 and the wait drawn, kept */
+    acid_disarm_setup(&a, &t, 10, 6);
+    dr_weapon(a, 6, 0, 0, 0x79);
+    game.vm.seed = seed_from(1, (const unsigned[]){20, 7, 20});
+    want = after_draws(game.vm.seed, 1, 20);
+    cok_tp_random(&want, 1000);
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, t, 0x0d) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("loses his weapon") && game.vm.seed == want);
+    CHECK(a->item_count == 1 && a->slots[0] == 1 && game.lost_weapon_count == 0);
+    dr_end();
 }
 
 /* Round 0, the RED DRAGON (0x54) at value 0xff: round 0 sets the count to 3 and the breath takes one (2 left). b's save
@@ -17854,6 +18932,18 @@ int main(void)
     test_kill_dqk();
     test_kill_off_view();
     test_under_cloud();
+    test_qcloud_lay();
+    test_qcloud_occupant();
+    test_qcloud_age();
+    test_qcloud_dispel();
+    test_qcloud_edges();
+    test_qsquare_stinking();
+    test_qsquare_cloudkill();
+    test_qsquare_blade();
+    test_qsquare_round_end();
+    test_qsquare_acid();
+    test_qsquare_cough();
+    test_qsquare_occupant();
     test_battle_only_leave_place();
     test_flash_draws();
     test_caster_level();
@@ -17978,6 +19068,11 @@ int main(void)
     test_band_c7_dispel_targets();
     test_band_c7_dispel_removal();
     test_band_c7_dispel_clouds();
+    test_dispelc_taken();
+    test_dispelc_cells();
+    test_dispelc_again();
+    test_dispelc_stale();
+    test_dispelc_kinds();
     test_band_c7_door();
     test_band_c7_shield_computer();
     test_band_c7_shield_menu();
@@ -18039,6 +19134,10 @@ int main(void)
     test_draconians_grip_negative();
     test_draconians_venom();
     test_draconians_stops();
+    /* part 39g: the acid pools (0x9c) and the disarm (0x99) */
+    test_acid_pools();
+    test_acid_pool_body();
+    test_acid_disarm();
     test_breath_cone_fire();
     test_breath_cone_value();
     test_breath_cone_side();

@@ -293,7 +293,7 @@ cok_character *queen_first_target(cok_adventure *game)
 
 /* 177e:156e's "lost a spell" (row 12, with its wait), then 177e:1346 (the spell forgotten) and
  * 51c2:0c11 (the turn ends): a caster hurt in the battle (148f:2214). */
-static bool lost_spell(cok_adventure *game, cok_character *c)
+bool lost_spell(cok_adventure *game, cok_character *c)
 {
     if (!cok_arena_say(game, c, words.lost_spell, 12, true)) return false;
     cok_combat_forget(cok_game_rules(game), c->record, c->combat->spell);

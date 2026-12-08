@@ -235,11 +235,16 @@ static void test_round_start_queen(void)
     CHECK(cok_combat_round_start(&game, c) && c->combat->movement == 6);
     CHECK(cok_character_add_effect(c, 0x96, 0, 0x10, false) != NULL);
     CHECK(cok_combat_round_start(&game, c) && c->combat->movement == 0x12);
-    /* A cloud under her: no items and no casting. */
+    /* A cloud under her (52db:0004: the marks' kind, 5837:0bd1, any of 0x1b-0x1d): no items and no casting. Acid (0x46) and
+     * Champions' cloud tile are no kind. */
     cok_ecl_set_var(vm, COK_VAR_RECORD_EFFECT, 0);
-    k->cells[5][5] = (uint8_t)rules.fight.cloud_tile;
-    CHECK(cok_combat_round_start(&game, c));
-    CHECK(c->combat->may_use == 0 && c->combat->may_cast == 0);
+    static const struct { uint8_t tile; bool cloud; } unders[] = {{0x1b, true}, {0x1c, true}, {0x1d, true}, {0x46, false},
+                                                                  {0x1e, false}};
+    for (size_t i = 0; i < sizeof unders / sizeof unders[0]; ++i) {
+        k->cells[5][5] = unders[i].tile;
+        CHECK(cok_combat_round_start(&game, c));
+        CHECK(c->combat->may_use == !unders[i].cloud && (!unders[i].cloud || c->combat->may_cast == 0));
+    }
     k->cells[5][5] = COK_COMBAT_FLOOR;
     CHECK(cok_combat_round_start(&game, c) && c->combat->may_use == 1);
     /* Ammunition: a weapon's type (the item's type at the rules' record offset) with flags 0x0a
@@ -488,38 +493,39 @@ static void test_round_end(void)
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
 
-    /* The round's end: a cloud stops it (148f:2817), before the count of rounds. */
+    /* The round's end: a cloud of one round goes there (148f:2817, part 39d's aging through the drawing's round_clouds, the
+     * hook cok_combat_end_round calls before the count of rounds). The rest of the round needs the arena's map (the centring),
+     * which this fixture does not build, so the aging is checked alone here: the node is freed, its text is the bar's. */
     cok_combat_cloud *cloud = calloc(1, sizeof *cloud);
     CHECK(cloud != NULL);
+    cloud->age = 1;
     k->clouds = cloud;
-    bool done = false;
-    CHECK(!cok_combat_end_round(&game, &done) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "148f:2817") != NULL && !done);
-    k->clouds = NULL;
-    free(cloud);
+    CHECK(cok_adventure_drawing(&game)->round_clouds(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(k->clouds == NULL);
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
 
-    /* The square test (148f:12ab, probe 8's footprint: cok_combat_marks): a cloud kind 0x1b or
-     * 0x1c stops it, cited; 0x1d is skipped at the round's end (12f0-12fc); acid (0x46) stops
-     * it, also where a later cell of the footprint is floor (the terrain pick would drop it). */
-    static const struct {
-        uint8_t tile;
-        bool stops;
-    } squares[] = {{0x1b, true}, {0x1c, true}, {0x1d, false}, {0x46, true}};
+    /* The square test (148f:12ab, probe 8's footprint: cok_combat_marks, part 39e's branches in queen_cloud.c): a cloud kind
+     * 0x1b, 0x1c or 0x1d, or acid (0x46), runs its branch at the round's end and no longer stops cited at 148f:12ab (what the
+     * branch does outside a battle is this fixture's stop, not the square's: the branches are tested in test_queen_fight.c).
+     * 0x1d is skipped at the round's end (12f0-12fc). */
+    static const uint8_t squares[] = {0x1b, 0x1c, 0x1d, 0x46};
     for (size_t i = 0; i < sizeof squares / sizeof squares[0]; ++i) {
-        k->cells[5][5] = squares[i].tile;
+        k->cells[5][5] = squares[i];
+        cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(L, r, COK_FIELD_STATUS, 0);
         game.error[0] = '\0';
         bool done2 = false;
-        bool ok = cok_combat_end_round(&game, &done2);
-        bool stopped = !ok && game.vm.status == COK_ECL_UNPORTED &&
-                       strstr(game.error, "148f:12ab") != NULL;
-        CHECK(stopped == squares[i].stops);
+        (void)cok_combat_end_round(&game, &done2);
+        CHECK(strstr(game.error, "148f:12ab") == NULL);
         game.vm.status = COK_ECL_OK;
         game.vm.abort = false;
     }
     k->cells[5][5] = COK_COMBAT_FLOOR;
-    /* Size 2: acid in the first cell of the footprint, floor in the rest: the walk still stops. */
+    cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, r, COK_FIELD_STATUS, 0);
+    /* Size 2: acid in the first cell of the footprint, floor in the rest: the acid counts, so its 1d6 is dealt (148f:2214,
+     * which outside a battle stops, cited there). */
     k->combatant[1].size = 2;
     CHECK(cok_combat_occupy(k, R));
     int8_t dx0 = 0, dy0 = 0;
@@ -539,7 +545,7 @@ static void test_round_end(void)
     game.error[0] = '\0';
     bool done3 = false;
     CHECK(!cok_combat_end_round(&game, &done3) && game.vm.status == COK_ECL_UNPORTED &&
-          strstr(game.error, "148f:12ab") != NULL);
+          strstr(game.error, "148f:2214") != NULL);
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
     k->combatant[1].size = 1;
@@ -1150,14 +1156,16 @@ static void test_magic_ids(void)
      * queen_effect.c); 38h's 0x74 (the blade by form, queen_effect.c); 38i's 0x6b (the turncoat) and 0x88 (the berserk side),
      * queen_effect.c; part 39b's 0x98 and 0xa0 (the AURAK's rising, one routine), 0xa2 (the rage) and 0xa3 (the spent
      * timer, a flag-1 removal), queen_effect.c; part 39c's 0xa6 (the AURAK's blast) and 0xa7 (the AURAK's zap),
-     * queen_effect.c. The list is in id order. */
+     * queen_effect.c; part 39e's 0x1e (the cough, queen_effect.c), part 39g's 0x99 (the disarm) and 0x9c (the KAPAK's acid
+     * pools), queen_effect.c. The list is in id order. */
     static const struct { uint8_t id; uint16_t seg, off; } ported_effects[] = {
         {0x01, 0x78e4, 0x0132}, {0x02, 0x78e4, 0x0146}, {0x03, 0x7e76, 0x0009}, {0x04, 0x78e4, 0x0168},
         {0x06, 0x78e4, 0x0184},
         {0x08, 0x78e4, 0x0198}, {0x09, 0x78e4, 0x01c6}, {0x0a, 0x78e4, 0x01f4}, {0x0b, 0x7e76, 0x007a},
         {0x0d, 0x78e4, 0x021d}, {0x0f, 0x78e4, 0x023d}, {0x11, 0x78e4, 0x02b9}, {0x12, 0x78e4, 0x02e6},
         {0x14, 0x78e4, 0x0313}, {0x15, 0x7e76, 0x012c}, {0x16, 0x78e4, 0x0337}, {0x17, 0x78e4, 0x0397}, {0x19, 0x78e4, 0x054a}, {0x1a, 0x7e76, 0x01c7},
-        {0x1b, 0x78e4, 0x010d}, {0x1c, 0x78e4, 0x0580}, {0x1d, 0x78e4, 0x0654}, {0x1f, 0x78e4, 0x010d}, {0x20, 0x7e76, 0x028c},
+        {0x1b, 0x78e4, 0x010d}, {0x1c, 0x78e4, 0x0580}, {0x1d, 0x78e4, 0x0654}, {0x1e, 0x7e76, 0x01fb}, {0x1f, 0x78e4, 0x010d},
+        {0x20, 0x7e76, 0x028c},
         {0x21, 0x78e4, 0x0672}, {0x22, 0x78e4, 0x0696}, {0x23, 0x7e76, 0x033f}, {0x24, 0x78e4, 0x06d3}, {0x25, 0x7e76, 0x058c},
         {0x27, 0x78e4, 0x06e8}, {0x28, 0x78e4, 0x073b}, {0x29, 0x78e4, 0x0832}, {0x2a, 0x78e4, 0x0877},
         {0x2b, 0x78e4, 0x08ba}, {0x2c, 0x78e4, 0x0920}, {0x2d, 0x78e4, 0x0198}, {0x2e, 0x78e4, 0x01c6},
@@ -1218,7 +1226,11 @@ static void test_magic_ids(void)
         {0x87, 0x78e4, 0x2228}, {0x88, 0x78e4, 0x227f}, {0x89, 0x78e4, 0x2391}, {0x8a, 0x78e4, 0x24a1}, {0x8b, 0x78e4, 0x24ae},
         {0x8d, 0x78e4, 0x24c8}, {0x8e, 0x78e4, 0x24dd}, {0x8f, 0x78e4, 0x24ea}, {0x91, 0x7e76, 0x0d07},
         {0x93, 0x7e76, 0x0d36}, {0x94, 0x78e4, 0x250b}, {0x95, 0x78e4, 0x2515},
-        {0x97, 0x78e4, 0x259d}, {0x98, 0x78e4, 0x287d}, {0x9b, 0x78e4, 0x213a}, {0x9e, 0x78e4, 0x2e53},
+        {0x97, 0x78e4, 0x259d}, {0x98, 0x78e4, 0x287d},
+        /* part 39a: the death throes, the adders of the pending lists (78e4:2b1e, 4147, 41a7; queen_lists.c); part 39g: the
+         * disarm (0x99, 78e4:2949) and the KAPAK's acid pools (0x9c, 78e4:2d38) */
+        {0x99, 0x78e4, 0x2949}, {0x9a, 0x78e4, 0x2b1e}, {0x9b, 0x78e4, 0x213a},
+        {0x9c, 0x78e4, 0x2d38}, {0x9e, 0x78e4, 0x2e53},
         /* part 39b: the AURAK's revivals (0x98, 0xa0 the rising), the rage (0xa2) and the spent timer (0xa3) */
         {0xa0, 0x78e4, 0x2e60}, {0xa1, 0x78e4, 0x2f61}, {0xa2, 0x78e4, 0x30a9}, {0xa3, 0x78e4, 0x30c2},
         {0xa5, 0x78e4, 0x316c},
@@ -1232,8 +1244,6 @@ static void test_magic_ids(void)
         {0xb4, 0x7e76, 0x12a1},
         {0xb5, 0x78e4, 0x3baa},
         {0xb6, 0x78e4, 0x3bda}, {0xb8, 0x78e4, 0x3d76}, {0xb9, 0x78e4, 0x3e15},
-        /* part 39a: the death throes, the adders of the pending lists (78e4:2b1e, 4147, 41a7; queen_lists.c) */
-        {0x9a, 0x78e4, 0x2b1e},
         /* part 37g: the BLACK PUDDING's touch (78e4:3e36) and skin (78e4:4223) */
         {0xba, 0x78e4, 0x3e36},
         {0xbb, 0x78e4, 0x3f58},
@@ -2551,13 +2561,14 @@ static void test_command_move(void)
     CHECK(queen_added_icons(&menu_game, foe->record)); /* the foe's body icon (its slot) */
     CHECK(menu_run("~M") && menu_game.vm.status == COK_ECL_OK);
     CHECK(foe->combat->attack_slot != 0 && cok_combat_x(k, menu_c->record) == 6);
-    /* A step onto a cloud's square (terrain 0x1d, which a step stops at: 148f:12ab, not ported):
-     * the step itself is taken, then the stop is the run's unported. */
+    /* A step onto a cloud's square (terrain 0x1d): the step is taken, then the square's stinking branch (148f:12ab, part 39e: a
+     * save, the cough or the nausea) and the command menu again, where the keys run out. */
     menu_open();
     battle_map();
     k->cells[5][6] = 0x1d;
-    CHECK(!menu_run("~MD") && menu_game.vm.status == COK_ECL_UNPORTED);
+    CHECK(menu_run("~MD") && menu_game.vm.status == COK_ECL_OK);
     CHECK(cok_combat_x(k, menu_c->record) == 6);
+    CHECK(cok_character_find_effect(menu_c, 0x1e) != NULL || cok_character_find_effect(menu_c, 0x1f) != NULL);
     /* A helpless mover (its effect, which ends the turn when it is put on, so the movement and
      * initiative are set back after it): the step is taken, then the turn ends (one menu, the Move
      * menu not shown again; initiative 0). */
@@ -4761,19 +4772,21 @@ static void test_flight_bursts(void)
         uint8_t spell, var3d, wet, rings, slot;
         const char *sounds, *stop; /* stop NULL: the handler is ported (band b2) and runs to its end */
         bool foe;                  /* cast at a foe's cell (9, 5), not the caster's own: the aim's N then T */
+        bool square;               /* a cloud: the caster's square (148f:12ab, part 39e) runs after the lay and draws its save */
     } runs[] = {
-        {0x4a, 0, 0, 0, 0, "3;", NULL, false},
-        {0x73, 0, 0, 7, 0x19, "3;12;", NULL, false},
-        {0x73, 1, 0, 10, 0x19, "3;12;", NULL, false},
-        {0x2f, 1, 0, 10, 0x19, "12;12;", NULL, false},
-        {0x85, 1, 0, 7, 0x19, "3;12;", NULL, false},
-        {0x85, 0, 1, 7, 0x19, "3;12;", NULL, false}, /* underwater: the handler's bar (one draw), the burst's frames kept */
-        {0x57, 0, 0, 7, 0x1a, "3;12;", NULL, false},
-        {0x57, 0, 1, 10, 0x1a, "3;12;", NULL, false},
-        {0x33, 0, 0, 0, 0, "9;", NULL, true}, /* band b3: Lightning at a foe (the own cell's, below) */
-        {0x33, 0, 1, 7, 0x14, "9;9;", NULL, false}, /* underwater: queen_fireball's area, the spell kept */
-        {0x22, 0, 0, 4, 0x1b, "3;12;", "7fd8:09c4", false},
-        {0x5b, 0, 0, 4, 0x1c, "3;12;", "7fd8:09c4", false},
+        {0x4a, 0, 0, 0, 0, "3;", NULL, false, false},
+        {0x73, 0, 0, 7, 0x19, "3;12;", NULL, false, false},
+        {0x73, 1, 0, 10, 0x19, "3;12;", NULL, false, false},
+        {0x2f, 1, 0, 10, 0x19, "12;12;", NULL, false, false},
+        {0x85, 1, 0, 7, 0x19, "3;12;", NULL, false, false},
+        {0x85, 0, 1, 7, 0x19, "3;12;", NULL, false, false}, /* underwater: the handler's bar (one draw), the burst's frames kept */
+        {0x57, 0, 0, 7, 0x1a, "3;12;", NULL, false, false},
+        {0x57, 0, 1, 10, 0x1a, "3;12;", NULL, false, false},
+        {0x33, 0, 0, 0, 0, "9;", NULL, true, false}, /* band b3: Lightning at a foe (the own cell's, below) */
+        {0x33, 0, 1, 7, 0x14, "9;9;", NULL, false, false}, /* underwater: queen_fireball's area, the spell kept */
+        /* the clouds (part 39d's lay, 7fd8:09c4) lay their cells, then the caster's square (on the centre) runs (part 39e) */
+        {0x22, 0, 0, 4, 0x1b, "3;12;", NULL, false, true},
+        {0x5b, 0, 0, 4, 0x1c, "3;12;", NULL, false, true},
     };
     const uint32_t start = 0x2468ace1u;
     const uint32_t base = own_cell_flight(start); /* the flight's draws at the own cell, the same for each spell */
@@ -4806,7 +4819,9 @@ static void test_flight_bursts(void)
             }
         } else {
             CHECK(ran && menu_game.vm.status == COK_ECL_OK);
-            if (runs[k].foe) {
+            if (runs[k].square) {
+                /* the square's save and its draws (part 39e) are not modelled here: the cast runs to its end */
+            } else if (runs[k].foe) {
                 /* Lightning at a foe: its bolt's missiles draw by the view, which handler_draws (run again on the view the
                  * cast left) does not repeat, so only the draws are checked here (the flow band_b3 checks RandSeed). */
                 CHECK(menu_game.vm.seed != burst);

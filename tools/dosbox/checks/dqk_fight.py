@@ -247,7 +247,10 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
                  "worn", "weapons",
                  "timers", "gorgon", "throes", "aurak",
-                 "blast")
+                 "blast",
+                 "qclouds", "qsquare", "acid",
+                 # part 39f
+                 "dispel_clouds")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -8012,12 +8015,14 @@ def undead_b_wait(box, traps, where):
     raise cokbox.BoxError(f"the original's trap at {where} is not reached after {TAIL_SECONDS} s")
 
 
-def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E", data=None):
+def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E", data=None, typed_at=None, extra=None):
     """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
     given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen, and with ITEMS
     each record's item list (drop_list). FIRST is the keys typed at the first menu (E by default; part 37h's strike types
-    AIM_TARGET_KEYS there, counted as one). DATA, if given, is the saved game (dqk_modify's, part 39c). Returns the first
-    menu and the states by count."""
+    AIM_TARGET_KEYS there, counted as one). DATA, if given, is the saved game (dqk_modify's, part 39c). TYPED_AT, if given,
+    is {count: keys} typed instead of E at the menu after that count (part 39d: a pending cast's End and Aim keys, counted as
+    one); EXTRA(box), if given, is read into each state (part 39d: the cloud list). Returns the first menu and the states by
+    count."""
     files = L.files(patched) if data is None else {**L.files(patched), "SAVE/SAVGAMA.QSV": data}
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
                     files=files) as box:
@@ -8044,6 +8049,8 @@ def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E
             if verbose:
                 print(f"  {tag}: menu after {typed} E, {sel}, seed {box.ds_dword(L.DS_SEED):#x}", flush=True)
             st = stop_state(box) if typed in counts else None
+            if st is not None and extra is not None:
+                st.update(extra(box))
             if st is not None and items:
                 st["items"] = [drop_list(box, seg * 16 + off + 8) for (seg, off), _ in L.records(box)]
             L.untrap(box, t_menu)
@@ -8054,7 +8061,7 @@ def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E
                 if typed == max(counts):
                     break
             t_menu = arm(box, handle, MENU)
-            box.keys("E")
+            box.keys((typed_at or {}).get(typed, "E"))
             typed += 1
         L.untrap(box, t_comp)
     return dict(menu=menu, stops=out)
@@ -9977,6 +9984,400 @@ def blast(v, work, opts):
         blast_case(v, work, wild, opts, name)
 
 
+# Part 39d (step 4, the cloud list): the cloud spells' lay (queen_cloud.c's queen_cloud_lay, 7fd8:09c4) and the round's aging
+# (queen_clouds_age, 148f:2817 and 2766), cast by BALTHIR (his first memorised byte, +0xce) on the open ground, E at every other
+# party menu, against eclplay's stops after the same keys (counted as undead_b_original counts them: the keys at a menu are one).
+# The original runs every case to its end (measured 2026-12-07); the earlier "box exit" (OSError 5) was DOSBox-X's -time-limit
+# (cokbox's timeout, in the game's seconds: a turbo box runs them about seven times faster) ending the box while the flows waited
+# for a trap that the keys never reached (Stinking Cloud's cursor out of range: no Target; Cloud Kill and Blade Barrier begin
+# casting at C, C, so their Aim comes at a later turn). Cursor steps are Manual's, from BALTHIR's cell (29, 14).
+#   stinking: C, C (the Aim at once), Manual, three Up and one Left, Target: the cell (28, 11), four cells 0x1d, rounds 2 (the
+#     caster level 2, BALTHIR's mage level); rounds 1 after round 0's end, gone after round 1's (the cells back: 0x45 0x45 0x44 0x44).
+#   cloudkill: C, C (begins casting: WALKER's menu), E, then at BALTHIR's Aim Manual, two Down, Target: (29, 16), nine cells 0x1c
+#     but cell 5 (28, 17: terrain 0x24, a wall) kept and not covered; rounds 2, then 1, then gone.
+#   blade: C, C, E at three menus, then at BALTHIR's Aim (his later turn: the casting time) Manual, two Down, Target: (29, 16),
+#     four cells 0x1b, level 10 (his cleric level), rounds 30 (three times); 29 after round 0's end.
+QCLOUD_CASES = {
+    # name: (spell, first keys, {count: keys instead of E}, counts compared, the cell, level, kind, covered 1-9, saved 1-9,
+    #        {count: rounds, None for gone})
+    "stinking": (0x22, "CCM\\^\\^\\^\\<T", {}, (1, 6, 12), (28, 11), 2, 0x1D,
+                 (1, 1, 1, 1, 0, 0, 0, 0, 0), (0x45, 0x45, 0x44, 0x44, 0, 0, 0, 0, 0), {1: 2, 6: 1, 12: None}),
+    "cloudkill": (0x5B, "CC", {2: "M\\v\\vT"}, (3, 7, 13), (29, 16), 2, 0x1C,
+                  (1, 1, 1, 1, 0, 1, 1, 1, 1), (0x45, 0x45, 0x44, 0x45, 0x24, 0x45, 0x25, 0x45, 0x45), {3: 2, 7: 1, 13: None}),
+    "blade": (0x65, "CC", {4: "M\\v\\vT"}, (5, 7), (29, 16), 10, 0x1B,
+              (1, 1, 1, 1, 0, 0, 0, 0, 0), (0x45, 0x45, 0x44, 0x45, 0, 0, 0, 0, 0), {5: 30, 7: 29}),
+}
+QCLOUD_NODE = 0x21                            # a node of the cloud list DS:c2d6 (+4 next, +8 + k saved, +0x12 + k covered)
+
+
+def qcloud_clouds(box):
+    """The cloud list DS:c2d6, head first: each node's 0x21 bytes as hex (probe39's clouds)."""
+    out, ptr = [], L.far(box, 0xC2D6)
+    while ptr is not None and len(out) < 40:
+        raw = L.read_far(box, ptr, QCLOUD_NODE)
+        out.append(raw.hex())
+        seg, off = int.from_bytes(raw[6:8], "little"), int.from_bytes(raw[4:6], "little")
+        ptr = None if seg == off == 0 else (seg, off)
+    return dict(clouds=out)
+
+
+def qcloud_cells(cell, cells):
+    """The cells 1 to CELLS of a cloud at CELL (DS:6341's order: the centre, east, south-east, south, then round from south-west)."""
+    steps = ((0, 0), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
+    return [(cell[0] + dx, cell[1] + dy) for dx, dy in steps[:cells]]
+
+
+def qcloud_case(v, work, wild, opts, name):
+    """One case: the original's cloud node and map at each count (the lay, the rounds at the round's ends, the cells back once it
+    goes), and eclplay's stop after the same keys against the original's (RandSeed, records, blocks, turn list, effect chains,
+    the whole map)."""
+    spell, first, typed_at, counts, cell, level, kind, covered, saved, rounds = QCLOUD_CASES[name]
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: spell}})
+    o = undead_b_original(work, wild, f"qclouds-{name}", counts, opts.verbose, first=first, data=save, typed_at=typed_at,
+                          extra=qcloud_clouds)
+    entry = saved_entry(work / f"qclouds-{name}-save", save)
+    m0 = o["menu"]["seed"]
+    footprint = qcloud_cells(cell, 9 if spell == 0x5B else 4)
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name} case, the menu after {k} keys"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        cells = bytes.fromhex(s["field"]["cells"])
+        on_map = [cells[y * 50 + x] for x, y in footprint]
+        if rounds[k] is None:
+            v.check(s["clouds"] == [], f"the original's cloud list is empty at {tag} (the cloud has gone)", s["clouds"])
+            v.check(on_map == list(saved[:len(footprint)]), f"the cloud's cells are the terrain kept at {tag} in the original",
+                    [hex(c) for c in on_map])
+        else:
+            node = bytes.fromhex(s["clouds"][0]) if len(s["clouds"]) == 1 else bytes(QCLOUD_NODE)
+            v.check(len(s["clouds"]) == 1, f"the original's cloud list holds one node at {tag}", len(s["clouds"]))
+            got = ((node[0x1C], node[0x1D]), node[0x1F], node[0x1E], node[0x20])
+            v.check(got == (cell, level, rounds[k], kind), f"the original's node at {tag} is at {cell}, level {level}, rounds "
+                    f"{rounds[k]}, kind {kind:#x}", got)
+            v.check(tuple(node[0x13:0x1C]) == covered and tuple(node[9:0x12]) == saved,
+                    f"the original's node covers {covered} and keeps {[hex(c) for c in saved]} at {tag}",
+                    (tuple(node[0x13:0x1C]), [hex(c) for c in node[9:0x12]]))
+            v.check(on_map == [kind if c else t for c, t in zip(covered, saved)][:len(footprint)],
+                    f"the covered cells are {kind:#x} on the original's map at {tag}, the others their terrain",
+                    [hex(c) for c in on_map])
+        keys = first + "".join(typed_at.get(j, "E") for j in range(1, k))
+        p = command_port(work, wild, f"qclouds-{name}-{k}", keys, entry=entry, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, m0)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        path = p["base"].with_suffix(".field")
+        ported = parse_field(path)[3] if path.exists() else None
+        v.check(ported == s["field"]["cells"], f"eclplay's whole map at {tag} is the original's",
+                "no file" if ported is None else "differs: " + " ".join(
+                    f"({i % 50}, {i // 50}) {s['field']['cells'][2 * i:2 * i + 2]} {ported[2 * i:2 * i + 2]}"
+                    for i in range(len(ported) // 2) if ported[2 * i:2 * i + 2] != s["field"]["cells"][2 * i:2 * i + 2]))
+        print(f"eclplay (qclouds, {name}, {k} keys) ends {p['last']!r}", flush=True)
+
+
+def qclouds(v, work, opts):
+    """Part 39d's flow qclouds: Stinking Cloud, Cloud Kill and Blade Barrier laid by BALTHIR on the open ground and aged at the
+    round's ends (QCLOUD_CASES), each against eclplay's stops after the same keys."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    for name in QCLOUD_CASES:
+        qcloud_case(v, work, wild, opts, name)
+
+
+# Part 39e (step 4, the square test and the cough): queen_cloud.c's queen_square (148f:12ab) and the cough (0x1e, 7e76:01fb),
+# with BALTHIR's cloud spells (part 39d's qclouds keys: Stinking Cloud aims at C, C; Cloud Kill and Blade Barrier begin
+# casting there and aim at his later turn) laid on the party on the open ground, E at every other party menu, each counted menu
+# against eclplay's stop after the same keys (counted as undead_b_original counts them: the keys at a menu are one). Cursor steps
+# are Manual's, from BALTHIR's cell (29, 14). Every party member's +0x91 is 9 to 12 and the SHARKMEN's 18, so Cloud Kill's
+# deaths and saves (levels 0 to 6) are the repo tests' (test_qsquare_cloudkill); so are the undead, the 0x8f and +0xc8 skips,
+# the lost spell, acid and the computer's step into a cloud (the SHARKMEN walk round one: "beside"). Measured 2026-12-07:
+#   stinking: C, C, Manual, two Left, two Up, Target: (27, 12), cells (27, 12), (28, 12), (28, 13) TIMASALIN (record 1) and
+#     (27, 13) ROLAND (record 0). The lay's square (rec, 1, 0): TIMASALIN's save made ("starts to cough", 0x1e for 5, "is
+#     coughing" at once, AC and AC behind 2 less), ROLAND's failed ("chokes and gags from nausea", 0x1f for 3: held, his turn
+#     skipped). At CINDER's menu (count 3) PgUp, Done, End: her step from (26, 13) into (27, 12) runs the party's step square
+#     (rec, 1, 0): her save made, 0x1e for 2.
+#   cloudkill: C, C, E (WALKER's), then at BALTHIR's Aim Manual, Left, Up, Target: (28, 13), nine cells over TIMASALIN, BALTHIR,
+#     ROARK and ROLAND, each 1d10 of type 0x88 at the lay (level 7 and up; no source in the text).
+#   blade: C, C, E at three menus, then at BALTHIR's Aim Manual, two Left, Up, Target: (27, 13), four cells (the fourth, (28,
+#     14), a wall, not covered) over ROLAND, TIMASALIN and ROARK: a type 4 save each at the lay (save true), ROLAND's failed:
+#     "is cut by knives", 8d8 "from Magic".
+#   beside: C, C, Manual, two Right, Target: (31, 14), a Stinking Cloud on the SHARKMEN's way to the party: they walk round it
+#     (no square at their steps), to round 2's first menu (count 6).
+# A menu after the round's end with someone in a cloud differs today in the combat blocks' +2 (may use): the round's start
+# (52db:0004) reads the marks' kind (5837:0bd1) for may cast and may use, where round.c's cok_combat_round_start reads
+# cok_combat_probe's cloud, never set for Dark Queen's kinds (shared code, outside part 39e; DARK-QUEEN.md's open findings).
+# So the round's-end square (rec, 0, 1: Cloud Kill's 1d10 again, Blade Barrier's cut with no save) and the cough at a turn's
+# start in a cloud (no "is coughing": may use is 0) are not counted here yet; QSQUARE_ROUND_TWO holds their counts, measured
+# (they agree once the round's start reads the kind: the coordinator's shared fix).
+QSQUARE_CASES = {
+    # name: (spell, first keys, {count: keys instead of E}, the cell, kind,
+    #        {count: (rounds, {record: [(id, minutes), ...] of 0x1e and 0x1f})})
+    "stinking": (0x22, "CCM\\<\\<\\^\\^T", {3: "\\#49DE"}, (27, 12), 0x1D,
+                 {1: (2, {0: [(0x1F, 3)], 1: [(0x1E, 5)]}),
+                  4: (2, {0: [(0x1F, 3)], 1: [(0x1E, 5)], 2: [(0x1E, 2)]})}),
+    "cloudkill": (0x5B, "CC", {2: "M\\<\\^T"}, (28, 13), 0x1C, {3: (2, {})}),
+    "blade": (0x65, "CC", {4: "M\\<\\<\\^T"}, (27, 13), 0x1B, {5: (30, {})}),
+    "beside": (0x22, "CCM\\>\\>T", {}, (31, 14), 0x1D, {6: (1, {})}),
+}
+# After round 1's end (measured; eclplay agrees with the round's start fixed): the stinking case's round 2 (TIMASALIN's menu at
+# 5, after his cough at his turn's start; CINDER's at 7), Cloud Kill's second 1d10 on the four (7), Blade Barrier's cuts with
+# no save on the three (7).
+QSQUARE_ROUND_TWO = {
+    "stinking": {5: (1, {0: [(0x1F, 2)], 1: [(0x1E, 4)], 2: [(0x1E, 1)]}),
+                 7: (1, {0: [(0x1F, 2)], 1: [(0x1E, 4)], 2: [(0x1E, 1)]})},
+    "cloudkill": {7: (1, {})},
+    "blade": {7: (29, {})},
+}
+QSQUARE_ROUND_START_FIXED = True             # True once round.c's round start reads the kind (QSQUARE_ROUND_TWO joins)
+QSQUARE_IDS = (0x1E, 0x1F)                   # the cough and the nausea
+
+
+def qsquare_case(v, work, wild, opts, name):
+    """One case: the original's cloud node (the cell, kind and rounds) and the holders of 0x1e and 0x1f (id, minutes) at each
+    counted menu, then eclplay's stop after the same keys against the original's (RandSeed, records, blocks, turn list, effect
+    chains, the whole map)."""
+    spell, first, typed_at, cell, kind, at = QSQUARE_CASES[name]
+    if QSQUARE_ROUND_START_FIXED:
+        at = {**at, **QSQUARE_ROUND_TWO.get(name, {})}
+    counts = tuple(sorted(at))
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: spell}})
+    o = undead_b_original(work, wild, f"qsquare-{name}", counts, opts.verbose, first=first, data=save, typed_at=typed_at,
+                          extra=qcloud_clouds)
+    entry = saved_entry(work / f"qsquare-{name}-save", save)
+    m0 = o["menu"]["seed"]
+    for k in counts:
+        rounds, holders = at[k]
+        s = o["stops"].get(k)
+        tag = f"the {name} case, the menu after {k} keys"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        v.check(len(s["clouds"]) == 1, f"the original's cloud list holds one node at {tag}", len(s["clouds"]))
+        node = bytes.fromhex(s["clouds"][0]) if len(s["clouds"]) == 1 else bytes(QCLOUD_NODE)
+        got = ((node[0x1C], node[0x1D]), node[0x20], node[0x1E])
+        v.check(got == (cell, kind, rounds), f"the original's node at {tag} is at {cell}, kind {kind:#x}, rounds {rounds}", got)
+        held = {i: [(n[0], n[1]) for n in chain if n[0] in QSQUARE_IDS] for i, chain in enumerate(s["chains"])}
+        held = {i: nodes for i, nodes in held.items() if nodes}
+        v.check(held == holders, f"the holders of 0x1e and 0x1f at {tag} in the original are {holders} (record: id, minutes)",
+                held)
+        keys = first + "".join(typed_at.get(j, "E") for j in range(1, k))
+        p = command_port(work, wild, f"qsquare-{name}-{k}", keys, entry=entry, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, m0)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        path = p["base"].with_suffix(".field")
+        ported = parse_field(path)[3] if path.exists() else None
+        v.check(ported == s["field"]["cells"], f"eclplay's whole map at {tag} is the original's",
+                "no file" if ported is None else "differs: " + " ".join(
+                    f"({i % 50}, {i // 50}) {s['field']['cells'][2 * i:2 * i + 2]} {ported[2 * i:2 * i + 2]}"
+                    for i in range(len(ported) // 2) if ported[2 * i:2 * i + 2] != s["field"]["cells"][2 * i:2 * i + 2]))
+        print(f"eclplay (qsquare, {name}, {k} keys) ends {p['last']!r}", flush=True)
+
+
+def qsquare(v, work, opts):
+    """Part 39e's flow qsquare: Stinking Cloud, Cloud Kill and Blade Barrier laid on the party and beside the SHARKMEN
+    (QSQUARE_CASES): the square test at the lay, at a member's step and at the round's end, the cough at a turn's start."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    for name in QSQUARE_CASES:
+        qsquare_case(v, work, wild, opts, name)
+
+
+# Part 39f's flow dispel_clouds: Dispel Magic (7fd8:114e's cloud walk 1271-13b2 and its chance 7fd8:10d9) on a Stinking Cloud,
+# on the open ground (wild_block(*WILD_GROUNDS[0])), BALTHIR memorising Stinking Cloud (+0xce = 0x22) and Dispel Magic (+0xcf =
+# 0x29, dqk_modify). Measured in the original (2026-12-07): at the first menu C, C, Manual, three Up, one Left, Target lays the cloud
+# at (28, 11) (qclouds' stinking case: level 2, rounds 2, its four cells 0x1d); E at every other menu; at BALTHIR's round-1 menu
+# (the menu after 7 keys) C, C goes straight to Dispel Magic's Aim, itself a party menu (the menu after 8: typing the aim's keys
+# with C, C does not reach it), where Manual, three Up, one Left, Target aims at (28, 11). The walk finds the cloud from four of
+# the nine cells (its four, all 0x1d); the caster level is BALTHIR's cleric level 10 against the cloud's 2: chance 90 (DS:c7e4
+# 0x5a; DS:c7e5, the stale byte, stays 0, unread), and the cloud goes (the cells back to 0x45 0x45 0x44 0x44, the list empty) at
+# the menu after 9, before round 1's end (the menu after 13) would have taken it.
+DISPELC_FIRST = "CCM\\^\\^\\^\\<T"
+DISPELC_TYPED = {7: "CC", 8: "M\\^\\^\\^\\<T"}
+DISPELC_COUNTS = (7, 9, 13)
+DISPELC_CELL = (28, 11)
+DISPELC_KEPT = (0x45, 0x45, 0x44, 0x44)
+DISPELC_CHANCE = 0x5A                       # DS:c7e4, 10d9's chance: (10 - 2) * 5 + 50
+
+
+def dispelc_chance(box):
+    """DS:c7e4 (10d9's chance) and DS:c7e5 (the stale level byte)."""
+    word = box.ds_dword(0xC7E4) & 0xFFFF
+    return dict(chance=word & 0xFF, stale=word >> 8)
+
+
+def dispel_clouds(v, work, opts):
+    """Part 39f's flow dispel_clouds: BALTHIR's Stinking Cloud, then his Dispel Magic on its cell a round later (DISPELC_*): the
+    original's cloud list, map cells and chance at each count, and eclplay's stop after the same keys against the original's
+    (RandSeed, records, blocks, turn list, effect chains, the whole map)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: 0x22, CAST_MEMO + 1: 0x29}})
+    o = undead_b_original(work, wild, "dispel-clouds", DISPELC_COUNTS, opts.verbose, first=DISPELC_FIRST, data=save,
+                          typed_at=DISPELC_TYPED, extra=lambda box: {**qcloud_clouds(box), **dispelc_chance(box)})
+    entry = saved_entry(work / "dispel-clouds-save", save)
+    m0 = o["menu"]["seed"]
+    footprint = qcloud_cells(DISPELC_CELL, 4)
+    for k in DISPELC_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the dispel_clouds case, the menu after {k} keys"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        cells = bytes.fromhex(s["field"]["cells"])
+        on_map = [cells[y * 50 + x] for x, y in footprint]
+        if k < 9:
+            node = bytes.fromhex(s["clouds"][0]) if len(s["clouds"]) == 1 else bytes(QCLOUD_NODE)
+            got = ((node[0x1C], node[0x1D]), node[0x1F], node[0x1E], node[0x20])
+            v.check(len(s["clouds"]) == 1 and got == (DISPELC_CELL, 2, 1, 0x1D),
+                    f"the original's cloud at {tag} is at {DISPELC_CELL}, level 2, rounds 1, kind 0x1d", got)
+            v.check(on_map == [0x1D] * 4, f"the cloud's four cells are 0x1d on the original's map at {tag}",
+                    [hex(c) for c in on_map])
+        else:
+            v.check(s["clouds"] == [], f"the original's cloud list is empty at {tag} (Dispel Magic took it)", s["clouds"])
+            v.check(on_map == list(DISPELC_KEPT), f"the cloud's cells are the terrain kept at {tag} in the original",
+                    [hex(c) for c in on_map])
+            v.check((s["chance"], s["stale"]) == (DISPELC_CHANCE, 0),
+                    f"10d9's chance at {tag} is {DISPELC_CHANCE} (caster level 10 against 2; DS:c7e5 0, unread)",
+                    (s["chance"], s["stale"]))
+        keys = DISPELC_FIRST + "".join(DISPELC_TYPED.get(j, "E") for j in range(1, k))
+        p = command_port(work, wild, f"dispel-clouds-{k}", keys, entry=entry, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, m0)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        path = p["base"].with_suffix(".field")
+        ported = parse_field(path)[3] if path.exists() else None
+        v.check(ported == s["field"]["cells"], f"eclplay's whole map at {tag} is the original's",
+                "no file" if ported is None else "differs: " + " ".join(
+                    f"({i % 50}, {i // 50}) {s['field']['cells'][2 * i:2 * i + 2]} {ported[2 * i:2 * i + 2]}"
+                    for i in range(len(ported) // 2) if ported[2 * i:2 * i + 2] != s["field"]["cells"][2 * i:2 * i + 2]))
+        said = sum(line.count("The air clears a little...") for line in p["text"])
+        v.check(said == (0 if k < 9 else 1), f"eclplay says \"The air clears a little...\" {0 if k < 9 else 1} time(s) by {tag}",
+                said)
+        print(f"eclplay (dispel_clouds, {k} keys) ends {p['last']!r}", flush=True)
+
+
+# Part 39g (queen_effect.c's acid_pools, acid_disarm): ROARK at 1 hit point in the dungeon, his node 2 (his 0x2f) rewritten to the
+# id, and TIMASALIN's Move into him answered Yes (ALLY_YES_KEYS) kills him. The turn's tail is the stop (the death's event 0x0d runs
+# the id's routine), WALKER's next menu the second. Each case's original is checked against its measured values (where measured),
+# ROARK's dying record and his node kept, and eclplay's turn mark 01 (command_state, the effect chains, the whole map).
+# "pools": 0x9c, the KAPAK's acid pools round ROARK's square (the cloud list's nodes are the map's 0x46 cells). "disarm": 0x99 with
+# TIMASALIN's dexterity as saved (the d20 decides; measured: no loss). "lost": 0x99 with the dexterities of ACID_LOST_DEXTERITY, so
+# the d20 passes and TIMASALIN's long sword goes to the lost weapons (DS:b415), the items compared with eclplay's.
+# The lost weapon: the disarm's d20 there is 3 (the port's, at the same RandSeed as the original's), so TIMASALIN's dexterity 6
+# (3 >= 6 - 3) loses. Its initiative bonus (19: +3, 6: 0) would put him after WALKER, so the members who drew 7 or more and
+# CINDER (TIMASALIN's d6 is 6, theirs below it) go to 11 (bonus 0) too, and TIMASALIN keeps the first turn; ROLAND (3) is below him.
+ACID_LOST_DEXTERITY = {1: 6, 2: 11, 3: 11, 4: 11, 5: 11}
+ACID_CASES = {
+    # name: (node id, the members' dexterity rewrites or None, draws past the first menu at the tail or None, RandSeed there or None)
+    "pools": (0x9C, None, 26, 0x3039FD9A),
+    "disarm": (0x99, None, 15, 0x190B743F),
+    "lost": (0x99, ACID_LOST_DEXTERITY, None, None),
+}
+ACID_TIMASALIN_SLOT = 1                 # TIMASALIN's member index (the saved game's order: 1)
+ACID_TIMASALIN_ITEMS = 5               # TIMASALIN's items in the saved game
+ACID_DEXTERITY = 0x7F                   # the record's dexterity (COK_FIELD_SCORE + 3 * 2, the score's stride)
+ACID_DYING = 5                          # ROARK's status once TIMASALIN's strike leaves him dying (measured at scoping)
+ACID_LOST_HEAD = 0xB415                 # DS:b415: the lost weapons' list head (game->lost_weapons)
+ACID_LOST_NODE = 0x45                   # a node of it: the item's 0x3d bytes, the owner's record pointer at +0x3d, the next at +0x41
+ACID_CELLS = 50 * 25
+
+
+def acid_lost(box):
+    """The lost weapons, head first: the item's copy (0x3d bytes as hex) and the owner's record pointer (segment, offset)."""
+    out, ptr = [], L.far(box, ACID_LOST_HEAD)
+    while ptr is not None and len(out) < 20:
+        raw = L.read_far(box, ptr, ACID_LOST_NODE)
+        out.append(dict(item=raw[:0x3D].hex(), owner=(int.from_bytes(raw[0x3F:0x41], "little"),
+                                                      int.from_bytes(raw[0x3D:0x3F], "little"))))
+        seg, off = int.from_bytes(raw[0x43:0x45], "little"), int.from_bytes(raw[0x41:0x43], "little")
+        ptr = None if seg == off == 0 else (seg, off)
+    return out
+
+
+def acid_run(keys, second=(MENU, "5045:08cf")):
+    """The run from the first menu: KEYS to the turn's tail (5045:066a), then the next combatant's stop (SECOND: WALKER's menu
+    5045:08cf, or the computer's dispatch 5045:0891 where a monster is next). The lists, the cloud list, the lost weapons and
+    every record's items are read at that stop, as nothing changes them between the two."""
+    def run(box, menu, work, tag):
+        tail, nxt = cast_traps(box, menu["handle"], [(MOVE_TAIL, "5045:066a", keys, None), (*second, None, None)])
+        return dict(tail=tail, next=nxt, lists=[box.ds_byte(a) for a in THROES_LISTS],
+                    clouds=qcloud_clouds(box)["clouds"], lost=acid_lost(box),
+                    items=[drop_list(box, seg * 16 + off + 8) for (seg, off), _ in L.records(box)])
+    return run
+
+
+def acid_case(v, work, opts, glb, name):
+    node, dex, draws_want, seed_want = ACID_CASES[name]
+    changes = {} if dex is None else {member: {ACID_DEXTERITY: d} for member, d in dex.items()}
+    save = dqk_modify.modified({UNDEAD_C_ROARK: {2: (node, 0, 0xFF, 0)}}, changes)
+    dungeon = hlib.replace(glb, JUMP, dqkecl.assemble(fight_block(lower=4)))
+    # the lost case's turn list puts SHARKMAN (record 7, initiative 5) after TIMASALIN: its dispatch is the second stop
+    second = (MENU, "5045:08cf") if dex is None else (COMPUTER, "5045:0891")
+    o = cast_original(work, dungeon, save, f"acid-{name}", opts.verbose, acid_run(ALLY_YES_KEYS, second))
+    m0, tail, nxt = o["menu"]["seed"], o["tail"], o["next"]
+    draws = L.draws(m0, tail["seed"])
+    print(f"the original ({name}): {draws} draws past the first menu, RandSeed {tail['seed']:#x}, lost {len(o['lost'])}",
+          flush=True)
+    if draws_want is not None:
+        v.check(tail["seed"] == seed_want and draws == draws_want, f"the original's RandSeed at the tail ({name}) is "
+                f"{seed_want:#x}, {draws_want} draws past the first menu", f"{draws} draws, {tail['seed']:#x}")
+    v.check(nxt["seed"] == tail["seed"], f"the next stop has the tail's RandSeed ({name})", f"{nxt['seed']:#x}")
+    v.check(o["lists"] == [0, 0, 0], f"the pending lists are empty at the tail ({name})", o["lists"])
+    roark = tail["records"][UNDEAD_C_ROARK]
+    v.check(rec_byte(roark, THROES_STATUS) == ACID_DYING and rec_byte(roark, HIT_POINTS) == 0,
+            f"ROARK is dying at 0 hit points (status {ACID_DYING}) at the tail ({name})", roark[:0x20])
+    v.check(node in [n[0] for n in tail["chains"][UNDEAD_C_ROARK]], f"ROARK keeps his node {node:#x} at the tail ({name})",
+            tail["chains"][UNDEAD_C_ROARK])
+    if name == "pools":
+        cells = bytes.fromhex(tail["field"]["cells"])
+        pools = {(i % 50, i // 50) for i in range(ACID_CELLS) if cells[i] == 0x46}
+        nodes = [bytes.fromhex(c) for c in o["clouds"]]
+        at = {(n[0x1C], n[0x1D]) for n in nodes}
+        v.check(len(nodes) == len(pools) and at == pools and len(pools) > 0,
+                f"the original's cloud list holds one node per 0x46 cell of the map at the tail ({name})",
+                f"{len(nodes)} nodes, {len(pools)} cells")
+        v.check(all(n[0x20] == 0x46 and n[0x1F] == 0 and 1 <= n[0x1E] <= 6 and n[0x13] == 1 and n[9] != 0 for n in nodes),
+                f"each acid node is kind 0x46, level 0, 1 to 6 rounds, covered and saved ({name})",
+                [(n[0x20], n[0x1F], n[0x1E], n[0x13], n[9]) for n in nodes])
+    elif dex is None:
+        v.check(len(o["lost"]) == 0, f"the lost weapons at the tail ({name}): none", len(o["lost"]))
+    else:
+        lost = [bytes.fromhex(n["item"]) for n in o["lost"]]
+        timasalin = o["items"][ACID_TIMASALIN_SLOT]
+        v.check(len(lost) == 1 and lost[0][0x28:0x39].hex() not in timasalin and len(timasalin) == ACID_TIMASALIN_ITEMS - 1,
+                f"TIMASALIN's weapon is the one lost weapon at the tail, gone from his {ACID_TIMASALIN_ITEMS} items ({name})",
+                f"lost {o['lost']}, his items {timasalin}")
+    entry = saved_entry(work / f"acid-{name}-save", save)
+    p = turn_port(work, dungeon, f"acid-{name}", ALLY_YES_KEYS, entry=entry)
+    mark = cast_mark(p, THROES_MARK)
+    if not mark["base"].with_suffix(".records").exists():
+        v.check(False, f"eclplay writes turn mark {THROES_MARK} after {ALLY_YES_KEYS!r} ({name})", p["last"])
+        return
+    command_state(v, f"part 39g's {name} (turn mark {THROES_MARK})", tail, mark, m0)
+    chains_agree(v, tail["chains"], mark["base"].with_suffix(".effects"), f" ({name}, turn mark {THROES_MARK})")
+    items = mark["base"].with_suffix(".items")
+    ported = [line.split()[1:] for line in items.read_text().splitlines()
+              if line.split() and line.split()[0] != "pool"] if items.exists() else None
+    v.check(ported == o["items"], f"every record's items agree at the stop ({name}, eclplay's --items, the 17 bytes each)",
+            f"original {o['items']}, eclplay {ported}")
+    path = mark["base"].with_suffix(".field")
+    ported = parse_field(path)[3] if path.exists() else None
+    v.check(ported == tail["field"]["cells"], f"eclplay's whole map at the stop is the original's ({name})",
+            "no file" if ported is None else "differs: " + " ".join(
+                f"({i % 50}, {i // 50}) {tail['field']['cells'][2 * i:2 * i + 2]} {ported[2 * i:2 * i + 2]}"
+                for i in range(len(ported) // 2) if ported[2 * i:2 * i + 2] != tail["field"]["cells"][2 * i:2 * i + 2]))
+    print(f"eclplay (acid, {name}) ends {p['last']!r}; turn mark {THROES_MARK}", flush=True)
+
+
+def acid(v, work, opts):
+    """Part 39g's flow acid: the KAPAK's pools (0x9c) and the disarm (0x99), each against eclplay's turn mark 01 (ACID_CASES)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    for name in ACID_CASES:
+        acid_case(v, work, opts, glb, name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
@@ -10146,6 +10547,15 @@ def main():
         aurak(v, work, opts)
     if "blast" in flows:
         blast(v, work, opts)
+    if "qclouds" in flows:
+        qclouds(v, work, opts)
+    if "qsquare" in flows:
+        qsquare(v, work, opts)
+    # part 39f
+    if "dispel_clouds" in flows:
+        dispel_clouds(v, work, opts)
+    if "acid" in flows:
+        acid(v, work, opts)
     if "auto" in flows:
         auto(v, work, opts)
     return v.finish()

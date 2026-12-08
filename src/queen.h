@@ -401,8 +401,22 @@ bool queen_pending_lists(cok_adventure *game);
 bool queen_throes_add(cok_adventure *game, cok_character *holder, const cok_effect *effect);
 
 /* part 39a, the round's clouds and the square test (queen_cloud.c): the drawing's round_clouds (148f:2817)
- * and square (148f:12ab). Their bodies are the stops until part 39d and 39e fill them. */
+ * and square (148f:12ab, part 39e's branches and the cough). */
 bool queen_round_clouds(cok_adventure *game);
 bool queen_square(cok_adventure *game, cok_character *c, bool save, bool round_end);
+/* part 39e: "lost a spell" (177e:156e row 12, waited), the spell forgotten (177e:1346) and the turn ended (51c2:0c11) for c,
+ * whose combat record holds the spell being cast (queen_cast.c; the square's Stinking Cloud uses it too). */
+bool lost_spell(cok_adventure *game, cok_character *c);
+
+/* part 39d, the cloud spells' lay (queen_cloud.c, 7fd8:09c4: Stinking Cloud 0x22, Cloud Kill 0x5b, Blade Barrier 0x65, the
+ * handler of queen_area_handler) and the aging of the clouds (148f:2817: dispelled false at the round's end, true from Dispel
+ * Magic's clouds, 39f). False where the run stopped. */
+bool queen_cloud_lay(cok_adventure *game);
+bool queen_clouds_age(cok_adventure *game, bool dispelled);
+
+/* part 39g, the KAPAK's acid pool (queen_cloud.c, 78e4:2b7e): the pool of acid on the cell x, y for the holder c (a node of
+ * kind 0x46 first in the list, 1d6 rounds, the arena centred on c). queen_effect.c's 0x9c lays nine of them. False where
+ * the run stopped. */
+bool queen_acid_pool(cok_adventure *game, cok_character *c, int x, int y);
 
 #endif

@@ -699,11 +699,44 @@ static bool listed_effect(const cok_character *t, const cok_effect *node)
     return false;
 }
 
-/* 7fd8:114e's cloud cells (mode 5): the 9 cells round the spell's cell by the steps (index 0-8, the spell's own last),
- * on terrain 0x1d or 0x1c (a cloud's): with a cloud on the map (combat->clouds) the port stops here (part 39 walks the
- * clouds: 7fd8:10d9 and 148f:2817); with none, the screen is centred on the spell's cell (margin 3, dir 8) for each such
- * cell and nothing else is done (2817 with an empty list does nothing). */
-static bool dispel_clouds(cok_adventure *game)
+/* 7fd8:10d9 as the cloud walk calls it (part 39f): whether Dispel Magic of the caster level lv takes away a cloud of the level of.
+ * The chance is 50; 5 a level above (lv over of) with 50 more; below, 2 a level that DS:c7e5 is above lv, a byte (the subtraction
+ * wraps: the int formula cast to a byte is the same). DS:c7e5 is read only below, and it is the stale byte: the last effect level
+ * this cast tried (stale), or, when it tried none, a byte an earlier spell left, which the port does not keep: a cited stop
+ * (undefined, as Death Knights' dk_dispelled; user decision 4). The roll: a d100 at or under the chance takes the cloud. */
+static bool dispelc_taken(cok_adventure *game, uint8_t lv, uint8_t of, int stale, bool *taken)
+{
+    uint8_t chance = 50;
+    if (lv > of) {
+        chance = (uint8_t)((lv - of) * 5 + 50);
+    } else if (lv < of) {
+        if (stale < 0)
+            return undefined(game, "dqk 7fd8:10d9 reads DS:c7e5, which an earlier spell left (Enlarge 02fd, Sleep 061c, "
+                                   "Death Spell 3140): Dispel Magic tries a cloud above its caster's level with no effect tried");
+        chance = (uint8_t)(50 - 2 * (stale - lv));
+    }
+    *taken = cok_dice(&game->vm.seed, 1, 100) <= chance;
+    return true;
+}
+
+/* The cell k (1-9) of a cloud node p (DS:6341 and the steps; the cell's x or y). */
+static int dispelc_cell_x(const cok_data_segment *D, const cok_combat_cloud *p, unsigned k)
+{
+    return p->x + cok_data_s8_at(D, COK_DATA_STEP_X, cok_data_u8_at(D, COK_DATA_CLOUD_CELLS, k));
+}
+
+static int dispelc_cell_y(const cok_data_segment *D, const cok_combat_cloud *p, unsigned k)
+{
+    return p->y + cok_data_s8_at(D, COK_DATA_STEP_Y, cok_data_u8_at(D, COK_DATA_CLOUD_CELLS, k));
+}
+
+/* 7fd8:1271-13b2, the clouds (mode 5, after the targets; part 39f): for the spell's cell and its eight neighbours by the steps (k
+ * 0-8, the spell's own last), on a cell of terrain 0x1d (Stinking Cloud: four cells) or 0x1c (Cloud Kill: nine), each cloud node
+ * with one of its cells 1 to that many (covered or not, DS:6341) on that cell is tried (7fd8:10d9): taken, its rounds are 0xff (a
+ * node matched by two cells is tried twice). The screen is centred on the spell's cell (margin 3, dir 8) after each such cell. Then
+ * queen_clouds_age(game, true) takes the marked ones away. A Blade Barrier (0x1b) and a pool (0x46) are not these terrains: never
+ * dispelled. The chance uses the cell's kind by its terrain, never the node's. */
+static bool dispel_clouds(cok_adventure *game, uint8_t lv, int stale)
 {
     const cok_data_segment *D = cok_game_rules(game)->data;
     cok_combat *combat = &game->combat;
@@ -713,19 +746,25 @@ static bool dispel_clouds(cok_adventure *game)
         uint8_t occupant, terrain;
         cok_combat_cell(combat, x, y, &occupant, &terrain);
         if (terrain != 0x1d && terrain != 0x1c) continue;
-        if (combat->clouds != NULL)
-            return cok_adventure_not_yet(game, "Dispel Magic's clouds", "dqk 7fd8:12cc (7fd8:10d9, 148f:2817; part 39)");
+        unsigned cells = terrain == 0x1d ? 4 : 9;
+        for (cok_combat_cloud *p = combat->clouds; p != NULL; p = p->next)
+            for (unsigned i = 1; i <= cells; ++i) {
+                if (dispelc_cell_x(D, p, i) != x || dispelc_cell_y(D, p, i) != y) continue;
+                bool taken = false;
+                if (!dispelc_taken(game, lv, p->level, stale, &taken)) return false;
+                if (taken) p->age = 0xff;
+            }
         if (!cok_arena_centre(game, game->spell_x, game->spell_y, 3, 8)) return false;
     }
-    return true;
+    return queen_clouds_age(game, true);
 }
 
 /* 7fd8:114e, Dispel Magic (0x29, 0x2e): the images flag set and the caster level (uncapped) lv. Per target t[i] (1 to the
  * count, read again at each pass; NULL: undefined), each effect node (the next one read first) whose value is not 0xff:
- * lev = value & 0x1f (kept in stale, the last one tried: 10d9 reads it in part 39), a d100 at or under dispel_chance
+ * lev = value & 0x1f (kept in stale, the last one tried: the cloud walk's 10d9 reads it, DS:c7e5), a d100 at or under dispel_chance
  * removes the node (cok_effects_remove, its handler run; a removal that frees the next node is undefined). A target with
  * any removed is "is affected" (kind 1, a flash). No draw for 0xff: the racial effects skip. Then in mode 5 the clouds'
- * cells (dispel_clouds). Racial effects with 0xff, or none, draw nothing. */
+ * cells (dispel_clouds, part 39f). Racial effects with 0xff, or none, draw nothing. */
 static bool dispel_magic(cok_adventure *game)
 {
     game->effects.rolls.images = 1;
@@ -752,8 +791,7 @@ static bool dispel_magic(cok_adventure *game)
         }
         if (removed && !cok_arena_flash(game, t, 1, "is affected")) return false;
     }
-    (void)stale; /* the cloud walk of part 39 reads it (10d9's stale DS:c7e5) */
-    return game->vm.mode != 5 || dispel_clouds(game);
+    return game->vm.mode != 5 || dispel_clouds(game, lv, stale);
 }
 
 /* 7fd8:24f0, Dimension Door (0x53): the caster is erased from its cell and placed at the aimed cell (spell_x, spell_y).

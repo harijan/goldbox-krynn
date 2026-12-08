@@ -6834,8 +6834,10 @@ bool cok_dark_queen_continue_battle(cok_adventure *game)
 
 /* 5045:0001's icons (204c:004d): the slots 0x0f-0x25 emptied, k = 0..0x16 at 00e0-00f9 (the
  * battle's 23 COMSPR slots, the cursor's 0x1e among them). The slots 0x98-0x9c are not emptied
- * here: icon_clear keeps no slot past ICON_SLOTS, and 204c:004d's index for them is not traced
- * (open: part 39). */
+ * here: icon_clear keeps no slot past ICON_SLOTS. They are the scratch slots (0x98 the mirror,
+ * 0x99-0x9c the missile frames), not cloud icons, and no draw reads them after a battle, so
+ * 204c:004d's calls for them (k 0x98..0x9c, part 39d's read of 5045:00fb-0111) are left out
+ * (the stale scratch-slot stop in queen_arena.c stays). */
 void cok_dark_queen_battle_icons(cok_adventure *game)
 {
     for (unsigned k = 0; k <= 0x16; ++k) icon_clear(game, 0x0f + k);

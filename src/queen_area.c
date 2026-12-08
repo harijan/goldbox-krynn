@@ -685,6 +685,11 @@ queen_spell_fn *queen_area_handler(uint8_t id)
     case 0x52: return confusion;
     case 0x54: return fear;
 
+    /* part 39d: the cloud spells' lays, Stinking Cloud 0x22, Cloud Kill 0x5b, Blade Barrier 0x65 (queen_cloud.c, 7fd8:09c4) */
+    case 0x22:
+    case 0x5b:
+    case 0x65: return queen_cloud_lay;
+
     default: return NULL;
     }
 }
