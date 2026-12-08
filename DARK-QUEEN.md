@@ -534,12 +534,16 @@ From part 32 (spell band c, 2026-11-22):
   reached in real play: 0x38 appends its 0x19 at the end of the chain, so
   Dispel on a holder whose chain ends [.., 0x38, 0x19] stops. If a play-through
   meets it, measure the original before changing the stop.
-- **Dispel Magic's clouds** (part 39f): besides the cited `7fd8:12cc`, `10d9`
-  reads `DS:c7e5` stale when the caster's level is below the cloud's.
-  Its writers are Enlarge (`7fd8:02fd`), Sleep (`061c`), Dispel's own
-  loop over the targets' effects (`11b7`, the same cast) and Death Spell
-  (`3140`). `queen_band_c.c` keeps the loop's value as an unused local
-  `stale`.
+- **Dispel Magic's clouds** (part 39f): ported (`queen_band_c.c`'s
+  `dispel_clouds`, flow `dispel_clouds`); the stop `7fd8:12cc` is gone.
+  What remains: `10d9` reads `DS:c7e5` when the caster's level is below the
+  cloud's. When this cast's targets' loop tried an effect (`11b7`, the
+  port's `stale`) that is exact; when it tried none, the byte is what an
+  earlier spell left (Enlarge `7fd8:02fd`, Sleep `061c`, Death Spell
+  `3140`; not in a saved game, 0 at the start), and the port stops,
+  undefined and cited (decision 4). Keeping the byte game-wide would remove
+  the stop (four writers). Not measured: the flow's caster is above the
+  cloud's level.
 - **Event 9's list** holds 0x3f 0x4c 0x4f 0x5d, whose rows were
   still `COK_FX_MISSING`, so a Haste, Slow or other event-9 target holding one
   stopped. (The list itself agrees with `148f:0512`, checked on 2026-12-06. Part
