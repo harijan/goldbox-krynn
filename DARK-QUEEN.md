@@ -421,17 +421,7 @@ The user chose on 2026-10-26:
 
 From part 39e (dqk-39e-qsquare):
 
-- **The round's start ignores Dark Queen's clouds** (shared code, not 39e's).
-  `52db:0004` reads the marks (5837:0bd1) and sets may cast to "a spell
-  memorised and no cloud kind" and may use (+2) to "no cloud kind";
-  round.c's `cok_combat_round_start` reads `cok_combat_probe`'s cloud, which
-  the Dark Queen never sets (no `cloud_tile`), so a record in a cloud at a
-  round's start keeps both in the port. The flow `qsquare` shows it after round
-  1's end (+2 is 0 in the original, 1 in eclplay; the cough then says "is
-  coughing" and draws where the original is silent). Taking the kind from
-  `cok_combat_marks` under `may_use_needs_no_cloud` makes the measured
-  `QSQUARE_ROUND_TWO` menus agree (the reviewer's run); it needs the golden
-  gate.
+- **Closed (fixed in e01154b): the round's start ignores Dark Queen's clouds.** round.c's `cok_combat_round_start` now takes the cloud from the footprint's marks (`cok_combat_marks`, as 52db:0004 does) under `may_use_needs_no_cloud`, so a record in her cloud at a round's start no longer keeps may cast and may use, and the qsquare round-two menus agree.
 - **The minor globe does not stop Blade Barrier.** The brief's 0x3f guard on
   the square's event 9 cancels magic of level 3 and below only; Blade Barrier is
   level 6, so only the greater globe (0x28, below 8) zeroes the cut.
