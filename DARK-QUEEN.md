@@ -399,6 +399,41 @@ From part 36d (the draconians' grip and venom, 2026-12-06):
 - **A won battle after a loss stops at `75cc:1297`** (`dark_queen.c`: "dqk 75cc:1297 (a weapon lost in combat goes back)", part 16's list). A grip that takes a weapon leaves it in `game->lost_weapons`, and the battle's end then stops; no flow reaches that end, so the stop is only seen in the repo tests (`test_monster.c`). Part 39g's disarm (0x99, `78e4:2949`, `acid_disarm` in `queen_effect.c`) is a second way in: it takes the weapon through `draconian_lose` too. Its flow `acid` measures a loss (`lost`, `checks.md`) but not the won battle's end, so the stop stays seen only in the repo tests.
 - **The venom's failed save** (3d6 drawn and never read, then the holder's paralysis on its target) is in the repo tests only: the shipped fixtures' save is made.
 
+### Step 4's camp: parts 45 and 46
+
+Scoped in December 2026 from the disassembly and about a dozen DOSBox-X runs of the
+original. Part 45 is the camp's Rest, part 46 its Magic menu (Cast, Memorize,
+Scribe, Display, Rest). They share code: Memorize and Scribe only mark spells
+(bit 7), and Rest turns the marks into time and learns them. Neither needs
+`5f07:01ae` (PROGRAM 9 on the overland, part 52). The member keys
+(`5e22:067c`) are ported already as `member_key`; 45a calls it where the camp's
+menu, Alt, Order and the commands stop today.
+
+| Sub-part, branch | Routines and stops | Bytes | Flow's fixture |
+| --- | --- | --- | --- |
+| 45a `dqk-45a-rest`: rest itself, the say and clear of the camp (shared code) | stop `7070:0aac`; `7070:0001`, `1396:041c 04de 05aa 05e7 06dc 07f6 0d7d 0f69`, `7fd8:45d7`'s camp branch, `5f07:0b5a` (vectors 4 and 5) | ~2.4 KB | saved game A; two members hurt |
+| 45b `dqk-45b-study`: learning at rest | `1396:089b 0995 0c2c 0cda`, `7fd8:442e` | ~1.7 KB | marked spells written into TIMASALIN's record |
+| 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
+| 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells | stops `7070:1671`, `849a:2080` (View); `7070:01d4 0328 05b1 073b 0b64 0c33`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A |
+| 46b `dqk-46b-scribe`: Scribe and Display | `7070:0e63 12b6 1246`, `849a:08cb 0a4a 03e6` | ~3.0 KB | a scroll written into TIMASALIN's items |
+| 46c `dqk-46c-cast`: Cast in camp and from the commands | stops `849a:145b` and `7fd8:0e9f` outside a battle, the commands' Cast; `7070:0688`, `849a:135e` | ~1.6 KB | memorised spells written into TIMASALIN's record |
+
+- **The order.** 45a first and alone. Then 45b, 45c and 46a side by side
+  (merge 45c, 45b, then 46a). Then 46b and 46c side by side (merge either
+  first). Only 45a touches code that Champions and Death Knights run, so only
+  45a needs the golden gate.
+- **The camp's text.** Outside a battle `cok_arena_say` is Champions' camp
+  text. 45a gives the drawing table two hooks (the say and the clear), and every
+  spell and effect that speaks in camp follows.
+- **Spells in camp.** 72 of the 140 ids can be cast there. All stop today at
+  `849a:145b`. The table is in the scope.
+- **Fix** (`7070:2ad0`, part 47) is not in these parts: about 4.5 KB, using
+  45a's rest without its menu.
+- **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
+  contents), a combat-only item used in camp.
+
+The full notes and the briefs are in `.claude/scope/dqk-45-46/`.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
@@ -511,9 +546,11 @@ From part 37e (the FIRESHADOW's skin, green touch and green fire, 2026-12-06):
 From part 32 (spell band c, 2026-11-22):
 
 - **Slow Poison's effect 0x16** was ported in part 33b; its camp tail is listed under part 33.
-- **Cure Disease 0x27/0x6a** (part 46) needs `cure_disease` (`7fd8:0dc0`),
-  static in `queen_band_c.c` today: export it. Heal outside a battle still
-  stops at `7fd8:0e9f` (camp Heal).
+- **Cure Disease 0x27/0x6a** in camp needs no export of `cure_disease`: its
+  handler (`7fd8:1044`) is ported and serves the camp too, once `849a:145b`'s
+  stop goes (part 46c). Heal outside a battle still stops at `7fd8:0e9f`;
+  the original runs the battle's code there (measured), so 46c only removes
+  the stop.
 - **Item powers** (part 50): in `86b8:16f7` powers 2, 4, 6, 7 and 8 do nothing
   and 3 and 5 only recompute strength; power 0 is ported (part 32e).
 - **Berserk at a battle's end** (a fixture with confusion's 61-80 roll): 0x4d
@@ -569,10 +606,10 @@ From part 33 (spell band d, 2026-11-24):
 - **Monster Summoning searches around the first list record, not the
   caster**; an off-map neighbour cell hangs the original (cited stop `40aa`).
   A summoned size past the footprints (size 11) is unmeasured.
-- **Slow Poison 0x16 at camp** (part 46): the port's kill (mode 4) runs to
-  the end with no stop. Compare `148f:00d4`'s camp tail (status as a word,
-  `148f:1b66`, `5e22:023b` with the caster where the port calls
-  `cok_adventure_party`).
+- **Slow Poison 0x16 at camp**: a kill in camp is now measured (0xac's and
+  0xb9's): two RandSeed draws, and `cok_combat_kill` has that shape once the
+  camp's say is Dark Queen's (part 45a). When 0x16 ran out at rest on a
+  0x37 holder, the original did nothing: no text, no death, no draw.
 - **Item powers 0x8a, 0x8b, 0x8c** (part 50): ported with repo tests only.
   Test them through items; 0x8c's caster must be in the party list or it
   stops; 0x8b's missile direction/frames and 0x8c's wait, pause and screen
@@ -628,7 +665,9 @@ From part 35 (the undead, 2026-12-05):
   1df9:052a) and one for the speed's wait (1a62:0960); the port said it through `cok_arena_say`, which outside a battle is COK's
   camp say (no draws). The rot now says it with `cok_dark_queen_camp_say`; its death outside a battle (the kill's camp text, the
   same shape) stops, cited (`dqk 78e4:382a outside combat`). `cok_combat_kill` outside a battle has the same gap for any Dark
-  Queen death in camp (0xb9's "dies from disease" too): unmeasured, open.
+  Queen death in camp (0xb9's "dies from disease" too): now measured (two
+  draws, the say with no wait), and planned in 45a (the say) and 45c (the
+  rot's stop).
 - **35b: PROGRAM 3 still cites the drain** (`dark_queen.c`'s
   `program_cite`, `78e4:17dd`). The drain is ported for battles; outside
   one its say takes the camp's shape (177e:156e), as the strength drain's
