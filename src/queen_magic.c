@@ -287,6 +287,238 @@ bool queen_magic_memorize(cok_adventure *game)
     return queen_screen_as_it_was(game);
 }
 
+/* The scribe's pieces (part 46b). 7070:0218 (the marks cleared, forget_members' item loop, for one member) and the
+ * spell items' bytes: a spell item (0x27 or 0x28) holds its spells at +0x36 to +0x38, its type at +0x28, its count
+ * at +0x35 (a bundle, 0x49, has contents the port does not hold: one with a count is a stop). */
+enum { SCRIBE_TYPE = 0x28, SCRIBE_COUNT = 0x35, SCRIBE_SPELLS = 0x36, SCRIBE_SPELL_BYTES = 3,
+       SCRIBE_SCROLL = 0x27, SCRIBE_ITEM = 0x28, SCRIBE_BUNDLE = 0x49, SCRIBE_MARK = 0x80 };
+
+/* An item of kind the scribe reads (7fd8:43f7: a scroll, a spell item or a bundle). */
+static bool scribe_holds(const uint8_t *item)
+{
+    return item[SCRIBE_TYPE] == SCRIBE_SCROLL || item[SCRIBE_TYPE] == SCRIBE_ITEM ||
+           item[SCRIBE_TYPE] == SCRIBE_BUNDLE;
+}
+
+/* 7070:0218 for member m: each scroll's marks (bit 7 of its +0x36 to +0x38) cleared, a bundle with contents a stop.
+ * False where the run stopped. */
+static bool scribe_forget_marks(cok_adventure *game, cok_character *m)
+{
+    for (size_t n = 0; n < m->item_count; ++n) {
+        uint8_t *item = m->items[n];
+        if (item[SCRIBE_TYPE] == SCRIBE_BUNDLE) {
+            if (item[SCRIBE_COUNT] != 0)
+                return cok_adventure_not_yet(game, "a bundle's scrolls in Scribe", "dqk 7070:0218 (a bundle's scrolls)");
+            continue;
+        }
+        if (item[SCRIBE_TYPE] != SCRIBE_SCROLL && item[SCRIBE_TYPE] != SCRIBE_ITEM) continue;
+        for (unsigned k = 0; k < SCRIBE_SPELL_BYTES; ++k) item[SCRIBE_SPELLS + k] &= 0x7f;
+    }
+    return true;
+}
+
+/* The member knows spell (its known bit, 1 + the bit of the 0x157 bytes). */
+static bool scribe_known(const cok_character *m, unsigned spell)
+{
+    return (m->record[0x157 + (spell - 1) / 8] >> ((spell - 1) % 8) & 1) != 0;
+}
+
+/* 7070:0e63's walk "already scribing": each scroll in order until one has the spell marked (bit 7); each marked
+ * byte equal to spell gets the bar's message ("You are already scribing that spell"), once for each byte of the
+ * scroll, and the walk stops after that scroll. A bundle with contents stops; an empty one has none. False where
+ * the run stopped; *already set where a scroll had the spell. */
+static bool scribe_already(cok_adventure *game, cok_character *m, unsigned spell, bool *already)
+{
+    *already = false;
+    for (size_t n = 0; n < m->item_count && !*already; ++n) {
+        uint8_t *item = m->items[n];
+        if (!scribe_holds(item)) continue;
+        if (item[SCRIBE_TYPE] == SCRIBE_BUNDLE) {
+            if (item[SCRIBE_COUNT] != 0)
+                return cok_adventure_not_yet(game, "a bundle's scrolls in Scribe", "dqk 7070:0e63 (a bundle's scrolls)");
+            continue;
+        }
+        for (unsigned k = 0; k < SCRIBE_SPELL_BYTES; ++k) {
+            uint8_t b = item[SCRIBE_SPELLS + k];
+            if ((b & SCRIBE_MARK) && (b & 0x7f) == spell) {
+                queen_bar_message(game, "You are already scribing that spell");
+                *already = true;
+            }
+        }
+    }
+    return true;
+}
+
+/* 7070:0e63's mark: the first item of any type (no test of its kind; a bundle's contents are a stop) with a spell byte
+ * equal to spell gets bit 7 on that byte, and no other. False where the run stopped. */
+static bool scribe_mark(cok_adventure *game, cok_character *m, unsigned spell)
+{
+    for (size_t n = 0; n < m->item_count; ++n) {
+        uint8_t *item = m->items[n];
+        if (item[SCRIBE_TYPE] == SCRIBE_BUNDLE) {
+            if (item[SCRIBE_COUNT] != 0)
+                return cok_adventure_not_yet(game, "a bundle's scrolls in Scribe", "dqk 7070:0e63 (a bundle's scrolls)");
+            continue;
+        }
+        for (unsigned k = 0; k < SCRIBE_SPELL_BYTES; ++k) {
+            if (item[SCRIBE_SPELLS + k] == spell) {
+                item[SCRIBE_SPELLS + k] |= SCRIBE_MARK;
+                return true;
+            }
+        }
+    }
+    return true;
+}
+
+/* 7070:0e63: Scribe for the selected member (the Magic menu's Scribe). The scrolls' marks for the spells are listed (mode 3:
+ * Scribe chooses one, Exit leaves); a choice the member knows, or already scribes, or cannot have today, gets its
+ * message; the others are marked. Keep and Exit at "scribe these spells? " clear the marks. Returns false where
+ * the run stopped; a refusal is said and is not a stop. */
+bool queen_magic_scribe(cok_adventure *game)
+{
+    cok_character *m = memo_selected(game);
+    if (m == NULL) return true;
+    int may = queen_magic_may(game, m, 3);
+    if (may < 0) return false;
+    if (may == 0) return true;
+    int index = -1;
+    bool nonempty = false, done = false, redraw = false;
+    /* The marks already made: "scribe these spells? " first; Keep keeps them, Exit (or Escape) clears them. */
+    if (queen_spell_listed(game, m, QUEEN_LIST_TO_SCRIBE)) {
+        if (game->vm.abort) return false;
+        redraw = true;
+        int spell = queen_spell_list(game, m, QUEEN_LIST_TO_SCRIBE, QUEEN_MODE_SCRIBE_KEEP, &index, &nonempty);
+        if (spell < 0) return false;
+        if (spell != 0) done = true;
+        else if (!scribe_forget_marks(game, m)) return false;
+    }
+    index = -1;
+    while (!done) {
+        int spell = queen_spell_list(game, m, QUEEN_LIST_SCROLLS, QUEEN_MODE_SCRIBE, &index, &nonempty);
+        if (spell < 0) return false;
+        if (spell == 0) {
+            done = true;
+            if (!nonempty) {
+                cok_dark_queen_camp_say(game, m->record, "has no copyable scrolls", true);
+                if (game->vm.abort) return false;
+            } else {
+                redraw = true;
+            }
+            break;
+        }
+        redraw = true;
+        unsigned id = (unsigned)spell;
+        if (scribe_known(m, id)) {
+            queen_bar_message(game, "You already know that spell");
+            continue;
+        }
+        bool already = false;
+        if (!scribe_already(game, m, id, &already)) return false;
+        if (already) continue;
+        unsigned kind = memo_kind(game, id), level = memo_level(game, id);
+        if (memo_per_day(m, kind, level) == 0) {
+            queen_bar_message(game, "You can not scribe that spell.");
+            continue;
+        }
+        if (!scribe_mark(game, m, id)) return false;
+    }
+    if (index != -1) {
+        index = -1;
+        int spell = queen_spell_list(game, m, QUEEN_LIST_TO_SCRIBE, QUEEN_MODE_SCRIBE_KEEP, &index, &nonempty);
+        if (spell < 0) return false;
+        if (spell == 0 && !scribe_forget_marks(game, m)) return false;
+    }
+    if (redraw) return queen_screen_as_it_was(game);
+    return true;
+}
+
+/* The effects Display names (7070:12b6's table at DS:6524 by id): the listed ids with their names, "" where the game
+ * has the id but no name (the row is still made, a blank " "). */
+static const struct {
+    uint8_t id;
+    const char *name;
+} scribe_display_names[] = {
+    {0x01, "Blessed"}, {0x02, "Cursed"}, {0x04, "Dispelling Evil"}, {0x05, "Detecting Magic"},
+    {0x06, "Immune to Electricity"}, {0x08, "Protected from Evil"}, {0x09, "Protected from Good"},
+    {0x0a, "Resistant to Cold"}, {0x0c, "Enlarged"}, {0x0d, "Barkskin"}, {0x0e, "Friendly"},
+    {0x0f, "Slow Poison"}, {0x10, "Reading Magic"}, {0x11, "Shielded"}, {0x13, "Able to Find Traps"},
+    {0x14, "Fire Resistant (spell)"}, {0x15, "Silenced"}, {0x17, "Carries Spiritual Hammer"},
+    {0x18, "Sees Invisible"}, {0x19, "Invisible (spell)"}, {0x1c, "Duplicated"}, {0x1d, "Weakened"},
+    {0x20, ""}, {0x21, "Blind"}, {0x22, "Diseased"}, {0x23, "Confused"}, {0x24, "Accursed"},
+    {0x25, "Blinking"}, {0x26, "Strengthened"}, {0x27, "Hastened"}, {0x29, "Protected from Normal Missiles"},
+    {0x2a, "Slowed"}, {0x2d, "Protected from Evil, 10' Radius"}, {0x2e, "Protected from Good, 10' Radius"},
+    {0x31, "Affected by Prayer"}, {0x32, "Fire Shield, Hot flames"}, {0x36, "Fire Shield, Cold flames"},
+    {0x37, "POISONED"}, {0x38, "Invisible (ring)"}, {0x39, "Within Globe of Invulnerability"},
+    {0x3d, "Fire Resistant (ring)"}, {0x3e, ""}, {0x3f, "In Minor Globe of Invulnerability"},
+    {0x44, "Mentally Enfeebled"}, {0x45, "Invisible to Animals"}, {0x47, "Magically Highlighted"},
+    {0x4a, "Wearing Magical Boots"}, {0x4b, ""}, {0x4e, "Carrying Magical Stone"},
+    {0x59, "Wearing Magical Cloak"}, {0x5c, "Immune to Fear"}, {0x5d, "Immune to Fire"},
+    {0x62, "Immune To Cold"}, {0x73, "vorpal weapon"}, {0x77, "Resist Fire (Druid)"}, {0x79, "Fire Touch"},
+    {0x7a, "Iron Skin"}, {0x7b, "Shielded by Mind Blank"}, {0x7e, ""}, {0xac, "Diseased"},
+};
+
+/* Whether the effect id is listed by Display, and its name ("" for the nameless ones). */
+static bool scribe_display_name(unsigned id, const char **name)
+{
+    for (size_t i = 0; i < sizeof scribe_display_names / sizeof *scribe_display_names; ++i) {
+        if (scribe_display_names[i].id == id) {
+            *name = scribe_display_names[i].name;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* 7070:12b6: Display, the members' effects in the camp's full window: each member's name as a heading row, then
+ * " <name>" for each of its effects in chain order whose id is listed (a nameless one is the blank " "), else " <No
+ * Spell Effects>" when none is listed, then a blank row. Exit, Escape or Return leaves. Returns false where the run
+ * stopped. */
+bool queen_magic_display(cok_adventure *game)
+{
+    enum { ROWS = 0x400, TEXT = 41 };
+    static char text[ROWS][TEXT];
+    static const char *items[ROWS];
+    static bool heading[ROWS];
+    size_t n = 0;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    for (size_t i = 0; i < game->party.count && n + 2 < ROWS; ++i) {
+        const cok_character *c = game->party.members[i];
+        char name[16];
+        cok_field_name(L, c->record, name);
+        snprintf(text[n], TEXT, "%s", name);
+        items[n] = text[n];
+        heading[n] = true;
+        ++n;
+        size_t shown = 0;
+        for (const cok_effect *e = c->effects; e != NULL && n + 2 < ROWS; e = e->next) {
+            const char *what = NULL;
+            if (!scribe_display_name(e->id, &what)) continue;
+            snprintf(text[n], TEXT, " %s", what);
+            items[n] = text[n];
+            heading[n] = false;
+            ++n;
+            ++shown;
+        }
+        if (shown == 0) {
+            snprintf(text[n], TEXT, " <No Spell Effects>");
+            items[n] = text[n];
+            heading[n] = false;
+            ++n;
+        }
+        text[n][0] = '\0';
+        items[n] = text[n];
+        heading[n] = false;
+        ++n;
+    }
+    for (size_t i = 0; i < n; ++i) cok_adventure_log(game, heading[i] ? "heading" : "item", items[i]);
+    queen_full_window(game);
+    static const char *const exit_bar[] = {"Exit"};
+    size_t at = 0;
+    int picked = queen_list_menu_rows(game, "", exit_bar, 1, items, heading, n, &at, 1, 4, 0x16, 0x26);
+    if (picked < 0) return false;
+    return queen_screen_as_it_was(game);
+}
+
 /* The Magic menu's items: 7070:1671's bar "Cast Memorize Scribe Display Rest Exit". */
 enum { MEMO_ITEM_CAST, MEMO_ITEM_MEMORIZE, MEMO_ITEM_SCRIBE, MEMO_ITEM_DISPLAY, MEMO_ITEM_REST,
        MEMO_ITEM_EXIT, MEMO_ITEMS };
@@ -333,9 +565,11 @@ bool queen_magic_menu(cok_adventure *game, bool *interrupted)
             if (!queen_magic_memorize(game)) return false;
             break;
         case MEMO_ITEM_SCRIBE:
-            return cok_adventure_not_yet(game, "Scribe in the adventure's camp", "dqk 7070:0e63");
+            if (!queen_magic_scribe(game)) return false;
+            break;
         case MEMO_ITEM_DISPLAY:
-            return cok_adventure_not_yet(game, "Display in the adventure's camp", "dqk 7070:12b6");
+            if (!queen_magic_display(game)) return false;
+            break;
         case MEMO_ITEM_REST:
             if (!queen_camp_rest(game, interrupted)) return false;
             break;

@@ -6777,6 +6777,215 @@ static void test_memo_list(void)
     menu_close();
 }
 
+/* Scribe and Display (part 46b; queen_spells.c's scroll rows, queen_magic.c's 7070:0e63 and 7070:12b6). The
+ * scrolls are the member's items; scribe_add makes one (kind, +0x33 flags, the three spell bytes +0x36 to +0x38). */
+static size_t scribe_add(uint8_t kind, uint8_t flags, uint8_t a, uint8_t b, uint8_t c)
+{
+    uint8_t item[COK_ITEM_SIZE] = {0};
+    item[0x28] = kind;
+    item[0x33] = flags;
+    item[0x36] = a;
+    item[0x37] = b;
+    item[0x38] = c;
+    size_t at = menu_c->item_count;
+    CHECK(cok_character_insert_item(menu_c, at, item));
+    return at;
+}
+
+static void scribe_clear_items(void)
+{
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+}
+
+/* The scroll rows (kinds 3 and 6): by order (0 none; 1 needs +0x33's 0x20; 2 needs 0x10; any other none), the read
+ * scrolls (effect 0x10 clears the low bits) and the hidden ones, the cleric's scrolls, the marked bytes (kind 3 lists
+ * them with " *"). */
+static void test_scribe_rows(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Scribe's rows not checked");
+        return;
+    }
+    memo_open();
+    uint8_t *r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 0;
+    scribe_add(0x27, 0x20, 0x03, 0, 0);
+    CHECK(!queen_spell_listed(&menu_game, menu_c, 3)); /* order 0: no rows */
+    r[0x19d] = 1;
+    CHECK(queen_spell_listed(&menu_game, menu_c, 3)); /* order 1 with 0x20 */
+    CHECK(!queen_spell_listed(&menu_game, menu_c, 6)); /* no mark to scribe */
+    scribe_clear_items();
+    scribe_add(0x27, 0x10, 0x03, 0, 0); /* order 1 needs 0x20: none */
+    CHECK(!queen_spell_listed(&menu_game, menu_c, 3));
+    r[0x19d] = 2;
+    CHECK(queen_spell_listed(&menu_game, menu_c, 3)); /* order 2 with 0x10 */
+    scribe_clear_items();
+    r[0x19d] = 3;
+    scribe_add(0x27, 0x30, 0x03, 0, 0); /* any other order: none */
+    CHECK(!queen_spell_listed(&menu_game, menu_c, 3));
+    /* A hidden scroll (bits 0-2 set) shows after Read Magic (effect 0x10), and its bits are cleared for good. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    size_t hidden = scribe_add(0x27, 0x21, 0x03, 0, 0);
+    CHECK(!queen_spell_listed(&menu_game, menu_c, 3));
+    CHECK(cok_character_add_effect(menu_c, 0x10, 0, 0x10, false) != NULL);
+    CHECK(queen_spell_listed(&menu_game, menu_c, 3));
+    CHECK((menu_c->items[hidden][0x33] & 0x07) == 0);
+    /* A cleric's scroll (slot 0x0c of the item type table) is skipped. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    scribe_add(0x27, 0x20, 0x03, 0, 0);
+    uint8_t slot = menu_game.item_types.type[0x27][0];
+    menu_game.item_types.type[0x27][0] = 0x0c;
+    CHECK(!queen_spell_listed(&menu_game, menu_c, 3));
+    menu_game.item_types.type[0x27][0] = slot;
+    /* A marked byte is listed by kind 3 with its low bits and " *", and by kind 6 only where marked. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    scribe_add(0x27, 0x20, 0x83, 0, 0);
+    int index = -1;
+    bool nonempty = false;
+    script.keys = "";
+    script.at = 0;
+    script.rows[0] = '\0';
+    queen_spell_list(&menu_game, menu_c, 3, 3, &index, &nonempty);
+    CHECK(strcmp(script.rows, "1st Level; *Cure Light Wounds;") == 0);
+    CHECK(queen_spell_listed(&menu_game, menu_c, 6));
+    scribe_clear_items();
+    scribe_add(0x27, 0x20, 0x03, 0, 0);
+    CHECK(!queen_spell_listed(&menu_game, menu_c, 6));
+    menu_close();
+}
+
+/* Scribe (7070:0e63) for TIMASALIN's fixture of memo_open (cleric level 1, two spells a day of level 1, Cure Light
+ * Wounds known). Keys: Return takes the row, E is Exit, Return at "scribe these spells? " is Keep. */
+static void test_scribe_scribe(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Scribe not checked");
+        return;
+    }
+    uint8_t *r = NULL;
+    /* Bless (id 1, level 1) is marked and kept by Keep: the byte 0x81. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    size_t at = scribe_add(0x27, 0x20, 0x01, 0, 0);
+    script.keys = "\rE\r";
+    script.at = 0;
+    CHECK(queen_magic_scribe(&menu_game) && menu_c->items[at][0x36] == 0x81);
+    /* Exit at "scribe these spells? " clears the marks. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    at = scribe_add(0x27, 0x20, 0x01, 0, 0);
+    script.keys = "\rEE";
+    script.at = 0;
+    CHECK(queen_magic_scribe(&menu_game) && menu_c->items[at][0x36] == 0x01);
+    /* Marks made before (Bless, 0x81): the list "scribe these spells? " comes first; Exit clears them, and the
+     * list of the rest then has Bless again, unmarked. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    at = scribe_add(0x27, 0x20, 0x81, 0, 0);
+    script.keys = "EE";
+    script.at = 0;
+    CHECK(queen_magic_scribe(&menu_game) && menu_c->items[at][0x36] == 0x01);
+    /* Two Blesses in one scroll: the first is marked; the choice again is "already scribing", once for the scroll;
+     * Exit at the list and then at "scribe these spells? " clears the mark. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    at = scribe_add(0x27, 0x20, 0x01, 0x01, 0);
+    script.keys = "\r\rEE";
+    script.at = 0;
+    script.messages[0] = '\0';
+    CHECK(queen_magic_scribe(&menu_game));
+    CHECK(strstr(script.messages, "You are already scribing that spell;") != NULL);
+    CHECK(menu_c->items[at][0x36] == 0x01 && menu_c->items[at][0x37] == 0x01);
+    /* A known spell (Cure Light Wounds, id 3) is refused with its message, and nothing is marked. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    at = scribe_add(0x27, 0x20, 0x03, 0, 0);
+    script.keys = "\rE";
+    script.at = 0;
+    script.messages[0] = '\0';
+    CHECK(queen_magic_scribe(&menu_game));
+    CHECK(strstr(script.messages, "You already know that spell;") != NULL);
+    CHECK(menu_c->items[at][0x36] == 0x03);
+    /* A spell with no spell a day at its level (a cleric's level 2, with level 1 only) is refused. */
+    unsigned level2 = memo_find(0, 2);
+    CHECK(level2 != 0);
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    at = scribe_add(0x27, 0x20, (uint8_t)level2, 0, 0);
+    script.keys = "\rE";
+    script.at = 0;
+    script.messages[0] = '\0';
+    CHECK(queen_magic_scribe(&menu_game));
+    CHECK(strstr(script.messages, "You can not scribe that spell.;") != NULL);
+    CHECK(menu_c->items[at][0x36] == (uint8_t)level2);
+    /* The mark goes on the first item of any type that holds the number: a ring (type 0x10) before the scroll gets it. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 1;
+    size_t ring = scribe_add(0x10, 0x00, 0x01, 0, 0);
+    at = scribe_add(0x27, 0x20, 0x01, 0, 0);
+    script.keys = "\rEE";
+    script.at = 0;
+    CHECK(queen_magic_scribe(&menu_game));
+    CHECK(menu_c->items[ring][0x36] == 0x81 && menu_c->items[at][0x36] == 0x01);
+    /* An order 3 mage: "has no copyable scrolls" (said), with no list key read. */
+    memo_open();
+    r = menu_c->record;
+    scribe_clear_items();
+    r[0x19d] = 3;
+    scribe_add(0x27, 0x30, 0x01, 0, 0);
+    script.keys = "";
+    script.at = 0;
+    script.prints[0] = '\0';
+    CHECK(queen_magic_scribe(&menu_game));
+    CHECK(strstr(script.prints, "has no copyable scrolls;") != NULL);
+    menu_close();
+}
+
+/* Display (7070:12b6): each member's name, its listed effects (" <name>", a nameless one a blank row), " <No Spell
+ * Effects>" where none is listed, a blank row; Escape leaves. CINDER has Immune to Fear (0x5c) and a nameless effect
+ * (0x20) added here (the fixture's party has CINDER alone). */
+static void test_scribe_display(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Display not checked");
+        return;
+    }
+    memo_open();
+    CHECK(cok_character_add_effect(menu_c, 0x5c, 0, 0, false) != NULL);
+    CHECK(cok_character_add_effect(menu_c, 0x20, 0, 0, false) != NULL);
+    script.keys = "\x1b";
+    script.at = 0;
+    script.rows[0] = '\0';
+    CHECK(queen_magic_display(&menu_game));
+    /* The name (heading), Immune to Fear, the nameless effect's blank row, then the blank row after the member. */
+    CHECK(strcmp(script.rows, "'CINDER'; Immune to Fear; ;;") == 0);
+    menu_close();
+}
+
 /* The pixels of the cell at column x, row row. */
 static void tails_cell(const cok_adventure *game, int x, int row, uint8_t out[64])
 {
@@ -6897,6 +7106,10 @@ int main(void)
     test_memo_memorize();
     test_memo_menu();
     test_memo_list();
+    /* part 46b: Scribe and Display */
+    test_scribe_rows();
+    test_scribe_scribe();
+    test_scribe_display();
     test_cast_command();
     test_cast_targets();
     test_command_aim_empty();

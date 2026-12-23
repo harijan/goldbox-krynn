@@ -95,5 +95,10 @@ bool queen_magic_table(cok_adventure *game, cok_character *m, int *bonus);
 void queen_magic_sort(cok_adventure *game, cok_character *m);
 /* queen_magic.c: 7070:05b1, may m do what kind says (1 cast, 2 memorise, 3 scribe): 1 yes, 0 refused (said), -1 where the keys ran out. Exported for 46b and 46c. */
 int queen_magic_may(cok_adventure *game, cok_character *m, unsigned kind);
+/* queen_magic.c (part 46b): 7070:0e63, Scribe for the selected member (the scrolls' spells marked; the marks cleared by
+ * Keep and Exit as the original does), and 7070:12b6, Display (each member's effects by name in the full window). True
+ * where the run went on; a refusal is said and is not a stop. */
+bool queen_magic_scribe(cok_adventure *game);
+bool queen_magic_display(cok_adventure *game);
 
 #endif
