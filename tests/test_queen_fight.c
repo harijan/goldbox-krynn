@@ -19206,7 +19206,7 @@ static void test_raise_neutralize(void)
 }
 
 /* Raise Dead (0x4b, 7fd8:219f): a dead (6) or animated (1) target with a base constitution above 0 and a race that is not
- * human (0) or elf (1) is raised: 0x37 removed, status 0, active, the base constitution one less (the most falls, the hit
+ * an elf's (0 Silvanesti, 1 Qualinesti) is raised: 0x37 removed, status 0, active, the base constitution one less (the most falls, the hit
  * points 1 after it), "is raised". Mutants: the race test left out (an elf raised), status 1 not taken, the hit points set
  * before the recompute (the most's fall takes them). */
 static void test_raise_dead(void)
@@ -19227,7 +19227,7 @@ static void test_raise_dead(void)
         CHECK(cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == keep[i]);
         clear_effect(t, 0x37);
     }
-    /* Race 0 and 1 (human, elf): not raised. */
+    /* Race 0 and 1 (the elves): not raised. */
     for (unsigned race = 0; race <= 1; ++race) {
         cok_field_set8(R->character, t->record, COK_FIELD_RACE, (uint8_t)race);
         raise_camp(a, t, 0x4b);
@@ -19386,6 +19386,140 @@ static void test_raise_restoration(void)
     CHECK(!c4_run(0x66) && game.vm.status == COK_ECL_UNDEFINED);
     game.vm.status = COK_ECL_OK;
 }
+
+/* The conditions the tests above leave open (the review's mutants). Strength is reckoned from the current scores: a weakened
+ * cleric (15, now 5) and a fighter of 18/90 with no exceptional strength now are not raised, nor one at 18/100 (the cap); a
+ * knight, a paladin and a ranger alone roll the d8, a thief alone the d6; 60 minutes a caster's level. */
+static void test_raise_strength_scores(void)
+{
+    cok_character *a = raise_member('A', 0, 10, 10);
+    static const struct { uint8_t class_, base, now, exc_base, exc_now; } none[] = {
+        {0, 15, 5, 0, 0}, {2, 18, 18, 90, 0}, {2, 18, 18, 100, 100}};
+    for (size_t i = 0; i < sizeof none / sizeof *none; ++i) {
+        for (unsigned k = 0; k < 7; ++k) set_class(a, k, k == none[i].class_ ? 9 : 0);
+        cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE_BASE, COK_SCORE_STRENGTH, none[i].base);
+        cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, none[i].now);
+        cok_field_set8(R->character, a->record, COK_FIELD_STRENGTH_EXCEPTIONAL_BASE, none[i].exc_base);
+        cok_field_set8(R->character, a->record, COK_FIELD_STRENGTH_EXCEPTIONAL, none[i].exc_now);
+        raise_camp(a, a, 0x23);
+        CHECK(c4_run(0x23) && c4_count(a, 0x26) == 0);
+    }
+    static const struct { uint8_t class_, sides; } die[] = {{1, 8}, {2, 8}, {3, 8}, {4, 8}, {5, 4}, {6, 6}, {0, 6}};
+    cok_field_set8(R->character, a->record, COK_FIELD_STRENGTH_EXCEPTIONAL_BASE, 0);
+    for (size_t i = 0; i < sizeof die / sizeof *die; ++i)
+        for (uint32_t seed = 1; seed < 9; ++seed) {
+            for (unsigned k = 0; k < 7; ++k) set_class(a, k, k == die[i].class_ ? 9 : 0);
+            cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE_BASE, COK_SCORE_STRENGTH, 8);
+            cok_field_set8_at(R->character, a->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 8);
+            uint32_t s = seed * 0x01234567u;
+            raise_camp(a, a, 0x23);
+            game.vm.seed = s;
+            CHECK(c4_run(0x23));
+            cok_effect *e = cok_character_find_effect(a, 0x26);
+            uint8_t lv = 0;
+            CHECK(queen_spell_level(&game, 0x23, false, &lv));
+            CHECK(e != NULL && e->value == cok_dice(&s, 1, die[i].sides) + 100 && e->duration == 60 * lv && game.vm.seed == s);
+            clear_effect(a, 0x26);
+        }
+}
+
+/* An animated member is raised too; the curing flag is clear after Raise Dead and after a Neutralize with no 0x16 (whose own
+ * routine clears it). */
+static void test_raise_animated(void)
+{
+    cok_character *a = raise_member('A', 0, 10, 10);
+    cok_character *t = raise_member('T', 1, 0, 10);
+    cok_character_add_effect(t, 0x37, 0, 0, false);
+    raise_camp(a, t, 0x4b);
+    CHECK(c4_run(0x4b) && LOGGED("is raised") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 0);
+    CHECK(cok_field_u8_at(R->character, t->record, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION) == 13 && hit_points_of(t) == 1);
+    CHECK(cok_character_find_effect(t, 0x37) == NULL && game.effects.rolls.curing == 0);
+    cok_character_add_effect(t, 0x37, 0, 0, false);
+    raise_camp(a, t, 0x43);
+    CHECK(c4_run(0x43) && LOGGED("is unpoisoned") && game.effects.rolls.curing == 0);
+}
+
+/* A drained member: levels now and before, the most hit points now and before, the base and the hit points, the experience. */
+static void raise_drained(cok_character *t, const uint8_t *level, const uint8_t *undrained, uint8_t most, uint8_t most_before,
+                          uint8_t con, uint32_t xp, uint32_t xp_before)
+{
+    const cok_character_layout *L = R->character;
+    for (unsigned k = 0; k < 7; ++k) {
+        set_class(t, k, level[k]);
+        cok_field_set8_at(L, t->record, COK_FIELD_UNDRAINED_LEVEL, k, undrained[k]);
+    }
+    cok_field_set8(L, t->record, COK_FIELD_MAX_HIT_POINTS, most);
+    cok_field_set8(L, t->record, COK_FIELD_UNDRAINED_MAX_HIT_POINTS, most_before);
+    cok_field_set8(L, t->record, COK_FIELD_BASE_HIT_POINTS, 40);
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 20);
+    cok_field_set8_at(L, t->record, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION, con);
+    cok_field_set8_at(L, t->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION, con);
+    cok_field_set32(L, t->record, COK_FIELD_EXPERIENCE, xp);
+    cok_field_set32(L, t->record, COK_FIELD_UNDRAINED_EXPERIENCE, xp_before);
+}
+
+#define RAISE_IS(t, level0, level5, xp, most, base)                                                                      \
+    (cok_field_u8_at(R->character, (t)->record, COK_FIELD_CLASS_LEVEL, 0) == (level0) &&                                 \
+     cok_field_u8_at(R->character, (t)->record, COK_FIELD_CLASS_LEVEL, 5) == (level5) &&                                 \
+     cok_field_u32(R->character, (t)->record, COK_FIELD_EXPERIENCE) == (xp) &&                                           \
+     cok_field_u8(R->character, (t)->record, COK_FIELD_MAX_HIT_POINTS) == (most) &&                                      \
+     cok_field_u8(R->character, (t)->record, COK_FIELD_BASE_HIT_POINTS) == (base))
+
+/* Restoration's other cases (dqk_magic.py's restore has the first three kinds, and a class changed, in the original). */
+static void test_raise_restoration_cases(void)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *a = raise_member('A', 0, 10, 10);
+    cok_character *t = raise_member('T', 0, 20, 40);
+    cok_field_set8(L, t->record, COK_FIELD_MAGIC_ORDER, 1);
+    /* A cleric and White Robe both short of 12, which each need 1,000,000: the mage, the later; then the cleric, the last
+     * level lost: the experience before. Past the top level no constitution. */
+    raise_drained(t, (uint8_t[7]){11, 0, 0, 0, 0, 11, 0}, (uint8_t[7]){12, 0, 0, 0, 0, 12, 0}, 61, 90, 18, 900000, 2000000);
+    raise_camp(a, t, 0x66);
+    CHECK(c4_run(0x66) && RAISE_IS(t, 11, 12, 1000000, 75, 54));
+    /* The levels recomputed: the highest (+0x91) and the THAC0 and saves they give. */
+    CHECK(t->record[0x91] == 12 && t->record[0x87] != 0 && t->record[0x8b] != 0);
+    CHECK(c4_run(0x66) && RAISE_IS(t, 12, 12, 2000000, 90, 69));
+    /* Nothing lost: only may-train is set (here from 1 to 0, then with experience to 1). */
+    cok_field_set8(L, t->record, COK_FIELD_MAY_TRAIN, 1);
+    cok_field_set32(L, t->record, COK_FIELD_EXPERIENCE, 1000000);
+    CHECK(c4_run(0x66) && RAISE_IS(t, 12, 12, 1000000, 90, 69) && cok_field_u8(L, t->record, COK_FIELD_MAY_TRAIN) == 0);
+    cok_field_set32(L, t->record, COK_FIELD_EXPERIENCE, 1300000);
+    CHECK(c4_run(0x66) && cok_field_u8(L, t->record, COK_FIELD_MAY_TRAIN) == 1);
+    /* A constitution of 3 (-2 a level) over two classes, one drained to nothing (it still counts): 1 given to the base. */
+    raise_drained(t, (uint8_t[7]){3, 0, 0, 0, 0, 0, 0}, (uint8_t[7]){5, 0, 0, 0, 0, 1, 0}, 40, 70, 3, 0, 0);
+    raise_camp(a, t, 0x66);
+    CHECK(c4_run(0x66) && RAISE_IS(t, 3, 1, 0, 50, 51)); /* a mage's first level needs 0: the least */
+    /* The top level of 10: from 8 to 9 the constitution's 2 is taken off the base, from 9 to 10 none. */
+    raise_drained(t, (uint8_t[7]){8, 0, 0, 0, 0, 0, 0}, (uint8_t[7]){10, 0, 0, 0, 0, 0, 0}, 40, 60, 16, 0, 0);
+    raise_camp(a, t, 0x66);
+    CHECK(c4_run(0x66) && cok_field_u8(L, t->record, COK_FIELD_BASE_HIT_POINTS) == 48);
+    CHECK(c4_run(0x66) && cok_field_u8(L, t->record, COK_FIELD_BASE_HIT_POINTS) == 58);
+    /* The last level lost with more experience than before the drain: the level's need all the same. */
+    raise_drained(t, (uint8_t[7]){9, 0, 0, 0, 0, 0, 0}, (uint8_t[7]){10, 0, 0, 0, 0, 0, 0}, 40, 60, 16, 600000, 500001);
+    int32_t need = 0;
+    char error[200];
+    CHECK(cok_queen_experience(R, t->record, 10, 0, &need, error, sizeof error));
+    raise_camp(a, t, 0x66);
+    CHECK(c4_run(0x66) && RAISE_IS(t, 10, 0, (uint32_t)need, 60, 60));
+    /* The most not below the one before the drain: the level only. */
+    raise_drained(t, (uint8_t[7]){8, 0, 0, 0, 0, 0, 0}, (uint8_t[7]){9, 0, 0, 0, 0, 0, 0}, 70, 60, 16, 0, 0);
+    raise_camp(a, t, 0x66);
+    CHECK(c4_run(0x66) && cok_field_u8_at(L, t->record, COK_FIELD_CLASS_LEVEL, 0) == 9 && hit_points_of(t) == 20);
+    CHECK(cok_field_u8(L, t->record, COK_FIELD_MAX_HIT_POINTS) == 70 && cok_field_u8(L, t->record, COK_FIELD_BASE_HIT_POINTS) == 40);
+    /* A constitution 177e:20ce sets nothing for: undefined below the top level, not read from it on. */
+    static const uint8_t unset[] = {2, 20};
+    for (size_t i = 0; i < sizeof unset; ++i) {
+        raise_drained(t, (uint8_t[7]){9, 0, 0, 0, 0, 0, 0}, (uint8_t[7]){10, 0, 0, 0, 0, 0, 0}, 40, 60, unset[i], 0, 0);
+        raise_camp(a, t, 0x66);
+        CHECK(c4_run(0x66));
+        raise_drained(t, (uint8_t[7]){8, 0, 0, 0, 0, 0, 0}, (uint8_t[7]){10, 0, 0, 0, 0, 0, 0}, 40, 60, unset[i], 0, 0);
+        raise_camp(a, t, 0x66);
+        CHECK(!c4_run(0x66) && game.vm.status == COK_ECL_UNDEFINED && strstr(game.error, "20ce") != NULL);
+    }
+    game.vm.status = COK_ECL_OK;
+}
+#undef RAISE_IS
 
 int main(void)
 {
@@ -19559,6 +19693,9 @@ int main(void)
     test_raise_dead();
     test_raise_resurrection();
     test_raise_restoration();
+    test_raise_strength_scores();
+    test_raise_animated();
+    test_raise_restoration_cases();
     test_band_c6_heal_cures();
     test_band_c6_heal_full();
     test_band_c6_sticks_smash();

@@ -883,20 +883,21 @@ enum {
     RAISE_STATUS_OK = 0,
     RAISE_STATUS_ANIMATED = 1,
     RAISE_STATUS_DEAD = 6,
-    RAISE_RACE_HUMAN = 0,
-    RAISE_RACE_ELF = 1,
+    RAISE_RACE_SILVANESTI = 0,         /* the two elves; 2 is the half-elf, 6 the human */
+    RAISE_RACE_QUALINESTI = 1,
     RAISE_SPELL_FRIENDS = 0x0e,
     RAISE_SPELL_SLOW_POISON = 0x1a,
     RAISE_SPELL_STRENGTH = 0x23,
 };
 
-/* A raise (Raise Dead, Resurrection): the base constitution above 0 and a race that is neither human nor elf (the word +0x58). */
+/* A raise (Raise Dead, Resurrection): the base constitution above 0 and a race that is no elf (the word +0x58: 0 Silvanesti,
+ * 1 Qualinesti; the half-elf, 2, and all the others are raised). */
 static bool raise_may_restore(cok_adventure *game, const cok_character *t)
 {
     const cok_rules *R = cok_game_rules(game);
     if (cok_field_u8_at(R->character, t->record, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION) == 0) return false;
     unsigned race = cok_combat_field_word(R, t->record, COK_FIELD_RACE);
-    return race != RAISE_RACE_HUMAN && race != RAISE_RACE_ELF;
+    return race != RAISE_RACE_SILVANESTI && race != RAISE_RACE_QUALINESTI;
 }
 
 /* 8bcc:0e9c for Restoration: the experience class k needs at level (a byte); a class with no row is undefined. */
@@ -922,8 +923,8 @@ static bool raise_friends(cok_adventure *game)
 
 /* 7fd8:0778, Slow Poison (0x1a; cleric 2, one). An animated target (status 1) is dropped from the targets: nothing said. A
  * target without the poison (0x37) is left alone. Else the hit points of 0 become 1, the status is 0 and the target active,
- * whatever it was (dead too); the spell's apply with value 0xff and on remove ("is affected": the death 0x16 for 3780
- * minutes), then the poison's damage 0x0f for ten minutes, added raw, last in the chain (no event 9). */
+ * whatever it was (dead too); the spell's apply with value 0xff and on remove ("is affected": 0x16 for 3780
+ * minutes; its run-out in camp kills nobody, as its routine 78e4:0337 does nothing on a removal), then the poison's damage 0x0f for ten minutes, added raw, last in the chain (no event 9). */
 static bool raise_slow_poison(cok_adventure *game)
 {
     cok_character *t = queen_first_target(game);
@@ -1065,7 +1066,8 @@ static bool raise_resurrection(cok_adventure *game)
  * byte). For each class with a level under its undrained one, the experience of its next level (8bcc:0e9c) is compared
  * signed: the least, the later class on a tie, is best. Of best: where the maximum is under the undrained maximum (+0xbe),
  * gain = (undrained - maximum) / lost (a byte; 0 lost is a divide error, undefined), and the constitution's hit points (the
- * class's, 8bcc:20ce, divided by classes, signed, 0 at the table's top 640a) are taken off the base: hit points and maximum
+ * class's, 177e:20ce, divided by classes, signed, 0 at the table's top 640a) are taken off the base (a constitution
+ * under 3 or over 19 leaves 20ce's local unset, undefined: the original took 7 from the stack, measured): hit points and maximum
  * gain, base hit points gain less the constitution. Then best's level goes up (8bcc:07f1), and the experience is the
  * undrained one when one level was lost and the experience is below it, else least. The may-train state (177e:1fe5) is set
  * whatever was lost. Mutants: the classes count's test, need's tie, the lost == 1 test. */
@@ -1104,6 +1106,9 @@ static bool raise_restoration(cok_adventure *game)
             uint8_t gain = (uint8_t)((uint8_t)(undrained_most - most) / lost);
             int con = 0;
             if (level + 1 < cok_data_held(R->data, 0x640a + (long)b)) {
+                uint8_t score = cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION);
+                if (score < 3 || score > 19)
+                    return undefined(game, "dqk 7fd8:2e0c, 177e:20ce [bp-1]: a constitution under 3 or over 19 sets no hit points");
                 int8_t c = cok_queen_constitution(R, r, b);
                 con = (int)c / (int)classes;
             }
