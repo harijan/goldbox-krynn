@@ -377,6 +377,11 @@ int queen_spell_list(cok_adventure *game, cok_character *character, int kind, in
                      bool *nonempty);
 /* 849a:0b39: whether the list of kind has rows (drawn nothing). */
 bool queen_spell_listed(cok_adventure *game, const cok_character *character, int kind);
+/* The scroll lists (part 46b, queen_spells.c's scroll rows, 849a:0a4a, 08cb, 03e6) and Scribe's modes (7070:0e63):
+ * kind 3 the spells on the scrolls that can be read, marked or not ("on Scrolls", 0a4a(0, 1)); kind 6 the marked ones
+ * ("to Scribe", 0a4a(1, 1)). Mode 3 is "Choose Spell:" with Scribe and Exit; mode 9 "scribe these spells? " with
+ * Keep and Exit. The rows are the scrolls' order, no count; a marked byte is listed with its low 7 bits and " *". */
+enum { QUEEN_LIST_SCROLLS = 3, QUEEN_LIST_TO_SCRIBE = 6, QUEEN_MODE_SCRIBE = 3, QUEEN_MODE_SCRIBE_KEEP = 9 };
 /* 849a:2080 for kind 0 in mode 1 (Cast): queen_spell_list with a fresh index; the spell, 0 for Exit,
  * Escape or no spell listed, -1 where the keys ran out. */
 int queen_spell_pick(cok_adventure *game, cok_character *character, int mode);

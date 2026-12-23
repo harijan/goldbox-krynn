@@ -1442,6 +1442,7 @@ static int run(int argc, char **argv)
         if (icons != NULL) save_icons(&game, icons);
         if (turns != NULL) save_turns(&game, turns);
         if (state != NULL) save_state(&game, state);
+        if (items != NULL) save_items(&game, items);
         int result = 0;
         if (status != COK_ECL_OK) {
             fprintf(stderr, "%s\n", cok_adventure_why(&game, status));
