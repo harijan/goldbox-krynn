@@ -367,10 +367,22 @@ bool queen_meteor_try(cok_adventure *game, int8_t cx, int8_t cy, int8_t tx, int8
  * battle (game's mode 5), with scroll the class 6 level too. */
 bool queen_spell_usable(cok_adventure *game, const cok_character *character, uint8_t spell,
                         bool scroll);
-/* 849a:2080 for kind 0 in mode 1 (Cast): the list "Choose Spell:" of the memorised spells the
- * character may cast. The spell's id, 0 for Exit, Escape or no spell listed, -1 where the keys
- * ran out. Other modes stop (cok_adventure_not_yet). */
+/* 849a:2080 (queen_spells.c): the spell list of kind (0 the memorised spells that may be cast, 1 the known
+ * spells of the grimoire, 5 the marked ones) in mode (0 View's Spells, 1 Cast, 2 Memorize's choice, 5 none,
+ * 8 "spells OK?"). index is the row, -1 to start at the top (it is set to the row after); nonempty is
+ * whether the list has rows (none is drawn when not). Returns the row's spell for the first button (or
+ * for Exit in a list with one), 0 for the second or Escape, -1 where the run stopped or the keys ran out.
+ * Kinds and modes outside these stop (cok_adventure_not_yet, "dqk 849a:2080"). */
+int queen_spell_list(cok_adventure *game, cok_character *character, int kind, int mode, int *index,
+                     bool *nonempty);
+/* 849a:0b39: whether the list of kind has rows (drawn nothing). */
+bool queen_spell_listed(cok_adventure *game, const cok_character *character, int kind);
+/* 849a:2080 for kind 0 in mode 1 (Cast): queen_spell_list with a fresh index; the spell, 0 for Exit,
+ * Escape or no spell listed, -1 where the keys ran out. */
 int queen_spell_pick(cok_adventure *game, cok_character *character, int mode);
+/* View's Spells (86b8:0d24): the list in mode 0, then the sheet drawn again (queen_sheet) when a spell is
+ * listed. False where the run stopped. */
+bool queen_view_spells(cok_adventure *game, cok_character *character);
 /* 52db:2543 (the Cast command, queen_cast.c): the picker when spell is 0, the camp-only and underwater
  * refusals, the arena again unless redrawn, then the cast at once (time 0: queen_cast, the turn ended)
  * or "Begins Casting" with the caster moved in the turn list. done is set where the turn ends. False

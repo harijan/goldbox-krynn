@@ -3654,13 +3654,17 @@ static void test_view_combat(void)
     CHECK(menu_c->combat->initiative == 5);
     menu_close();
 
-    /* The sheet's Spells is a stop (dqk 849a:2080, view_character's routine), with a memorised
-     * spell (+0xce). */
+    /* The sheet's Spells is the list in mode 0 (86b8:0d24), with a memorised spell (+0xce): Bless,
+     * which CINDER may cast. Escape leaves the list, the sheet is drawn again, and its menu's keys
+     * run out. */
     menu_open();
     menu_game.vm.character = menu_c->record;
-    menu_c->record[0xce] = 1;
-    CHECK(!menu_run("VS") && menu_game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(menu_game.error, "849a:2080") != NULL);
+    menu_c->record[0x7d] = 9; /* wisdom 9 and a cleric's level 1: Bless is CINDER's to cast */
+    menu_c->record[0xa5] = 1;
+    memset(menu_c->record + 0xce, 0, 0x89);
+    menu_c->record[0xce] = 0x01;
+    CHECK(menu_run("VS\x1b") && menu_game.vm.status == COK_ECL_OK && menu_game.vm.abort);
+    CHECK(strcmp(script.rows, "1st Level;\tBless;") == 0);
     menu_close();
 }
 
@@ -4239,9 +4243,13 @@ static void test_spell_list(void)
     memcpy(after, menu_game.screen.pixels, sizeof after);
     CHECK(memcmp(before, after, sizeof before) == 0);
 
-    /* The other modes stop (849a:2080 as View's Spells). */
-    CHECK(queen_spell_pick(&menu_game, menu_c, 0) == -1);
-    CHECK(menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "849a:2080") != NULL);
+    /* Mode 0 is View's Spells' list: with the keys out it ends there, the run going on. */
+    menu_c->record[0xce] = 0x01;
+    script.keys = "";
+    script.at = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    CHECK(queen_spell_pick(&menu_game, menu_c, 0) == -1 && menu_game.vm.status == COK_ECL_OK);
     menu_close();
 }
 
@@ -5727,6 +5735,328 @@ static void test_camp_spell_text(void)
 }
 
 
+/* Memorize (7070:0c33 and queen_magic.c's routines): the list's spells (CINDER, a cleric of level 1 with two
+ * spells a day of level 1, knowing Cure Light Wounds, id 3, level 1; the scripted keys are the list's). */
+static unsigned memo_find(unsigned kind, unsigned level)
+{
+    for (unsigned id = 1; id <= 0x7e; ++id)
+        if (queen_spell_byte(&menu_game, id, 0) == kind && queen_spell_byte(&menu_game, id, 2) == level)
+            return id;
+    return 0;
+}
+
+static void memo_open(void)
+{
+    menu_open();
+    menu_game.vm.mode = 2;
+    menu_game.vm.character = menu_c->record;
+    static const uint8_t lv[7] = {1, 0, 0, 0, 0, 0, 0};
+    spell_stats(9, 9, 0, lv);
+    uint8_t *r = menu_c->record;
+    memset(r + 0xce, 0, 0x89);
+    memset(r + 0x166, 0, 0x24);
+    r[0x166 + 1] = 2; /* the cleric's level 1: two a day */
+    memset(r + 0x157, 0, 0x0f);
+    r[0x157] |= 1 << 2; /* Cure Light Wounds (id 3) known, and no other */
+    r[0x18b] = 1;
+    r[0x64] = 0;
+    r[0x65] = 0;
+    r[0x86] = 5;
+    cok_ecl_store(&menu_game.vm, 0x2b, 0);
+    cok_ecl_store(&menu_game.vm, 0x2c, 0);
+}
+
+/* 7070:0328: the limits by int and wis at each edge, and the special count by the deity. */
+static void test_memo_left(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Memorize's left count not checked");
+        return;
+    }
+    memo_open();
+    uint8_t *r = menu_c->record;
+    int left = -1;
+    memset(r + 0xce, 0, 0x89);
+    memset(r + 0x166, 0, 0x24);
+    /* The mage (class 2): int 11 and 12 at level 7 (2 a day), 13 and 14 at level 8, 15 and 16 at level 9. */
+    r[0x166 + 9 * 2 + 7] = 2;
+    r[0x166 + 9 * 2 + 8] = 2;
+    r[0x166 + 9 * 2 + 9] = 2;
+    r[0x7b] = 11;
+    CHECK(queen_magic_left(&menu_game, menu_c, 7, 2, &left) && left == 0);
+    r[0x7b] = 12;
+    CHECK(queen_magic_left(&menu_game, menu_c, 7, 2, &left) && left == 2);
+    r[0x7b] = 13;
+    CHECK(queen_magic_left(&menu_game, menu_c, 8, 2, &left) && left == 0);
+    r[0x7b] = 14;
+    CHECK(queen_magic_left(&menu_game, menu_c, 8, 2, &left) && left == 2);
+    r[0x7b] = 15;
+    CHECK(queen_magic_left(&menu_game, menu_c, 9, 2, &left) && left == 0);
+    r[0x7b] = 16;
+    CHECK(queen_magic_left(&menu_game, menu_c, 9, 2, &left) && left == 2);
+    /* The cleric (class 0): wis 16 and 17 at level 7, 17 and 18 at level 8. */
+    r[0x166 + 7] = 2;
+    r[0x166 + 8] = 2;
+    r[0x7d] = 16;
+    CHECK(queen_magic_left(&menu_game, menu_c, 7, 0, &left) && left == 0);
+    r[0x7d] = 17;
+    CHECK(queen_magic_left(&menu_game, menu_c, 7, 0, &left) && left == 2);
+    CHECK(queen_magic_left(&menu_game, menu_c, 8, 0, &left) && left == 0);
+    r[0x7d] = 18;
+    CHECK(queen_magic_left(&menu_game, menu_c, 8, 0, &left) && left == 2);
+    /* One memorised spell of level 1 (Cure Light Wounds) takes one off the day's two. */
+    r[0x7d] = 9;
+    r[0x166 + 1] = 2;
+    r[0xce] = 0x83;
+    CHECK(queen_magic_left(&menu_game, menu_c, 1, 0, &left) && left == 1);
+    memset(r + 0xce, 0, 0x89);
+    /* The special (class 3): with a cleric level, deity 3 gives 1, 4 gives 3, 6 gives 0; each memorised
+     * 0x39 or 0x3b-0x40 takes one off. */
+    r[0xa5] = 1;
+    r[0x19b] = 3;
+    CHECK(queen_magic_left(&menu_game, menu_c, 0, 3, &left) && left == 1);
+    r[0x19b] = 4;
+    CHECK(queen_magic_left(&menu_game, menu_c, 0, 3, &left) && left == 3);
+    r[0x19b] = 6;
+    CHECK(queen_magic_left(&menu_game, menu_c, 0, 3, &left) && left == 0);
+    r[0x19b] = 4;
+    r[0xce] = 0x39;
+    r[0xcf] = 0x3c;
+    CHECK(queen_magic_left(&menu_game, menu_c, 0, 3, &left) && left == 1);
+    memset(r + 0xce, 0, 0x89);
+    /* Without a cleric level the original reads an uninitialised count: a stop. */
+    r[0xa5] = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    CHECK(!queen_magic_left(&menu_game, menu_c, 0, 3, &left) && menu_game.vm.status != COK_ECL_OK);
+    menu_game.vm.status = COK_ECL_OK;
+    menu_close();
+}
+
+/* 7070:0b64: the sort of the memorised bytes, the zeros last, and equal ids in the order the swaps leave. */
+static void test_memo_sort(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Memorize's sort not checked");
+        return;
+    }
+    memo_open();
+    uint8_t *b = menu_c->record + 0xce;
+    memset(b, 0, 0x89);
+    b[0] = 0x03; b[2] = 0x01;
+    queen_magic_sort(&menu_game, menu_c);
+    CHECK(b[0] == 0x01 && b[1] == 0x03 && b[2] == 0);
+    memset(b, 0, 0x89);
+    b[0] = 0x05; b[1] = 0x81; b[2] = 0x02;
+    queen_magic_sort(&menu_game, menu_c);
+    CHECK(b[0] == 0x81 && b[1] == 0x02 && b[2] == 0x05 && b[3] == 0);
+    /* Equal ids: with and without the mark, the order stays. */
+    memset(b, 0, 0x89);
+    b[0] = 0x81; b[1] = 0x01;
+    queen_magic_sort(&menu_game, menu_c);
+    CHECK(b[0] == 0x81 && b[1] == 0x01);
+    memset(b, 0, 0x89);
+    b[0] = 0x01; b[1] = 0x81;
+    queen_magic_sort(&menu_game, menu_c);
+    CHECK(b[0] == 0x01 && b[1] == 0x81);
+    /* A full array: the nonzero bytes first, by id, the zeros after. */
+    for (unsigned k = 0; k < 0x89; ++k) b[k] = (uint8_t)((((k * 37) % 0x7e) + 1) | ((k % 3 == 0) ? 0x80 : 0));
+    for (unsigned k = 0; k < 0x89; k += 5) b[k] = 0;
+    queen_magic_sort(&menu_game, menu_c);
+    unsigned nz = 0;
+    while (nz < 0x89 && b[nz] != 0) ++nz;
+    for (unsigned k = nz; k < 0x89; ++k) CHECK(b[k] == 0);
+    for (unsigned k = 1; k < nz; ++k) CHECK((b[k - 1] & 0x7f) <= (b[k] & 0x7f));
+    menu_close();
+}
+
+/* 7070:073b: the mage's bonus by the moon (variable 0x1f9 + order) and what is overspent; the table's rows
+ * are shown only where there is something to show. */
+static void test_memo_table(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Memorize's table not checked");
+        return;
+    }
+    memo_open();
+    uint8_t *r = menu_c->record;
+    memset(r + 0xce, 0, 0x89);
+    memset(r + 0x166, 0, 0x24);
+    r[0xa5] = 0;
+    r[0xaa] = 0;
+    r[0x19b] = 3;
+    int bonus = -1;
+    CHECK(!queen_magic_table(&menu_game, menu_c, &bonus) && bonus == 0);
+    /* A cleric's day: the table shows; the special row too with a cleric level and deity 3. */
+    r[0x166 + 1] = 2;
+    CHECK(queen_magic_table(&menu_game, menu_c, &bonus) && bonus == 0);
+    r[0x166 + 1] = 0;
+    r[0xa5] = 1;
+    CHECK(queen_magic_table(&menu_game, menu_c, &bonus) && bonus == 0);
+    /* The bonus: a mage (level 3) of order 1 with the moon 1 gives 1, moon 2 gives 2, else 0. */
+    r[0xa5] = 0;
+    r[0xaa] = 3;
+    r[0x19d] = 1;
+    cok_ecl_store(&menu_game.vm, 0x1fa, 1);
+    CHECK(queen_magic_bonus(&menu_game, menu_c) == 1);
+    cok_ecl_store(&menu_game.vm, 0x1fa, 2);
+    CHECK(queen_magic_bonus(&menu_game, menu_c) == 2);
+    cok_ecl_store(&menu_game.vm, 0x1fa, 0);
+    CHECK(queen_magic_bonus(&menu_game, menu_c) == 0);
+    /* Overspent (unmeasured in the original): two first-level mage spells memorised, one a day: the
+     * bonus is 1 less one, and 0 below. */
+    unsigned mage1 = memo_find(2, 1);
+    CHECK(mage1 != 0);
+    r[0x166 + 9 * 2 + 1] = 1;
+    r[0xce] = (uint8_t)mage1;
+    r[0xcf] = (uint8_t)mage1;
+    cok_ecl_store(&menu_game.vm, 0x1fa, 2);
+    CHECK(queen_magic_bonus(&menu_game, menu_c) == 1);
+    cok_ecl_store(&menu_game.vm, 0x1fa, 1);
+    CHECK(queen_magic_bonus(&menu_game, menu_c) == 0);
+    menu_close();
+}
+
+/* Memorize with the list's keys: three Cure Light Wounds chosen (the third is ignored, the level used up),
+ * the marks sorted, then Keep at "spells OK?" (the marks stay); the same with Exit (all gone, the study hours
+ * 0); coming back with marks, "spells OK?" comes first; an inactive member is refused and said so. */
+static void test_memo_memorize(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Memorize not checked");
+        return;
+    }
+    uint8_t *r;
+    memo_open();
+    r = menu_c->record;
+    script.keys = "\r\r\rE\r";
+    script.at = 0;
+    CHECK(queen_magic_memorize(&menu_game) && !menu_game.vm.abort);
+    CHECK(r[0xce] == 0x83 && r[0xcf] == 0x83 && r[0xd0] == 0);
+    CHECK(script.at == 5);
+    CHECK(r[0x86] == 5);
+    /* Coming back with marks: "spells OK?" first; Keep. */
+    script.keys = "\r";
+    script.at = 0;
+    CHECK(queen_magic_memorize(&menu_game) && !menu_game.vm.abort);
+    CHECK(r[0xce] == 0x83 && r[0xcf] == 0x83 && script.at == 1);
+    menu_close();
+
+    /* Coming back with marks, Exit at "spells OK?" drops them: nothing is left to ask after the list. */
+    memo_open();
+    r = menu_c->record;
+    r[0xce] = 0x83;
+    r[0x86] = 5;
+    script.keys = "EE";
+    script.at = 0;
+    CHECK(queen_magic_memorize(&menu_game) && !menu_game.vm.abort && script.at == 2);
+    CHECK(r[0xce] == 0 && r[0x86] == 0);
+    menu_close();
+
+    memo_open();
+    r = menu_c->record;
+    script.keys = "\r\r\rEE";
+    script.at = 0;
+    CHECK(queen_magic_memorize(&menu_game) && !menu_game.vm.abort);
+    CHECK(r[0xce] == 0 && r[0xcf] == 0 && r[0x86] == 0);
+    menu_close();
+
+    /* An inactive member: refused, said, nothing changed. */
+    memo_open();
+    r = menu_c->record;
+    r[0x18b] = 0;
+    script.keys = "";
+    script.at = 0;
+    script.prints[0] = '\0';
+    CHECK(queen_magic_memorize(&menu_game) && r[0xce] == 0);
+    CHECK(strstr(script.prints, "is in no condition to memorize spells") != NULL);
+    /* Status 1 (active): refused the same way, and "cannot memorize any spells" said after it. */
+    memo_open();
+    r = menu_c->record;
+    r[0x64] = 1;
+    script.keys = "";
+    script.at = 0;
+    script.prints[0] = '\0';
+    CHECK(queen_magic_memorize(&menu_game) && r[0xce] == 0);
+    CHECK(strstr(script.prints, "is in no condition to memorize spells") != NULL);
+    CHECK(strstr(script.prints, "cannot memorize any spells") != NULL);
+    menu_close();
+}
+
+/* The Magic menu: the bar of Cast, Memorize, Scribe, Display, Rest and Exit (Rest left out with var 0x2b 1
+ * and 0x2c 100), Exit leaves it, and Cast stops (dqk 7070:0688). */
+static void test_memo_menu(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the Magic menu not checked");
+        return;
+    }
+    memo_open();
+    bool interrupted = true;
+    script.keys = "E";
+    script.at = 0;
+    CHECK(queen_magic_menu(&menu_game, &interrupted) && !interrupted);
+    CHECK(strcmp(script.menu, "Cast Memorize Scribe Display Rest Exit") == 0);
+    cok_ecl_store(&menu_game.vm, 0x2b, 1);
+    cok_ecl_store(&menu_game.vm, 0x2c, 100);
+    script.keys = "E";
+    script.at = 0;
+    CHECK(queen_magic_menu(&menu_game, &interrupted));
+    CHECK(strcmp(script.menu, "Cast Memorize Scribe Display Exit") == 0);
+    cok_ecl_store(&menu_game.vm, 0x2b, 0);
+    cok_ecl_store(&menu_game.vm, 0x2c, 0);
+    script.keys = "C";
+    script.at = 0;
+    CHECK(!queen_magic_menu(&menu_game, &interrupted) && menu_game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(menu_game.error, "7070:0688") != NULL);
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    menu_close();
+}
+
+/* The list's kinds: 5 has " *" before each marked spell's name, 1 leaves out a special spell already
+ * memorised (marked or not), and the list starts at a given row. */
+static void test_memo_list(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the marks' list not checked");
+        return;
+    }
+    memo_open();
+    uint8_t *r = menu_c->record;
+    r[0xce] = 0x83;
+    r[0xcf] = 0x83;
+    int index = -1;
+    bool nonempty = false;
+    script.keys = "E";
+    script.at = 0;
+    script.rows[0] = '\0';
+    CHECK(queen_spell_list(&menu_game, menu_c, 5, 8, &index, &nonempty) == 0 && nonempty);
+    CHECK(strcmp(script.rows, "1st Level; *Cure Light Wounds (2);") == 0);
+    /* The known spells: a special spell known, not memorised, is listed; memorised (marked or not), it is
+     * not. */
+    r[0x157 + 7] |= 1; /* id 0x39 */
+    memset(r + 0xce, 0, 0x89);
+    script.keys = "";
+    script.at = 0;
+    script.rows[0] = '\0';
+    queen_spell_list(&menu_game, menu_c, 1, 0, &index, &nonempty);
+    CHECK(strstr(script.rows, "Special;") != NULL);
+    r[0xce] = 0xb9; /* 0x39 marked */
+    script.keys = "";
+    script.at = 0;
+    script.rows[0] = '\0';
+    queen_spell_list(&menu_game, menu_c, 1, 0, &index, &nonempty);
+    CHECK(strstr(script.rows, "Special") == NULL && strstr(script.rows, "1st Level;") != NULL);
+    /* A list starts at the row kept: index 1 (Cure Light Wounds) and Return gives it, the index kept. */
+    memset(r + 0xce, 0, 0x89);
+    r[0x157 + 7] &= (uint8_t)~1;
+    index = 1;
+    script.keys = "\r";
+    script.at = 0;
+    CHECK(queen_spell_list(&menu_game, menu_c, 1, 2, &index, &nonempty) == 3 && index == 1);
+    menu_close();
+}
+
 int main(void)
 {
     test_wilderness();
@@ -5771,6 +6101,12 @@ int main(void)
     test_spell_usable();
     test_spell_list();
     test_spell_list_long();
+    test_memo_left();
+    test_memo_sort();
+    test_memo_table();
+    test_memo_memorize();
+    test_memo_menu();
+    test_memo_list();
     test_cast_command();
     test_cast_targets();
     test_command_aim_empty();

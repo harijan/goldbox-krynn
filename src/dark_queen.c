@@ -2623,7 +2623,7 @@ static void forget_members(cok_adventure *game)
  * loop loads it, and main takes the camp from main (start). Save saves the game (604b:3395) and asks
  * "Exit to DOS? " (DS:4776), Yes quitting. Alt is alt (7070:1ce2). Rest is queen_camp_rest,
  * and an interrupted rest ends the menu (*interrupted, for encamp's vectors). Magic and Fix
- * stop (7070:1671, 2ad0). Exit puts the mode back, clears the spells' marks
+ * stop (2ad0; Magic is queen_magic_menu, 7070:1671). Exit puts the mode back, clears the spells' marks
  * (02f2), the status line and rows 18-22 and the bar. */
 static bool encamp_menu(cok_adventure *game, bool *interrupted)
 {
@@ -2692,7 +2692,8 @@ static bool encamp_menu(cok_adventure *game, bool *interrupted)
             break;
         }
         case ENCAMP_MAGIC:
-            return cok_adventure_not_yet(game, "Magic in the adventure's camp", "dqk 7070:1671");
+            if (!queen_magic_menu(game, interrupted)) return false; /* 7070:1671: queen_magic.c */
+            break;
         case ENCAMP_REST:
             if (!queen_camp_rest(game, interrupted)) return false;
             break;
@@ -3687,6 +3688,10 @@ static bool view_character(cok_adventure *game, bool *done)
         if (k < 0) continue;
         log_choice(game, k);
         if (k == 7) return true;
+        if (k == 1) {
+            if (!queen_view_spells(game, member)) return false; /* 86b8:0d24: the list, then the sheet */
+            continue;
+        }
         if (k == 0) {
             if (!queen_view_items(game, member, done)) return false;
             if (done != NULL && *done) return true; /* 0b0c's d66 and d79: no sheet again */
@@ -3707,7 +3712,7 @@ static bool view_character(cok_adventure *game, bool *done)
             queen_sheet_coins(game, member);
             continue;
         }
-        static const char *const routines[] = {"dqk 86b8:0f41", "dqk 849a:2080",
+        static const char *const routines[] = {"dqk 86b8:0f41", "dqk 849a:2080 (View's Spells, ported)",
                                                "dqk 86b8:286a", "dqk 86b8:2c32",
                                                "dqk 86b8:2c32", "dqk 86b8:3200",
                                                "dqk 86b8:3319"};
