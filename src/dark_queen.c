@@ -10,6 +10,7 @@
 #include "queen.h"
 #include "queen_levels.h"
 #include "queen_arena.h"
+#include "queen_camp.h"
 #include "queen_create.h"
 #include "queen_items.h"
 #include "queen_view.h"
@@ -2288,8 +2289,7 @@ static bool list_key(int key)
 /* 5e22:067c: a list key picks the member selected (vm->character): Down and End the next,
  * the head after the last; Up and Home the previous, the last before the head. Then the
  * list is drawn again (5e22:0065's two rows). With the list empty, nothing. Other keys do
- * nothing. Only the treasure menu and the temple use it so far: the other callers stop,
- * cited ("a member picked by a key"). */
+ * nothing. The treasure menu, the temple, the camp's Alt, Order and Encamp and the commands use it. */
 static void member_key(cok_adventure *game, int key)
 {
     cok_ecl *vm = &game->vm;
@@ -2308,15 +2308,83 @@ static void member_key(cok_adventure *game, int key)
  * homed (1a62:0311's bp+0x12 is 1 at 177e:1631). */
 static void member_say(cok_adventure *game, const uint8_t *c, const char *text)
 {
-    clear_cells(game, 1, 0x11, 0x26, 0x16);
+    /* Resting, the window starts a row lower, under the rest's time line (177e:156e, DS:af40). */
+    int top = game->resting ? 0x12 : 0x11;
+    clear_cells(game, 1, top, 0x26, 0x16);
     size_t i = cok_party_index(&game->party, c);
-    if (i < game->party.count) queen_name_line(game, game->party.members[i], 1, 0x12, false);
-    print_window(game, text, 1, 0x13, 0x26, 0x16, 7, true);
+    if (i < game->party.count) queen_name_line(game, game->party.members[i], 1, top + 1, false);
+    /* The text's delay (DS:ae65) is off in the camp: measured one draw for a waited say, none for the
+     * letters. */
+    queen *q = own(game);
+    bool slow = q->text_delay;
+    q->text_delay = false;
+    print_window(game, text, 1, top + 2, 0x26, 0x16, 7, true);
+    q->text_delay = slow;
 }
 
 void cok_dark_queen_member_say_for_test(cok_adventure *game, const uint8_t *c, const char *text)
 {
     member_say(game, c, text);
+}
+
+/* The statics the camp's rest (queen_camp.c, part 45a) calls, as queen_camp.h names them. */
+bool queen_pass_time(cok_adventure *game, unsigned count, unsigned unit)
+{
+    return pass_time(game, count, unit);
+}
+
+void queen_status_line(cok_adventure *game)
+{
+    status_line(game);
+}
+
+bool queen_screen_as_it_was(cok_adventure *game)
+{
+    return screen_as_it_was(game);
+}
+
+void queen_member_key(cok_adventure *game, int key)
+{
+    member_key(game, key);
+}
+
+/* bar_menu with the extended keys and the picture animating, as the camp's menus call it. */
+int queen_camp_bar_menu(cok_adventure *game, const char *prompt, const char *const *items,
+                        size_t count)
+{
+    return bar_menu(game, prompt, items, count, true, true, 0, 0);
+}
+
+void queen_camp_text(cok_adventure *game, int x, int y, const char *text, unsigned fg)
+{
+    say(game, x, y, text, fg);
+}
+
+void queen_camp_clear(cok_adventure *game, int x1, int y1, int x2, int y2)
+{
+    clear_cells(game, x1, y1, x2, y2);
+}
+
+int queen_camp_yes_no(cok_adventure *game, const char *prompt, bool anim)
+{
+    return yes_no(game, prompt, anim);
+}
+
+void queen_camp_bottom_bar(cok_adventure *game)
+{
+    bottom_bar(game);
+}
+
+void queen_camp_party_list(cok_adventure *game)
+{
+    party_list(game);
+}
+
+/* Every timed effect's flag set (1396:0d7d's memset of DS:a260, 0x35 bytes). */
+void queen_camp_timers_on(cok_adventure *game)
+{
+    queen *q = own(game);
+    memset(q->timed, 1, sizeof q->timed);
 }
 
 /* Set the speed: the variable 0x12 the Speed menu reads and the text's delay reads
@@ -2333,7 +2401,7 @@ static void set_speed(cok_adventure *game, unsigned speed)
  * Down or End moves the member down the party and Up or Home up (179b, 18b6: the
  * party's order wraps, as cok_party_move does), and the list is drawn again. Escape
  * leaves, after the list's redraw. Not moving, Down, End, Home and Up change the
- * member selected (5e22:067c): not ported, so it stops. False where the run stopped. */
+ * member selected (5e22:067c, member_key). False where the run stopped. */
 static bool alt_order(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
@@ -2349,9 +2417,10 @@ static bool alt_order(cok_adventure *game)
             return true;
         }
         if (choice >= 0x80) {
-            if (!moving && list_key(choice))
-                return cok_adventure_not_yet(game, "a member picked by a key in the adventure's "
-                                                   "camp's Order", "dqk 5e22:067c");
+            if (!moving && list_key(choice)) {
+                member_key(game, choice); /* 5e22:067c, which draws the list */
+                continue;
+            }
             if (moving && list_key(choice)) {
                 size_t i = cok_party_index(&game->party, vm->character);
                 if (i == game->party.count) {
@@ -2489,9 +2558,7 @@ static bool alt(cok_adventure *game)
         if (choice < 0) return false;
         if (choice == 0x1b) choice = ALT_EXIT;
         else if (choice >= 0x80) {
-            if (list_key(choice))
-                return cok_adventure_not_yet(game, "a member picked by a key in the adventure's "
-                                                   "camp's Alt", "dqk 5e22:067c");
+            if (list_key(choice)) member_key(game, choice);
             continue;
         }
         log_choice(game, choice);
@@ -2555,15 +2622,20 @@ static void forget_members(cok_adventure *game)
  * is not saved; then it sets DS:acc4 (5f07:0004) and DS:b7a7 and returns with no
  * restore (2f89): encamp then views and marks as usual, the run halts, the adventure's
  * loop loads it, and main takes the camp from main (start). Save saves the game (604b:3395) and asks
- * "Exit to DOS? " (DS:4776), Yes quitting. Alt is alt (7070:1ce2). Magic, Rest and Fix
- * stop (7070:1671, 0aac, 2ad0). Exit puts the mode back, clears the spells' marks
+ * "Exit to DOS? " (DS:4776), Yes quitting. Alt is alt (7070:1ce2). Rest is queen_camp_rest,
+ * and an interrupted rest ends the menu (*interrupted, for encamp's vectors). Magic and Fix
+ * stop (7070:1671, 2ad0). Exit puts the mode back, clears the spells' marks
  * (02f2), the status line and rows 18-22 and the bar. */
-static bool encamp_menu(cok_adventure *game)
+static bool encamp_menu(cok_adventure *game, bool *interrupted)
 {
     cok_ecl *vm = &game->vm;
     queen *q = own(game);
     vm->last_mode = vm->mode; /* 2d42 */
     vm->mode = 2;
+    /* 2d42-2d5c: the rest's time is zeroed and the healing count, not the rest ticks. */
+    game->heal_ticks = 0;
+    memset(game->rest, 0, sizeof game->rest);
+    *interrupted = false;
     forget_members(game); /* 2db5 */
     encamp_screen(game);
     clear_cells(game, 1, 0x11, 0x26, 0x16);
@@ -2584,10 +2656,12 @@ static bool encamp_menu(cok_adventure *game)
         cok_adventure_log(game, "menu", line);
         int choice = bar_menu(game, "", shown, n, true, true, 0, 0);
         if (choice < 0) return false;
-        /* A filtered key other than Escape (Up, Down, Home, End, Alt+a letter) picks a
-         * member by 5e22:067c, not ported (as commands() stops on it). */
-        if (choice >= 0x80)
-            return cok_adventure_not_yet(game, "a member picked by a key", "dqk 5e22:067c");
+        /* A filtered key other than Escape (Up, Down, Home, End, Alt+a letter) picks a member
+         * (7070:2e68: 5e22:067c between the member's rows). */
+        if (choice >= 0x80) {
+            member_key(game, choice);
+            continue;
+        }
         int k = choice == 0x1b ? ENCAMP_EXIT : choice < (int)n ? index[choice] : -1;
         if (k < 0) continue;
         log_choice(game, k);
@@ -2621,7 +2695,8 @@ static bool encamp_menu(cok_adventure *game)
         case ENCAMP_MAGIC:
             return cok_adventure_not_yet(game, "Magic in the adventure's camp", "dqk 7070:1671");
         case ENCAMP_REST:
-            return cok_adventure_not_yet(game, "Rest in the adventure's camp", "dqk 7070:0aac");
+            if (!queen_camp_rest(game, interrupted)) return false;
+            break;
         case ENCAMP_ALT:
             if (!alt(game)) return false;
             break;
@@ -2630,6 +2705,7 @@ static bool encamp_menu(cok_adventure *game)
         default: break;
         }
         bottom_bar(game); /* 2f53: 1bdb:036c after each item */
+        if (*interrupted) break; /* an interrupted rest ends the menu */
     }
     forget_members(game); /* 2f70 */
     vm->mode = vm->last_mode;
@@ -2649,7 +2725,20 @@ static cok_ecl_status encamp(cok_adventure *game)
     cok_ecl *vm = &game->vm;
     cok_ecl_status status = cok_ecl_run(vm, vm->vectors[2]);
     if (status != COK_ECL_OK || vm->abort) return status;
-    if (!encamp_menu(game) || vm->abort) return vm->status;
+    bool interrupted = false;
+    if (!encamp_menu(game, &interrupted) || vm->abort) return vm->status;
+    if (interrupted) {
+        /* 5f07:0b60-0b8a: the screen as it was (the mode is back), the rest's vector 3, then
+         * while a load was asked (vm->reload, DS:acbf) vector 4 runs and clears it. */
+        if (!queen_screen_as_it_was(game)) return vm->status;
+        status = cok_ecl_run(vm, vm->vectors[3]);
+        if (status != COK_ECL_OK || vm->abort) return status;
+        while (vm->reload) {
+            vm->reload = false;
+            status = cok_ecl_run(vm, vm->vectors[4]);
+            if (status != COK_ECL_OK || vm->abort) return status;
+        }
+    }
     view(game);
     if (vm->abort) return vm->status;
     /* 5f07:0b8f: the party's mark where variable 0x22 is 0 or 0x24 is 1; then 0ba6 clears
@@ -3965,16 +4054,24 @@ void cok_dark_queen_speed_wait(cok_adventure *game)
     speed_pass(game);
 }
 
+/* 177e:1682 outside a battle: the camp's text cleared, cells 1-38 by 18-22 (the rest's time line on
+ * row 17 stays). */
+static void camp_clear_text(cok_adventure *game)
+{
+    clear_cells(game, 1, 0x12, 0x26, 0x16);
+}
+
 /* 177e:156e outside a battle (DS:ae57 not 5), the camp's shape of a member's say: member_say (the window cleared from row
  * 17, the name on 18, the text from 19 in colour 7, a character at a time with the text's delay while DS:ae65 is set: one
  * random(1000) per character, 1a62:0311's 1df9:052a), then with wait the speed's wait (1a62:0960, one draw) and 177e:1665's
  * camp clear (cells 1-38 by 18-22). */
 void cok_dark_queen_camp_say(cok_adventure *game, const uint8_t *c, const char *text, bool wait)
 {
+    cok_adventure_log(game, "print", text); /* as cok_camp_say's cok_adventure_print logs it */
     member_say(game, c, text);
     if (!wait || game->vm.abort) return;
     speed_pass(game);
-    clear_cells(game, 1, 0x12, 0x26, 0x16); /* 177e:1682 */
+    camp_clear_text(game); /* 177e:1682 */
 }
 
 /* A message on the bar for the speed's time (1a62:0960: DS:1cd8's,
@@ -4042,6 +4139,13 @@ static bool arena_report(cok_adventure *game, const char *text, cok_text_window 
 static void arena_clear_text(cok_adventure *game)
 {
     clear_cells(game, 0x17, 0x0a, 0x26, 0x15);
+}
+
+/* 177e:1665: the text cleared in the battle or the camp, by the mode (DS:ae57 is 5 in a battle). */
+void queen_camp_clear_text(cok_adventure *game)
+{
+    if (game->vm.mode == 5) arena_clear_text(game);
+    else camp_clear_text(game);
 }
 
 /* 1a62:0046 (x, y, fg, bg, text). A background of 0 is the grey (8), and on row 23 or below a
@@ -4749,6 +4853,14 @@ static cok_ecl_status camp(cok_adventure *game, bool from_main, bool *begin)
  * as Champions' clock does; that is the difference Encamp will need. */
 static bool moon(cok_adventure *game, uint16_t at, uint8_t days, unsigned base);
 
+/* 1396:00f8's turn of the three moons, for the rest's carry into the days (queen_camp.c). */
+void queen_camp_moons(cok_adventure *game)
+{
+    moon(game, 0x1fc, 8, 0x1d);
+    moon(game, 0x1fd, 1, 0x21);
+    moon(game, 0x1fe, 6, 0x25);
+}
+
 /* Whether node is still in c's chain (NULL, the head, always is). */
 static bool linked(const cok_character *c, const cok_effect *node)
 {
@@ -5017,7 +5129,7 @@ static const int view_codes[] = {0x86, 0x88, 0x82, 0x84};
  * Down and Left turn the party (a quarter, a half, three quarters) and
  * draw the view and status again; Up checks the step (6fea:000a), the
  * status drawn, and ends it (giving 0xff); Escape nothing; another
- * filtered key picks a member (5e22:067c, not ported yet). With the mouse
+ * filtered key picks a member (5e22:067c, member_key). With the mouse
  * on, a click on the view's areas gives the same codes as those keys
  * (view_areas; 1aef adds them to a fresh list only: 1b3b tests DS:a6b5,
  * the rebuilt flag of 1bdb:0d26, and the port's gate is mouse.on). Encamp
@@ -5055,8 +5167,8 @@ static int commands(cok_adventure *game)
                 done = true;
                 break;
             default:
-                cok_adventure_not_yet(game, "a member picked by a key", "dqk 5e22:067c");
-                return -1;
+                member_key(game, choice); /* 5e22:067c: the list's keys pick a member */
+                break;
             }
             continue;
         }
@@ -5841,6 +5953,8 @@ const cok_drawing cok_dark_queen_drawing = {
     .arena_missile_restore = arena_missile_restore,
     .arena_text = arena_text,
     .arena_clear_text = arena_clear_text,
+    .camp_say = cok_dark_queen_camp_say,
+    .camp_clear_text = camp_clear_text,
     .wait = cok_dark_queen_wait,
     .pause = battle_pause,
     .clear_bar = queen_bottom_bar,

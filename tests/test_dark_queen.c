@@ -8,6 +8,7 @@
 #include "adventure.h"
 #include "ai.h"
 #include "arena.h"
+#include "camp.h"
 #include "cast.h"
 #include "combat.h"
 #include "ecl.h"
@@ -18,6 +19,7 @@
 #include "hlib.h"
 #include "party.h"
 #include "queen.h"
+#include "queen_camp.h"
 #include "queen_levels.h"
 #include "round.h"
 #include "rules.h"
@@ -1893,6 +1895,7 @@ typedef struct {
     char sounds[64];    /* the sounds (the "sound" lines), each ended with ';' */
     bool pending;       /* a key waits while keys are left (the computer's keys' test only) */
     bool once;          /* a key read clears pending: the next waits only once the test sets it */
+    size_t wait_at;     /* when not 0, a key waits only while this one is the next (part 45a's question) */
     int flushes;        /* the keyboard's flushes */
     int delays;         /* the delays waited (hooks.delay) */
     unsigned delay_ms;  /* the first one's ms */
@@ -1935,6 +1938,7 @@ static bool menu_pending(cok_adventure *game, void *context)
 {
     (void)game;
     menu_script *s = context;
+    if (s->wait_at != 0) return s->pending && s->at == s->wait_at;
     return s->pending && s->keys[s->at] != '\0';
 }
 
@@ -5133,6 +5137,399 @@ static void test_command_aim_empty(void)
     menu_close();
 }
 
+/* Part 45a: the camp's rest (queen_camp.c) in the menu harness, with CINDER as the one member (the
+ * camp's mode 2). The rest's own draws are checked with the RandSeed, as the other tests do. */
+
+/* Whether rows y1 to y2 of the window (cells 1-38) are all the window's grey (0x17). */
+static bool rest_window_blank(const cok_adventure *game, int y1, int y2)
+{
+    for (int y = 8 * y1; y < 8 * (y2 + 1); ++y)
+        for (int x = 8; x < 8 * 39; ++x)
+            if (game->screen.pixels[y * 320 + x] != 0x17) return false;
+    return true;
+}
+
+static void rest_open(void)
+{
+    menu_open();
+    menu_game.vm.mode = 2;
+    memset(menu_game.rest, 0, sizeof menu_game.rest);
+    menu_game.heal_ticks = 0;
+    menu_game.rest_ticks = 0;
+    menu_game.resting = false;
+    cok_ecl_store(&menu_game.vm, 0x2b, 0);
+    cok_ecl_store(&menu_game.vm, 0x2c, 0);
+}
+
+/* 1396:041c and 04de against Champions' cok_camp_subtract, every unit and a few hundred rests. */
+static void test_rest_subtract(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's subtract not checked");
+        return;
+    }
+    rest_open();
+    uint32_t seed = 12345;
+    for (unsigned trial = 0; trial < 300; ++trial) {
+        uint16_t start[7] = {0};
+        for (unsigned u = 0; u < 5; ++u) {
+            seed = seed * 1103515245u + 12345u;
+            start[u] = (uint16_t)((seed >> 16) % (u == 3 ? 24 : u == 4 ? 30 : u == 2 ? 6 : 10));
+        }
+        if (trial % 3 == 0) start[0] = start[1] = start[2] = start[3] = 0;
+        for (unsigned unit = 1; unit <= 4; ++unit) {
+            for (unsigned amount = 0; amount <= 70; amount += 7) {
+                memcpy(menu_game.rest, start, sizeof start);
+                cok_camp_subtract(&menu_game, (uint8_t)amount, unit);
+                uint16_t champions[7];
+                memcpy(champions, menu_game.rest, sizeof champions);
+                memcpy(menu_game.rest, start, sizeof start);
+                queen_camp_subtract(&menu_game, amount, unit);
+                if (memcmp(champions, menu_game.rest, sizeof champions) != 0) {
+                    fprintf(stderr, "subtract %u from unit %u of %u:%u:%u:%u differs\n", amount,
+                            unit, start[4], start[3], start[2], start[1]);
+                    exit(1);
+                }
+            }
+        }
+    }
+    /* Two specific borrows: 5 minutes from an hour and a day with no more time. */
+    menu_game.rest[3] = 1;
+    queen_camp_subtract(&menu_game, 5, 1);
+    CHECK(menu_game.rest[3] == 0 && menu_game.rest[2] == 5 && menu_game.rest[1] == 5);
+    memset(menu_game.rest, 0, sizeof menu_game.rest);
+    menu_game.rest[1] = 3;
+    queen_camp_subtract(&menu_game, 5, 1);
+    CHECK(memcmp(menu_game.rest, (uint16_t[7]){0}, sizeof menu_game.rest) == 0);
+    menu_close();
+}
+
+/* 7070:0001: nothing marked; three first-level spells; a third-level one; a special spell 0x39 (its
+ * table level, else 4); an inactive member (memorised ignored, the scroll's counted). */
+static void test_rest_minutes(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's minutes not checked");
+        return;
+    }
+    rest_open();
+    uint8_t *c = menu_c->record;
+    const cok_character_layout *L = R->character;
+    unsigned minutes = 99;
+    memset(c + 0xce, 0, 0x89);
+    CHECK(queen_camp_minutes(&menu_game, menu_c, &minutes) && minutes == 0);
+    CHECK(cok_field_u8(L, c, COK_FIELD_STUDY_HOURS) == 0);
+
+    /* The first spell of table level 1 and the first of level 3 (the table's level byte at +2). */
+    unsigned one = 0, three = 0;
+    for (unsigned id = 1; id < 0x8c && (one == 0 || three == 0); ++id) {
+        unsigned level = cok_data_held(R->data, 0x27e9 + (long)id * 0x16 + 2);
+        if (level == 1 && one == 0) one = id;
+        if (level == 3 && three == 0) three = id;
+    }
+    CHECK(one != 0 && three != 0);
+    c[0xce] = (uint8_t)(0x80 | one);
+    c[0xcf] = (uint8_t)(0x80 | one);
+    c[0xd0] = (uint8_t)(0x80 | one);
+    CHECK(queen_camp_minutes(&menu_game, menu_c, &minutes) && minutes == 4 * 60 + 45);
+    CHECK(cok_field_u8(L, c, COK_FIELD_STUDY_HOURS) == 4);
+
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = (uint8_t)(0x80 | three);
+    CHECK(queen_camp_minutes(&menu_game, menu_c, &minutes) && minutes == 6 * 60 + 15 * 3);
+    CHECK(cok_field_u8(L, c, COK_FIELD_STUDY_HOURS) == 6);
+
+    /* The special spell 0x39: its table level when the table has one, else 4 (1396:0f69). */
+    unsigned table39 = cok_data_held(R->data, 0x27e9 + 0x39L * 0x16 + 2);
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = 0x80 | 0x39;
+    unsigned want39 = table39 != 0 ? table39 : 4;
+    unsigned hours39 = want39 > 2 ? 6 : 4;
+    CHECK(queen_camp_minutes(&menu_game, menu_c, &minutes) &&
+          minutes == hours39 * 60 + 15 * want39);
+
+    /* An inactive member: the memorised one is not counted; a scroll's spell (kind 0x27) is. */
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = (uint8_t)(0x80 | one);
+    cok_field_set8(L, c, COK_FIELD_ACTIVE, 0);
+    uint8_t items[1][COK_ITEM_SIZE];
+    memset(items, 0, sizeof items);
+    items[0][0x28] = 0x27;
+    items[0][0x36] = (uint8_t)(0x80 | one);
+    uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+    size_t saved_count = menu_c->item_count;
+    menu_c->items = items;
+    menu_c->item_count = 1;
+    CHECK(queen_camp_minutes(&menu_game, menu_c, &minutes) && minutes == 4 * 60 + 15);
+    menu_c->items = saved;
+    menu_c->item_count = saved_count;
+    cok_field_set8(L, c, COK_FIELD_ACTIVE, 1);
+    menu_close();
+}
+
+/* The rest's menu: Mins adds 5 a press and carries at 60 minutes into hours; Hours and Days; Subtract
+ * borrows; Left does nothing; Escape and Exit leave with the time as it is. */
+static void test_rest_menu(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's rest menu not checked");
+        return;
+    }
+    rest_open();
+    bool interrupted = true;
+    /* Mins: twelve adds of 5 are an hour. */
+    script.keys = "MAAAAAAAAAAAAE";
+    script.at = 0;
+    script.once = false;
+    script.pending = false;
+    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(menu_game.rest[3] == 1 && menu_game.rest[2] == 0 && menu_game.rest[1] == 0);
+    /* Hours: add 24 and the day is carried (the moons turn, which the rest does not check). */
+    char hours[64];
+    snprintf(hours, sizeof hours, "H%sE", "AAAAAAAAAAAAAAAAAAAAAAAA"); /* 24 adds */
+    script.keys = hours;
+    script.at = 0;
+    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(menu_game.rest[4] == 1 && menu_game.rest[3] == 1);
+    /* Days: Subtract takes a day; Left (~K) and Escape do nothing; Up (~H) adds a minute. */
+    script.keys = "DS~K\x1b";
+    script.at = 0;
+    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(menu_game.rest[4] == 0 && menu_game.rest[3] == 1);
+    /* Up (~H) is Add: two of them are ten minutes, which carry to one tens of minutes. */
+    script.keys = "M~H~HE";
+    script.at = 0;
+    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(menu_game.rest[3] == 1 && menu_game.rest[2] == 1 && menu_game.rest[1] == 0);
+    /* Down (~P) is Subtract: five minutes borrow the tens. */
+    script.keys = "M~PE";
+    script.at = 0;
+    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(menu_game.rest[3] == 1 && menu_game.rest[2] == 0 && menu_game.rest[1] == 5);
+    menu_close();
+}
+
+/* A month of rest (rest[5] of 1) with a minute left: subtracting that minute leaves the month, which
+ * 041c carries into the days as 30 (the days are not 29). A rest with only a month left has no time
+ * for 04de to take from (its all-zero check looks at the units below months). */
+static void test_rest_month_carry(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's month carry not checked");
+        return;
+    }
+    rest_open();
+    menu_game.rest[5] = 1;
+    menu_game.rest[1] = 1;
+    queen_camp_subtract(&menu_game, 1, 1);
+    CHECK(menu_game.rest[5] == 0 && menu_game.rest[4] == 30);
+    CHECK(menu_game.rest[3] == 0 && menu_game.rest[2] == 0 && menu_game.rest[1] == 0);
+    menu_close();
+}
+
+/* A rest of five minutes, no menu: the clock passes five minutes (var 6 3 to 8), one tick of the
+ * healing count and of the interruption count, and no draw of RandSeed (var 0x2b is 16 here, so no
+ * encounter roll is due). */
+static void test_rest_five_minutes(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's five minutes not checked");
+        return;
+    }
+    rest_open();
+    cok_ecl_store(&menu_game.vm, 6, 3);
+    cok_ecl_store(&menu_game.vm, 0x2b, 16);
+    menu_game.rest[1] = 5;
+    uint32_t seed = menu_game.vm.seed;
+    bool interrupted = true;
+    CHECK(queen_rest(&menu_game, false, &interrupted) && !interrupted);
+    CHECK(cok_ecl_load_var(&menu_game.vm, 6) == 8);
+    CHECK(menu_game.heal_ticks == 1 && menu_game.rest_ticks == 1);
+    CHECK(menu_game.vm.seed == seed);
+    CHECK(!menu_game.resting);
+    CHECK(memcmp(menu_game.rest, (uint16_t[7]){0}, sizeof menu_game.rest) == 0);
+    menu_close();
+}
+
+/* A day of rest (288 five-minute ticks) heals each member a point (CINDER from 1 to 2) and draws
+ * RandSeed once: the speed's wait, with no encounter roll (var 0x2b is 0). */
+static void test_rest_day(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's day not checked");
+        return;
+    }
+    rest_open();
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_HIT_POINTS, 1);
+    menu_game.rest[4] = 1;
+    uint32_t seed = menu_game.vm.seed, want = seed;
+    cok_tp_random(&want, 1000);
+    bool interrupted = true;
+    CHECK(queen_rest(&menu_game, false, &interrupted) && !interrupted);
+    CHECK(cok_field_u8(R->character, menu_c->record, COK_FIELD_HIT_POINTS) == 2);
+    CHECK(menu_game.heal_ticks == 0);
+    CHECK(menu_game.vm.seed == want);
+    menu_close();
+}
+
+/* An encounter: var 0x2b 1 and 0x2c 100 end the rest at its first tick, interrupted, with resting
+ * clear and the time left; 0x2c 0 never interrupts. */
+static void test_rest_interrupted(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's interruption not checked");
+        return;
+    }
+    rest_open();
+    cok_ecl_store(&menu_game.vm, 0x2b, 1);
+    cok_ecl_store(&menu_game.vm, 0x2c, 100);
+    menu_game.rest[1] = 10;
+    uint32_t seed = menu_game.vm.seed, want = seed;
+    cok_tp_random(&want, 100);   /* the encounter's d100 */
+    cok_tp_random(&want, 1000);  /* the speed's wait */
+    bool interrupted = false;
+    CHECK(queen_rest(&menu_game, false, &interrupted) && interrupted);
+    CHECK(!menu_game.resting);
+    CHECK(menu_game.rest[1] == 5);
+    CHECK(menu_game.vm.seed == want);
+
+    /* A roll equal to the chance is an encounter: the check is d100 > chance to go on. */
+    rest_open();
+    uint32_t roll_seed = menu_game.vm.seed;
+    unsigned roll = (unsigned)cok_dice(&roll_seed, 1, 100);
+    cok_ecl_store(&menu_game.vm, 0x2b, 1);
+    cok_ecl_store(&menu_game.vm, 0x2c, (uint16_t)roll);
+    menu_game.rest[1] = 10;
+    interrupted = false;
+    CHECK(queen_rest(&menu_game, false, &interrupted) && interrupted);
+    CHECK(menu_game.rest[1] == 5 && !menu_game.resting);
+
+    rest_open();
+    cok_ecl_store(&menu_game.vm, 0x2b, 1);
+    cok_ecl_store(&menu_game.vm, 0x2c, 0);
+    menu_game.rest[1] = 10;
+    interrupted = true;
+    CHECK(queen_rest(&menu_game, false, &interrupted) && !interrupted); /* two ticks, no roll */
+    CHECK(memcmp(menu_game.rest, (uint16_t[7]){0}, sizeof menu_game.rest) == 0 && !menu_game.resting);
+    menu_close();
+}
+
+/* "Stop Resting?" during an interactive rest: No goes on (the bar cleared) to the end of the time;
+ * Yes ends it with the time left in the rest (queen_camp_rest throws the time away after). */
+static void test_rest_stop(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's question not checked");
+        return;
+    }
+    rest_open();
+    bool interrupted = true;
+    /* R is the menu's; x is the key that asks (waiting only while it is next), n answers No. */
+    script.keys = "Rxn";
+    script.at = 0;
+    script.pending = true;
+    script.wait_at = 1;
+    menu_game.rest[1] = 10;
+    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(memcmp(menu_game.rest, (uint16_t[7]){0}, sizeof menu_game.rest) == 0);
+    CHECK(!menu_game.resting);
+
+    rest_open();
+    script.keys = "Rxy";
+    script.at = 0;
+    script.pending = true;
+    script.wait_at = 1;
+    menu_game.rest[1] = 10;
+    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(menu_game.rest[1] == 10 && !menu_game.resting);
+    script.once = false;
+    script.pending = false;
+    script.wait_at = 0;
+    menu_close();
+}
+
+/* The member keys (5e22:067c): Down picks the next member and Up the previous, the head after the
+ * last. Two members: CINDER and a copy of her. */
+static void test_member_keys(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the member keys not checked");
+        return;
+    }
+    menu_open();
+    cok_character *second = calloc(1, sizeof *second);
+    CHECK(second != NULL);
+    memcpy(second->record, menu_c->record, sizeof second->record);
+    second->combat = NULL;
+    CHECK(cok_party_add(&menu_game.party, R, second));
+    CHECK(menu_game.party.count == 2);
+    menu_game.vm.character = menu_game.party.members[0]->record;
+    queen_member_key(&menu_game, 0x84);
+    CHECK(menu_game.vm.character == menu_game.party.members[1]->record);
+    queen_member_key(&menu_game, 0x84);
+    CHECK(menu_game.vm.character == menu_game.party.members[0]->record);
+    queen_member_key(&menu_game, 0x88);
+    CHECK(menu_game.vm.character == menu_game.party.members[1]->record);
+    menu_close();
+}
+
+/* The seam (cok_arena_say and cok_arena_clear_text outside a battle): Dark Queen's camp say, with the
+ * text on row 19 (the name on 18) and, waited, the speed's draw and the clear of rows 18-22. */
+static void test_camp_seam(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's seam not checked");
+        return;
+    }
+    rest_open();
+    memset(menu_game.screen.pixels, 0x00, 320 * 200);
+    uint32_t seed = menu_game.vm.seed, want = seed;
+    cok_tp_random(&want, 1000);
+    CHECK(cok_arena_say(&menu_game, menu_c, "HELLO", 10, true));
+    CHECK(menu_game.vm.seed == want);
+    CHECK(rest_window_blank(&menu_game, 18, 22));
+    menu_game.resting = true;
+    memset(menu_game.screen.pixels, 0x00, 320 * 200);
+    cok_arena_say(&menu_game, menu_c, "HI", 10, false);
+    CHECK(row_has(&menu_game, 1, 2, 20, 0x07) && !row_has(&menu_game, 1, 2, 18, 0x07));
+    cok_arena_clear_text(&menu_game);
+    CHECK(rest_window_blank(&menu_game, 18, 22));
+    menu_close();
+}
+
+/* At the speed's wait of the spell text: the text on row 19 (after the name) and the spell's name on
+ * row 20, in colour 7 (the camp's text is cleared after the wait, so they are looked at here). */
+static bool spell_seen_text, spell_seen_name;
+static void spell_text_probe(void)
+{
+    spell_seen_text = spell_seen_text || row_has(&menu_game, 1, 38, 19, 0x07);
+    spell_seen_name = spell_seen_name || row_has(&menu_game, 1, 38, 20, 0x07);
+}
+
+/* The spell text of 7fd8:45d7 in the camp: the spell's name on row 20, one draw, the text after the
+ * name on row 19. */
+static void test_camp_spell_text(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's spell text not checked");
+        return;
+    }
+    rest_open();
+    memset(menu_game.screen.pixels, 0x00, 320 * 200);
+    uint32_t seed = menu_game.vm.seed, want = seed;
+    cok_tp_random(&want, 1000);
+    /* The text is on the screen at the speed's wait (the call clears it after). */
+    spell_seen_text = spell_seen_name = false;
+    delay_probe = spell_text_probe;
+    queen_camp_spell_text(&menu_game, menu_c->record, "has memorized", 1);
+    delay_probe = NULL;
+    CHECK(menu_game.vm.seed == want);
+    CHECK(spell_seen_text && spell_seen_name);
+    CHECK(rest_window_blank(&menu_game, 18, 22));
+    menu_close();
+}
+
+
 int main(void)
 {
     test_wilderness();
@@ -5199,6 +5596,17 @@ int main(void)
     test_battle_bar();
     test_battle_waits();
     test_computer_keys();
+    test_rest_subtract();
+    test_rest_minutes();
+    test_rest_menu();
+    test_rest_five_minutes();
+    test_rest_month_carry();
+    test_rest_day();
+    test_rest_interrupted();
+    test_rest_stop();
+    test_member_keys();
+    test_camp_seam();
+    test_camp_spell_text();
     puts("dark queen tests passed");
     return 0;
 }
