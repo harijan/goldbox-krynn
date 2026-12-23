@@ -41,7 +41,8 @@ enum { REST_KIND_SCROLL = 0x27, REST_KIND_SPELL = 0x28, REST_KIND_BUNDLE = 0x49 
 /* The memorised spells: 0x89 bytes at +0xce (the layout holds 0x4a of them; the rest is the
  * original's). The marks are bit 7. */
 enum { REST_MEMORIZED = 0xce, REST_MEMORIZED_COUNT = 0x89, REST_STUDY_HOURS = 0x86,
-       REST_ITEM_SPELLS = 0x36, REST_ITEM_SPELL_COUNT = 3, REST_ITEM_COUNT = 0x35 };
+       REST_ITEM_KIND = 0x28, REST_ITEM_LEFT = 0x29, REST_ITEM_COUNT = 0x35,
+       REST_ITEM_SPELLS = 0x36, REST_ITEM_SPELL_COUNT = 3 };
 
 static unsigned rest_level(cok_adventure *game, unsigned spell)
 {
@@ -188,34 +189,6 @@ static int rest_menu(cok_adventure *game)
     }
 }
 
-/* Whether a member has a mark on a spell that rest would learn: a memorised spell with bit 7 or a
- * scroll's spell (items of kind 0x27 or 0x28, bit 7 of their spell bytes). 45b learns them. */
-static bool rest_marked(cok_adventure *game)
-{
-    for (size_t i = 0; i < game->party.count; ++i) {
-        cok_character *m = game->party.members[i];
-        const uint8_t *c = m->record;
-        for (size_t k = 0; k < REST_MEMORIZED_COUNT; ++k)
-            if ((c[REST_MEMORIZED + k] & 0x80) != 0) return true;
-        for (size_t n = 0; n < m->item_count; ++n) {
-            const uint8_t *item = m->items[n];
-            if (item[0x28] != REST_KIND_SCROLL && item[0x28] != REST_KIND_SPELL) continue;
-            for (size_t k = 1; k <= REST_ITEM_SPELL_COUNT; ++k)
-                if ((item[REST_ITEM_SPELLS + k - 1] & 0x80) != 0) return true;
-        }
-    }
-    return false;
-}
-
-/* The rest's stop for what 45b will learn (1396:0c2c, not ported): a rest with any mark stops, before
- * anything is drawn. Reached in play only through spells cast in a battle (177e:1346 leaves them
- * marked). */
-static bool rest_nothing_marked(cok_adventure *game)
-{
-    if (!rest_marked(game)) return true;
-    return cok_adventure_not_yet(game, "spells learned while resting", "dqk 1396:0c2c");
-}
-
 /* 7070:0001, a member's minutes to learn what it has marked: the memorised spells with bit 7 (while
  * the member is active) and the scrolls' spells (kinds 0x27 and 0x28) are counted, each one's level
  * from the spell table (a memorised one of level 0 from 1396:0f69). The largest level and the sum of
@@ -290,14 +263,173 @@ static bool rest_heal(cok_adventure *game, bool interactive)
     return true;
 }
 
-bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted)
+/* Learning at rest (part 45b): 1396:0c2c, each tick; 0cda, each tick of the rest's own count t, which
+ * makes an hour; 089b, a memorised spell; 0995, a scroll's; 442e (queen_scroll_use_up), a spell used up on
+ * its scroll. The study hours (+0x86, written by 7070:0001) count down an hour at a time, and the
+ * member's timer (learn_ticks) then runs down by ticks to its next spell. */
+
+/* 7fd8:43f7: whether an item holds spells the study reads: a scroll (0x27), a spell item (0x28), or a
+ * bundle (0x49). */
+static bool study_holds(const uint8_t *item)
+{
+    return item[REST_ITEM_KIND] == REST_KIND_SCROLL || item[REST_ITEM_KIND] == REST_KIND_SPELL ||
+           item[REST_ITEM_KIND] == REST_KIND_BUNDLE;
+}
+
+/* The known bit of a spell (+0x157: bit (spell - 1) % 8 of byte (spell - 1) / 8), set by 0995 before the
+ * scroll's spell is used up. */
+static void study_know(cok_adventure *game, cok_character *m, unsigned spell)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    size_t at = cok_field_offset(L, COK_FIELD_KNOWN_SPELL_BITS) + (spell - 1) / 8;
+    m->record[at] |= (uint8_t)(1u << ((spell - 1) % 8));
+}
+
+/* 1396:089b: the first memorised spell with its mark (bit 7) in member m's +0xce.. bytes. With *did clear, the
+ * mark goes, the time is shown and "has memorized" said, and did is set; with did set, the spell is only
+ * looked at: its level is returned (the table's, else 1396:0f69's), its mark kept. 0 when none is left, when
+ * learning is off, or when the member cannot act (+0x18b 0). */
+static unsigned study_memorised(cok_adventure *game, cok_character *m, bool learning, bool *did)
+{
+    if (!learning) return 0;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t *c = m->record;
+    if (cok_field_u8(L, c, COK_FIELD_ACTIVE) == 0) return 0;
+    unsigned level = 0;
+    for (size_t k = 0; k < REST_MEMORIZED_COUNT && level == 0; ++k) {
+        uint8_t *b = &c[REST_MEMORIZED + k];
+        if ((*b & 0x80) == 0) continue;
+        unsigned spell = *b & 0x7f;
+        if (!*did) {
+            *b &= 0x7f;
+            rest_time_line(game, 0);
+            queen_camp_spell_text(game, c, "has memorized", spell);
+            *did = true;
+        } else {
+            level = rest_level(game, spell);
+            if (level == 0) level = queen_camp_special_level(spell);
+        }
+    }
+    return level;
+}
+
+/* 1396:0995: the scrolls' (and spell items') spells of member m, in item order, as the walk reads them. With
+ * *did clear, the first marked spell (a byte above 0x80, bit 7 and a spell) is scribed: its known bit set,
+ * the spell used up on the item (queen_scroll_use_up), the time shown, "has scribed" said, and did set. With
+ * did set, the level of the next marked spell is returned (the table's). The walk goes on through the same
+ * item after a use-up, as 442e left it (the used byte 0), whether it is still held or removed: the freed
+ * record keeps its bytes (1df9:03c1 only clears its bit in the pool's map). But 177e:148c made a removed
+ * item's next pointer nil, so the walk ends with it: a later scroll is not looked at until the next tick
+ * that learns (measured). A bundle with contents stops (1396:09e2). 0 for the level when learning is off. */
+static bool study_scrolls(cok_adventure *game, cok_character *m, bool learning, bool *did,
+                          unsigned *level)
+{
+    *level = 0;
+    if (!learning) return true;
+    bool removed = false;
+    for (size_t i = 0; i < m->item_count && *level == 0 && !removed; ++i) {
+        uint8_t item[COK_ITEM_SIZE];
+        memcpy(item, m->items[i], sizeof item);
+        if (!study_holds(item)) continue;
+        if (item[REST_ITEM_KIND] == REST_KIND_BUNDLE) {
+            if (item[REST_ITEM_COUNT] != 0)
+                return cok_adventure_not_yet(game, "a bundle's scrolls in the camp's study",
+                                             "dqk 1396:09e2 (a bundle's scrolls)");
+            continue;
+        }
+        for (unsigned j = 1; j <= REST_ITEM_SPELL_COUNT && *level == 0; ++j) {
+            uint8_t b = item[REST_ITEM_SPELLS + j - 1];
+            if (b <= 0x80) continue;
+            unsigned spell = b & 0x7f;
+            if (*did) {
+                *level = rest_level(game, spell);
+                continue;
+            }
+            study_know(game, m, spell);
+            if (!queen_scroll_use_up(game, m, i, spell, &removed)) return false;
+            unsigned used = REST_ITEM_SPELL_COUNT;
+            while ((item[REST_ITEM_SPELLS + used - 1] & 0x7f) != spell) --used;
+            item[REST_ITEM_SPELLS + used - 1] = 0; /* as 442e did: the last one with the spell */
+            rest_time_line(game, 0);
+            queen_camp_spell_text(game, m->record, "has scribed", spell);
+            *did = true;
+        }
+    }
+    return true;
+}
+
+/* 1396:0c2c, each tick: each member's timer runs down, and at 0 with no study hours left (+0x86 0) the
+ * member learns: the scrolls first (0995), else the memorised spell (089b, with the scrolls' did). The
+ * timer is set to three ticks a level of the next spell, 0 for none. False where the run stopped. */
+static bool study_tick(cok_adventure *game, bool learning)
+{
+    for (size_t i = 0; i < game->party.count && i < COK_PARTY_MAX; ++i) {
+        cok_character *m = game->party.members[i];
+        if (game->learn_ticks[i] > 0) --game->learn_ticks[i];
+        if (game->learn_ticks[i] != 0 || m->record[REST_STUDY_HOURS] != 0) continue;
+        bool did = false;
+        unsigned n = 0;
+        if (!study_scrolls(game, m, learning, &did, &n)) return false;
+        if (n == 0) n = study_memorised(game, m, learning, &did);
+        game->learn_ticks[i] = (uint8_t)(3 * n);
+    }
+    return true;
+}
+
+/* 1396:0cda, each tick: *t counts the ticks of the rest (zeroed by each rest, 1396:0d7d's t); at 12 an hour
+ * has passed, t goes back to 0, and each member whose study hours are above 0 (a signed byte) loses one. When
+ * the last one goes, the first spell is found (did set: the scrolls, then the memorised, give the level, and
+ * no mark goes) and the timer set as in 0c2c. False where the run stopped. */
+static bool study_hour(cok_adventure *game, uint8_t *t, bool learning)
+{
+    if (++*t < 12) return true;
+    *t = 0;
+    for (size_t i = 0; i < game->party.count && i < COK_PARTY_MAX; ++i) {
+        cok_character *m = game->party.members[i];
+        uint8_t *hours = &m->record[REST_STUDY_HOURS];
+        if ((int8_t)*hours <= 0) continue;
+        if (--*hours != 0) continue;
+        bool did = true;
+        unsigned n = 0;
+        if (!study_scrolls(game, m, learning, &did, &n)) return false;
+        if (n == 0) n = study_memorised(game, m, learning, &did);
+        game->learn_ticks[i] = (uint8_t)(3 * n);
+    }
+    return true;
+}
+
+/* 442e (export: queen_scroll_use_up): a scroll's spell used up. The last of its three spell bytes (+0x36 to
+ * +0x38) whose low seven bits are the spell becomes 0; the count (+0x29: 0x64 and the spells left) goes down
+ * by one, and below 0x64 the item is removed (177e:13d2). A bundle stops (its contents are not held). */
+bool queen_scroll_use_up(cok_adventure *game, cok_character *c, size_t index, unsigned spell,
+                         bool *removed)
+{
+    *removed = false;
+    uint8_t *item = c->items[index];
+    if (item[REST_ITEM_KIND] == REST_KIND_BUNDLE)
+        return cok_adventure_not_yet(game, "a bundle's scroll used up",
+                                     "dqk 7fd8:442e (a bundle's scrolls)");
+    unsigned last = 0;
+    for (unsigned j = 1; j <= REST_ITEM_SPELL_COUNT; ++j)
+        if ((item[REST_ITEM_SPELLS + j - 1] & 0x7f) == spell) last = j;
+    if (last == 0) return true;
+    item[REST_ITEM_SPELLS + last - 1] = 0;
+    --item[REST_ITEM_LEFT];
+    if (item[REST_ITEM_LEFT] < 0x64) {
+        cok_character_remove_item(c, index);
+        *removed = true;
+    }
+    return true;
+}
+
+bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted, bool learn)
 {
     cok_ecl *vm = &game->vm;
     uint16_t *t = game->rest;
     bool stop = false, ok = true;
     unsigned shown = 0;
+    uint8_t study_t = 0;
     *interrupted = false;
-    if (!rest_nothing_marked(game)) return false;
     /* 1396:0d8b-0db8: each member's learning timer 0. The original counts members from 1 (DS:c5da + 1
      * is the first's); learn_ticks counts them from 0. */
     for (size_t i = 0; i < game->party.count && i < COK_PARTY_MAX; ++i) game->learn_ticks[i] = 0;
@@ -345,7 +477,10 @@ bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted)
             ok = false;
             break;
         }
-        /* 1396:0c2c and 0cda, the learning, come here in 45b. */
+        if (!study_tick(game, learn) || !study_hour(game, &study_t, learn) || vm->abort) {
+            ok = false;
+            break;
+        }
         uint8_t every = (uint8_t)cok_ecl_load_var(vm, 0x2b), chance = (uint8_t)cok_ecl_load_var(vm, 0x2c);
         if (every == 0) continue;
         if (++game->rest_ticks < every) continue;
@@ -379,7 +514,7 @@ bool queen_camp_rest(cok_adventure *game, bool *interrupted)
     left %= 60;
     t[2] = (uint16_t)(left / 10);
     t[1] = (uint16_t)(left % 10);
-    bool ok = queen_rest(game, true, interrupted);
+    bool ok = queen_rest(game, true, interrupted, true);
     memset(game->rest, 0, sizeof game->rest);
     queen_status_line(game);
     return ok;

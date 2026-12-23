@@ -48,15 +48,22 @@ void queen_camp_moons(cok_adventure *game);
  * ("Your repose is suddenly interrupted!") ended the rest. */
 bool queen_camp_rest(cok_adventure *game, bool *interrupted);
 
-/* 1396:0d7d: the rest itself, interactive (the camp's, with its menu and questions) or not. True where
- * the run went on; *interrupted is set where the rest was interrupted. resting (DS:af40) is set while
- * it runs and cleared on every way out. */
-bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted);
+/* 1396:0d7d: the rest itself, interactive (the camp's, with its menu and questions) or not. learn is
+ * whether the members learn the spells they have marked (45b: 1396:0c2c, 0cda, 089b, 0995); Fix's rests
+ * (7070:2b88, 2cc0, part 47) do not. True where the run went on; *interrupted is set where the rest was
+ * interrupted. resting (DS:af40) is set while it runs and cleared on every way out. */
+bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted, bool learn);
 
 /* 7fd8:45d7 outside a battle: the camp's spell text for the member c (the window cleared from row 0x12,
  * c's name on 0x13, the text after it, the spell's name on 0x14, in colour 7; the speed's wait, then the
  * camp's text cleared). Callers: "has memorized" and "has scribed" (45b), "casts" (46c). */
 void queen_camp_spell_text(cok_adventure *game, const uint8_t *c, const char *text, unsigned spell);
+
+/* 442e (45b; Use an item will need it, 86b8:2492): a scroll's spell used up. The item is index in c's items:
+ * its last spell byte (+0x36 to +0x38) with the spell becomes 0, and its count goes down; below 0x64 the
+ * item is removed (*removed set). A bundle is a cited stop. True where the run went on. */
+bool queen_scroll_use_up(cok_adventure *game, cok_character *c, size_t index, unsigned spell,
+                         bool *removed);
 
 /* 1396:04de on the rest's units, the rest as it stands (game->rest): amount of unit taken off, the
  * time carried and normalised after. Champions' cok_camp_subtract is the same algorithm (the test). */

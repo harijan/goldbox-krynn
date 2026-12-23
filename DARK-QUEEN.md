@@ -412,7 +412,7 @@ menu, Alt, Order and the commands stop today.
 | Sub-part, branch | Routines and stops | Bytes | Flow's fixture |
 | --- | --- | --- | --- |
 | 45a `dqk-45a-rest`: rest itself, the say and clear of the camp (shared code) | stop `7070:0aac`; `7070:0001`, `1396:041c 04de 05aa 05e7 06dc 07f6 0d7d 0f69`, `7fd8:45d7`'s camp branch, `5f07:0b5a` (vectors 4 and 5) | ~2.4 KB | saved game A; two members hurt (`day`); eclplay's `--seed 3` (`broken`) |
-| 45b `dqk-45b-study`: learning at rest | `1396:089b 0995 0c2c 0cda`, `7fd8:442e` | ~1.7 KB | marked spells written into TIMASALIN's record |
+| 45b `dqk-45b-study`: learning at rest | `1396:089b 0995 0c2c 0cda 0f69`, `7fd8:442e`; stop `1396:09e2` (a bundle's scrolls) | ~1.8 KB | `dqk_rest`: `study` (marks written into TIMASALIN's record) |
 | 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
 | 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells | stops `7070:1671`, `849a:2080` (View); `7070:01d4 0328 05b1 073b 0b64 0c33`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A |
 | 46b `dqk-46b-scribe`: Scribe and Display | `7070:0e63 12b6 1246`, `849a:08cb 0a4a 03e6` | ~3.0 KB | a scroll written into TIMASALIN's items |
@@ -423,7 +423,13 @@ menu, Alt, Order and the commands stop today.
   `dqk_rest.py`'s four flows (`plain`, `day`, `broken`, `stop`) agree with the original at each step.
   The original's extra draws at Encamp and in the interrupted rest are its memory cache's purges
   (`27fa:0f14`), frozen in the box. The counters `heal_ticks` and `rest_ticks` are not in eclplay's output,
-  so they are not compared directly. Learning (`1396:0c2c`, 45b) and the effects in camp (45c) still stop.
+  so they are not compared directly. Learning is 45b (below), and the effects in camp (45c) still stop.
+- **45b: ported and checked (2026-12-23, `dqk-45b-study`, not merged).** Learning at rest is in `src/queen_camp.c`:
+  `1396:0c2c` and `0cda` (the timer and the hour), `089b` and `0995` (the marked spells, "has memorized" and
+  "has scribed"), `7fd8:442e` (`queen_scroll_use_up`, for Use) and `0f69`. `queen_rest` takes a learn flag (Fix's
+  rests pass false). A bundle with contents stops at `1396:09e2`. `dqk_rest.py`'s `study` flow agrees with the
+  original at each step (36 checks): a rest of 56 ticks learns two of the three marks (ticks 51 and 54), the next one the third.
+  Scribing was measured with poked marks (its repo test); 46b's flow compares it. The repo tests are `test_study_*`.
 - **The order.** 45a first and alone. Then 45b, 45c and 46a side by side
   (merge 45c, 45b, then 46a). Then 46b and 46c side by side (merge either
   first). Only 45a touches code that Champions and Death Knights run, so only
