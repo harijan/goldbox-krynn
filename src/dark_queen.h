@@ -66,7 +66,7 @@ void cok_dark_queen_set_monsters_present_for_test(cok_adventure *game, bool pres
 /* The camp's say of a member (member_say: its name line on row 18, the text from row 19), for the
  * tests: the stoned and Order's texts reach it through the camp's menus only. */
 void cok_dark_queen_member_say_for_test(cok_adventure *game, const uint8_t *c, const char *text);
-/* The adventure's Cast command on the selected member (6fea:0476-049a; part 46c's refusal test). */
+/* The adventure's Cast command on the selected member (6fea:048c-049a; part 46c's refusal test). */
 bool cok_dark_queen_command_cast_for_test(cok_adventure *game);
 
 /* A burst's spark (51c2:00be, 19a4:04e1): the missile frame (0-3, built by cok_arena_missile_frame) drawn

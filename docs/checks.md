@@ -659,7 +659,8 @@ counts them (2026-12-23, every draw's caller logged). The mutants that each made
 flow differ: the rest's clock step at four minutes (`plain`), healing one tick late (`day`), the roll's
 boundary (`broken`), Yes not ending the rest (`stop`). All agree (2026-12-23).
 
-`dqk_magic.py` (about a minute a flow; in `make dqk-checks`, flows `memorize`, `view`, `refuse`, `cast`, `heal`, `command`) runs the
+`dqk_magic.py` (about a minute a flow; in `make dqk-checks`, flows `memorize`, `view`, `refuse`, `cast`, `heal`,
+`command`, `sweep`, `sweep2`, `scribe`, `display`, `raise`, `restore`) runs the
 camp's Magic (part 46a) from the same walk and Encamp, each step compared as `dqk_rest.py`'s are (the
 screen, the variables, the RandSeed, the mode, the records, the effect chains; the RandSeed copied
 before Encamp, the purges frozen). `memorize`: Magic, TIMASALIN (`\v`), Memorize, three spells marked
@@ -676,19 +677,37 @@ marks at level 1: Detect Magic, Bless twice, the scrolled Enlarge; 4 hours and 1
 without an interruption to the Magic menu, and `view` pages through more than 17 rows, the scroll bar compared; the
 view's picture is masked only where a step shows no list. In `refuse` the dropped marks leave a 0 before
 and after the learned spells, and Memorize again sorts a mark into it. All three agree (2026-12-23). Not
-compared: the scroll bar's mouse zones; Scribe and Display (46b).
+compared: the scroll bar's mouse zones.
 
 Part 46c's three (`cast`, `heal`, `command`; about a minute each; the same walk, Encamp first, except `command`). A
 fixture (`dqk_modify`): TIMASALIN with eight memorised spells (Bless, Cure Light Wounds twice, Detect Magic, Burning
 Hands, Enlarge, Shocking Grasp, Cure Disease) and 30 hit points, ROLAND at 100. `cast`: the Magic menu's list, Bless on
 the party, Cure Light Wounds on TIMASALIN (the picker on the caster, Return ignored, Select), the cast's picker left by
 Escape with the spell kept, Burning Hands refused ("Can't be cast here...", "Lose it? ": No, then Yes), Detect Magic on
-the caster, the list's Escape, the Magic menu and the camp's menu. `heal`: ROLAND at 50, two Heals (0x24) and BALTHIR's
-first node a disease (0xb9): Heal on ROLAND, Heal on BALTHIR ("is Cured", the disease's death), the list empty ("has no
+the caster, the list's Escape, the Magic menu and the camp's menu. `heal`: ROLAND at 50, two Heals (0x24) and CINDER's
+first node a disease (0xb9): Heal on ROLAND, Heal on CINDER ("is Cured", the disease's death), the list empty ("has no
 spells memorized"). `command`: no Encamp; the adventure's command bar, End to TIMASALIN, the commands' Cast: Bless, then
 Escape to the 3D view. Each step that opens a picker after a timed message ("casts") waits with `say`, so the picker's
 screen is compared with the picker and not with the message. All three agree at each step, three runs each (2026-12-23).
+`sweep` and `sweep2` (two minutes each; the fixture `sweep_fixture`, the messages' speed 0) cast 21 more: Cure Light
+Wounds on the dead and the stoned, Enlarge, Reduce, Invisibility to Animals (a touch), Spiritual Hammer, Invisibility,
+Mirror Image, Cure Disease, Cure Blindness; Remove Curse (a cursed item, then nothing), Haste, Dispel Magic, Fire Shield
+(its menu left by Escape, and answered), Stone to Flesh, Mind Blank.
 Not compared: the mouse pointer, and the camping picture where no list covers it (it animates there).
+
+Part 46b adds `scribe` and `display`. `scribe`: TIMASALIN with Shield made unknown and six scrolls written into the
+items: Shield alone (count 0x64, so used up by it); Detect Magic, Invisibility and Cone of Cold; Read Magic; and three that
+are not listed (order 2's, one not yet read, a cleric's). Scribe marks Shield and Invisibility and refuses the others
+("already know", "already scribing", "can not scribe"); Exit at "scribe these spells? " clears the marks; made again and
+kept, they bring the question first the next time. CINDER (order 2) is shown the order 2 scroll only, BALTHIR (made order 3)
+"has no copyable scrolls". The rest is cut to 04:40, 56 ticks: Shield is learned at tick 51 and its scroll removed, which
+ends that tick's walk, and Invisibility comes at 52; a walk that went on would bring it at 57, and the flow then DIFFERS (the
+RandSeed, the records and the items; tried). The items are compared at every step against eclplay's `--items`
+(dqk_treasure's `member_items`). With Invisibility alone marked, 04:25 (53 ticks) ends with no study hours left and nothing
+learned in both; it needs 54. `display`: ROLAND has the four effects whose name is empty (20, 3e, 4b, 7e: each is a blank
+row, and "<No Spell Effects>" is not said), TIMASALIN all 56 that have one, CINDER 17 that are left out, BALTHIR a mix; the
+list is paged through with its scroll bar. Both agree (2026-12-23). Not compared: the texts of the timed messages; the
+scroll bar's mouse zones.
 
 Part 46d's `raise` (`dqk_magic.py`; about two minutes): a fixture with ROLAND, CINDER and BALTHIR dead (BALTHIR poisoned), ROARK dead and drained (fighter 8 of 9, thief 8 of 10, experience 130,000 of 500,000) and TIMASALIN with eleven memorised spells (Friends, Slow Poison, Strength, Neutralize Poison twice, Raise Dead twice, Restoration three times, Resurrection); eclplay's `--seed 3`. The Magic menu's list casts each row in turn: Friends on TIMASALIN (self), Slow Poison and Strength on BALTHIR and WALKER, Neutralize twice on BALTHIR (the second "is unaffected"), Raise Dead on CINDER (an elf: nothing) and ROLAND, Restoration three times on ROARK, Resurrection on ROARK, then Escape to the camp's menu and the adventure. Each picker's "casts" waits with `say`; the picker screens keep the camping picture (masked). The records, the effect chains, the RandSeed and the variables agree at each step (2026-12-23). Not compared: the mouse pointer. `restore` is Restoration's other cases, seven casts: ROLAND (knight 8 of 11, constitution 17), TIMASALIN twice (cleric and mage 11 of 12, which need the same experience: the mage, then the cleric with the experience before the drain), CINDER (constitution 3 over two classes), BALTHIR (a human who changed class: the old class is taken for a drained one, and he becomes a cleric of 1 with no experience), ROARK (fighter 6 and thief 7 of 8, the same experience again) and WALKER (nothing lost: may-train only).
 

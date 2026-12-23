@@ -3872,7 +3872,7 @@ static void file_name(const char *name, char out[9])
 static void new_game(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
-    queen_view_forget_last(); /* the last member picked (part 46c): none in a new game */
+    queen_view_forget_last(); /* the last member picked (part 46c): the port's, queen_view.c */
     for (uint16_t a = 1; a <= 0x400; ++a) cok_ecl_store(vm, a, 0);
     cok_ecl_store(vm, 0x27, 3);
     cok_ecl_store(vm, 0x22, 1);
@@ -4460,7 +4460,7 @@ static bool load_saved(cok_adventure *game, const char *path)
 static bool load_game(cok_adventure *game)
 {
     queen *q = own(game);
-    queen_view_forget_last(); /* the last member picked (part 46c): none after a load */
+    queen_view_forget_last(); /* the last member picked (part 46c): the port's, queen_view.c */
     full_window(game); /* 20b2:0030 */
     static const char *const where[] = {"Tdqk", "Dkk", "Exit"}; /* DS:500c */
     cok_adventure_log(game, "menu", "Tdqk Dkk Exit");
@@ -5208,6 +5208,25 @@ static const rect view_areas[] = {{0, 0, 100, 40}, {0, 40, 100, 96}, {0, 96, 100
 static const uint8_t view_cursors[] = {26, 11, 25, 27};
 static const int view_codes[] = {0x86, 0x88, 0x82, 0x84};
 
+/* 6fea:048c-049a, the adventure's Cast: with the selected member's status word not 0 nothing happens; else the Cast picker
+ * and the cast (7070:0688, queen_cast_menu). With no member selected the word is read through NULL: undefined. */
+static bool command_cast(cok_adventure *game)
+{
+    const uint8_t *c = game->vm.character;
+    if (c == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 6fea:0490 reads the selected member's status through NULL "
+                                                    "(DS:ad67)");
+        return false;
+    }
+    if ((uint16_t)(c[0x64] | c[0x65] << 8) != 0) return true; /* the status word (+0x64) not 0 */
+    return queen_cast_menu(game);
+}
+
+bool cok_dark_queen_command_cast_for_test(cok_adventure *game)
+{
+    return command_cast(game);
+}
+
 /* The adventure's commands in 3D (6fea:0365, mode 4): variable 3 0, then
  * the bar's "Area Cast View Encamp Search Look Inv" (DS:5088 but Move,
  * 1bdb:0005; 1aef: the extended keys' filter) until one ends it: Right,
@@ -5220,26 +5239,9 @@ static const int view_codes[] = {0x86, 0x88, 0x82, 0x84};
  * the rebuilt flag of 1bdb:0d26, and the port's gate is mouse.on). Encamp
  * ends it (4); Search turns variable 0x19's bit 0 and draws the status;
  * Look sets its bit 1, draws the status, passes ten minutes and ends it
- * (6); Area, Cast, View and Inv are not ported yet (the run stops). Then
- * the text window cleared where text was shown
+ * (6); Cast is command_cast, View the sheet; Area and Inv are not ported yet
+ * (the run stops). Then the text window cleared where text was shown
  * (DS:b2fb). Returns the command, -1 where the run stopped. */
-/* 6fea:0476-049a, the adventure's Cast: with no member selected the original's bar message stops here (cited); with the
- * selected member's status word not 0 nothing happens; else the Cast picker and the cast (7070:0688, queen_cast_menu). */
-static bool command_cast(cok_adventure *game)
-{
-    const uint8_t *c = game->vm.character;
-    if (c == NULL)
-        return cok_adventure_not_yet(game, "Cast with no member selected (its bar message)",
-                                     "dqk 6fea:0476");
-    if ((uint16_t)(c[0x64] | c[0x65] << 8) != 0) return true; /* the status word (+0x64) not 0 */
-    return queen_cast_menu(game);
-}
-
-bool cok_dark_queen_command_cast_for_test(cok_adventure *game)
-{
-    return command_cast(game);
-}
-
 static int commands(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;

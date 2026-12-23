@@ -198,8 +198,10 @@ DQK_SPLIT = {
     # part 46a: the camp's Magic
     "dqk_magic": ["memorize", "view", "refuse",
                   # part 46c (dqk-46c-cast): its block, merged as a union with 46b's
-                  "cast", "heal", "command",
-                  # part 46d (dqk-46d-raise): its flow, the seven camp spells that had no handler
+                  "cast", "heal", "command", "sweep", "sweep2",
+                  # part 46b: Scribe and Display (dqk-46b-scribe)
+                  "scribe", "display",
+                  # part 46d (dqk-46d-raise): its flows, the seven camp spells that had no handler
                   "raise", "restore"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
@@ -249,6 +251,9 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_magic-memorize": 3, "dqk_magic-view": 2, "dqk_magic-refuse": 3,
         # part 46c (dqk-46c-cast): its block (measured alone: 0.9, 0.9 and 0.5 minutes)
         "dqk_magic-cast": 1, "dqk_magic-heal": 1, "dqk_magic-command": 1,
+        "dqk_magic-sweep": 2, "dqk_magic-sweep2": 2,
+        # part 46b (dqk-46b-scribe): measured alone, two at a time
+        "dqk_magic-scribe": 2, "dqk_magic-display": 1,
         # part 46d (dqk-46d-raise): its flows (measured alone: 1.9 and 1.2 minutes)
         "dqk_magic-raise": 2, "dqk_magic-restore": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)

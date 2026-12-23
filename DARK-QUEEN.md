@@ -415,9 +415,9 @@ menu, Alt, Order and the commands stop today.
 | 45b `dqk-45b-study`: learning at rest | `1396:089b 0995 0c2c 0cda 0f69`, `7fd8:442e`; stop `1396:09e2` (a bundle's scrolls) | ~1.8 KB | `dqk_rest`: `study` (marks written into TIMASALIN's record) |
 | 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` (all removed in 45c) | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
 | 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells (checked: `dqk_magic.py`'s `memorize`, `view`, `refuse` agree; with the lists' scroll bar, `21e9:082d`, but not its mouse zones) | stops `7070:0688`, `0e63`, `12b6` (the menu's Cast, Scribe, Display, left to 46b and 46c); `7070:01d4 0328 05b1 073b 0b64 0c33 1671`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A (`memorize`); fixtures: marks only and a long list (`view`), a used-up level and an inactive member (`refuse`) |
-| 46b `dqk-46b-scribe`: Scribe and Display | `7070:0e63 12b6 1246`, `849a:08cb 0a4a 03e6` | ~3.0 KB | a scroll written into TIMASALIN's items |
+| 46b `dqk-46b-scribe`: Scribe and Display (checked: `dqk_magic.py`'s `scribe` and `display` agree; the scrolls' lists, the marks forgotten and the learning at rest in `scribe`; a bundle with contents stays a stop, left for part 50) | `7070:0e63 12b6 0218 1246`, `849a:08cb 0a4a 03e6`; a bundle with contents stops at `7070:0e63`, `0218` and `849a:0a4a` | ~3.0 KB | a scroll written into TIMASALIN's items |
 | 46c `dqk-46c-cast`: Cast in camp and from the commands (repo tests pass; flows `cast`, `heal` and `command` agree, three runs each: `dqk_magic.py`) | stops `849a:145b` (outside a battle) and `7fd8:0e9f` (Heal out of combat) removed; the commands' Cast (`6fea:0476`) ported; `7070:0688`, `849a:135e`, `7fd8:1044` (Cure Disease) ported; the eight ids with no handler are part 46d's (the row below) | ~1.6 KB | memorised spells written into TIMASALIN's record; the picker's last pick |
-| 46d `dqk-46d-raise`: the camp's spells with no handler: Friends, Slow Poison, Strength, Neutralize Poison (0x43, 0x6b), Raise Dead, Restoration, Resurrection (repo tests pass; flow `raise` agrees, 26 steps: `dqk_magic.py`) | stops `7fd8:04cd`, `0778`, `0c83`, `1e5d`, `219f`, `2ccc`, `2f60` removed; the temple's stops stay (the open point "The temple's cures and Repair" below) | ~230 lines | memorised spells, marks and drained levels written into the members' records; the picker's last pick |
+| 46d `dqk-46d-raise`: the camp's spells with no handler: Friends, Slow Poison, Strength, Neutralize Poison (0x43, 0x6b), Raise Dead, Restoration, Resurrection (repo tests pass; flows `raise` (26 steps) and `restore` (7 casts) agree: `dqk_magic.py`) | stops `7fd8:04cd`, `0778`, `0c83`, `1e5d`, `219f`, `2ccc`, `2f60` removed; the temple's stops stay (the open point "The temple's cures and Repair" below) | ~230 lines | memorised spells, marks and drained levels written into the members' records; the picker's last pick |
 
 - **45a: done (2026-12-23, `dqk-45a-rest`).** The rest is ported in `src/queen_camp.c`, with the camp's
   say and clear as two hooks of `cok_drawing` (`camp_say`, `camp_clear_text`; NULL for Champions).
@@ -452,7 +452,8 @@ menu, Alt, Order and the commands stop today.
 - **Fix** (`7070:2ad0`, part 47) is not in these parts: about 4.5 KB, using
   45a's rest without its menu.
 - **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
-  contents), a combat-only item used in camp.
+  contents; a bundle's contents stop Scribe, the marks forgotten and the scroll lists at `7070:0e63`, `0218` and
+  `849a:0a4a`, part 46b), a combat-only item used in camp.
 
 The full notes and the briefs are in `.claude/scope/dqk-45-46/`.
 
@@ -475,6 +476,10 @@ The user chose on 2026-10-26:
    DOSBox-X box answers or patches it.
 
 ## Open findings
+
+From part 46c (dqk-46c-cast, 2026-12-23):
+
+- **Movement under water with variable 0x3c set is divided by 3 outside a battle too** (`177e:0be2` to `177e:0a5f`: +0x199 / 3 unless effect 0x96, and it also adds variable 0x1c and effect 0xb2). The port divides only in a battle: with 0x3c = 1 the original gives 2/4/3/4/4/3 and the port 6/12/9/12/12/9 at the command bar, before any cast (View prints the value, `86b8:0830`). Needs a part of its own.
 
 From part 39e (dqk-39e-qsquare):
 
@@ -570,7 +575,7 @@ From part 32 (spell band c, 2026-11-22):
 - **Slow Poison's effect 0x16** was ported in part 33b; its camp tail is listed under part 33.
 - **Cure Disease 0x27/0x6a** in camp needs no export of `cure_disease`: its
   handler (`7fd8:1044`) is ported and serves the camp too, once `849a:145b`'s
-  stop goes (part 46c). Heal outside a battle still stops at `7fd8:0e9f`;
+  stop goes (part 46c). Heal outside a battle stopped at `7fd8:0e9f` (removed in 46c);
   the original runs the battle's code there (measured), so 46c only removes
   the stop.
 - **The camp's picker and the cast's text (resolved, part 46c).** The first
