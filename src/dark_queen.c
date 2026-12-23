@@ -179,6 +179,9 @@ typedef struct {
     /* The flight's frames (51c2:0005's scratch slots 0x99-0x9c): the icon's picture decoded and
      * mirrored as drawn, and the 24 by 24 pixels under the last one drawn (19a4:09eb's save). */
     cok_vga_image missile[4];
+    /* DS:1d14: the row at the top of the last list shown (1bdb:1f25 starts there, 21b4 stores
+     * it): a list that comes back at a row kept comes back scrolled as it was. */
+    size_t list_top;
     uint8_t missile_under[COK_QUEEN_ARENA_SAVE * COK_QUEEN_ARENA_SAVE];
 } queen;
 
@@ -1729,53 +1732,106 @@ static bool is_heading(const bool *heading, size_t i)
     return heading != NULL && heading[i];
 }
 
-/* The row from at one way (step 1 or -1), wrapping, that is no heading; at when none is. */
-static size_t next_row(const bool *heading, size_t count, size_t at, int step)
+/* A list as its keys move it: the rows' headings, their number, the rows shown, the row at the
+ * top and the current one. */
+typedef struct {
+    const bool *heading;
+    size_t count, rows, top, at;
+} list_state;
+
+/* 1b05:0b03: target (kept in the list) made the current row, the rows scrolling (0055) as far as
+ * they must to show it. A heading scrolls them but is not made current: false. */
+static bool list_select(list_state *l, long target)
 {
-    for (size_t i = 1; i < count; ++i) {
-        size_t j = step > 0 ? (at + i) % count : (at + count - i) % count;
-        if (!is_heading(heading, j)) return j;
-    }
-    return at;
+    size_t i = target < 0 ? 0 : (size_t)target >= l->count ? l->count - 1 : (size_t)target;
+    if (i < l->top) l->top = i;
+    if (i >= l->top + l->rows) l->top = i + 1 - l->rows;
+    if (is_heading(l->heading, i)) return false;
+    l->at = i;
+    return true;
 }
 
-/* 1b05:0ca2's move from at to target with headings: a heading there moves one row further the
- * same way (clamped to the list), else one row back from target; at where that is a heading too
- * (PgUp and PgDn: the heading at the top or bottom row shown is passed, the list scrolling). */
-static size_t heading_move(const bool *heading, size_t count, size_t at, size_t target)
+/* 1b05:0ca2: the current row moved by delta (kept in the list); from a heading one row further
+ * the same way (up where delta is 0), and from another, or the list's end, one row back from the
+ * first. The rows stay where each try scrolled them. True where the current row did not change. */
+static bool list_move(list_state *l, long delta)
 {
-    if (!is_heading(heading, target)) return target;
-    size_t t = target > at ? (target + 1 < count ? target + 1 : count - 1)
-                           : (target > 0 ? target - 1 : 0);
-    if (!is_heading(heading, t)) return t;
-    t = target > at ? target - 1 : target + 1;
-    return is_heading(heading, t) ? at : t;
+    size_t was = l->at;
+    long at = (long)l->at, to = at + delta, last = (long)l->count - 1;
+    long by = (to < 0 ? 0 : to > last ? last : to) - at;
+    if (!list_select(l, at + by)) {
+        by += by > 0 ? 1 : -1;
+        if (!list_select(l, at + by)) list_select(l, at + by + (by > 0 ? -2 : 2));
+    }
+    return l->at == was;
+}
+
+/* 1b05:0664's keys on a list that is not empty: Up or Home the row before, the last where there is
+ * none and the rows began at the top; Down or End the one after, else the first; PgUp the top row
+ * shown, from there a page (less a row) up; PgDn the bottom one, or a page down. */
+static void list_state_key(list_state *l, int key)
+{
+    long top = (long)l->top, at = (long)l->at, rows = (long)l->rows;
+    switch (key) {
+    case KEY_UP: case KEY_HOME:
+        if (list_move(l, -1) && top == 0) list_move(l, (long)l->count - 1);
+        break;
+    case KEY_DOWN: case KEY_END:
+        if (list_move(l, 1)) list_move(l, -(long)l->at);
+        break;
+    case KEY_PGUP: list_move(l, at == top ? 1 - rows : top - at); break;
+    case KEY_PGDN: list_move(l, at == top + rows - 1 ? rows - 1 : top + rows - 1 - at); break;
+    default: break;
+    }
+}
+
+/* The scroll bar of a list longer than its rows (1b05:09aa-0ac3, 21e9:082d's messages 1 and
+ * 0x20): from the list's first row at col, the arrow up (ALWAYS 12), 10 pixels down the track
+ * (FRAME 22, 21 or 20: 32, 52 or 110 pixels for fewer than 7 rows, 7 to 12, more), 10 below its
+ * end the arrow down (ALWAYS 14); on the track the thumb (FRAME 19) at top's part of the rows that
+ * can be scrolled off (21e9:0000). Its mouse zones (21e9:0a0f: the arrows a row, the track a page,
+ * the thumb dragged) are not ported. */
+static void scroll_bar(cok_adventure *game, int row, int col, const list_state *l)
+{
+    int length = l->rows < 7 ? 32 : l->rows <= 12 ? 52 : 110;
+    unsigned track = l->rows < 7 ? 22 : l->rows <= 12 ? 21 : 20;
+    const hlib_library *always = lib(game, LIB_ALWAYS);
+    draw_frame_record(game, track, row + 10, col, NULL);
+    draw(game, always, 12, row, col, NULL, NULL);
+    draw(game, always, 14, row + 10 + length + 10, col, NULL, NULL);
+    draw_frame_record(game, 19, row + 10 + (int)l->top * length / (int)(l->count - l->rows), col, NULL);
 }
 
 /* The list (1bdb:1f25, 1b05:08b3, 0055, keys 0664) of count items in
- * rows y1 to y2 - 1 from cell 1 to x2 (one less with more items than rows,
- * room for the scroll bar), each row cleared, the current one (*at) in
- * light cyan (0x8b), the others 0x87, under the bar's menu (1bdb:0d26:
- * the prompt boxed, then its items' buttons): Up or Home the one before,
- * Down or End the one after, wrapping; PgUp the top row shown or a page up
- * from it, PgDn the bottom one or a page down; the rows scrolling to the
- * current one. A bar item's letter (or a click on its button) ends it,
+ * rows y1 to y2 - 1 from cell x1 to x2 - 1 where x2 is 38, else to x2, the
+ * last of these cells the scroll bar's where there are more items than
+ * rows, each row cleared, the current one (*at, the last where it is
+ * past it) in light cyan (0x8b), the others 0x87, under the bar's menu
+ * (1bdb:0d26: the prompt boxed, then its items' buttons). The rows start at
+ * the last list's top (DS:1d14), *at's where that is above it, and scroll
+ * to the current one; list_state_key moves it. A bar item's letter (or a click on its button) ends it,
  * giving its index; Return its first; Escape (or '`') 0x1b; a click on a
  * row makes it current, on the current one its first item. Returns that,
- * -1 if the keys ran out. The scroll bar (21e9:082d) is not decoded nor
- * drawn. With heading (not NULL) the rows it marks are headings: drawn in
+ * -1 if the keys ran out. With heading (not NULL) the rows it marks are headings: drawn in
  * light red (0x8c), no one's choice (the keys skip them, a click is none),
  * and a start on one moves to the next row (Cast's spell list, 849a:019c). */
 static int list_menu_rows(cok_adventure *game, const char *prompt, const char *const *bar,
                           size_t bar_count, const char *const *items, const bool *heading,
                           size_t count, size_t *at, int x1, int y1, int y2, int x2)
 {
-    int rows = y2 - y1, cols = x2 - 1;
+    int rows = y2 - y1, cols = x2 - x1;
     if (rows < 1) rows = 1;
-    if ((size_t)rows < count) --cols; /* room for the scroll bar */
-    size_t top = 0;
-    if (*at >= count) *at = 0;
-    if (count > 0 && is_heading(heading, *at)) *at = next_row(heading, count, *at, 1);
+    bool scrolls = (size_t)rows < count; /* the scroll bar, in the cell past the rows' */
+    if (scrolls && x2 == 0x26) --cols;
+    if (!scrolls && x2 != 0x26) ++cols;
+    queen *q = own(game);
+    list_state l = {heading, count, (size_t)rows, q->list_top, *at};
+    if (l.at < l.top) l.top = l.at;
+    while (l.at < count && is_heading(heading, l.at)) ++l.at;
+    size_t most = scrolls ? count - (size_t)rows : 0; /* 1b05:0055 keeps both in the list */
+    if (l.top > most) l.top = most;
+    if (count > 0) list_select(&l, (long)l.at);
+    else l.at = 0;
     char box[96];
     snprintf(box, sizeof box, "%s", prompt);
     size_t n = strlen(box);
@@ -1793,18 +1849,19 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
         button(game, BAR_ROW, col, bar[i], width, 0);
         col += (width + 1) * 8;
     }
-    rect list = {8 * y1, 8 * x1, 8 * (y1 + rows), 8 * (1 + cols)};
+    rect list = {8 * y1, 8 * x1, 8 * (y1 + rows), 8 * (x1 + cols)};
     control_add(game, list);
     int result = -1;
     while (result < 0) {
-        if (*at < top) top = *at;
-        if (*at >= top + (size_t)rows) top = *at + 1 - (size_t)rows;
+        *at = l.at;
+        q->list_top = l.top;
+        if (scrolls) scroll_bar(game, 8 * y1, 8 * (x1 + cols), &l);
         for (int i = 0; i < rows; ++i) {
-            clear_cells(game, x1, y1 + i, cols, y1 + i);
-            size_t item = top + (size_t)i;
+            clear_cells(game, x1, y1 + i, x1 + cols - 1, y1 + i);
+            size_t item = l.top + (size_t)i;
             if (item < count)
                 text(game, 8 * (y1 + i), 8 * x1, items[item],
-                     item == *at ? 0x8b : is_heading(heading, item) ? 0x8c : 0x87);
+                     item == l.at ? 0x8b : is_heading(heading, item) ? 0x8c : 0x87);
         }
         input in;
         int key = read_input(game, &in);
@@ -1820,30 +1877,20 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
                     taken = true;
                 }
             if (!taken && inside(&list, in.x, in.y) && count > 0) {
-                size_t item = top + (size_t)((in.y - 8 * y1) / 8);
+                size_t item = l.top + (size_t)((in.y - 8 * y1) / 8);
                 if (item >= count) item = count - 1;
                 if (!is_heading(heading, item)) {
-                    if (item == *at) result = 0;
-                    *at = item;
+                    if (item == l.at) result = 0;
+                    l.at = item;
                 }
             } else if (!taken) {
                 beep(game);
             }
             continue;
         }
-        size_t page = rows > 1 ? (size_t)rows - 1 : 1, bottom = top + (size_t)rows - 1;
-        if (bottom >= count) bottom = count > 0 ? count - 1 : 0;
         switch (in.key) {
-        case KEY_UP: case KEY_HOME: *at = next_row(heading, count, *at, -1); break;
-        case KEY_DOWN: case KEY_END: *at = next_row(heading, count, *at, 1); break;
-        case KEY_PGUP:
-            if (count == 0) break;
-            *at = heading_move(heading, count, *at, *at != top ? top : *at > page ? *at - page : 0);
-            break;
-        case KEY_PGDN:
-            if (count == 0) break;
-            *at = heading_move(heading, count, *at,
-                               *at != bottom ? bottom : *at + page < count ? *at + page : count - 1);
+        case KEY_UP: case KEY_HOME: case KEY_DOWN: case KEY_END: case KEY_PGUP: case KEY_PGDN:
+            if (count > 0) list_state_key(&l, in.key);
             break;
         case '\r': case '\n': result = 0; break;
         case 0x1b: case 0x60: result = 0x1b; break;
@@ -1859,7 +1906,6 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
             break;
         }
         }
-        if (count == 0) *at = 0;
     }
     controls_clear(game);
     if (result != 0x1b)
@@ -6629,9 +6675,6 @@ static bool treasure_take_money(cok_adventure *game)
             which[n++] = j;
         }
         if (n == 0) return true;
-        /* A row taken whole can leave the cursor past the last row: 1f25's list (1b05:08b3 ->
-         * 0055) keeps it to the last row, max(0, min(count - 1, at)); list_menu would reset it. */
-        if (at >= n) at = n - 1;
         int picked = queen_list_menu(game, "select type of coin ", bar, 2, shown, n, &at, 2, 2, 8,
                                      0x12);
         if (picked < 0) return false;
@@ -6688,8 +6731,6 @@ static bool treasure_take_items(cok_adventure *game)
             shown[i] = names + 96 * i;
             cok_adventure_log(game, "item", shown[i]);
         }
-        /* A row taken can leave the cursor past the last row: kept on the last (1b05:0055). */
-        if (at >= n) at = n - 1;
         log_menu(game, bar, 2);
         int picked = queen_list_menu(game, "items : ", bar, 2, shown, n, &at, 1, 1, 0x16, 0x26);
         free(names);

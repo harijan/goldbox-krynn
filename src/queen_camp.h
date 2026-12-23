@@ -86,5 +86,7 @@ bool queen_magic_left(cok_adventure *game, cok_character *m, unsigned level, uns
 int queen_magic_bonus(cok_adventure *game, cok_character *m);
 bool queen_magic_table(cok_adventure *game, cok_character *m, int *bonus);
 void queen_magic_sort(cok_adventure *game, cok_character *m);
+/* queen_magic.c: 7070:05b1, may m do what kind says (1 cast, 2 memorise, 3 scribe): 1 yes, 0 refused (said), -1 where the keys ran out. Exported for 46b and 46c. */
+int queen_magic_may(cok_adventure *game, cok_character *m, unsigned kind);
 
 #endif

@@ -77,7 +77,7 @@ static int memo_count(cok_adventure *game, cok_character *m, unsigned level, uns
 /* 7070:05b1: may m do what kind says (1 cast, 2 memorise, 3 scribe). A refusal is said with its wait
  * (cannot cast in this area, or no condition, which is also when m is inactive). Returns 1 where it may,
  * 0 where refused, -1 where the keys ran out. */
-static int memo_may(cok_adventure *game, cok_character *m, unsigned kind)
+int queen_magic_may(cok_adventure *game, cok_character *m, unsigned kind)
 {
     const char *text = NULL;
     if (kind == 1 && cok_ecl_load_var(&game->vm, 2) > 0) {
@@ -232,7 +232,7 @@ bool queen_magic_memorize(cok_adventure *game)
 {
     cok_character *m = memo_selected(game);
     if (m == NULL) return true;
-    int may = memo_may(game, m, 2);
+    int may = queen_magic_may(game, m, 2);
     if (may < 0) return false;
     if (may == 0) {
         if (m->record[MEMO_ACTIVE] != 0) {
@@ -268,11 +268,13 @@ bool queen_magic_memorize(cok_adventure *game)
         if (!memo_left(game, m, level, cls, &left)) return false;
         if (left > 0 || (cls == MEMO_CLASS_MAGE && bonus > 0)) {
             uint8_t *b = memo_bytes(game, m);
-            for (unsigned k = 0; k < MEMO_BYTES; ++k) {
-                if (b[k] != 0) continue;
-                b[k] = (uint8_t)(spell | 0x80);
-                break;
+            unsigned k = 0;
+            while (k < MEMO_BYTES && b[k] != 0) ++k;
+            if (k == MEMO_BYTES) { /* 0db6 looks on for a 0 in the known spells' bits, and writes there */
+                cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7070:0db6 (0x89 spells memorised)");
+                return false;
             }
+            b[k] = (uint8_t)(spell | 0x80);
             memo_sort(b);
         }
     }
