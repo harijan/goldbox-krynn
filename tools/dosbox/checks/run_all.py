@@ -192,7 +192,7 @@ DQK_SPLIT = {
     "dqk_create": ["fighter", "cleric", "dwarf", "kender", "multi", "modify", "knights", "casters",
                    "exits"],
     # part 45a: the camp's rest
-    "dqk_rest": ["plain", "day", "broken", "stop",
+    "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'
                  "timers", "timers2", "deaths", "deaths2"],
 }
@@ -235,6 +235,7 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_fight-melee-long": 2, "dqk_fight-field": 1, "dqk_fight-move": 1, "dqk_fight-turn": 1,
         "dqk_fight-walk": 1, "dqk_fight-icons": 1, "dqk_fight-altq_missile": 1,
         "dqk_rest-plain": 1, "dqk_rest-day": 1, "dqk_rest-broken": 1, "dqk_rest-stop": 1,
+        "dqk_rest-study": 1,
         # part 45c (dqk-45c-tails): its block (minutes not yet measured in a full run: a guess of 1)
         "dqk_rest-timers": 1, "dqk_rest-timers2": 1, "dqk_rest-deaths": 1, "dqk_rest-deaths2": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)

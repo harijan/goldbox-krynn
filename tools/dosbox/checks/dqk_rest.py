@@ -32,6 +32,11 @@ The flows (--flows, one or more of them):
   deaths  the fixture deaths, eclplay's --seed 21: Up (WALKER selected: 0xc4's row draws the name in grey), Rest,
           Add twice, Rest: 10 minutes; the rot's death and the green fire's 1d8 of 1 (WALKER to 1 hit point, "is turning to green fire!").
   deaths2 the same with --seed 1: the green fire's 1d8 is 2 or more (WALKER goes down: "Goes Down", "is engulfed").
+  study   TIMASALIN's marks (Bless twice, 0xce and 0xcf, and the special Detect Magic, 0xd0, 0xbc) on saved
+          game A: Rest, Mins, Subtract, Rest (r, m, s, r): a rest a tick short of the 57 the three need, so
+          the third (tick 57; the others at 51 and 54, "has memorized", one draw each) stays marked: a spell
+          learned at the wrong tick shows. Then Rest, Rest (r, r): four hours again, the third at tick 51.
+          The vector's 0x2b 16 rolls at every 16th tick, and eclplay's --seed STUDY_SEED lets none interrupt.
 
     python3 tools/dosbox/checks/dqk_rest.py [--workdir DIR] [--flows plain,day] [--verbose]
 
@@ -74,6 +79,11 @@ TICK_VARS = frozenset(list(range(5, 12)) + list(range(0x1FA, 0x200)))
 # 310 and 367 follow.
 BROKEN_SEED = 3
 WALK_DAY = {0: {0x198: 100}, 1: {0x198: 30}}  # ROLAND's and TIMASALIN's hit points (the `day` fixture)
+# TIMASALIN's memorised bytes marked to learn (+0xce.. at bit 7): Bless twice and the special Detect Magic.
+WALK_STUDY = {1: {0xCE: 0x81, 0xCF: 0x81, 0xD0: 0xBC}}
+# eclplay's --seed for `study` (None: its default, which lets none of the rolls at the vector's 0x2b 16
+# (ticks 16, 32, 48 and on) interrupt the rest; seed 3 is the interrupted one, as in `broken`).
+STUDY_SEED = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -158,6 +168,13 @@ FLOWS = {
         Step("the rest menu after a second", "a", "menu"),
         Step("the camp's menu after a 10-minute rest", "r", "rest"),
     ), fixture="deaths2", seed=DEATHS2_SEED),
+    "study": Flow("study", (
+        Step("the rest menu after r", "r", "menu"),
+        Step("the rest menu after five minutes are taken off", "ms", "menu"),
+        Step("the camp's menu after 56 ticks (two of the three learned)", "r", "rest"),
+        Step("the rest menu for the third", "r", "menu"),
+        Step("the camp's menu after the third is learned", "r", "rest"),
+    ), fixture="study", seed=STUDY_SEED),
 }
 
 
@@ -191,6 +208,8 @@ def fixture_bytes(name):
         return dqk_modify.modified(changes=WALK_DAY)
     if name in TIMERS_FIXTURES:
         return dqk_modify.modified(**TIMERS_FIXTURES[name])
+    if name == "study":
+        return dqk_modify.modified(changes=WALK_STUDY)
     return None
 
 
