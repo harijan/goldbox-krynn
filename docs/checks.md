@@ -671,7 +671,9 @@ TIMASALIN's cleric level 1 a day at 1 and CINDER inactive: a second Bless ignore
 Exit at "spells OK? " (the marks dropped), ROLAND's "cannot memorize any spells", and
 CINDER's "is in no condition to memorize spells" (two Downs). TIMASALIN's grimoire is longer than its
 ten rows, so `memorize` also scrolls it (past the window's end, back inside it with a mark there, pages,
-both ends, the first heading) and `view` pages through more than 17 rows, the scroll bar compared; the
+both ends, the first heading), and after Keep Rest (r) in the Magic menu: the rest menu's time is 05:00 (four
+marks at level 1: Detect Magic, Bless twice, the scrolled Enlarge; 4 hours and 15 minutes a level), and the rest runs
+without an interruption to the Magic menu, and `view` pages through more than 17 rows, the scroll bar compared; the
 view's picture is masked only where a step shows no list. In `refuse` the dropped marks leave a 0 before
 and after the learned spells, and Memorize again sorts a mark into it. All three agree (2026-12-23). Not
 compared: the scroll bar's mouse zones; Scribe, Display and Cast (46b, 46c).
