@@ -802,7 +802,10 @@ run, citing their handlers (`unported`). It holds:
   "has scribed", its known bit set and the spell used up, `7fd8:442e`, by `queen_scroll_use_up`), and `0f69`
   (the special spells' levels); a bundle with contents stops at `1396:09e2`, an empty one is passed over. Fix's
   rests learn nothing (`queen_rest`'s learn flag, DS:b7fb, part 47). Checked by `dqk_rest.py`'s flow `study`
-  (2026-12-23). The camp's effects are part 45c's, ported. Magic (`7070:1671`, part 46a, `queen_magic.c`) is ported for its bar, Memorize and Rest: Cast (`7070:0688`), Scribe (`0e63`) and Display (`12b6`) stop with their cites until parts 46b and 46c; Fix (`7070:2ad0`)
+  (2026-12-23). The camp's effects are part 45c's, ported. Magic (`7070:1671`, part 46a, `queen_magic.c`) is ported for its bar, Memorize, Rest, Scribe (`0e63`, part 46b: "Choose Spell:" on the
+  scrolls with `849a:0a4a`, `08cb` and `03e6`, Keep or Exit at "scribe these spells? ", the marks forgotten at `7070:0218`) and Display
+  (`12b6`: each member's effects by name, in the full window); a bundle with contents is a stop (`849a:0a4a`, `7070:0e63`, `0218`). Cast
+  (`7070:0688`) stops with its cite until part 46c; Fix (`7070:2ad0`)
   stops with its cite; PROGRAM 9 on the overland stops at `5f07:01ae`. Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
   index; Escape is Exit; Drop only with more than one member, variable 0x20): Order (`19a3`)
   Select or Place toggles the moving state ("has been selected" over the member, `177e:156e`),
@@ -852,6 +855,12 @@ run, citing their handlers (`unported`). It holds:
   no condition to memorize spells" (inactive). All agree with the original at each step: the screen, the
   variables, the RandSeed, the records and the effect chains. Not ported: the scroll bar's mouse zones
   (`21e9:0a0f`; see `VERTICAL MENU`).
+  Part 46b (`dqk-46b-scribe`): Scribe (`7070:0e63`, with the scroll lists `849a:0a4a`, `08cb`, `03e6`, and the
+  marks forgotten at `7070:0218`) and Display (`7070:12b6`, each member's effects by name in the full window).
+  `dqk_magic.py`'s `scribe`: the list "on Scrolls", known spells, "already scribing", "scribe these spells? " with Keep,
+  and Rest learning Invisibility (the scroll's count 0x66 to 0x65, its mark cleared); `display`: the names and the
+  effects, "<No Spell Effects>". Both agree with the original at each step. Not ported: `1bdb:0047` (the controls'
+  array fill; Display's screens agree without it), and a bundle with contents is a stop, not a list.
   Part 45c (`dqk-45c-tails`): the stops outside a battle in the effects and the damage, in camp. The damage (`148f:2214`, `queen_cast_damage_typed`) says "takes N points of damage" with its wait (`cok_arena_flash`), deals the damage with the mode, and in camp leaves out the panel, the battle's lost spell, the battle-only removal, the event 0x0d and the kill: "Goes Down" (and " and is Dying" for status 5, "is killed" for 6 to 8) is said with no wait, then the speed's wait alone. A heal's "is fully/partially healed" (`177e:187a`, `queen_healed`) and the poison's and wasting's point (`ticking_damage`, `78e4:023d`, `0920`) draw the member's row of the party's list again, outside a battle (`5e22:0065`, `queen_party_row`). The original does not clear the row first, so hit points that lose a digit leave the old first digit standing until the whole list is drawn (`5e22:023b`): 10 to 9 shows "19", 100 to 99 "199" (measured, and kept). The drain's "is weakened" (`78e4:08ba`) is said in the camp's shape with its wait. The rot's death (`78e4:37aa`, "Dies rots away") is `cok_combat_kill` as in a battle (`148f:00d4`: two draws in camp, measured). `pass_time`'s 0xc4 draws the row after the burn outside the modes 5, 3, 0 and 10 (`1396:019f`), the selected member's name in its state's colour too (measured). A list key (`5e22:067c`) draws its two members' rows the same way. The same holds in 3D (a step's minute: measured). The green fire's burn (`78e4:445c`) runs in camp for 10 minutes; the original skips it while DS:b7fb is set (Fix's rests, part 47). Tests: `test_queen_fight.c` (`test_tails_damage_camp`, the poison, the drain, the mending, the rot, the green fire in camp) and `test_dark_queen.c` (`test_tails_timers_camp`: 0x3e, 0x2b, 0x2c, 0x0f, 0xc4 through `queen_pass_time` in mode 2, and the timers' flags; `test_tails_party_row`). The flows `timers`, `timers2`, `deaths` and `deaths2` (`dqk_rest.py`, checks.md) agree with the original.
 - its encounter (step 4, part 6; `dqk_fight.py`'s flow `encounter`; `monster.c` and
   `dark_queen.c`'s `encounter`, the drawing hook `cok_drawing.encounter`). SETUP MONSTERS
