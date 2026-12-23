@@ -413,7 +413,7 @@ menu, Alt, Order and the commands stop today.
 | --- | --- | --- | --- |
 | 45a `dqk-45a-rest`: rest itself, the say and clear of the camp (shared code) | stop `7070:0aac`; `7070:0001`, `1396:041c 04de 05aa 05e7 06dc 07f6 0d7d 0f69`, `7fd8:45d7`'s camp branch, `5f07:0b5a` (vectors 4 and 5) | ~2.4 KB | saved game A; two members hurt (`day`); eclplay's `--seed 3` (`broken`) |
 | 45b `dqk-45b-study`: learning at rest | `1396:089b 0995 0c2c 0cda`, `7fd8:442e` | ~1.7 KB | marked spells written into TIMASALIN's record |
-| 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
+| 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` (all removed in 45c) | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
 | 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells | stops `7070:1671`, `849a:2080` (View); `7070:01d4 0328 05b1 073b 0b64 0c33`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A |
 | 46b `dqk-46b-scribe`: Scribe and Display | `7070:0e63 12b6 1246`, `849a:08cb 0a4a 03e6` | ~3.0 KB | a scroll written into TIMASALIN's items |
 | 46c `dqk-46c-cast`: Cast in camp and from the commands | stops `849a:145b` and `7fd8:0e9f` outside a battle, the commands' Cast; `7070:0688`, `849a:135e` | ~1.6 KB | memorised spells written into TIMASALIN's record |
@@ -423,7 +423,7 @@ menu, Alt, Order and the commands stop today.
   `dqk_rest.py`'s four flows (`plain`, `day`, `broken`, `stop`) agree with the original at each step.
   The original's extra draws at Encamp and in the interrupted rest are its memory cache's purges
   (`27fa:0f14`), frozen in the box. The counters `heal_ticks` and `rest_ticks` are not in eclplay's output,
-  so they are not compared directly. Learning (`1396:0c2c`, 45b) and the effects in camp (45c) still stop.
+  so they are not compared directly. Learning (`1396:0c2c`, 45b) still stops; the effects in camp are 45c's and are ported.
 - **The order.** 45a first and alone. Then 45b, 45c and 46a side by side
   (merge 45c, 45b, then 46a). Then 46b and 46c side by side (merge either
   first). Only 45a touches code that Champions and Death Knights run, so only
@@ -613,8 +613,8 @@ From part 33 (spell band d, 2026-11-24):
   caster**; an off-map neighbour cell hangs the original (cited stop `40aa`).
   A summoned size past the footprints (size 11) is unmeasured.
 - **Slow Poison 0x16 at camp**: a kill in camp is now measured (0xac's and
-  0xb9's): two RandSeed draws, and `cok_combat_kill` has that shape once the
-  camp's say is Dark Queen's (part 45a). When 0x16 ran out at rest on a
+  0xb9's): two RandSeed draws, and `cok_combat_kill` has that shape with the camp's say
+  (parts 45a and 45c). When 0x16 ran out at rest on a
   0x37 holder, the original did nothing: no text, no death, no draw.
 - **Item powers 0x8a, 0x8b, 0x8c** (part 50): ported with repo tests only.
   Test them through items; 0x8c's caster must be in the party list or it
@@ -669,11 +669,7 @@ From part 35 (the undead, 2026-12-05):
 - **38d: the camp's rot drew RandSeed in the original, not in eclplay: fixed** (flow `timers`, checks.md). 8 draws (0x3039 ->
   0xed699511): 177e:156e's camp shape draws one random(1000) per character of "Rots..." while the text is slow (1a62:0311's
   1df9:052a) and one for the speed's wait (1a62:0960); the port said it through `cok_arena_say`, which outside a battle is COK's
-  camp say (no draws). The rot now says it with `cok_dark_queen_camp_say`; its death outside a battle (the kill's camp text, the
-  same shape) stops, cited (`dqk 78e4:382a outside combat`). `cok_combat_kill` outside a battle has the same gap for any Dark
-  Queen death in camp (0xb9's "dies from disease" too): now measured (two
-  draws, the say with no wait), and planned in 45a (the say) and 45c (the
-  rot's stop).
+  camp say (no draws). The rot says it with `cok_arena_say`, the camp's say outside a battle (part 45a's hooks). Its death outside a battle is `cok_combat_kill` as in a battle (part 45c): measured two draws, the say with no wait, and flow `deaths`; any Dark Queen death in camp (0xb9's "dies from disease" too) takes the same path.
 - **35b: PROGRAM 3 still cites the drain** (`dark_queen.c`'s
   `program_cite`, `78e4:17dd`). The drain is ported for battles; outside
   one its say takes the camp's shape (177e:156e), as the strength drain's
