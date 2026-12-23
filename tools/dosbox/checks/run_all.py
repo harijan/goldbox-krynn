@@ -193,11 +193,14 @@ DQK_SPLIT = {
                    "exits"],
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop"],
+    # part 46a: the camp's Magic
+    "dqk_magic": ["memorize", "view", "refuse"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
-               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_shops", "dqk_treasure", "dqk_bar"]
+               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_treasure",
+               "dqk_bar"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -232,7 +235,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_fight-aim": 5, "dqk_fight-keys": 4, "dqk_fight-cast": 2, "dqk_fight-melee-dying": 2,
         "dqk_fight-melee-long": 2, "dqk_fight-field": 1, "dqk_fight-move": 1, "dqk_fight-turn": 1,
         "dqk_fight-walk": 1, "dqk_fight-icons": 1, "dqk_fight-altq_missile": 1,
-        "dqk_rest-plain": 1, "dqk_rest-day": 1, "dqk_rest-broken": 1, "dqk_rest-stop": 1}
+        "dqk_rest-plain": 1, "dqk_rest-day": 1, "dqk_rest-broken": 1, "dqk_rest-stop": 1,
+        "dqk_magic-memorize": 3, "dqk_magic-view": 2, "dqk_magic-refuse": 3}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
@@ -381,16 +385,17 @@ def self_test():
           "cases right")
     # DQK_SPLIT's lists are the flows of dqk_fight and dqk_treasure (imported here: cokbox)
     import dqk_fight
+    import dqk_magic
     import dqk_rest
     import dqk_treasure
     split_bad = 0
     for script, flows in (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
-                          ("dqk_rest", dqk_rest.FLOWS)):
+                          ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS)):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"
             print(f"self-test FAILS: DQK_SPLIT[{script!r}] is not the script's flows: {diff}")
-    print(f"run_all self-test of DQK_SPLIT: {3 - split_bad} of 3 cases right")
+    print(f"run_all self-test of DQK_SPLIT: {4 - split_bad} of 4 cases right")
     cases = [
         ("  agrees: x\nVERDICT: AGREES\n", 0, "AGREES", ""),
         ("DIFFERENCE: x\nVERDICT: DIFFERS new (1: x)\n", 1, "DIFFERS new (1: x)", "new"),

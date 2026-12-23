@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""The Dark Queen of Krynn's camp Magic (the menu's Magic 7070:1671, Memorize 7070:0c33, its table
+7070:073b and 0328, the sort 0b64 and the marks dropped 01d4, the list 849a:2080 in modes 2, 5 and 8,
+and View's Spells 86b8:0d24 in mode 0) in the original and in eclplay (DARK-QUEEN.md's step 4, part
+46a: dqk-46a-memorize; docs/checks.md, "Checks against the original": dqk_magic). Both sides start as
+dqk_camp's walk does (saved game A, or a fixture of dqk_modify.modified), then Encamp (e) and the
+flow's keys, step by step; each step is compared as dqk_rest's are: the screen (RGB; the mouse's
+pointer masked, the camping picture masked where it animates: DS:c2ef above 0), the variables
+0x0001-0x0400, the RandSeed, the mode (DS:ae57), the party's records (bytes 0x44 on) and the effect
+chains. The RandSeed is copied before Encamp and must agree at every step (dqk_fight_lib.freeze_purges
+freezes the memory cache's purges, which draw nothing here).
+
+The flows (--flows, one or more of them):
+  memorize  saved game A: Magic (m), TIMASALIN (\\v), Memorize (m), three spells marked (m, m, m), Escape
+            ("spells OK? "), Keep (\\r), Escape to the camp's menu, Escape to the adventure: the list's
+            rows, the marks sorted (Detect Magic, the special, drops out of the list, so the row after
+            it is Bless), the table, "spells OK? " and the Magic menu again.
+  view      a fixture (dqk_modify): ROLAND's one memorised spell is marked only (0x81), TIMASALIN has
+            spells 1, 3, 3 memorised (the count "(2)" on the second). The sheet of ROLAND (v), its Spells
+            (s): nothing drawn (the marked spell is not listed), the sheet's menu again; Escape to the camp, TIMASALIN (\\v),
+            TIMASALIN's sheet (v), Spells (s): the list "in Memory", then the sheet again (Escape), and the camp's
+            menu (Escape).
+  refuse    a fixture: TIMASALIN's cleric level 1 a day is 1 (0x167) and CINDER is inactive (+0x18b 0).
+            Magic with TIMASALIN: Memorize marks Detect Magic (the special), then Bless, and a second Bless is
+            ignored (the level is used up); Escape, then Exit at "spells OK? " (the marks dropped); ROLAND
+            (Up) has no spells: "cannot memorize any spells"; CINDER (two Downs) is inactive:
+            "is in no condition to memorize spells".
+
+    python3 tools/dosbox/checks/dqk_magic.py [--workdir DIR] [--flows memorize,view] [--verbose]
+
+Not compared: Scribe, Display and Cast (their stops; parts 46b and 46c), and Rest (45a's flows).
+Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
+import argparse
+import dataclasses
+import pathlib
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import checklib  # noqa: E402
+import dqk_camp  # noqa: E402
+import dqk_fight  # noqa: E402
+import dqk_fight_lib  # noqa: E402
+import dqk_lib  # noqa: E402
+import dqk_modify  # noqa: E402
+import dqk_rest  # noqa: E402
+
+cokbox = checklib.cokbox
+VARIABLES = 0x400
+DS_SEED = dqk_lib.DS_SEED    # DS:ca0e
+DS_MODE = 0xAE57
+C2EF = dqk_camp.C2EF
+POINTER = dqk_camp.POINTER
+PICTURE = dqk_camp.PICTURE
+# The record offsets the fixtures write (dqk_modify's changes: a member's record bytes).
+MEMO_CLERIC_LEVEL_1 = 0x166 + 1      # the spells a day: cleric (class 0), level 1
+MEMO_INACTIVE = 0x18B                # active: 0 is inactive (the refusal of 05b1)
+MEMO_BYTES = 0xCE                    # the memorised spell bytes (0x89 of them)
+# TIMASALIN's grimoire cut to three known spells, Bless (1), Cure Light Wounds (3) and Detect Magic (0x3c,
+# a special): the list has five rows and fits the window. A longer list gets the scroll bar (21e9:082d),
+# which the port does not draw (docs/games.md, VERTICAL MENU), so the flows do not show one.
+MEMO_KNOWN = 0x157                   # the known spells' bits: spell n is bit (n - 1) % 8 of byte (n - 1) / 8
+GRIMOIRE = {MEMO_KNOWN + i: b for i, b in enumerate(
+    bytes([0x05, 0, 0, 0, 0, 0, 0, 0x08, 0, 0, 0, 0, 0, 0, 0]))}
+
+
+@dataclasses.dataclass(frozen=True)
+class Step:
+    label: str
+    keys: str            # typed after the previous step's keys (the camp's menu is E)
+    wait: str = "menu"   # "menu": a key is waited for; "say": a timed message first, then the key wait
+
+
+@dataclasses.dataclass(frozen=True)
+class Flow:
+    name: str
+    steps: tuple
+    fixture: object = None   # a dict of dqk_modify changes (None: saved game A)
+
+
+MEMORIZE_STEPS = (
+    Step("the Magic menu", "m"),
+    Step("TIMASALIN selected in the Magic menu", "\\v"),
+    Step("Memorize: TIMASALIN's list from the first row", "m"),
+    Step("the first spell marked (Detect Magic, the special)", "m"),
+    Step("the second marked (Bless, now the first row)", "m"),
+    Step("the third marked (Bless again)", "m"),
+    Step("spells OK? after Escape from the list", "\\e"),
+    Step("the Magic menu after Keep", "\\r"),
+    Step("the camp's menu after Escape from Magic", "\\e"),
+    Step("the adventure after Escape from the camp", "\\e"),
+)
+
+VIEW_STEPS = (
+    Step("the sheet of ROLAND (v)", "v"),
+    Step("ROLAND's Spells: nothing drawn, the sheet's menu again", "s"),
+    Step("the camp's menu after the sheet's Escape", "\\e"),
+    Step("TIMASALIN selected in the camp's menu", "\\v"),
+    Step("TIMASALIN's sheet", "v"),
+    Step("TIMASALIN's Spells: the list in Memory", "s"),
+    Step("the sheet again after the list's Escape", "\\e"),
+    Step("the camp's menu after the sheet's Escape", "\\e"),
+)
+
+REFUSE_STEPS = (
+    Step("the Magic menu (ROLAND)", "m"),
+    Step("TIMASALIN selected in Magic", "\\v"),
+    Step("Memorize: TIMASALIN's list", "m"),
+    Step("Detect Magic marked (the special's one)", "m"),
+    Step("Bless marked (the cleric level 1's one)", "m"),
+    Step("a second Bless ignored: the level used up", "m"),
+    Step("spells OK? after Escape", "\\e"),
+    Step("the Magic menu after Exit: the marks dropped", "e"),
+    Step("ROLAND selected (Up): no spells", "\\^"),
+    Step("Memorize for ROLAND: cannot memorize any spells", "m", "say"),
+    Step("CINDER selected (two Downs): inactive", "\\v\\v"),
+    Step("Memorize for CINDER: no condition to memorize", "m", "say"),
+)
+
+FLOWS = {
+    "memorize": Flow("memorize", MEMORIZE_STEPS, fixture={1: GRIMOIRE}),
+    "view": Flow("view", VIEW_STEPS, fixture={0: {MEMO_BYTES: 0x81},
+                                              1: {MEMO_BYTES: 1, MEMO_BYTES + 1: 3,
+                                                  MEMO_BYTES + 2: 3}}),
+    "refuse": Flow("refuse", REFUSE_STEPS, fixture={1: {**GRIMOIRE, MEMO_CLERIC_LEVEL_1: 1},
+                                                    2: {MEMO_INACTIVE: 0}}),
+}
+
+
+def fixture_bytes(changes):
+    return dqk_modify.modified(changes=changes)
+
+
+def settle(box, wait):
+    """The original's state after a step's keys: a timed message (say) ends first; then the game's
+    wait for a key."""
+    if wait == "say":
+        time.sleep(1)
+        dqk_rest.still_text(box)
+    return dqk_camp.wait_key(box)
+
+
+def run_flow(verdict, flow, work, verbose):
+    fixture = fixture_bytes(flow.fixture) if flow.fixture else None
+    ported = [dqk_rest.port_run(work, f"{flow.name}-0", dqk_camp.START + "E", fixture)]
+    typed = ""
+    for n, step in enumerate(flow.steps, 1):
+        typed += step.keys
+        ported.append(dqk_rest.port_run(work, f"{flow.name}-{n}", dqk_camp.START + "E" + typed,
+                                        fixture))
+    for port in ported:
+        if "not yet ported" in port.log:
+            verdict.check(False, f"{flow.name}: the port runs its keys (no stop)",
+                          port.log.strip().splitlines()[-1])
+    files = {"SAVE/SAVGAMA.QSV": fixture} if fixture is not None else None
+    box_dir = work / f"box-{flow.name}"
+    with cokbox.Box(workdir=box_dir, game="dark-queen", verbose=verbose, timeout=900,
+                    files=files) as box:
+        for _ in range(600):
+            shot = box.screenshot()
+            if (shot.width, shot.height) == (320, 200) and len(shot.colours()) >= 8:
+                break
+            box.settle(0.1)
+        dqk_lib.escape_title(box)
+        freeze = (box.ds - 0x422E + 0x261B) * 16 + 0x05BE   # dqk_menus' freeze_cycles
+        if box.read(freeze, 1) != b"\x55":
+            raise cokbox.BoxError("261b:05be is not where it was expected")
+        box.write(freeze, b"\xcb")
+        dqk_lib.load_saved_game(box)
+        box.keys("b")
+        box.settled(tolerance=64)
+        _, _, answer = dqk_lib.protection(box)
+        box.keys(answer + "\\r")
+        box.settled(tolerance=64)
+        box.keys(dqk_camp.ORIGINAL_WALK)
+        box.settled(tolerance=64)
+
+        # The RandSeed is the port's at the camp's menu (its --state): frozen purges, then copied.
+        dqk_fight_lib.freeze_purges(box)
+        box.set_seed(ported[0].seed)
+        box.keys("e")
+        shot = dqk_camp.wait_key(box)
+        dqk_rest.compare(verdict, flow.name, box, "the camp's menu", shot, ported[0],
+                         dqk_rest.masks_for(box, False), False, work)
+        for n, step in enumerate(flow.steps, 1):
+            dqk_rest.type_step(box, step)
+            shot = settle(box, step.wait)
+            dqk_rest.compare(verdict, flow.name, box, step.label, shot, ported[n],
+                             dqk_rest.masks_for(box, False), False, work)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--workdir")
+    parser.add_argument("--flows", default=",".join(FLOWS),
+                        help="which flows: " + ", ".join(FLOWS))
+    parser.add_argument("--verbose", "-v", action="store_true")
+    opts = parser.parse_args()
+    dqk_lib.need_assets()
+    work = checklib.workdir(opts.workdir, "dqk_magic")
+    verdict = checklib.Verdict()
+    for name in opts.flows.split(","):
+        if name not in FLOWS:
+            parser.error(f"flow {name}: one of {', '.join(FLOWS)}")
+        run_flow(verdict, FLOWS[name], work, opts.verbose)
+    return verdict.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(checklib.run(main))
