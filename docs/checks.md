@@ -658,16 +658,18 @@ screen, the variables, the RandSeed, the mode, the records, the effect chains; t
 before Encamp, the purges frozen). `memorize`: Magic, TIMASALIN (`\v`), Memorize, three spells marked
 (Detect Magic, then Bless twice), Escape to "spells OK? ", Keep, and the menus left: the list's rows,
 the marks sorted, the table, the marks kept. `view`: a fixture (`dqk_modify`) with ROLAND's one spell
-marked only (nothing listed, nothing drawn) and TIMASALIN's spells 1, 3 and 3 memorised: the sheet's
+marked only (nothing listed, nothing drawn) and TIMASALIN with 22 bytes memorised (spell 3 twice): the sheet's
 Spells as a list "in Memory", then the sheet again, then the camp's menu. `refuse`: a fixture with
 TIMASALIN's cleric level 1 a day at 1 and CINDER inactive: a second Bless ignored (the level used up),
 Exit at "spells OK? " (the marks dropped), ROLAND's "cannot memorize any spells", and
-CINDER's "is in no condition to memorize spells" (two Downs). TIMASALIN's grimoire is cut to three
-known spells in `memorize` and `refuse`, so the list fits its window: a longer list draws the scroll
-bar (`21e9:082d`), which the port does not draw (`docs/games.md`, VERTICAL MENU). All three agree
-(2026-12-23). Not compared: a list of more than 17 rows; Scribe, Display and Cast (46b, 46c).
+CINDER's "is in no condition to memorize spells" (two Downs). TIMASALIN's grimoire is longer than its
+ten rows, so `memorize` also scrolls it (past the window's end, back inside it with a mark there, pages,
+both ends, the first heading) and `view` pages through more than 17 rows, the scroll bar compared; the
+view's picture is masked only where a step shows no list. In `refuse` the dropped marks leave a 0 before
+and after the learned spells, and Memorize again sorts a mark into it. All three agree (2026-12-23). Not
+compared: the scroll bar's mouse zones; Scribe, Display and Cast (46b, 46c).
 
-`dqk_ecl_text.py` (about a minute and a half for its seven blocks; in `make dqk-checks`)
+`dqk_ecl_text.py` (about a minute and a half for its eight blocks; in `make dqk-checks`)
 runs the text, picture and wait opcodes the same way, with `dqk_views.py`'s screens:
 each block starts with the jumper's LOAD FILES 2 1 and its SAVEs of the party's square
 to 3,3 (ECL 1 at 8025 and 802b), then a PRESS KEY. The original is compared with eclplay
@@ -682,7 +684,8 @@ long text that waits at the window's end, numbers (an immediate, a wide word, a
 variable), PRINT RETURN and DELAY; JOURNAL in colour 3 and in colour 7; PICTURE none, PIC
 A, PIC C and a big picture; the view again after PIC A and after the big picture; PRINT
 RETURN at the window's last row; CLEAR BOX between PRINTs, then CLEAR EXIT (compared
-after it, the bottom bar left out). All agree (2026-11-02). Found and fixed on the way:
+after it, the bottom bar left out). All agree (2026-11-02). `list_bar` (2026-12-23): VERTICAL MENU with
+eight items in four rows, the shortest scroll bar; agrees. Found and fixed on the way:
 JOURNAL's and ASK MENU's colour (`test_adventure`'s `test_dark_queen_journal` and
 `test_dark_queen_ask`), the backdrop's square byte and the view's mode test
 (`test_dark_queen_view_square` and `test_dark_queen_view_modes`).

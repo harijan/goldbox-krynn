@@ -846,8 +846,8 @@ run, citing their handlers (`unported`). It holds:
   by id), "spells OK? " with Keep, a second Bless ignored at a used-up level, Exit at "spells
   OK? " dropping the marks (`01d4`), "cannot memorize any spells" (no spells), and "is in
   no condition to memorize spells" (inactive). All agree with the original at each step: the screen, the
-  variables, the RandSeed, the records and the effect chains. Not drawn in the port: the scroll bar
-  (`21e9:082d`) of a list longer than its window (17 rows here), so a longer grimoire is not compared.
+  variables, the RandSeed, the records and the effect chains. Not ported: the scroll bar's mouse zones
+  (`21e9:0a0f`; see `VERTICAL MENU`).
 - its encounter (step 4, part 6; `dqk_fight.py`'s flow `encounter`; `monster.c` and
   `dark_queen.c`'s `encounter`, the drawing hook `cok_drawing.encounter`). SETUP MONSTERS
   (`6c70:2db1`) takes four operands: the sprite (op 1, a SPRIT.TLB record, 82 in block 7:
@@ -1187,8 +1187,12 @@ each a rectangle the mouse hits and hotkeys, polled for a key or a click
   in light cyan; Up or Home, Down or End move it, wrapping; PgUp and PgDn
   go to the top or bottom row shown, then a page; the rows scroll; Select
   (S or Return), Escape or a click on the current row end it, the index
-  stored either way; a click on another row makes it current. The scroll
-  bar of a longer list (`21e9:082d`) is not decoded nor drawn;
+  stored either way; a click on another row makes it current. A longer
+  list has the scroll bar beside it (`1b05:09aa`, `21e9:082d`: ALWAYS 12 and
+  14, the track FRAME 20, 21 or 22 by the rows, the thumb FRAME 19); its
+  mouse zones (`21e9:0a0f`) are not ported. Every list of the game is this
+  one; the rows start at the last list's top (`DS:1d14`), so a list come
+  back to keeps its scroll;
 - `INPUT NUMBER` and `INPUT STRING` (`6c70:2e7c`, `2ec8`, `1a62:0781`,
   `05c9`, the editor `6431:0001`): the bar's field, 38 cells, the text
   from cell 2 with its caret, Backspace or Left, Return; a number of five
