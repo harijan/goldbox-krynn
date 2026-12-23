@@ -793,9 +793,12 @@ run, citing their handlers (`unported`). It holds:
   bar, and the view is drawn (`5e22:0000`); then the party's mark is drawn where variable 0x22 is
   0 or 0x24 is 1 (`5f07:0b8f`, `7065:0011`), and the game is no longer saved (`5f07:0ba6`,
   DS:ae5b, read by Load's question and the start menu's camp). Rest and Fix are off where
-  variable 0x2b is 1 and 0x2c 0x64 or more (`2dfd-2e09`). Magic (`7070:1671`), Rest
-  (`7070:0aac`) and Fix (`7070:2ad0`) stop with their cites; PROGRAM 9 on the overland stops at
-  `5f07:01ae`. Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
+  variable 0x2b is 1 and 0x2c 0x64 or more (`2dfd-2e09`). Rest (`7070:0aac`) is ported (part 45a,
+  `queen_camp.c`: the rest menu `1396:06dc`, the rest `0d7d` and its minutes `7070:0001`, the day's
+  healing `07f6`, the time carried and subtracted `041c`, `04de`; an interrupted rest runs vector
+  4 (DS:af41, `5f07:0b5a`), then vector 5 (DS:af43) while a load was asked). Learning (`1396:0c2c`,
+  part 45b) and the effects in camp (part 45c) still stop. Magic (`7070:1671`) and Fix (`7070:2ad0`)
+  stop with their cites; PROGRAM 9 on the overland stops at `5f07:01ae`. Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
   index; Escape is Exit; Drop only with more than one member, variable 0x20): Order (`19a3`)
   Select or Place toggles the moving state ("has been selected" over the member, `177e:156e`),
   Down or End (`179b`, `18b6`: `cok_party_move`, the order wrapping) and Up or Home move it while
@@ -811,9 +814,12 @@ run, citing their handlers (`unported`). It holds:
   the saved game after a removal holds the original's heap past the item table (the save pads
   from `DS:c6de`, `604b:3352-3366`; the port writes 0 there), which `dqk_camp.py` masks.
   Icon (`2d99:13ff`, the combat icon editor) stops for a member; an NPC has none. Escape and
-  the rest of the bar's filtered keys do what the original's do: the others nothing, Down, End, Home and Up stop as above. The camp's entry zeroes the rest time (DS:b1cc, 14 bytes) and
-  DS:bce1 (`2d4e-2d5c`); the port does not model them: its rest time (`game->rest`) is cited at
-  DS:7120, not b1cc, so that cite waits for Rest's part.
+  the rest of the bar's filtered keys do what the original's do: the others nothing, Down, End, Home
+  and Up pick a member (`5e22:067c`). The camp's entry zeroes the rest time (DS:b1cc, 14 bytes) and
+  DS:bce1 (`2d4e-2d5c`). The port has them as `game->rest` (DS:b1cc: minutes, tens, hours, days),
+  `game->heal_ticks` (DS:bce1), `game->rest_ticks` (DS:c2e8, zeroed by the start,
+  a new game and a Dkk import only: not by the camp's entry nor a Tdqk load),
+  `game->learn_ticks` (DS:c5da) and `game->resting` (DS:af40).
   Checked by `dqk_camp.py` (2026-11-02): the menu, View's sheet and the menu again, the adventure
   after Exit, with the variables 0x0001-0x0400 at each; Save C with No: the saved game byte for
   byte with the far pointers masked and the slots and effects' pointer by nil-ness (the original
@@ -823,6 +829,15 @@ run, citing their handlers (`unported`). It holds:
   question's No, Speed (Slower, Exit), Level (Champion), Order (Select, then Down, Place,
   Exit), Drop (Yes, Yes) and Exit: each step's screen and the variables agree, and so does the
   saved game D after the Drop (the pad past the item table masked, as above).
+  Rest (part 45a; `dqk_rest.py`, 2026-12-23): the rest menu's Add and Days, a five-minute rest, a
+  day's rest with the healing and the interruption's rolls, an interrupted rest's text and vectors,
+  and "Stop Resting?" answered No and then Yes agree with the original at each step: the screen, the
+  variables (the clock and the moons not compared where a key lands in a rest), the RandSeed, the
+  mode, the records and the effect chains. The original draws a few more at Encamp and in the
+  interrupted rest, a different number each run: its memory cache's purges (`27fa:0f14`, above), which
+  the port does not model and the check freezes. The camping picture stands still in the rest's menu and
+  in "Stop Resting?" (`1bdb:1e29`'s last argument 0, and DS:ae64 0). 24 hours added in the menu turn the
+  moons (`1396:0368` carries the rest's time and the clock alike).
 - its encounter (step 4, part 6; `dqk_fight.py`'s flow `encounter`; `monster.c` and
   `dark_queen.c`'s `encounter`, the drawing hook `cok_drawing.encounter`). SETUP MONSTERS
   (`6c70:2db1`) takes four operands: the sprite (op 1, a SPRIT.TLB record, 82 in block 7:

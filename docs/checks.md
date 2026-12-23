@@ -298,7 +298,7 @@ minutes, in real time).
 
 The Dark Queen of Krynn (see [The Dark Queen](games.md#the-dark-queen)) is
 checked by `tools/dosbox/checks/dqk_views.py`, `dqk_boot.py`,
-`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_shops.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
+`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
 (`run_all.py --set dqk`; about a minute each), in RGB
 (the original in VGA, `RGBScreen`; the title's scenes taken as the
 original waits in each, by its loop's scene number, `dqk_lib.title_scene`,
@@ -633,6 +633,24 @@ Drop (Yes, Yes) with Exit, and Save to slot D (`s`, `d`, `n`, Escape), each with
 and the variables; the saved game D is compared as C is, and the bytes the save pads past the
 item table (`604b:3352-3366`, from `DS:c6de`'s heap: the port writes 0) are masked. Magic, Rest,
 Fix, Icon and Load's yes are not run (they stop eclplay). All agree (2026-11-03).
+
+`dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`)
+runs the camp's Rest (part 45a) from the same walk and Encamp: saved game A, or with ROLAND and
+TIMASALIN hurt (`day`), eclplay's `--seed 3` (`broken`: the 16th tick's roll is 1, so the rest is
+interrupted at once). Each step's screen in RGB (the mouse's pointer masked, the camping picture
+where it animates), the variables 0x0001-0x0400, the RandSeed, the mode, the party's records (bytes
+0x44 on; the pointers in 0-0x43 are not compared, the port holds none) and the effect chains
+(`--effects`). `plain`: Rest, Add, Rest (a five-minute rest: the clock, no draw). `day`: Rest, Days,
+Add, Rest (288 ticks: the healing, the moons, the 18 rolls). `broken`: Rest, Hours, Add, Add, Rest (the
+interrupted rest's text and vectors, then the adventure's screen). `stop`: Rest, Days, Add, Rest and a
+key during the rest (`\[x\]`, typed ahead of the rest's first poll), No, another key, Yes: the
+question's screen with the rest time line and the clock masked, the clock and moon variables not
+compared, the Yes drops the time left. The RandSeed is copied before Encamp and agrees at every step.
+The memory cache's purges are frozen in the box (`dqk_fight_lib.freeze_purges`, below): left alone, each
+draws a random(3) at `27fa:0f2c`, 1 to 3 of them at Encamp and 0 to 3 in the interrupted rest, as DS:d9ba
+counts them (2026-12-23, every draw's caller logged). The mutants that each made a
+flow differ: the rest's clock step at four minutes (`plain`), healing one tick late (`day`), the roll's
+boundary (`broken`), Yes not ending the rest (`stop`). All agree (2026-12-23).
 
 `dqk_ecl_text.py` (about a minute and a half for its seven blocks; in `make dqk-checks`)
 runs the text, picture and wait opcodes the same way, with `dqk_views.py`'s screens:
