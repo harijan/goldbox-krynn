@@ -416,7 +416,8 @@ menu, Alt, Order and the commands stop today.
 | 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` (all removed in 45c) | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
 | 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells (checked: `dqk_magic.py`'s `memorize`, `view`, `refuse` agree; with the lists' scroll bar, `21e9:082d`, but not its mouse zones) | stops `7070:0688`, `0e63`, `12b6` (the menu's Cast, Scribe, Display, left to 46b and 46c); `7070:01d4 0328 05b1 073b 0b64 0c33 1671`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A (`memorize`); fixtures: marks only and a long list (`view`), a used-up level and an inactive member (`refuse`) |
 | 46b `dqk-46b-scribe`: Scribe and Display | `7070:0e63 12b6 1246`, `849a:08cb 0a4a 03e6` | ~3.0 KB | a scroll written into TIMASALIN's items |
-| 46c `dqk-46c-cast`: Cast in camp and from the commands (repo tests pass; flows `cast`, `heal` and `command` agree, three runs each: `dqk_magic.py`) | stops `849a:145b` (outside a battle) and `7fd8:0e9f` (Heal out of combat) removed; the commands' Cast (`6fea:0476`) ported; `7070:0688`, `849a:135e`, `7fd8:1044` (Cure Disease) ported; eight ids still stop with cited stops, part 46d's (Friends 0x0e, Slow Poison 0x1a, Strength 0x23, Neutralize Poison 0x43 and 0x6b, Raise Dead 0x4b, Restoration 0x66, Resurrection 0x69) | ~1.6 KB | memorised spells written into TIMASALIN's record; the picker's last pick |
+| 46c `dqk-46c-cast`: Cast in camp and from the commands (repo tests pass; flows `cast`, `heal` and `command` agree, three runs each: `dqk_magic.py`) | stops `849a:145b` (outside a battle) and `7fd8:0e9f` (Heal out of combat) removed; the commands' Cast (`6fea:0476`) ported; `7070:0688`, `849a:135e`, `7fd8:1044` (Cure Disease) ported the eight ids with no handler are part 46d's (the row below) | ~1.6 KB | memorised spells written into TIMASALIN's record; the picker's last pick |
+| 46d `dqk-46d-raise`: the camp's spells with no handler: Friends, Slow Poison, Strength, Neutralize Poison (0x43, 0x6b), Raise Dead, Restoration, Resurrection (repo tests pass; flow `raise` agrees, 26 steps: `dqk_magic.py`) | stops `7fd8:04cd`, `0778`, `0c83`, `1e5d`, `219f`, `2ccc`, `2f60` removed; the temple's stops stay (the open point "The temple's cures and Repair" below) | ~230 lines | memorised spells, marks and drained levels written into the members' records; the picker's last pick |
 
 - **45a: done (2026-12-23, `dqk-45a-rest`).** The rest is ported in `src/queen_camp.c`, with the camp's
   say and clear as two hooks of `cok_drawing` (`camp_say`, `camp_clear_text`; NULL for Champions).
@@ -437,8 +438,17 @@ menu, Alt, Order and the commands stop today.
 - **The camp's text.** Outside a battle `cok_arena_say` is Champions' camp
   text. 45a gives the drawing table two hooks (the say and the clear), and every
   spell and effect that speaks in camp follows.
-- **Spells in camp.** 72 of the 140 ids can be cast there. All stop today at
-  `849a:145b`. The table is in the scope.
+- **Spells in camp** (parts 46a to 46d). Cast in camp and from the commands goes through
+  `queen_cast_menu`, and every spell a member can memorise has a handler after 46d.
+  The potions (0x7f, 0x80, 0x83, 0x84, 0x86, 0x89: part 50, an item's Use) and the
+  ids with no routine in the original (0x41, 0x5f, 0x61, 0x63) stay stops.
+- **The temple's cures and Repair (open, a later part).** 46d's routines are
+  ported, but the temple's own code is not: Raise Dead (`7825:02c0`) and
+  Restoration (`059e`) need a question and then a dispatch of 0x4b or 0x66
+  (these handlers, once the question is ported); Neutralize Poison (`7825:0394`) is its own copy of
+  the cure with no text at the end; Repair (`7825:08fa`) needs 0x69 and 0x66
+  and more of its own. Stone to Flesh (`0524`) shares nothing with them. Fix
+  (`7070:2664`) and Repair (`7825:0a18`, `0a7d`) also dispatch 0x69 and 0x66.
 - **Fix** (`7070:2ad0`, part 47) is not in these parts: about 4.5 KB, using
   45a's rest without its menu.
 - **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
