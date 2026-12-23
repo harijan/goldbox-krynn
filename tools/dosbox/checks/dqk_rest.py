@@ -25,6 +25,10 @@ The flows (--flows, one or more of them):
           suddenly interrupted!", the vectors 3 and 4 (5f07:0b3b), then the adventure's screen.
   stop    saved game A: Rest, Days, Add, Rest; a key during the rest (x), No (n), another key (x),
           Yes (y): "Stop Resting?" redraws the time, No goes on, Yes ends the rest and drops the time left.
+  study   TIMASALIN's marks (Bless twice, 0xce and 0xcf, and the special Detect Magic, 0xd0, 0xbc) on saved
+          game A: Rest, Rest (r, r): the rest learns them at ticks 51, 54 and 57 ("has memorized", one draw
+          each); the vector's 0x2b 16 rolls at ticks 16, 32 and 48, and eclplay's --seed STUDY_SEED lets none
+          interrupt it.
 
     python3 tools/dosbox/checks/dqk_rest.py [--workdir DIR] [--flows plain,day] [--verbose]
 
@@ -67,6 +71,11 @@ TICK_VARS = frozenset(list(range(5, 12)) + list(range(0x1FA, 0x200)))
 # 310 and 367 follow.
 BROKEN_SEED = 3
 WALK_DAY = {0: {0x198: 100}, 1: {0x198: 30}}  # ROLAND's and TIMASALIN's hit points (the `day` fixture)
+# TIMASALIN's memorised bytes marked to learn (+0xce.. at bit 7): Bless twice and the special Detect Magic.
+WALK_STUDY = {1: {0xCE: 0x81, 0xCF: 0x81, 0xD0: 0xBC}}
+# eclplay's --seed for `study` (None: its default, which lets none of the rolls at the vector's 0x2b 16
+# (ticks 16, 32, 48) interrupt the rest; seed 3 is the interrupted one, as in `broken`).
+STUDY_SEED = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -114,6 +123,10 @@ FLOWS = {
         Step("Stop Resting? again after No and another key", "n\\[x\\]", "question", tick=True),
         Step("the camp's menu after Yes (the time left dropped)", "y", "rest", tick=True),
     )),
+    "study": Flow("study", (
+        Step("the rest menu after r", "r", "menu"),
+        Step("the camp's menu after the rest's learning", "r", "rest"),
+    ), fixture="study", seed=STUDY_SEED),
 }
 
 
@@ -131,6 +144,8 @@ class Port:
 def fixture_bytes(name):
     if name == "day":
         return dqk_modify.modified(changes=WALK_DAY)
+    if name == "study":
+        return dqk_modify.modified(changes=WALK_STUDY)
     return None
 
 
