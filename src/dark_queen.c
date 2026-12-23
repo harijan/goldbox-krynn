@@ -2183,8 +2183,10 @@ static cok_ecl_status encamp(cok_adventure *game);
  * at cell 3, 3 by 63ae:000c), the party's list and the status. */
 static void encamp_screen(cok_adventure *game)
 {
+    bool shown = game->picture_shown;
     adventure_screen(game);
     small_picture(game, 0x80);
+    game->picture_shown = shown; /* 63ae:0078 never writes DS:ae64: measured 0 in the camp */
     party_list(game);
     status_line(game);
 }
@@ -2303,7 +2305,7 @@ static void member_key(cok_adventure *game, int key)
 
 /* The selected member's name line and the text under it (177e:156e, the camp's shape:
  * 177e:1665's window cleared from row 17, the name on 18, the text on 19 in colour 7).
- * The Dark Queen camp is never resting, so the window starts at row 17. A NULL member
+ * While the camp rests (DS:af40) all of it is a row lower. A NULL member
  * gives the text alone (its name line is skipped). The text's window is cleared and its cursor
  * homed (1a62:0311's bp+0x12 is 1 at 177e:1631). */
 static void member_say(cok_adventure *game, const uint8_t *c, const char *text)
@@ -2313,13 +2315,10 @@ static void member_say(cok_adventure *game, const uint8_t *c, const char *text)
     clear_cells(game, 1, top, 0x26, 0x16);
     size_t i = cok_party_index(&game->party, c);
     if (i < game->party.count) queen_name_line(game, game->party.members[i], 1, top + 1, false);
-    /* The text's delay (DS:ae65) is off in the camp: measured one draw for a waited say, none for the
-     * letters. */
-    queen *q = own(game);
-    bool slow = q->text_delay;
-    q->text_delay = false;
+    /* A letter at a time while DS:ae65 is set, in the camp as elsewhere (measured: "has been selected"
+     * is 17 draws with it, none without). PRINT leaves it clear, so it mostly is; a battle's end
+     * (74b9:261b), the start and a new game set it. */
     print_window(game, text, 1, top + 2, 0x26, 0x16, 7, true);
-    q->text_delay = slow;
 }
 
 void cok_dark_queen_member_say_for_test(cok_adventure *game, const uint8_t *c, const char *text)
@@ -2545,8 +2544,8 @@ static bool alt_speed(cok_adventure *game)
 /* Alt (7070:1ce2), from the camp's menu: its words "Order Drop Speed Icon Level Exit"
  * in the bar, each item below and its routine. Drop only with more than one member
  * (variable 0x20). Icon is the combat icon editor (7070:1da5 calls 2d99:13ff), not
- * ported: it stops for a member, and an NPC has none. Down, End, Home and Up stop
- * (5e22:067c: the list's selection); the other filtered keys do nothing. Escape is Exit.
+ * ported: it stops for a member, and an NPC has none. Down, End, Home and Up pick a member
+ * (5e22:067c, member_key); the other filtered keys do nothing. Escape is Exit.
  * False where the run stopped. */
 static bool alt(cok_adventure *game)
 {
@@ -2718,8 +2717,7 @@ static bool encamp_menu(cok_adventure *game, bool *interrupted)
 /* Encamp (5f07:0b3b, from the adventure's commands at 5f07:122c and from PROGRAM 9
  * at 5f07:0c6d): the camp vector (vectors[2], DS:b298) runs first, then the camp's
  * menu (encamp_menu), then the view (5f07:0b8a, 5e22:0000). Its menu's interrupted
- * rest (the flag at 2d3c's *result, 0b5e: its vectors 4 and 5) is never set by
- * what is ported, so it is not run. */
+ * rest (the flag at 2d3c's *result, 0b5e) runs the vectors DS:af41 and af43 first. */
 static cok_ecl_status encamp(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
@@ -3786,8 +3784,8 @@ static void file_name(const char *name, char out[9])
  * 3, 0x22 1 (3D), 0x16 0, 0x39 0, 0x12 4 (the speed), 0x20 0 (the party's
  * size); the square 7, 13 facing 2; the wall set (DS:ca03) and the vault
  * (DS:c3ea 'Z') none; no party nor selection (the list dropped, not
- * freed: its callers emptied it); the mode 4, the last 0; the game not
- * saved (DS:ae5b) nor loaded (DS:b1ed: the next block clears its
+ * freed: its callers emptied it); the rest's ticks (DS:c2e8) 0; the mode 4,
+ * the last 0; the game not saved (DS:ae5b) nor loaded (DS:b1ed: the next block clears its
  * locals, 6c70:0001). */
 static void new_game(cok_adventure *game)
 {
@@ -3797,6 +3795,7 @@ static void new_game(cok_adventure *game)
     cok_ecl_store(vm, 0x22, 1);
     cok_ecl_store(vm, 0x12, 4);
     own(game)->text_delay = true; /* 6478:0916 */
+    game->rest_ticks = 0; /* 6478:0920: DS:c2e8 */
     vm->map_x = 7;
     vm->map_y = 13;
     vm->direction = 2;

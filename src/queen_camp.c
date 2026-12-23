@@ -60,8 +60,8 @@ unsigned queen_camp_special_level(unsigned spell)
 }
 
 /* 1396:0368: the time carried up by the limits, unit by unit from the minutes. A carry into the
- * hours turns the moons (1396:00f8). The years' unit cannot be reached by a rest: its months stay
- * below 12 after every normalise. */
+ * days turns the moons (1396:00f8), measured: 24 hours added in the rest's menu turn them. The
+ * years' unit cannot be reached by a rest: its months stay below 12 after every normalise. */
 static void rest_carry(cok_adventure *game, uint16_t *t)
 {
     for (unsigned i = 0; i < 6; ++i) {
@@ -156,7 +156,8 @@ static int rest_menu(cok_adventure *game)
     unsigned unit = 2;
     for (;;) {
         rest_time_line(game, unit);
-        int choice = queen_camp_bar_menu(game, "", rest_words, REST_ITEMS);
+        /* 0701: 1bdb:1e29's last argument is 0, so the camping picture stands still here. */
+        int choice = queen_bar_menu(game, "", rest_words, REST_ITEMS, true);
         if (choice < 0) return -1;
         if (choice == 0x1b) choice = REST_ITEM_EXIT;
         if (choice >= 0x80) {
@@ -297,9 +298,9 @@ bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted)
     unsigned shown = 0;
     *interrupted = false;
     if (!rest_nothing_marked(game)) return false;
-    /* 1396:0d7d: learn_ticks[party] = 0. The original's walk clears entries 1 to the party's size
-     * (its list's positions from 1); the array has COK_PARTY_MAX entries. */
-    for (size_t i = 1; i <= game->party.count && i < COK_PARTY_MAX; ++i) game->learn_ticks[i] = 0;
+    /* 1396:0d8b-0db8: each member's learning timer 0. The original counts members from 1 (DS:c5da + 1
+     * is the first's); learn_ticks counts them from 0. */
+    for (size_t i = 0; i < game->party.count && i < COK_PARTY_MAX; ++i) game->learn_ticks[i] = 0;
     queen_camp_timers_on(game);
     if (interactive) {
         queen_camp_clear(game, 1, 0x11, 0x26, 0x16);
@@ -318,7 +319,8 @@ bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted)
         if (interactive && queen_key_waiting(game)) {
             queen_read_code(game);
             rest_time_line(game, 0);
-            int answer = queen_camp_yes_no(game, "Stop Resting?", true);
+            /* 1bdb:0432: the question animates the picture by DS:ae64, which the camp's leaves alone. */
+            int answer = queen_camp_yes_no(game, "Stop Resting?", game->picture_shown);
             if (answer < 0) {
                 ok = false;
                 break;

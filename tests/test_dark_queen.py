@@ -1733,6 +1733,57 @@ class DarkQueenTests(unittest.TestCase):
         self.assertEqual(lines[at + 2], "choice: 7")
         self.assertTrue(lines[at + 3].startswith("menu: Area Cast View Encamp"), lines[at + 3])
 
+    def camp_run(self, keys, *args):
+        # The walk to the commands, then KEYS: the last screen and the state's mode and seed.
+        walk = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r\^\^\^"
+        folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        result = self.play("--start-menu", "--shots", folder / "shots", "--state", folder / "state",
+                           "--keys", walk + keys, *args, ASSETS)
+        self.assertNotIn("not yet ported", result.stderr + result.stdout)
+        last = max((folder / "shots").glob("*.bmp"), key=lambda p: int(p.stem))
+        state = dict(line.split(maxsplit=1) for line in (folder / "state").read_text().splitlines()
+                     if line.split(maxsplit=1)[0] in ("mode", "seed"))
+        return last.read_bytes(), int(state["mode"]), int(state["seed"], 16)
+
+    def test_member_key_menus(self):
+        # A member picked by a key (5e22:067c) in each menu that takes it is the one Down picks in
+        # the camp's: the same screen whichever menu read the key. The commands take End (Down
+        # turns the party there).
+        for menu, picked, plain in ((r"Ea\v", r"E\va", "Ea"), (r"Eao\v", r"E\vao", "Eao"),
+                                    (r"\#4fE", r"E\v", "E")):
+            with self.subTest(menu):
+                shot = self.camp_run(menu)[0]
+                self.assertEqual(shot, self.camp_run(picked)[0])
+                self.assertNotEqual(shot, self.camp_run(plain)[0])
+
+    def test_rest_ticks_kept(self):
+        # The ticks toward an interruption (DS:c2e8) outlive the camp (only the start and a new game
+        # clear them, 6478:072f, 0920): with variable 0x2b 16, two camps of eight ticks (40 minutes)
+        # draw one d100 at the second's end, and one camp draws none.
+        rest = "r" + "a" * 8 + "r"
+        seed = self.camp_run("E")[2]
+        self.assertEqual(self.camp_run("E" + rest)[2], seed)
+        self.assertEqual(self.camp_run("E" + rest + r"\eE" + rest)[2],
+                         (seed * 0x6D25 + 1) & 0xFFFFFFFF)
+
+    def test_rest_ticks_new_game(self):
+        # Eight ticks rested before a Tdqk load still count after it: the second eight end in the
+        # d100. A new game (the last member removed in main's camp: 64b2:04ec) clears them.
+        rest = "r" + "a" * 8 + "r"
+        again = "TAB" + r"\r\r\rP\r\r\r\r\rL\r\^\^\^" + "E" + rest
+        seed = self.camp_run("Ely" + again)[2]
+        self.assertEqual(self.camp_run("E" + rest + "ly" + again)[2],
+                         (seed * 0x6D25 + 1) & 0xFFFFFFFF)
+        self.assertEqual(self.camp_run("E" + rest + "lyTA" + "RY" * 6 + "L" + again)[2], seed)
+
+    def test_rest_interrupted(self):
+        # An interrupted rest (seed 3: the 16th tick's roll is 1) ends the camp's menu and runs the
+        # vectors after it (5f07:0b5a): the text of saved game A's, in the adventure's mode.
+        walk = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r\^\^\^"
+        result = self.play("--start-menu", "--seed", "3", "--keys", walk + "Erhaar", ASSETS)
+        self.assertIn("print: YOU AWAKEN TO VULTURES PECKING AT YOUR FLESH!", result.stdout)
+        self.assertEqual(self.camp_run("Erhaar", "--seed", "3")[1], 4)
+
     def test_ground(self):
         # The battle's ground (queen_arena.c, eclplay --ground): a made-up map of 50
         # by 25 terrain values, its view at 3, 2, drawn with DUNGCOM's set 4 (the

@@ -1895,6 +1895,7 @@ typedef struct {
     char sounds[64];    /* the sounds (the "sound" lines), each ended with ';' */
     bool pending;       /* a key waits while keys are left (the computer's keys' test only) */
     bool once;          /* a key read clears pending: the next waits only once the test sets it */
+    void (*look)(void); /* a test's look at the game at each key read (NULL: none) */
     size_t wait_at;     /* when not 0, a key waits only while this one is the next (part 45a's question) */
     int flushes;        /* the keyboard's flushes */
     int delays;         /* the delays waited (hooks.delay) */
@@ -1922,6 +1923,7 @@ static int16_t click_x, click_y;
 static int menu_keys(void *context)
 {
     menu_script *s = context;
+    if (s->look != NULL) s->look();
     if (s->keys[s->at] == '\0') return -1;
     char c = s->keys[s->at++];
     menu_game.pointer.clicked = c == '\x01';
@@ -3282,6 +3284,21 @@ static void test_member_say(void)
     cok_dark_queen_member_say_for_test(&menu_game, menu_c->record, "HI");
     CHECK(row_has(&menu_game, 1, 2, 19, 0x07) && !row_has(&menu_game, 10, 11, 20, 0x07));
     CHECK(menu_game.vm.cursor.x == 3 && menu_game.vm.cursor.y == 19);
+    /* The text's delay (DS:ae65, clear here: the battle's setup) draws a letter's random(1000) in the
+     * camp too while it is set (a start sets it): the original drew 17 for "has been selected". */
+    CHECK(cok_adventure_drawing(&menu_game)->arena_tiles(&menu_game, false, 4));
+    menu_game.vm.mode = 2;
+    cok_ecl_set_var(&menu_game.vm, COK_VAR_SPEED, 4);
+    uint32_t seed = menu_game.vm.seed;
+    cok_dark_queen_member_say_for_test(&menu_game, menu_c->record, "has been selected");
+    CHECK(menu_game.vm.seed == seed);
+    menu_open();
+    menu_game.vm.mode = 2;
+    cok_ecl_set_var(&menu_game.vm, COK_VAR_SPEED, 4);
+    uint32_t want = menu_game.vm.seed;
+    for (int i = 0; i < 17; ++i) cok_tp_random(&want, 1000);
+    cok_dark_queen_member_say_for_test(&menu_game, menu_c->record, "has been selected");
+    CHECK(menu_game.vm.seed == want);
     menu_close();
 }
 
@@ -5261,9 +5278,19 @@ static void test_rest_minutes(void)
     menu_c->items = items;
     menu_c->item_count = 1;
     CHECK(queen_camp_minutes(&menu_game, menu_c, &minutes) && minutes == 4 * 60 + 15);
+    /* A bundle (0x49) holding scrolls stops, cited; an empty one is passed over. */
+    items[0][0x28] = 0x49;
+    items[0][0x35] = 0;
+    CHECK(queen_camp_minutes(&menu_game, menu_c, &minutes) && minutes == 0);
+    items[0][0x35] = 1;
+    CHECK(!queen_camp_minutes(&menu_game, menu_c, &minutes));
+    CHECK(menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "7070:0001") != NULL);
     menu_c->items = saved;
     menu_c->item_count = saved_count;
     cok_field_set8(L, c, COK_FIELD_ACTIVE, 1);
+    /* 1396:0f69. */
+    CHECK(queen_camp_special_level(0x39) == 4 && queen_camp_special_level(0x3d) == 3 &&
+          queen_camp_special_level(0x3b) == 2 && queen_camp_special_level(0x3c) == 1);
     menu_close();
 }
 
@@ -5448,6 +5475,175 @@ static void test_rest_stop(void)
     menu_close();
 }
 
+/* The rest's two messages at their wait, both from cell 1 of row 19: the healing's in colour 7
+ * (1396:0859), the interruption's in 0x0b (0ef5). */
+static bool rest_seen_healed, rest_seen_interrupted;
+static void rest_message_probe(void)
+{
+    if (!rest_window_blank(&menu_game, 18, 18) || !rest_window_blank(&menu_game, 20, 22)) return;
+    if (row_has(&menu_game, 1, 25, 19, 0x07) && !row_has(&menu_game, 26, 38, 19, 0x07))
+        rest_seen_healed = true;
+    if (row_has(&menu_game, 1, 36, 19, 0x0b)) rest_seen_interrupted = true;
+}
+
+static void test_rest_messages(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's messages not checked");
+        return;
+    }
+    rest_open();
+    cok_ecl_set_var(&menu_game.vm, COK_VAR_SPEED, 4);
+    rest_seen_healed = rest_seen_interrupted = false;
+    delay_probe = rest_message_probe;
+    bool interrupted = false;
+    menu_game.heal_ticks = 0x11f;
+    menu_game.rest[1] = 5;
+    queen_camp_clear(&menu_game, 1, 0x11, 0x26, 0x16);
+    CHECK(queen_rest(&menu_game, false, &interrupted) && !interrupted);
+    CHECK(rest_seen_healed && !rest_seen_interrupted && menu_game.heal_ticks == 0);
+    cok_ecl_store(&menu_game.vm, 0x2b, 1);
+    cok_ecl_store(&menu_game.vm, 0x2c, 100);
+    rest_seen_healed = false;
+    menu_game.rest[1] = 5;
+    CHECK(queen_rest(&menu_game, false, &interrupted) && interrupted);
+    CHECK(rest_seen_interrupted && !rest_seen_healed);
+    delay_probe = NULL;
+    menu_close();
+}
+
+/* 1396:0368 carries the rest's time as it does the clock's: the 24th hour added in the menu turns the
+ * moons (measured: 0x1fa-0x1ff 2 2 2 65 66 76 become 3 3 3 0 0 0), the 23rd does not. */
+static void test_rest_moons(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's moons not checked");
+        return;
+    }
+    static const uint8_t before[6] = {2, 2, 2, 65, 66, 76}, after[6] = {3, 3, 3, 0, 0, 0};
+    for (int hours = 23; hours <= 24; ++hours) {
+        rest_open();
+        for (unsigned i = 0; i < 6; ++i)
+            cok_ecl_store(&menu_game.vm, (uint16_t)(0x1fa + i), before[i]);
+        char keys[32] = "H";
+        for (int i = 0; i < hours; ++i) keys[1 + i] = 'A';
+        keys[1 + hours] = 'E';
+        keys[2 + hours] = '\0';
+        script.keys = keys;
+        script.at = 0;
+        bool interrupted;
+        CHECK(queen_rest(&menu_game, true, &interrupted));
+        for (unsigned i = 0; i < 6; ++i)
+            CHECK(cok_ecl_load_var(&menu_game.vm, (uint16_t)(0x1fa + i)) ==
+                  (hours == 24 ? after : before)[i]);
+    }
+    script.keys = "";
+    menu_close();
+}
+
+/* The rest clears every member's learning timer, the first's (learn_ticks[0]) too, and no other. */
+static void test_rest_learn_ticks(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's learning timers not checked");
+        return;
+    }
+    rest_open();
+    memset(menu_game.learn_ticks, 9, sizeof menu_game.learn_ticks);
+    bool interrupted;
+    CHECK(queen_rest(&menu_game, false, &interrupted));
+    CHECK(menu_game.learn_ticks[0] == 0 && menu_game.learn_ticks[1] == 9);
+    menu_close();
+}
+
+/* The camping picture stands still in the rest's menu (1396:0701: 1bdb:1e29's last argument 0) and in
+ * "Stop Resting?" (DS:ae64, picture_shown), and animates in the camp's bars (1a1b with 1). */
+static unsigned rest_reads, rest_animated;
+static void rest_picture_probe(void)
+{
+    ++rest_reads;
+    if (cok_dark_queen_picture_animating(&menu_game)) ++rest_animated;
+}
+
+static void test_rest_picture(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's picture not checked");
+        return;
+    }
+    rest_open();
+    menu_game.picture_shown = false; /* DS:ae64 at the commands (5f07:1304), which Encamp leaves */
+    CHECK(queen_screen_as_it_was(&menu_game)); /* the camp's screen, with its picture */
+    CHECK(!menu_game.picture_shown);
+    script.look = rest_picture_probe;
+    static const char *const items[] = {"Rest"};
+    script.keys = "R";
+    script.at = 0;
+    rest_reads = rest_animated = 0;
+    CHECK(queen_camp_bar_menu(&menu_game, "", items, 1) == 0);
+    CHECK(rest_reads == 1 && rest_animated == 1);
+    script.keys = "Rxy";
+    script.at = 0;
+    script.pending = true;
+    script.wait_at = 1;
+    menu_game.rest[1] = 10;
+    rest_reads = rest_animated = 0;
+    bool interrupted;
+    CHECK(queen_rest(&menu_game, true, &interrupted));
+    CHECK(rest_reads == 3 && rest_animated == 0);
+    script.look = NULL;
+    script.pending = false;
+    script.wait_at = 0;
+    menu_close();
+}
+
+/* The camp's entry (2d42-2d5c) zeroes the healing count and the rest's times, not the rest ticks:
+ * PROGRAM 9 (Encamp) run as the script's code, its camp menu left by Escape. */
+static void test_rest_encamp_entry(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's entry not checked");
+        return;
+    }
+    rest_open();
+    menu_game.heal_ticks = 0x11f;
+    menu_game.rest_ticks = 7;
+    menu_game.rest[1] = 10;
+    /* PROGRAM 9, EXIT; at 0x8004 the camp vector, a bare EXIT (the Dark Queen's bytes). */
+    static const uint8_t code[] = {0x38, 0, 9, 0x00, 0x00};
+    memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+    memcpy(menu_game.vm.code, code, sizeof code);
+    menu_game.vm.vectors[2] = COK_ECL_BASE + 4;
+    script.keys = "\x1b";
+    script.at = 0;
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK);
+    CHECK(menu_game.heal_ticks == 0 && menu_game.rest[1] == 0 && menu_game.rest_ticks == 7);
+    script.keys = "";
+    menu_close();
+}
+
+/* The keys running out at "Stop Resting?" end the rest: not interrupted, and resting cleared. */
+static void test_rest_keys_out(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest's keys running out not checked");
+        return;
+    }
+    rest_open();
+    /* R is the menu's; x asks the question, and no key is left for its answer. */
+    script.keys = "Rx";
+    script.at = 0;
+    script.pending = true;
+    script.wait_at = 1;
+    menu_game.rest[1] = 10;
+    bool interrupted = true;
+    CHECK(!queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(!menu_game.resting);
+    script.pending = false;
+    script.wait_at = 0;
+    menu_close();
+}
+
 /* The member keys (5e22:067c): Down picks the next member and Up the previous, the head after the
  * last. Two members: CINDER and a copy of her. */
 static void test_member_keys(void)
@@ -5482,6 +5678,7 @@ static void test_camp_seam(void)
         return;
     }
     rest_open();
+    CHECK(cok_adventure_drawing(&menu_game)->arena_tiles(&menu_game, false, 4)); /* no text's delay */
     memset(menu_game.screen.pixels, 0x00, 320 * 200);
     uint32_t seed = menu_game.vm.seed, want = seed;
     cok_tp_random(&want, 1000);
@@ -5604,6 +5801,12 @@ int main(void)
     test_rest_day();
     test_rest_interrupted();
     test_rest_stop();
+    test_rest_messages();
+    test_rest_moons();
+    test_rest_learn_ticks();
+    test_rest_picture();
+    test_rest_encamp_entry();
+    test_rest_keys_out();
     test_member_keys();
     test_camp_seam();
     test_camp_spell_text();

@@ -15,7 +15,8 @@
 
 /* dark_queen.c: pass_time (1396:044d), status_line (5e22:03f8), screen_as_it_was (177e:1ad1),
  * member_key (5e22:067c), bar_menu with the extended keys and the picture's animation (as the
- * camp's menus call it), and 177e:1665, the camp's or the battle's text cleared by the mode. */
+ * camp's menu, Alt and Magic call it; the rest's own menu does not animate), and 177e:1665, the
+ * camp's or the battle's text cleared by the mode. */
 bool queen_pass_time(cok_adventure *game, unsigned count, unsigned unit);
 void queen_status_line(cok_adventure *game);
 bool queen_screen_as_it_was(cok_adventure *game);
@@ -27,8 +28,9 @@ void queen_camp_clear_text(cok_adventure *game);
 /* dark_queen.c: the camp's own pieces the rest draws with. queen_camp_text: a string at cell x, y in
  * colour fg on the window's grey (1a62:0046). queen_camp_clear: cells x1-x2 by y1-y2 cleared to the
  * grey (1a62:09a1). queen_camp_yes_no: a bar question, Yes 1, No 0, -1 where the keys ran out
- * (1bdb:0424). queen_camp_bottom_bar: the bottom bar drawn again (1bdb:036c). queen_camp_party_list:
- * the party's list (5e22:023b). queen_camp_timers_on: every timed effect's flag set (DS:a260).
+ * (1bdb:0424; anim is DS:ae64, game->picture_shown). queen_camp_bottom_bar: the bottom bar drawn
+ * again (1bdb:036c). queen_camp_party_list: the party's list (5e22:023b).
+ * queen_camp_timers_on: every timed effect's flag set (DS:a260).
  * The speed's wait is cok_dark_queen_speed_wait (dark_queen.h). */
 void queen_camp_text(cok_adventure *game, int x, int y, const char *text, unsigned fg);
 void queen_camp_clear(cok_adventure *game, int x1, int y1, int x2, int y2);
