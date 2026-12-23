@@ -411,13 +411,21 @@ menu, Alt, Order and the commands stop today.
 
 | Sub-part, branch | Routines and stops | Bytes | Flow's fixture |
 | --- | --- | --- | --- |
-| 45a `dqk-45a-rest`: rest itself, the say and clear of the camp (shared code) | stop `7070:0aac`; `7070:0001`, `1396:041c 04de 05aa 05e7 06dc 07f6 0d7d 0f69`, `7fd8:45d7`'s camp branch, `5f07:0b5a` (vectors 4 and 5) | ~2.4 KB | saved game A; two members hurt |
+| 45a `dqk-45a-rest`: rest itself, the say and clear of the camp (shared code) | stop `7070:0aac`; `7070:0001`, `1396:041c 04de 05aa 05e7 06dc 07f6 0d7d 0f69`, `7fd8:45d7`'s camp branch, `5f07:0b5a` (vectors 4 and 5) | ~2.4 KB | saved game A; two members hurt (`day`); eclplay's `--seed 3` (`broken`) |
 | 45b `dqk-45b-study`: learning at rest | `1396:089b 0995 0c2c 0cda`, `7fd8:442e` | ~1.7 KB | marked spells written into TIMASALIN's record |
 | 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
 | 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells | stops `7070:1671`, `849a:2080` (View); `7070:01d4 0328 05b1 073b 0b64 0c33`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A |
 | 46b `dqk-46b-scribe`: Scribe and Display | `7070:0e63 12b6 1246`, `849a:08cb 0a4a 03e6` | ~3.0 KB | a scroll written into TIMASALIN's items |
 | 46c `dqk-46c-cast`: Cast in camp and from the commands | stops `849a:145b` and `7fd8:0e9f` outside a battle, the commands' Cast; `7070:0688`, `849a:135e` | ~1.6 KB | memorised spells written into TIMASALIN's record |
 
+- **45a: done (2026-12-23, `dqk-45a-rest`).** The rest is ported in `src/queen_camp.c`, with the camp's
+  say and clear as two hooks of `cok_drawing` (`camp_say`, `camp_clear_text`; NULL for Champions).
+  `dqk_rest.py`'s four flows (`plain`, `day`, `broken`, `stop`) agree with the original at each step.
+  Open: the Encamp entry, where the original draws one or two RandSeed draws and the port none (timing
+  in the original: 2, 2, 1, 2 in four runs; it is part 44's entry, not settled, and `dqk_rest.py` copies
+  the seed after Encamp); the interrupted rest's timed text (the original 46, 47 or 49 draws, the port
+  46: `broken` allows 0 to 4); the counters `heal_ticks` and `rest_ticks` are not in eclplay's output,
+  so they are not compared directly. Learning (`1396:0c2c`, 45b) and the effects in camp (45c) still stop.
 - **The order.** 45a first and alone. Then 45b, 45c and 46a side by side
   (merge 45c, 45b, then 46a). Then 46b and 46c side by side (merge either
   first). Only 45a touches code that Champions and Death Knights run, so only
