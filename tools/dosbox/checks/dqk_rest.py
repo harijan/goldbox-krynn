@@ -27,9 +27,10 @@ The flows (--flows, one or more of them):
           Yes (y): "Stop Resting?" redraws the time, No goes on, Yes ends the rest and drops the time left.
   timers  (part 45c) the fixture of probes/mk45.py's timers: Rest, Add three times, Rest: 15 minutes; the timers
           0x3e, 0x2b and 0x16 run out in the rest (the mending's heal, the drain's "is weakened").
-  timers2 the fixture timers2: Rest, Add, Rest; Rest, Add twice, Rest: 5 then 10 minutes; 0x2c and 0x16.
-  deaths  the fixture deaths, eclplay's --seed 21: Rest, Add twice, Rest: 10 minutes; the rot's death and the
-          green fire's 1d8 of 1 (WALKER to 1 hit point, "is turning to green fire!").
+  timers2 the fixture timers2: Rest, Add, Rest; Rest, Add twice, Rest: 5 then 10 minutes; 0x2c and 0x16. TIMASALIN goes
+          from 10 hit points to 9 and 8: the member's row drawn again (5e22:0065) leaves the 1 of the 10.
+  deaths  the fixture deaths, eclplay's --seed 21: Up (WALKER selected: 0xc4's row draws the name in grey), Rest,
+          Add twice, Rest: 10 minutes; the rot's death and the green fire's 1d8 of 1 (WALKER to 1 hit point, "is turning to green fire!").
   deaths2 the same with --seed 1: the green fire's 1d8 is 2 or more (WALKER goes down: "Goes Down", "is engulfed").
 
     python3 tools/dosbox/checks/dqk_rest.py [--workdir DIR] [--flows plain,day] [--verbose]
@@ -145,6 +146,7 @@ FLOWS = {
         Step("the camp's menu after a 10-minute rest", "r", "rest"),
     ), fixture="timers2"),
     "deaths": Flow("deaths", (
+        Step("the camp's menu with WALKER selected", "\\^", "menu"),
         Step("the rest menu after r", "r", "menu"),
         Step("the rest menu after a", "a", "menu"),
         Step("the rest menu after a second", "a", "menu"),
@@ -170,14 +172,14 @@ class Port:
     effects: pathlib.Path
 
 
-# part 45c (dqk-45c-tails): the fixtures of the timers and the deaths, as probes/mk45.py makes them (the rewrites are the
-# nodes (id, minutes, value, flag) of a member's chain; the changes its record bytes).
+# part 45c (dqk-45c-tails): the fixtures of the timers and the deaths, as probes/mk45.py makes them but for
+# timers2's hit points (the rewrites are the nodes (id, minutes, value, flag) of a member's chain; the changes its record bytes).
 TIMERS_FIXTURES = {
     "timers": {"rewrites": {1: {0: (0x3e, 7, 8, 1)}, 3: {0: (0x2b, 12, 8, 1)},
                             4: {0: (0x37, 0, 0xff, 0), 1: (0x16, 22, 8, 1)}},
                "changes": {1: {0x198: 30}}},
     "timers2": {"rewrites": {1: {0: (0x2c, 7, 8, 1)}, 4: {0: (0x37, 0, 0xff, 0), 1: (0x16, 12, 8, 1)}},
-                "changes": {1: {0x198: 30}}},
+                "changes": {1: {0x198: 10}}},
     "deaths": {"rewrites": {3: {0: (0xb9, 900, 0xff, 1)}, 4: {0: (0xac, 7, 0x3f, 1)}, 5: {0: (0xc4, 12, 0xff, 1)}},
                "changes": {0: {0x198: 50}, 1: {0xce: 0x24, 0xcf: 0x24}, 5: {0x198: 2}}},
 }
