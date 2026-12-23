@@ -12,8 +12,8 @@
 /* View's start (86b8:0b1d): the member the pickers of Trade start on is the
  * one viewed. */
 void queen_view_start(cok_character *member);
-/* The last member given to or viewed (DS:c3eb), shared by Trade and Cast's picker (part 46c): set, read, and cleared by
- * a new game or a load (queen_view_forget_last). */
+/* The last member given to, viewed or cast on (DS:c3eb), shared by Trade and Cast's picker (part 46c): read, set, and
+ * forgotten at a new game or a load (the port's: see queen_view.c). It may be a member removed since: do not read it. */
 cok_character *queen_view_last(void);
 void queen_view_set_last(cok_character *member);
 void queen_view_forget_last(void);

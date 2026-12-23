@@ -22,7 +22,12 @@ enum {
 enum { B_READY, B_USE, B_TRADE, B_DEPOSIT, B_DROP, B_HALVE, B_JOIN, B_SELL, B_ID, B_EXIT };
 /* The member last given to (DS:c3eb), by Items' Trade and the coins': the
  * member viewed where View starts (queen_view_start, 86b8:0b1d). Cast's picker
- * (part 46c) keeps it too; a new game and a load clear it. */
+ * (part 46c) keeps it too, and clears it where it is left. The original clears it
+ * nowhere else but at the program's start (6478:074d): after a load or a removal
+ * (Drop) it still points at the record's place in the pool, so its picker opens on
+ * whoever was loaded there, or on none (the freed record: measured). The port
+ * forgets it at a new game and at a load; a member removed since is not read, only
+ * looked for: the picker opens on the first member then (queen_which_member). */
 static cok_character *last_target;
 
 void queen_view_start(cok_character *member)

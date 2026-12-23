@@ -1510,6 +1510,7 @@ static bool campcast_cast(cok_adventure *game, cok_character *c, uint8_t spell, 
         if (!item && spell > 0) cok_combat_forget(rules, c->record, spell);
         game->effects.rolls.spell = spell;
         if (!handle_spell(game, spell)) return false;
+        if (game->vm.abort) return false; /* the keys ran out in the handler (Fire Shield's "Flame type: ") */
         game->effects.rolls.spell = 0;
         game->effects.rolls.images = 0;
     }
