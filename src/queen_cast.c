@@ -10,6 +10,7 @@
 #include "effect.h"
 #include "field.h"
 #include "party.h"
+#include "queen_view.h"
 #include "round.h"
 
 #include <stdio.h>
@@ -536,14 +537,14 @@ bool queen_spell_apply(cok_adventure *game, uint8_t spell, uint8_t value, bool o
 }
 
 /* 177e:187a: "is fully/partially healed" said with its wait (the camp's shape outside a battle), then, outside
- * a battle, the party's list drawn again (5e22:0065 with c; the port draws the whole list, as cok_combat_kill). */
+ * a battle, the member's row of the party's list drawn again (5e22:0065). */
 bool queen_healed(cok_adventure *game, cok_character *c)
 {
     const cok_character_layout *L = cok_game_rules(game)->character;
     bool full = cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) ==
                 cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
     if (!cok_arena_say(game, c, full ? words.fully_healed : words.partly_healed, 10, true)) return false;
-    if (game->vm.mode != 5) cok_adventure_party(game);
+    if (game->vm.mode != 5) queen_party_row(game, c->record, c->record == game->vm.character);
     return true;
 }
 

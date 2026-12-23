@@ -1928,6 +1928,19 @@ static void test_qsquare_round_end(void)
     game.vm.seed = qsquare_seed(20);
     CHECK(queen_square(&game, m, false, true) && game.vm.status == COK_ECL_OK);
     CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100 && game.effects.rolls.damage_type == 0x88);
+    /* The whole round's end (5045:0f6c, cok_combat_end_round) in the battle: acid in the first cell of a size 2 footprint,
+     * floor in the rest, counts: its 1d6 is said and dealt. */
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 2);
+    int8_t dx = 0, dy = 0;
+    unsigned probe = 0;
+    while (probe < 8 && !cok_combat_footprint(R, 2, probe, &dx, &dy)) ++probe;
+    CHECK(probe < 8);
+    game.combat.cells[10 + dy][10 + dx] = 0x46;
+    game.vm.seed = qsquare_seed(20);
+    bool done = false;
+    CHECK(game.vm.mode == 5 && cok_combat_end_round(&game, &done) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100 && LOGGED("from Acid"));
     qsquare_fresh();
 }
 
@@ -4738,6 +4751,18 @@ static void test_tails_damage_camp(void)
         cok_tp_random(&want, 1000);
         CHECK(game.vm.seed == want);
     }
+    /* A member in camp has no combat record: nothing of it is read. The quiet flag (8 at +0xc8): "Goes Down" only. */
+    free(t->combat);
+    t->combat = NULL;
+    uint8_t flags = cok_field_u8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, (uint8_t)(flags | 8));
+    cok_field_set8(R->character, t->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 2);
+    cok_field_set8(R->character, t->record, COK_FIELD_STATUS, 0);
+    log_text[0] = '\0';
+    CHECK(queen_cast_damage(&game, t, 5, 0, false) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 5 && LOGGED("Goes Down") && !LOGGED("Dying"));
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, flags);
     /* Status 6 (over 9 hit points): "is killed", not "Dying". */
     cok_field_set8(R->character, t->record, COK_FIELD_ACTIVE, 1);
     cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 1);
@@ -5060,9 +5085,15 @@ static void test_effects5_drain(void)
     game.vm.mode = 2;
     cok_field_set8_at(R->character, t->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 10);
     e = cok_character_add_effect(t, 0x2b, 0, 0x05, true);
+    game.vm.abort = false; /* an earlier stop leaves it set, and a set abort skips the waits */
+    bool slow = tails_slow();
     log_text[0] = '\0';
+    game.vm.seed = 0x3039;
     CHECK(cok_effects_remove(&game.effects, t, e, 0x2b) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("is weakened") && strength_of(t) == 9 && cok_character_find_effect(t, 0x2b) != NULL);
+    uint32_t waited = 0x3039;
+    cok_tp_random(&waited, 1000);
+    CHECK(slow || game.vm.seed == waited);
     game.vm.mode = 5;
     game.vm.status = COK_ECL_OK;
     game.error[0] = game.effects.error[0] = '\0';
@@ -13916,8 +13947,7 @@ static void test_timers_rot(void)
 
 /* 78e4:37aa in camp (mode not 5): "Rots..." in the camp's shape (177e:156e: dark_queen.c's cok_dark_queen_camp_say), whose
  * slow text draws one random(1000) per character and whose wait draws one: 8 draws for "Rots..." (the flow timers measured
- * RandSeed 0x3039 -> 0xed699511, 8 steps of 2102:0234). COK's camp say (cok_arena_say outside a battle) draws none. The
- * death outside a battle stops, cited (the kill's camp text). */
+ * RandSeed 0x3039 -> 0xed699511, 8 steps of 2102:0234). The death (148f:00d4): two draws more. */
 static void test_timers_rot_camp(void)
 {
     cok_character *a, *t;
@@ -15742,6 +15772,20 @@ static void test_greenfire_burn(void)
     CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) == 3 && LOGGED("is turning to green fire!"));
     CHECK(gf_count(t, 0xc4) == 1 && held_green(t)->duration == 10);
     gf_drop(t, 0xc4);
+    /* Burnt down in camp: "Goes Down", the status 6, then the kill (148f:00d4) says its text and returns at once, for the
+     * status is 6 already: no wait, so the die and the damage's two waits are all the draws (measured: flow deaths2). */
+    game.vm.abort = false; /* an earlier stop leaves it set, and a set abort skips the waits */
+    bool slow = tails_slow();
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 2);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 5, 5});
+    uint32_t burnt = game.vm.seed;
+    cok_dice(&burnt, 1, 8);
+    cok_tp_random(&burnt, 1000);
+    cok_tp_random(&burnt, 1000);
+    b_reset();
+    CHECK(gf_burn(t) && game.vm.status == COK_ECL_OK && LOGGED("Goes Down") && LOGGED("is engulfed by green fire!"));
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 6 && gf_count(t, 0xc4) == 0);
+    CHECK(slow || game.vm.seed == burnt);
     game.vm.mode = 5;
     gf_drop(t, 0xc4);
     battle_clear();

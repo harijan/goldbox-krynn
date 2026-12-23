@@ -2172,6 +2172,7 @@ static void ending(cok_adventure *game)
 static bool pass_time(cok_adventure *game, unsigned count, unsigned unit);
 static cok_ecl_status camp(cok_adventure *game, bool from_main, bool *begin);
 static void party_list(cok_adventure *game);
+static void party_rows(cok_adventure *game, const uint8_t *before, const uint8_t *c, bool selected);
 static void status_line(cok_adventure *game);
 static bool view_character(cok_adventure *game, bool *done);
 static bool save_game(cok_adventure *game);
@@ -2290,7 +2291,7 @@ static bool list_key(int key)
 
 /* 5e22:067c: a list key picks the member selected (vm->character): Down and End the next,
  * the head after the last; Up and Home the previous, the last before the head. Then the
- * list is drawn again (5e22:0065's two rows). With the list empty, nothing. Other keys do
+ * two members' rows are drawn again (5e22:0065). With the list empty, nothing. Other keys do
  * nothing. The treasure menu, the temple, the camp's Alt, Order and Encamp and the commands use it. */
 static void member_key(cok_adventure *game, int key)
 {
@@ -2299,8 +2300,9 @@ static void member_key(cok_adventure *game, int key)
     size_t i = cok_party_index(&game->party, vm->character), n = game->party.count;
     if (key == 0x84 || key == 0x85) i = i + 1 < n ? i + 1 : 0;
     else i = i > 0 && i < n ? i - 1 : n - 1;
+    const uint8_t *before = vm->character;
     vm->character = cok_party_record(&game->party, i);
-    party_list(game);
+    party_rows(game, before, vm->character, true);
 }
 
 /* The selected member's name line and the text under it (177e:156e, the camp's shape:
@@ -3221,6 +3223,28 @@ static bool camp_screen(cok_adventure *game)
     return true;
 }
 
+/* A member's row of the party's list at row y: its name from column x0, its AC and its hit points (see
+ * party_list). */
+static void party_member(cok_adventure *game, const uint8_t *c, int x0, int y, bool selected)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    char name[17];
+    cok_field_name(L, c, name);
+    unsigned fg = selected ? 0x0b : name_colour(game, c);
+    text(game, 8 * y, 8 * x0, name, 0x80 | fg);
+    uint8_t ac = cok_field_u8(L, c, COK_FIELD_AC);
+    int value = ac - 0x3c;
+    char line[16];
+    snprintf(line, sizeof line, "%s%d ", value > 0 ? "-" : "", value < 0 ? -value : value);
+    int pad = ac > 0x45 ? 0 : ac > 0x32 && ac <= 0x3c ? 2 : 1;
+    text(game, 8 * y, 8 * (0x20 + pad), line, 0x87);
+    uint8_t hp = cok_field_u8(L, c, COK_FIELD_HIT_POINTS);
+    pad = hp > 99 ? 0 : hp > 9 ? 1 : 2;
+    snprintf(line, sizeof line, "%u", hp);
+    text(game, 8 * y, 8 * (0x24 + pad), line,
+         hp < cok_field_u8(L, c, COK_FIELD_MAX_HIT_POINTS) ? 0x8b : 0x87);
+}
+
 /* The party's list (5e22:023b, its selected member given): not on the
  * overland (mode 3 with variable 0x24 1) nor under a big picture shown
  * outside it (DS:b256); from column 1 in the camp (mode 0), else 0x11:
@@ -3238,7 +3262,6 @@ static void party_list(cok_adventure *game)
 {
     queen *q = own(game);
     cok_ecl *vm = &game->vm;
-    const cok_character_layout *L = cok_game_rules(game)->character;
     if ((vm->mode == 3 && cok_ecl_load_var(vm, 0x24) == 1) || q->big_no_party) return;
     int x0 = vm->mode == 0 ? 1 : 0x11, y = 2;
     text(game, 8 * y, 8 * x0, "Name", 0x8c);
@@ -3247,23 +3270,31 @@ static void party_list(cok_adventure *game)
     for (size_t i = 0; i < game->party.count; ++i, ++y) {
         const uint8_t *c = game->party.members[i]->record;
         clear_cells(game, x0, y, 0x26, y);
-        char name[17];
-        cok_field_name(L, c, name);
-        unsigned fg = c == vm->character ? 0x0b : name_colour(game, c);
-        text(game, 8 * y, 8 * x0, name, 0x80 | fg);
-        uint8_t ac = cok_field_u8(L, c, COK_FIELD_AC);
-        int value = ac - 0x3c;
-        char line[16];
-        snprintf(line, sizeof line, "%s%d ", value > 0 ? "-" : "", value < 0 ? -value : value);
-        int pad = ac > 0x45 ? 0 : ac > 0x32 && ac <= 0x3c ? 2 : 1;
-        text(game, 8 * y, 8 * (0x20 + pad), line, 0x87);
-        uint8_t hp = cok_field_u8(L, c, COK_FIELD_HIT_POINTS);
-        pad = hp > 99 ? 0 : hp > 9 ? 1 : 2;
-        snprintf(line, sizeof line, "%u", hp);
-        text(game, 8 * y, 8 * (0x24 + pad), line,
-             hp < cok_field_u8(L, c, COK_FIELD_MAX_HIT_POINTS) ? 0x8b : 0x87);
+        party_member(game, c, x0, y, c == vm->character);
     }
     if (y < 0x0c) clear_cells(game, x0, y, 0x26, y);
+}
+
+/* A member's rows of the list drawn again (5e22:0065), under the list's own conditions: c's (light cyan
+ * where selected is given, else its state's colour, though it is the selected member) and before's (DS:c6e9,
+ * the member selected before a list key; NULL for none), then the row after the list cleared. A row is NOT
+ * cleared first, unlike the list's (5e22:023b): hit points that lose a digit leave the old first digit
+ * standing (10 to 9 shows "19", 100 to 99 "199", until the list is drawn again: measured). */
+static void party_rows(cok_adventure *game, const uint8_t *before, const uint8_t *c, bool selected)
+{
+    cok_ecl *vm = &game->vm;
+    if ((vm->mode == 3 && cok_ecl_load_var(vm, 0x24) == 1) || own(game)->big_no_party) return;
+    int x0 = vm->mode == 0 ? 1 : 0x11, y = 4;
+    for (size_t i = 0; i < game->party.count; ++i, ++y) {
+        const uint8_t *m = game->party.members[i]->record;
+        if (m == c || m == before) party_member(game, m, x0, y, selected && m == c);
+    }
+    if (y < 0x0c) clear_cells(game, x0, y, 0x26, y);
+}
+
+void queen_party_row(cok_adventure *game, const uint8_t *c, bool selected)
+{
+    party_rows(game, NULL, c, selected);
 }
 
 static void party_hook(cok_adventure *game)
@@ -4948,10 +4979,11 @@ static bool pass_time(cok_adventure *game, unsigned count, unsigned unit)
                 bool last = e->next == NULL;
                 if (!cok_effects_remove(&game->effects, c, e, id))
                     return cok_adventure_effect_failed(game);
-                /* 0xc4's call (1396:019f's 02dd-030d): outside these modes the party's list is drawn again
-                 * (5e22:0065, with the record and 0) after the burn. */
+                /* 0xc4's call (1396:019f's 02dd-030d): outside these modes the member's row is drawn again
+                 * after the burn (5e22:0065 with 0: the selected member's name in its state's colour too,
+                 * measured). */
                 if (id == 0xc4 && vm->mode != 5 && vm->mode != 3 && vm->mode != 0 && vm->mode != 10)
-                    party_list(game);
+                    party_rows(game, NULL, c->record, false);
                 q->timed[i] = 1;
                 /* The removed node was the last: the walk of this record ends (031c's next is
                  * NULL), and a node its handler appended (148f:19c2 appends: 0xc4's, 0x2b's and

@@ -562,9 +562,12 @@ static void test_round_end(void)
 
     /* The square test (148f:12ab, probe 8's footprint: cok_combat_marks, part 39e's branches in queen_cloud.c): a cloud kind
      * 0x1b, 0x1c or 0x1d, or acid (0x46), runs its branch at the round's end and no longer stops cited at 148f:12ab (what the
-     * branch does outside a battle is this fixture's stop, not the square's: the branches are tested in test_queen_fight.c).
+     * branch does without the arena's pictures is this fixture's stop, not the square's: the branches, and the round's end
+     * over a footprint's acid, are tested in test_queen_fight.c on a whole battle).
      * 0x1d is skipped at the round's end (12f0-12fc). */
     static const uint8_t squares[] = {0x1b, 0x1c, 0x1d, 0x46};
+    uint8_t mode = game.vm.mode;
+    game.vm.mode = 5; /* a round ends in a battle only: 148f:2214 would run its camp's side in another mode */
     for (size_t i = 0; i < sizeof squares / sizeof squares[0]; ++i) {
         k->cells[5][5] = squares[i];
         cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
@@ -576,41 +579,10 @@ static void test_round_end(void)
         game.vm.status = COK_ECL_OK;
         game.vm.abort = false;
     }
+    game.vm.mode = mode;
     k->cells[5][5] = COK_COMBAT_FLOOR;
     cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
     cok_field_set8(L, r, COK_FIELD_STATUS, 0);
-    /* Size 2: acid in the first cell of the footprint, floor in the rest: the acid counts, so its 1d6 is dealt (148f:2214,
-     * outside a battle as well, with the camp's text). */
-    k->combatant[1].size = 2;
-    CHECK(cok_combat_occupy(k, R));
-    int8_t dx0 = 0, dy0 = 0;
-    bool first = false;
-    for (unsigned j = 0; j < 8 && !first; ++j) {
-        int8_t dx, dy;
-        if (!cok_combat_footprint(R, 2, j, &dx, &dy)) continue;
-        if (!first) {
-            dx0 = dx;
-            dy0 = dy;
-            first = true;
-        }
-        k->cells[5 + dy][5 + dx] = COK_COMBAT_FLOOR;
-    }
-    CHECK(first);
-    k->cells[5 + dy0][5 + dx0] = 0x46;
-    game.error[0] = '\0';
-    bool done3 = false;
-    /* The fixture's mode is 4 (outside a battle): the acid's damage is the camp's (148f:2214 with its text and wait),
-     * dealt before the round reads the combat map, which this fixture does not build (6beb:096b, cited there). The
-     * record loses hit points or changes its status. */
-    uint8_t hp3 = cok_field_u8(L, r, COK_FIELD_HIT_POINTS), status3 = cok_field_u8(L, r, COK_FIELD_STATUS);
-    CHECK(!cok_combat_end_round(&game, &done3) && strstr(game.error, "6beb:096b") != NULL);
-    CHECK(cok_field_u8(L, r, COK_FIELD_HIT_POINTS) < hp3 || cok_field_u8(L, r, COK_FIELD_STATUS) != status3);
-    game.vm.status = COK_ECL_OK;
-    game.vm.abort = false;
-    k->combatant[1].size = 1;
-    CHECK(cok_combat_occupy(k, R));
-    k->cells[5 + dy0][5 + dx0] = COK_COMBAT_FLOOR;
-    k->cells[5][5] = COK_COMBAT_FLOOR;
 
     /* The round's end runs the centring (the arena's map), which this fixture does not build:
      * its two texts are checked through their hooks. "Your Teammate is Dying" is in the bar;
@@ -5784,6 +5756,73 @@ static void test_camp_spell_text(void)
 }
 
 
+/* The pixels of the cell at column x, row row. */
+static void tails_cell(const cok_adventure *game, int x, int row, uint8_t out[64])
+{
+    for (size_t y = 0; y < 8; ++y)
+        memcpy(out + 8 * y, game->screen.pixels + (8 * (size_t)row + y) * 320 + 8 * (size_t)x, 8);
+}
+
+/* 5e22:0065: a member's row drawn again is not cleared first, so hit points that lose a digit leave the old first digit
+ * standing until the whole list is drawn (measured: 10 to 9 shows "19"); its name is light cyan only where the call says
+ * selected: a poison's point (78e4:0920) and a heal (177e:187a) say so for the selected member, 0xc4's (1396:02ff) never
+ * does (measured: the selected member's name goes grey). A list key (5e22:067c) draws the two members' rows the same way. */
+static void test_tails_party_row(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the party's rows not checked");
+        return;
+    }
+    static cok_adventure game;
+    cok_keyboard keys = {no_keys, NULL, NULL, NULL};
+    cok_adventure_hooks hooks = {0};
+    CHECK(cok_adventure_open(&game, R, "DQKAssets", &keys, &hooks));
+    const cok_character_layout *L = R->character;
+    cok_character *c[2];
+    for (unsigned k = 0; k < 2; ++k) {
+        c[k] = calloc(1, sizeof *c[k]);
+        CHECK(c[k] != NULL && cok_party_add(&game.party, R, c[k]));
+        memcpy(c[k]->record + 0x68, "MEMBER", 6);
+        cok_field_set8(L, c[k]->record, COK_FIELD_MAX_HIT_POINTS, 50);
+        cok_field_set8(L, c[k]->record, COK_FIELD_HIT_POINTS, 10);
+        cok_field_set8(L, c[k]->record, COK_FIELD_ACTIVE, 1);
+    }
+    game.vm.mode = 2;
+    game.vm.character = c[0]->record;
+    cok_adventure_party(&game);
+    CHECK(row_has(&game, 0x11, 0x16, 4, 0x0b) && row_has(&game, 0x11, 0x16, 5, 0x07));
+    CHECK(row_has(&game, 0x25, 0x25, 4, 0x0b) && row_has(&game, 0x26, 0x26, 4, 0x0b));
+    /* The wasting's point (0x2c): 10 to 9, the tens' digit left, the selected member's name still light cyan. */
+    uint8_t zero[64], unit[64];
+    tails_cell(&game, 0x26, 4, zero);
+    cok_character_add_effect(c[0], 0x2c, 1, 0x05, true);
+    queen_camp_timers_on(&game);
+    CHECK(queen_pass_time(&game, 1, 1) && cok_field_u8(L, c[0]->record, COK_FIELD_HIT_POINTS) == 9);
+    CHECK(row_has(&game, 0x25, 0x25, 4, 0x0b) && row_has(&game, 0x11, 0x16, 4, 0x0b));
+    tails_cell(&game, 0x26, 4, unit);
+    CHECK(memcmp(zero, unit, sizeof unit) != 0); /* the 9 over the 0 */
+    /* Down: both rows, the digit left still; the list drawn whole clears it. */
+    queen_member_key(&game, 0x84);
+    CHECK(game.vm.character == c[1]->record);
+    CHECK(row_has(&game, 0x11, 0x16, 4, 0x07) && !row_has(&game, 0x11, 0x16, 4, 0x0b));
+    CHECK(row_has(&game, 0x11, 0x16, 5, 0x0b) && row_has(&game, 0x25, 0x25, 4, 0x0b));
+    cok_adventure_party(&game);
+    CHECK(!row_has(&game, 0x25, 0x25, 4, 0x0b) && row_has(&game, 0x26, 0x26, 4, 0x0b));
+    /* The green fire (0xc4) on the selected member: its name in its own colour. */
+    CHECK(cok_effects_remove(&game.effects, c[0], NULL, 0x2c));
+    cok_field_set8(L, c[1]->record, COK_FIELD_HIT_POINTS, 40);
+    cok_character_add_effect(c[1], 0xc4, 1, 0xff, true);
+    queen_camp_timers_on(&game);
+    CHECK(queen_pass_time(&game, 1, 1) && cok_field_u8(L, c[1]->record, COK_FIELD_HIT_POINTS) < 40);
+    CHECK(row_has(&game, 0x11, 0x16, 5, 0x07) && !row_has(&game, 0x11, 0x16, 5, 0x0b));
+    /* A heal on the selected member (177e:187a): light cyan again. */
+    CHECK(queen_healed(&game, c[1]) && row_has(&game, 0x11, 0x16, 5, 0x0b));
+    /* "Goes Down" is cleared after its wait (148f:2523's 177e:1665). */
+    CHECK(queen_cast_damage(&game, c[1], 45, 0, false) && cok_field_u8(L, c[1]->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(rest_window_blank(&game, 18, 22));
+    cok_adventure_close(&game);
+}
+
 int main(void)
 {
     test_wilderness();
@@ -5808,6 +5847,7 @@ int main(void)
     test_auto_seed_line();
     test_timer_walk();
     test_tails_timers_camp();
+    test_tails_party_row();
     test_command_menu_items();
     test_command_turn();
     test_command_menu_text();
