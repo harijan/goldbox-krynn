@@ -245,8 +245,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_rest-timers": 1, "dqk_rest-timers2": 1, "dqk_rest-deaths": 1, "dqk_rest-deaths2": 1,
         # part 46a: the camp's Magic
         "dqk_magic-memorize": 3, "dqk_magic-view": 2, "dqk_magic-refuse": 3,
-        # part 46c (dqk-46c-cast): its block (minutes not yet measured: a guess)
-        "dqk_magic-cast": 3, "dqk_magic-heal": 2, "dqk_magic-command": 2}
+        # part 46c (dqk-46c-cast): its block (measured alone: 0.9, 0.9 and 0.5 minutes)
+        "dqk_magic-cast": 1, "dqk_magic-heal": 1, "dqk_magic-command": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
