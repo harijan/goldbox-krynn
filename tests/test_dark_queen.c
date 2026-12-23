@@ -6965,6 +6965,118 @@ static void test_scribe_scribe(void)
     menu_close();
 }
 
+/* A member's Scribe set up: no items, order, the keys. */
+static void scribe_begin(uint8_t order, const char *keys)
+{
+    memo_open();
+    scribe_clear_items();
+    menu_c->record[0x19d] = order;
+    script.keys = keys;
+    script.at = 0;
+    script.delays = 0;
+    script.rows[0] = script.messages[0] = script.prints[0] = '\0';
+}
+
+/* The rows' order and what 08cb asks of a spell, the walks of 0e63 and what each way out leaves. */
+static void test_scribe_walks(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Scribe's walks not checked");
+        return;
+    }
+    int index = -1;
+    bool nonempty = false;
+    /* 03e6: the scroll's order, a heading wherever the level differs from the row before, up or down, and the
+     * same spell twice is two rows with no count. */
+    unsigned level2 = memo_find(0, 2);
+    scribe_begin(1, "");
+    scribe_add(0x27, 0x20, (uint8_t)level2, 0x03, 0x03);
+    queen_spell_list(&menu_game, menu_c, 3, 3, &index, &nonempty);
+    CHECK(strncmp(script.rows, "2nd Level;\t", 11) == 0);
+    CHECK(strstr(script.rows, ";1st Level;\tCure Light Wounds;\tCure Light Wounds;") != NULL);
+    /* The level before the first row counts as 0 (0422): a level 0 spell first has no heading. */
+    index = -1;
+    scribe_begin(1, "");
+    scribe_add(0x27, 0x20, 0x39, 0, 0);
+    queen_spell_list(&menu_game, menu_c, 3, 3, &index, &nonempty);
+    CHECK(script.rows[0] == '\t');
+    /* 0031 with the scroll flag: a mage's spell is no cleric's, but is a thief's above level 10. */
+    scribe_begin(1, "");
+    scribe_add(0x27, 0x20, (uint8_t)memo_find(2, 1), 0, 0);
+    CHECK(!queen_spell_listed(&menu_game, menu_c, 3));
+    menu_c->record[0xa5 + 6] = 11;
+    CHECK(queen_spell_listed(&menu_game, menu_c, 3));
+    menu_c->record[0xa5 + 6] = 0;
+    /* 43f7: a 0x28 is read as a 0x27 is (the game's own 0x28s are the cleric's, slot 0x0c, skipped). */
+    uint8_t slot = menu_game.item_types.type[0x28][0];
+    scribe_begin(1, "");
+    scribe_add(0x28, 0x20, 0x01, 0, 0);
+    menu_game.item_types.type[0x28][0] = 0x0c;
+    CHECK(!queen_spell_listed(&menu_game, menu_c, 3));
+    menu_game.item_types.type[0x28][0] = 0x0b;
+    CHECK(queen_spell_listed(&menu_game, menu_c, 3));
+    menu_game.item_types.type[0x28][0] = slot;
+    /* Two of one spell on a scroll: the first alone is marked, and the second time is "already". */
+    scribe_begin(1, "\r\rE\r");
+    size_t at = scribe_add(0x27, 0x20, 0x01, 0x01, 0);
+    CHECK(queen_magic_scribe(&menu_game) && script.at == 4);
+    CHECK(strcmp(script.messages, "You are already scribing that spell;") == 0);
+    CHECK(menu_c->items[at][0x36] == 0x81 && menu_c->items[at][0x37] == 0x01);
+    /* "Already" looks at scrolls alone (0f87): after the ring took the first mark, the scroll takes the second. */
+    scribe_begin(1, "\r\rE\r");
+    size_t ring = scribe_add(0x10, 0x00, 0x01, 0, 0);
+    at = scribe_add(0x27, 0x20, 0x01, 0, 0);
+    CHECK(queen_magic_scribe(&menu_game) && script.at == 4 && script.messages[0] == '\0');
+    CHECK(menu_c->items[ring][0x36] == 0x81 && menu_c->items[at][0x36] == 0x81);
+    /* Marks made before, and Keep: that is all (0ec8), no list and no second question. */
+    scribe_begin(1, "\r");
+    at = scribe_add(0x27, 0x20, 0x81, 0, 0);
+    CHECK(queen_magic_scribe(&menu_game) && script.at == 1 && menu_c->items[at][0x36] == 0x81);
+    CHECK(strcmp(script.rows, "1st Level; *Bless;") == 0);
+    /* 0218 clears the marks of a 0x28 too. */
+    scribe_begin(1, "EE");
+    size_t other = scribe_add(0x28, 0x20, 0x83, 0, 0x85);
+    at = scribe_add(0x27, 0x20, 0x81, 0, 0);
+    CHECK(queen_magic_scribe(&menu_game) && script.at == 2);
+    CHECK(menu_c->items[other][0x36] == 0x03 && menu_c->items[other][0x38] == 0x05);
+    /* Refused (05b1, kind 3): said with its own words, nothing listed. */
+    scribe_begin(1, "");
+    scribe_add(0x27, 0x20, 0x01, 0, 0);
+    menu_c->record[0x18b] = 0;
+    CHECK(queen_magic_scribe(&menu_game) && script.rows[0] == '\0');
+    CHECK(strcmp(script.prints, "is in no condition to scribe any scrolls;") == 0);
+    /* No rows (order 3): said, with its wait (0f05), and no list. */
+    scribe_begin(3, "");
+    scribe_add(0x27, 0x30, 0x01, 0, 0);
+    CHECK(queen_magic_scribe(&menu_game) && script.rows[0] == '\0' && script.delays > 0);
+    CHECK(strcmp(script.prints, "has no copyable scrolls;") == 0);
+    /* A bundle: with contents each walk stops at its own cite; an empty one is passed over. */
+    static const struct {
+        uint8_t count, flags, mark; /* the bundle's count and +0x33; the scroll's spell byte */
+        const char *keys, *stop;
+    } bundles[] = {
+        {0, 0x20, 0x01, "\rE\r", NULL},         {1, 0x20, 0x01, "", "849a:0a4a"},
+        {1, 0x00, 0x01, "\r", "7070:0e63"},      {1, 0x00, 0x81, "E", "7070:0218"},
+        {1, 0x00, 0x03, "\rE", "7070:0218"}, /* 1229: cleared though nothing is marked */
+    };
+    for (size_t i = 0; i < sizeof bundles / sizeof *bundles; ++i) {
+        scribe_begin(1, bundles[i].keys);
+        at = scribe_add(0x49, bundles[i].flags, 0, 0, 0);
+        menu_c->items[at][0x35] = bundles[i].count;
+        at = scribe_add(0x27, 0x20, bundles[i].mark, 0, 0);
+        bool ran = queen_magic_scribe(&menu_game);
+        CHECK(ran == (bundles[i].stop == NULL));
+        CHECK(script.at == strlen(bundles[i].keys));
+        if (bundles[i].stop != NULL) {
+            CHECK(menu_game.vm.status == COK_ECL_UNPORTED);
+            CHECK(strstr(menu_game.error, bundles[i].stop) != NULL);
+            menu_game.vm.status = COK_ECL_OK;
+            menu_game.vm.abort = false;
+        }
+    }
+    menu_close();
+}
+
 /* Display (7070:12b6): each member's name, its listed effects (" <name>", a nameless one a blank row), " <No Spell
  * Effects>" where none is listed, a blank row; Escape leaves. CINDER has Immune to Fear (0x5c) and a nameless effect
  * (0x20) added here (the fixture's party has CINDER alone). */
@@ -6983,6 +7095,20 @@ static void test_scribe_display(void)
     CHECK(queen_magic_display(&menu_game));
     /* The name (heading), Immune to Fear, the nameless effect's blank row, then the blank row after the member. */
     CHECK(strcmp(script.rows, "'CINDER'; Immune to Fear; ;;") == 0);
+    /* A nameless effect alone counts (1583), so nothing is said of none; an effect not listed does not, though
+     * the table has a name for it (0x1b, "Befuddled"). Return leaves too. */
+    static const struct { uint8_t id; const char *rows; } alone[] = {
+        {0x3e, "'CINDER'; ;;"}, {0x1b, "'CINDER'; <No Spell Effects>;;"},
+    };
+    for (size_t i = 0; i < sizeof alone / sizeof *alone; ++i) {
+        memo_open();
+        CHECK(cok_character_add_effect(menu_c, alone[i].id, 0, 0, false) != NULL);
+        script.keys = "\r";
+        script.at = 0;
+        script.rows[0] = '\0';
+        CHECK(queen_magic_display(&menu_game) && script.at == 1);
+        CHECK(strcmp(script.rows, alone[i].rows) == 0);
+    }
     menu_close();
 }
 
@@ -7109,6 +7235,7 @@ int main(void)
     /* part 46b: Scribe and Display */
     test_scribe_rows();
     test_scribe_scribe();
+    test_scribe_walks();
     test_scribe_display();
     test_cast_command();
     test_cast_targets();

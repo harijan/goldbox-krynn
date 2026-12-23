@@ -372,7 +372,7 @@ static bool scribe_mark(cok_adventure *game, cok_character *m, unsigned spell)
 
 /* 7070:0e63: Scribe for the selected member (the Magic menu's Scribe). The scrolls' marks for the spells are listed (mode 3:
  * Scribe chooses one, Exit leaves); a choice the member knows, or already scribes, or cannot have today, gets its
- * message; the others are marked. Keep and Exit at "scribe these spells? " clear the marks. Returns false where
+ * message; the others are marked. At "scribe these spells? " Keep keeps the marks, Exit clears them. Returns false where
  * the run stopped; a refusal is said and is not a stop. */
 bool queen_magic_scribe(cok_adventure *game)
 {
