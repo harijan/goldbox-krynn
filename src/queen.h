@@ -389,12 +389,15 @@ bool queen_view_spells(cok_adventure *game, cok_character *character);
  * where the run stopped; true, with the turn not ended, where the keys ran out. */
 bool queen_cast_command(cok_adventure *game, cok_character *c, uint8_t spell, bool redrawn,
                         bool *done);
-/* 849a:145b (queen_cast.c): the cast of spell by the selected member (vm.character) in a battle:
+/* 849a:145b (queen_cast.c): the cast of spell by the selected member (vm.character), in a battle or outside one (part 46c's camp branch):
  * the announce (when announce and not an item), the targets (queen_targets) until one is done, its
  * flight, the reveal, the forget (unless an item), the handler (queen_spell_handler, or the cited
  * stop). ai is the computer's (part 29: its aim stops). done is what the targets gave. False where
  * the run stopped; true, with the turn not ended, where the keys ran out. */
 bool queen_cast(cok_adventure *game, uint8_t spell, bool ai, bool announce, bool *done);
+/* 7070:0688 (queen_cast.c, part 46c): the Cast picker and the cast again and again on the selected member, in the
+ * camp (the Magic menu's Cast) and from the adventure's Cast command. False where the run stopped. */
+bool queen_cast_menu(cok_adventure *game);
 /* 52db:1f78 (queen_cast.c): the targets of spell for c (the caster) into spell_targets, its count and
  * the cell (spell_x, spell_y); done is cleared where no target is picked. False where the run
  * stopped; true with vm.abort set where the keys ran out. */

@@ -6724,13 +6724,243 @@ static void test_memo_menu(void)
     CHECK(queen_magic_menu(&menu_game, &interrupted) && interrupted && script.at == 3);
     cok_ecl_store(&menu_game.vm, 0x2b, 0);
     cok_ecl_store(&menu_game.vm, 0x2c, 0);
-    script.keys = "C";
+    /* Cast with nothing memorised says so (46c: 7070:0688), and the menu goes on: Exit leaves it. */
+    script.keys = "CE";
     script.at = 0;
-    CHECK(!queen_magic_menu(&menu_game, &interrupted) && menu_game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(menu_game.error, "7070:0688") != NULL);
+    script.prints[0] = '\0';
+    CHECK(queen_magic_menu(&menu_game, &interrupted) && !interrupted);
+    CHECK(strstr(script.prints, "has no spells memorized") != NULL && menu_game.vm.status == COK_ECL_OK);
+    menu_close();
+}
+
+/* Part 46c: the cast in camp (7070:0688 as queen_cast_menu, 849a:145b's camp branch and 135e, the last pick the picker
+ * keeps, Heal and the touch of 0x50 outside a battle). CINDER is the member (memo_open): cleric level 1, two a day,
+ * Cure Light Wounds known, nothing memorised unless a test puts a spell in the byte at +0xce. */
+static void campcast_memorise(uint8_t id)
+{
+    uint8_t *r = menu_c->record;
+    memset(r + 0xce, 0, 0x89);
+    if (id != 0) r[0xce] = id;
+}
+
+static void campcast_clear_said(void)
+{
+    script.prints[0] = '\0';
+    script.all[0] = '\0';
+    script.menus = 0;
+    script.at = 0;
     menu_game.vm.status = COK_ECL_OK;
     menu_game.vm.abort = false;
-    menu_close();
+    menu_game.error[0] = '\0';
+}
+
+/* The list (7070:0688): nothing memorised says "has no spells memorized"; var 2 above 0 refuses first, and an inactive or
+ * status-1 member is refused by the condition, with no list and nothing after it; a memorised spell Exit keeps it; Cast
+ * casts it at the picker's target (the last pick is set), and after the cast nothing is left. */
+static void test_campcast_list(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's cast list not checked");
+        return;
+    }
+    memo_open();
+    queen_view_forget_last();
+    campcast_clear_said();
+    script.keys = "";
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strstr(script.prints, "has no spells memorized") != NULL && script.menus == 0);
+
+    cok_ecl_store(&menu_game.vm, 2, 1);
+    campcast_clear_said();
+    campcast_memorise(3);
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strstr(script.prints, "cannot cast spells in this area") != NULL);
+    CHECK(script.menus == 0 && menu_game.vm.status == COK_ECL_OK);
+    /* var 2 comes before the condition: an inactive or status-1 member is said "cannot cast" only. */
+    cok_ecl_store(&menu_game.vm, 2, 1);
+    menu_c->record[0x18b] = 0;
+    campcast_clear_said();
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strstr(script.prints, "cannot cast spells in this area") != NULL &&
+          strstr(script.prints, "no condition") == NULL && script.menus == 0);
+    menu_c->record[0x18b] = 1;
+    menu_c->record[0x64] = 1;
+    campcast_clear_said();
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strstr(script.prints, "cannot cast spells in this area") != NULL &&
+          strstr(script.prints, "no condition") == NULL && script.menus == 0);
+    menu_c->record[0x64] = 0;
+    cok_ecl_store(&menu_game.vm, 2, 0);
+
+    menu_c->record[0x18b] = 0;
+    campcast_clear_said();
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strstr(script.prints, "is in no condition to cast any spells") != NULL && script.menus == 0);
+    menu_c->record[0x18b] = 1;
+    menu_c->record[0x64] = 1;
+    campcast_clear_said();
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strstr(script.prints, "is in no condition to cast any spells") != NULL && script.menus == 0);
+    menu_c->record[0x64] = 0;
+
+    /* Exit at the list keeps the spell: the list's screen again, nothing cast. */
+    campcast_clear_said();
+    script.keys = "E";
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(menu_c->record[0xce] == 3 && menu_game.vm.status == COK_ECL_OK);
+
+    /* Cast at the picker: CLW (the caster's fully healed says so) on CINDER (the picker's Select), the list then has nothing (the spell's mark): "has
+     * no spells memorized", and the last pick is CINDER. */
+    queen_view_forget_last();
+    campcast_clear_said();
+    script.keys = "css";
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strstr(script.prints, "is fully healed") != NULL && strstr(script.prints, "has no spells memorized") != NULL);
+    CHECK(menu_game.vm.status == COK_ECL_OK && (menu_c->record[0xce] & 0x80) != 0);
+    CHECK(queen_view_last() == menu_c);
+}
+
+/* The last pick (View's and Trade's, Cast's picker): kept between casts, NULL after Exit at the picker, a new game
+ * clears it (queen_view_forget_last), and View sets it (queen_view_start). A spell kept by Exit goes back to the list. */
+static void test_campcast_last_pick(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's last pick not checked");
+        return;
+    }
+    memo_open();
+    queen_view_forget_last();
+    campcast_memorise(3);
+    campcast_clear_said();
+    bool done = false;
+    script.keys = "s";
+    CHECK(queen_cast(&menu_game, 3, false, false, &done) && done);
+    CHECK(queen_view_last() == menu_c);
+
+    campcast_memorise(3);
+    campcast_clear_said();
+    script.keys = "e";
+    CHECK(queen_cast(&menu_game, 3, false, false, &done) && !done);
+    CHECK(queen_view_last() == NULL && menu_c->record[0xce] == 3);
+    CHECK(menu_game.vm.status == COK_ECL_OK);
+
+    queen_view_start(menu_c);
+    CHECK(queen_view_last() == menu_c);
+    queen_view_forget_last();
+    CHECK(queen_view_last() == NULL);
+}
+
+/* Lose it? (849a:145b's camp refusal): a spell with no word +8 (Burning Hands, 0x09, a battle's spell) is said not
+ * castable here under its name, and "Lose it? " asks: No keeps it, Yes forgets it (its byte gets bit 7). */
+static void test_campcast_lose(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's refusal not checked");
+        return;
+    }
+    memo_open();
+    CHECK(queen_spell_word(&menu_game, 9, 8) == 0);
+    campcast_memorise(9);
+    campcast_clear_said();
+    script.keys = "n";
+    bool done = true;
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(queen_cast(&menu_game, 9, false, true, &done) && !done);
+    CHECK(menu_c->record[0xce] == 9 && menu_game.vm.seed == seed && menu_game.vm.status == COK_ECL_OK);
+
+    campcast_memorise(9);
+    campcast_clear_said();
+    script.keys = "y";
+    CHECK(queen_cast(&menu_game, 9, false, true, &done) && !done);
+    CHECK(menu_c->record[0xce] == (9 | 0x80) && menu_game.vm.seed == seed);
+}
+
+/* Cast's targets outside a battle (135e): the word +8 of the spell's row picks the caster (1), a picked member (2, the
+ * picker; Exit gives none) or the whole party (3). The 0x50 touch outside a battle has its attacker: a hit and a miss by
+ * the seed (the caster's party member is the attacker, the cok_combat_hit roll). */
+static void test_campcast_touch(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's touch not checked");
+        return;
+    }
+    memo_open();
+    /* Outside a battle the caster is no combatant (combat.count 0): the attacker is her party member. */
+    uint8_t combatants = menu_game.combat.count;
+    menu_game.combat.count = 0;
+    bool hit_seen = false, miss_seen = false;
+    for (uint32_t s = 1; s < 400 && !(hit_seen && miss_seen); ++s) {
+        cok_character *slot = menu_c;
+        bool hit = false;
+        menu_game.vm.seed = s * 2654435761u;
+        campcast_clear_said();
+        menu_game.spell_targets[1] = menu_c;
+        menu_game.spell_target_count = 1;
+        menu_game.effects.rolls.spell = 0x50;
+        CHECK(queen_touch(&menu_game, &slot, &hit) && menu_game.vm.status == COK_ECL_OK);
+        if (hit) hit_seen = true;
+        else miss_seen = true;
+    }
+    CHECK(hit_seen && miss_seen);
+    menu_game.combat.count = combatants;
+    menu_game.effects.rolls.spell = 0;
+}
+
+/* Every castable id (a word +8 not 0, but 0x5f, 0x61 and 0x63, which have no handler; the kinds 4 and above are the items')
+ * cast in camp on CINDER at mode 2, with the picker's Select: no stop, and no camp text of the port's own ("cok_camp_"),
+ * except the ids whose handler is not ported yet (campcast_unported: each stops, cited, as it does in a battle). */
+static bool campcast_unported(unsigned id)
+{
+    switch (id) {
+    case 0x0e: /* Friends (7fd8:04cd) */
+    case 0x1a: /* Slow Poison (7fd8:0778) */
+    case 0x23: /* Strength (7fd8:0c83) */
+    case 0x43: /* Neutralize Poison (7fd8:1e5d) */
+    case 0x6b: /* Neutralize Poison, druid (7fd8:1e5d) */
+    case 0x4b: /* Raise Dead (7fd8:219f) */
+    case 0x66: /* Restoration (7fd8:2ccc) */
+    case 0x69: /* Resurrection (7fd8:2f60) */
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void test_campcast_every_id(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's spells not checked");
+        return;
+    }
+    memo_open();
+    unsigned checked = 0, stopped = 0;
+    for (unsigned id = 1; id <= 0x8c; ++id) {
+        if (id == 0x5f || id == 0x61 || id == 0x63) continue;
+        if (queen_spell_word(&menu_game, id, 8) == 0) continue;
+        if (queen_spell_byte(&menu_game, id, 0) > 3) continue; /* kind 4 and above: no member's, only an item's */
+        campcast_memorise(0);
+        campcast_clear_said();
+        script.keys = "ssssssssssssssssssss";
+        bool done = false;
+        menu_game.vm.seed = 0x12345678;
+        bool ok = queen_cast(&menu_game, (uint8_t)id, false, true, &done);
+        if (campcast_unported(id)) {
+            CHECK(!ok && menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "dqk 7fd8:") != NULL);
+            ++stopped;
+            menu_game.vm.status = COK_ECL_OK;
+        } else {
+            if (!ok || menu_game.vm.status != COK_ECL_OK) {
+                fprintf(stderr, "camp spell 0x%02x: status %d: %s\n", id, (int)menu_game.vm.status,
+                        menu_game.error);
+            }
+            CHECK(ok && menu_game.vm.status == COK_ECL_OK);
+            CHECK(strstr(menu_game.error, "cok_camp_") == NULL && strstr(script.all, "cok_camp_") == NULL &&
+                  strstr(script.prints, "cok_camp_") == NULL);
+        }
+        menu_game.vm.abort = false;
+        ++checked;
+    }
+    CHECK(checked > 40 && stopped == 8);
 }
 
 /* The list's kinds: 5 has " *" before each marked spell's name, 1 leaves out a special spell already
@@ -6896,6 +7126,11 @@ int main(void)
     test_memo_table();
     test_memo_memorize();
     test_memo_menu();
+    test_campcast_list();
+    test_campcast_last_pick();
+    test_campcast_lose();
+    test_campcast_touch();
+    test_campcast_every_id();
     test_memo_list();
     test_cast_command();
     test_cast_targets();

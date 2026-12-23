@@ -3872,6 +3872,7 @@ static void file_name(const char *name, char out[9])
 static void new_game(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
+    queen_view_forget_last(); /* the last member picked (part 46c): none in a new game */
     for (uint16_t a = 1; a <= 0x400; ++a) cok_ecl_store(vm, a, 0);
     cok_ecl_store(vm, 0x27, 3);
     cok_ecl_store(vm, 0x22, 1);
@@ -4459,6 +4460,7 @@ static bool load_saved(cok_adventure *game, const char *path)
 static bool load_game(cok_adventure *game)
 {
     queen *q = own(game);
+    queen_view_forget_last(); /* the last member picked (part 46c): none after a load */
     full_window(game); /* 20b2:0030 */
     static const char *const where[] = {"Tdqk", "Dkk", "Exit"}; /* DS:500c */
     cok_adventure_log(game, "menu", "Tdqk Dkk Exit");
@@ -5221,6 +5223,18 @@ static const int view_codes[] = {0x86, 0x88, 0x82, 0x84};
  * (6); Area, Cast, View and Inv are not ported yet (the run stops). Then
  * the text window cleared where text was shown
  * (DS:b2fb). Returns the command, -1 where the run stopped. */
+/* 6fea:0476-049a, the adventure's Cast: with no member selected the original's bar message stops here (cited); with the
+ * selected member's status word not 0 nothing happens; else the Cast picker and the cast (7070:0688, queen_cast_menu). */
+static bool command_cast(cok_adventure *game)
+{
+    const uint8_t *c = game->vm.character;
+    if (c == NULL)
+        return cok_adventure_not_yet(game, "Cast with no member selected (its bar message)",
+                                     "dqk 6fea:0476");
+    if ((uint16_t)(c[0x64] | c[0x65] << 8) != 0) return true; /* the status word (+0x64) not 0 */
+    return queen_cast_menu(game);
+}
+
 static int commands(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
@@ -5258,7 +5272,9 @@ static int commands(cok_adventure *game)
         log_choice(game, choice + 1);
         switch (choice + 1) {
         case 1: cok_adventure_not_yet(game, "Area", "dqk 6fea:0427"); return -1;
-        case 2: cok_adventure_not_yet(game, "Cast", "dqk 6070:0688"); return -1;
+        case 2:
+            if (!command_cast(game)) return -1;
+            break;
         case 3:
             /* 2d99:0fef, then the screen as it was (177e:1ad1). */
             if (!view_character(game, NULL)) return -1;

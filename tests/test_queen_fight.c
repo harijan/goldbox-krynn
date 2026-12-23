@@ -2784,7 +2784,8 @@ static void test_plain_apply(void)
         bool c3 = id == 0x56 || id == 0x5d; /* queen_band_c.c's c3 */
         bool c4 = id == 0x30 || id == 0x37 || id == 0x0c || id == 0x0d; /* queen_band_c.c's c4 */
         bool c5 = id == 0x1c || id == 0x2b || id == 0x3d || id == 0x59; /* queen_band_c.c's c5 */
-        bool c6 = id == 0x24 || id == 0x46 || id == 0x28 || id == 0x44 || id == 0x38 || id == 0x4c; /* queen_band_c.c's c6 */
+        bool c6 = id == 0x24 || id == 0x46 || id == 0x28 || id == 0x44 || id == 0x38 || id == 0x4c ||
+                  id == 0x27 || id == 0x6a; /* queen_band_c.c's c6 (Cure Disease 0x27, 0x6a: part 46c) */
         bool c7 = id == 0x29 || id == 0x2e || id == 0x53 || id == 0x55; /* queen_band_c.c's c7 */
         bool d1 = id == 0x67 || id == 0x68 || id == 0x6f || id == 0x72 || id == 0x8a; /* queen_band_d.c's d1 */
         bool d2 = id == 0x74; /* queen_cast.c's Mass Invisibility (band d2) */
@@ -8156,12 +8157,13 @@ static void test_band_c6_heal_full(void)
     game.vm.seed = 1;
     CHECK(c1_run(0x24) && LOGGED("is Healed"));
     CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) == 29);
-    /* Camp (mode 2): the camp's Heal is part 46's, a cited stop before any draw. */
+    /* Camp (mode 2): the same Heal (part 46c), its one d4 drawn and the hit points up. */
     game.vm.mode = 2;
     cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 10);
     c6_reset();
     game.vm.seed = 1;
-    CHECK(!c1_run(0x24) && strstr(game.error, "0e9f") != NULL && game.vm.seed == 1);
+    CHECK(c1_run(0x24) && game.vm.status == COK_ECL_OK && game.vm.seed != 1);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) > 10);
     game.vm.mode = 5;
     battle_clear();
 }

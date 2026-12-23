@@ -21,12 +21,28 @@ enum {
  * them). */
 enum { B_READY, B_USE, B_TRADE, B_DEPOSIT, B_DROP, B_HALVE, B_JOIN, B_SELL, B_ID, B_EXIT };
 /* The member last given to (DS:c3eb), by Items' Trade and the coins': the
- * member viewed where View starts (queen_view_start, 86b8:0b1d). */
+ * member viewed where View starts (queen_view_start, 86b8:0b1d). Cast's picker
+ * (part 46c) keeps it too; a new game and a load clear it. */
 static cok_character *last_target;
 
 void queen_view_start(cok_character *member)
 {
     last_target = member;
+}
+
+cok_character *queen_view_last(void)
+{
+    return last_target;
+}
+
+void queen_view_set_last(cok_character *member)
+{
+    last_target = member;
+}
+
+void queen_view_forget_last(void)
+{
+    last_target = NULL;
 }
 
 static const char *const button_names[] = {"Rdy",  "Use",  "Trade", "Deposit", "Drop",
@@ -137,8 +153,8 @@ static bool overloads(cok_adventure *game, cok_character *who, const uint8_t *it
  * "prompt" over Select and Exit; Down or End the next member, Up or Home
  * the one before (wrapping), Select its member, Exit or Escape none.
  * NULL for none; *failed where the run stopped. */
-static cok_character *which_member(cok_adventure *game, const char *prompt, cok_character *to,
-                                   bool *failed)
+cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_character *to,
+                                  bool *failed)
 {
     static const char *const items[] = {"Select", "Exit"};
     cok_party *party = &game->party;
@@ -352,7 +368,7 @@ static bool trade_item(cok_adventure *game, cok_character *character, size_t ind
 {
     queen_full_window(game); /* 177e:1ad1 in the camp */
     bool failed = false;
-    cok_character *to = which_member(game, "Trade with whom?", *last, &failed);
+    cok_character *to = queen_which_member(game, "Trade with whom?", *last, &failed);
     if (failed) return false;
     if (to == NULL) return true;
     *last = to;
@@ -701,7 +717,7 @@ bool queen_view_trade(cok_adventure *game, cok_character *character)
     for (;;) {
         queen_full_window(game);
         bool failed = false;
-        cok_character *to = which_member(game, "trade to?", last_target, &failed);
+        cok_character *to = queen_which_member(game, "trade to?", last_target, &failed);
         if (failed) return false;
         if (to == NULL) return true;
         if (!queen_sheet(game, character)) return false;

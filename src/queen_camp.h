@@ -78,8 +78,8 @@ bool queen_camp_minutes(cok_adventure *game, cok_character *m, unsigned *minutes
 unsigned queen_camp_special_level(unsigned spell);
 
 /* queen_magic.c: the camp's Magic (part 46a). 7070:1671: the Magic menu "Cast Memorize Scribe Display Rest
- * Exit" (Rest left out as the camp's menu leaves it); Memorize (7070:0c33) is queen_magic_memorize; Cast,
- * Scribe and Display stop (46c, 46b). Rest is queen_camp_rest. True where the run went on; *interrupted is
+ * Exit" (Rest left out as the camp's menu leaves it); Memorize (7070:0c33) is queen_magic_memorize; Cast
+ * is queen_cast_menu (46c, queen_cast.c); Scribe and Display stop (46b). Rest is queen_camp_rest. True where the run went on; *interrupted is
  * set where an interrupted rest ends the menu. */
 bool queen_magic_menu(cok_adventure *game, bool *interrupted);
 

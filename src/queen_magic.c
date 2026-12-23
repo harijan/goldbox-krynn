@@ -295,7 +295,7 @@ static const char *const memo_words[MEMO_ITEMS] = {"Cast", "Memorize", "Scribe",
 
 /* 7070:1671: the Magic menu in the camp. Rest is left out where var 0x2b is 1 and 0x2c at least 0x64,
  * as the camp's menu leaves it. Escape and Exit leave it; a filtered key goes to the member's keys.
- * Cast, Scribe and Display stop; Memorize is queen_magic_memorize; Rest is queen_camp_rest. */
+ * Cast is queen_cast_menu (46c); Scribe and Display stop; Memorize is queen_magic_memorize; Rest is queen_camp_rest. */
 bool queen_magic_menu(cok_adventure *game, bool *interrupted)
 {
     cok_ecl *vm = &game->vm;
@@ -328,7 +328,8 @@ bool queen_magic_menu(cok_adventure *game, bool *interrupted)
         cok_adventure_log(game, "choice", text);
         switch (k) {
         case MEMO_ITEM_CAST:
-            return cok_adventure_not_yet(game, "Cast in the adventure's camp", "dqk 7070:0688");
+            if (!queen_cast_menu(game)) return false;
+            break;
         case MEMO_ITEM_MEMORIZE:
             if (!queen_magic_memorize(game)) return false;
             break;

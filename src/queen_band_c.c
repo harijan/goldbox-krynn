@@ -521,17 +521,26 @@ static bool cure_disease(cok_adventure *game, bool *cured)
     return true;
 }
 
-/* 7fd8:0e9f, Heal (0x24). Out of combat the camp's Heal is part 46's: stopped, cited, as queen_healed stops. In combat the
- * first target's cures in order, each with its text: 0xb9 ("is no longer diseased" after its "is Cured"), the cure of
+/* 7fd8:1044, Cure Disease (0x27, 0x6a; part 46c): 7fd8:0dc0 (cure_disease) on the first target, then "is cured" said with no
+ * wait where any was held. Out of combat too (the camp's say is the say's own). */
+static bool cure_disease_spell(cok_adventure *game)
+{
+    bool cured = false;
+    if (!cure_disease(game, &cured)) return false;
+    if (!cured) return true;
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    return cok_arena_say(game, t, "is cured", 10, false);
+}
+
+/* 7fd8:0e9f, Heal (0x24). Out of combat the code is the same (part 46c: the camp's text and the party list are the
+ * say's and the row's own). The first target's cures in order, each with its text: 0xb9 ("is no longer diseased" after its "is Cured"), the cure of
  * disease ("is cured" if any was held), blindness 0x21 ("is no longer blind"), the mind 0x44 ("regains intellect", and the
  * mind scores 1 and 2 recomputed). Then d4 is always drawn, and the hit points are healed to the maximum less d4: nothing
  * when the hit points with d4 already reach it (the sum a word; a target one below its maximum gets 0). "is Healed" whenever
  * 25f7 (148f:25f7, flag 0) reports the heal, even for 0. */
 static bool heal(cok_adventure *game)
 {
-    if (game->vm.mode != 5)
-        return cok_adventure_not_yet(game, "a Heal outside combat (the camp's text and the party list, part 46)",
-                                     "dqk 7fd8:0e9f outside combat");
     const cok_character_layout *L = cok_game_rules(game)->character;
     cok_character *t = queen_first_target(game);
     if (t == NULL) return false;
@@ -893,6 +902,8 @@ queen_spell_fn *queen_band_c_handler(uint8_t id)
 
     /* c6: the cures and the computer-only spells (queen_band_c.c's c6 section) */
     case 0x24: return heal;
+    case 0x27:
+    case 0x6a: return cure_disease_spell;
     case 0x46: return sticks;
     case 0x28: return cause_disease;
     case 0x44: return poison;
