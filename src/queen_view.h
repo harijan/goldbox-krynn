@@ -57,6 +57,9 @@ bool queen_print_window(cok_adventure *game, const char *s, int x1, int y1, int 
 /* The party's list (5e22:023b) with the member `selected` (a record, or
  * NULL for none) in light cyan. */
 void queen_party_list(cok_adventure *game, const uint8_t *selected);
+/* One member's row of the list drawn again (5e22:0065), its name in light cyan where selected. The row is not
+ * cleared first: hit points that lose a digit leave the old first digit standing, as the original's do. */
+void queen_party_row(cok_adventure *game, const uint8_t *c, bool selected);
 /* A question with Yes and No (1bdb:0424), the small picture animating
  * where anim. */
 int queen_ask(cok_adventure *game, const char *prompt, bool anim);

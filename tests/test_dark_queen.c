@@ -442,6 +442,59 @@ static void timer_walk(bool kept_removed)
     cok_adventure_close(&game);
 }
 
+/* 1396:019f in camp (mode 2, the timers' flags set by queen_camp_timers_on), one minute, each member's node running out:
+ * 0x3e (60 minutes again, a hit point back), 0x2b (60 again, strength 10 to 9), 0x2c (10 again, a hit point off), 0x0f (0x1a for
+ * 10 minutes, a point off) and 0xc4 (10 again, the burn). Each is a member of its own; the state is checked, the texts and the
+ * party's list are the flow's (45c's timers). */
+static void test_tails_timers_camp(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's timers not checked");
+        return;
+    }
+    static cok_adventure game;
+    cok_keyboard keys = {no_keys, NULL, NULL, NULL};
+    cok_adventure_hooks hooks = {0};
+    CHECK(cok_adventure_open(&game, R, "DQKAssets", &keys, &hooks));
+    const cok_character_layout *L = R->character;
+    cok_character *c[5];
+    for (unsigned k = 0; k < 5; ++k) {
+        c[k] = calloc(1, sizeof *c[k]);
+        CHECK(c[k] != NULL && cok_party_add(&game.party, R, c[k]));
+        cok_field_set8(L, c[k]->record, COK_FIELD_MAX_HIT_POINTS, 10);
+        cok_field_set8(L, c[k]->record, COK_FIELD_HIT_POINTS, 10);
+        cok_field_set8(L, c[k]->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8_at(L, c[k]->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 10);
+    }
+    cok_field_set8(L, c[0]->record, COK_FIELD_HIT_POINTS, 9);
+    cok_field_set8(L, c[4]->record, COK_FIELD_HIT_POINTS, 9); /* a 1d8 leaves it above 0: the re-add */
+    cok_character_add_effect(c[0], 0x3e, 1, 0x21, true);
+    cok_character_add_effect(c[1], 0x2b, 1, 0x05, true);
+    cok_character_add_effect(c[2], 0x2c, 1, 0x05, true);
+    cok_character_add_effect(c[3], 0x0f, 1, 0x05, true);
+    cok_character_add_effect(c[4], 0xc4, 1, 0xff, true);
+    game.vm.mode = 2;
+    game.vm.seed = 0x3039;
+    /* Without the timers' flags (DS:a260) set, the camp's clock walks no node: the 0x3e is still one minute. */
+    CHECK(queen_pass_time(&game, 1, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c[0], 0x3e)->duration == 1);
+    /* queen_camp_timers_on (the rest's 0d7d memset): every member's flag set, so the walk runs them out. */
+    queen_camp_timers_on(&game);
+    CHECK(queen_pass_time(&game, 1, 1) && game.vm.status == COK_ECL_OK);
+    const cok_effect *e = cok_character_find_effect(c[0], 0x3e);
+    CHECK(e != NULL && e->duration == 60 && e->value == 0x21);
+    CHECK(cok_field_u8(L, c[0]->record, COK_FIELD_HIT_POINTS) == 10);
+    e = cok_character_find_effect(c[1], 0x2b);
+    CHECK(e != NULL && e->duration == 60 && cok_field_u8_at(L, c[1]->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == 9);
+    e = cok_character_find_effect(c[2], 0x2c);
+    CHECK(e != NULL && e->duration == 10 && cok_field_u8(L, c[2]->record, COK_FIELD_HIT_POINTS) == 9);
+    e = cok_character_find_effect(c[3], 0x1a);
+    CHECK(e != NULL && e->duration == 10 && cok_field_u8(L, c[3]->record, COK_FIELD_HIT_POINTS) == 9);
+    e = cok_character_find_effect(c[4], 0xc4);
+    CHECK(e != NULL && e->duration == 10 && cok_field_u8(L, c[4]->record, COK_FIELD_HIT_POINTS) < 9);
+    cok_adventure_close(&game);
+}
+
 static void test_timer_walk(void)
 {
     if (!have_assets()) {
@@ -509,9 +562,12 @@ static void test_round_end(void)
 
     /* The square test (148f:12ab, probe 8's footprint: cok_combat_marks, part 39e's branches in queen_cloud.c): a cloud kind
      * 0x1b, 0x1c or 0x1d, or acid (0x46), runs its branch at the round's end and no longer stops cited at 148f:12ab (what the
-     * branch does outside a battle is this fixture's stop, not the square's: the branches are tested in test_queen_fight.c).
+     * branch does without the arena's pictures is this fixture's stop, not the square's: the branches, and the round's end
+     * over a footprint's acid, are tested in test_queen_fight.c on a whole battle).
      * 0x1d is skipped at the round's end (12f0-12fc). */
     static const uint8_t squares[] = {0x1b, 0x1c, 0x1d, 0x46};
+    uint8_t mode = game.vm.mode;
+    game.vm.mode = 5; /* a round ends in a battle only: 148f:2214 would run its camp's side in another mode */
     for (size_t i = 0; i < sizeof squares / sizeof squares[0]; ++i) {
         k->cells[5][5] = squares[i];
         cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
@@ -523,37 +579,10 @@ static void test_round_end(void)
         game.vm.status = COK_ECL_OK;
         game.vm.abort = false;
     }
+    game.vm.mode = mode;
     k->cells[5][5] = COK_COMBAT_FLOOR;
     cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
     cok_field_set8(L, r, COK_FIELD_STATUS, 0);
-    /* Size 2: acid in the first cell of the footprint, floor in the rest: the acid counts, so its 1d6 is dealt (148f:2214,
-     * which outside a battle stops, cited there). */
-    k->combatant[1].size = 2;
-    CHECK(cok_combat_occupy(k, R));
-    int8_t dx0 = 0, dy0 = 0;
-    bool first = false;
-    for (unsigned j = 0; j < 8 && !first; ++j) {
-        int8_t dx, dy;
-        if (!cok_combat_footprint(R, 2, j, &dx, &dy)) continue;
-        if (!first) {
-            dx0 = dx;
-            dy0 = dy;
-            first = true;
-        }
-        k->cells[5 + dy][5 + dx] = COK_COMBAT_FLOOR;
-    }
-    CHECK(first);
-    k->cells[5 + dy0][5 + dx0] = 0x46;
-    game.error[0] = '\0';
-    bool done3 = false;
-    CHECK(!cok_combat_end_round(&game, &done3) && game.vm.status == COK_ECL_UNPORTED &&
-          strstr(game.error, "148f:2214") != NULL);
-    game.vm.status = COK_ECL_OK;
-    game.vm.abort = false;
-    k->combatant[1].size = 1;
-    CHECK(cok_combat_occupy(k, R));
-    k->cells[5 + dy0][5 + dx0] = COK_COMBAT_FLOOR;
-    k->cells[5][5] = COK_COMBAT_FLOOR;
 
     /* The round's end runs the centring (the arena's map), which this fixture does not build:
      * its two texts are checked through their hooks. "Your Teammate is Dying" is in the bar;
@@ -5431,29 +5460,29 @@ static void test_rest_menu(void)
     script.at = 0;
     script.once = false;
     script.pending = false;
-    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, true, &interrupted, true) && !interrupted);
     CHECK(menu_game.rest[3] == 1 && menu_game.rest[2] == 0 && menu_game.rest[1] == 0);
     /* Hours: add 24 and the day is carried (the moons turn, which the rest does not check). */
     char hours[64];
     snprintf(hours, sizeof hours, "H%sE", "AAAAAAAAAAAAAAAAAAAAAAAA"); /* 24 adds */
     script.keys = hours;
     script.at = 0;
-    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, true, &interrupted, true) && !interrupted);
     CHECK(menu_game.rest[4] == 1 && menu_game.rest[3] == 1);
     /* Days: Subtract takes a day; Left (~K) and Escape do nothing; Up (~H) adds a minute. */
     script.keys = "DS~K\x1b";
     script.at = 0;
-    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, true, &interrupted, true) && !interrupted);
     CHECK(menu_game.rest[4] == 0 && menu_game.rest[3] == 1);
     /* Up (~H) is Add: two of them are ten minutes, which carry to one tens of minutes. */
     script.keys = "M~H~HE";
     script.at = 0;
-    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, true, &interrupted, true) && !interrupted);
     CHECK(menu_game.rest[3] == 1 && menu_game.rest[2] == 1 && menu_game.rest[1] == 0);
     /* Down (~P) is Subtract: five minutes borrow the tens. */
     script.keys = "M~PE";
     script.at = 0;
-    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, true, &interrupted, true) && !interrupted);
     CHECK(menu_game.rest[3] == 1 && menu_game.rest[2] == 0 && menu_game.rest[1] == 5);
     menu_close();
 }
@@ -5491,7 +5520,7 @@ static void test_rest_five_minutes(void)
     menu_game.rest[1] = 5;
     uint32_t seed = menu_game.vm.seed;
     bool interrupted = true;
-    CHECK(queen_rest(&menu_game, false, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
     CHECK(cok_ecl_load_var(&menu_game.vm, 6) == 8);
     CHECK(menu_game.heal_ticks == 1 && menu_game.rest_ticks == 1);
     CHECK(menu_game.vm.seed == seed);
@@ -5514,7 +5543,7 @@ static void test_rest_day(void)
     uint32_t seed = menu_game.vm.seed, want = seed;
     cok_tp_random(&want, 1000);
     bool interrupted = true;
-    CHECK(queen_rest(&menu_game, false, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
     CHECK(cok_field_u8(R->character, menu_c->record, COK_FIELD_HIT_POINTS) == 2);
     CHECK(menu_game.heal_ticks == 0);
     CHECK(menu_game.vm.seed == want);
@@ -5537,7 +5566,7 @@ static void test_rest_interrupted(void)
     cok_tp_random(&want, 100);   /* the encounter's d100 */
     cok_tp_random(&want, 1000);  /* the speed's wait */
     bool interrupted = false;
-    CHECK(queen_rest(&menu_game, false, &interrupted) && interrupted);
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && interrupted);
     CHECK(!menu_game.resting);
     CHECK(menu_game.rest[1] == 5);
     CHECK(menu_game.vm.seed == want);
@@ -5550,7 +5579,7 @@ static void test_rest_interrupted(void)
     cok_ecl_store(&menu_game.vm, 0x2c, (uint16_t)roll);
     menu_game.rest[1] = 10;
     interrupted = false;
-    CHECK(queen_rest(&menu_game, false, &interrupted) && interrupted);
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && interrupted);
     CHECK(menu_game.rest[1] == 5 && !menu_game.resting);
 
     rest_open();
@@ -5558,7 +5587,7 @@ static void test_rest_interrupted(void)
     cok_ecl_store(&menu_game.vm, 0x2c, 0);
     menu_game.rest[1] = 10;
     interrupted = true;
-    CHECK(queen_rest(&menu_game, false, &interrupted) && !interrupted); /* two ticks, no roll */
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted); /* two ticks, no roll */
     CHECK(memcmp(menu_game.rest, (uint16_t[7]){0}, sizeof menu_game.rest) == 0 && !menu_game.resting);
     menu_close();
 }
@@ -5579,7 +5608,7 @@ static void test_rest_stop(void)
     script.pending = true;
     script.wait_at = 1;
     menu_game.rest[1] = 10;
-    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, true, &interrupted, true) && !interrupted);
     CHECK(memcmp(menu_game.rest, (uint16_t[7]){0}, sizeof menu_game.rest) == 0);
     CHECK(!menu_game.resting);
 
@@ -5589,7 +5618,7 @@ static void test_rest_stop(void)
     script.pending = true;
     script.wait_at = 1;
     menu_game.rest[1] = 10;
-    CHECK(queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, true, &interrupted, true) && !interrupted);
     CHECK(menu_game.rest[1] == 10 && !menu_game.resting);
     script.once = false;
     script.pending = false;
@@ -5622,13 +5651,13 @@ static void test_rest_messages(void)
     menu_game.heal_ticks = 0x11f;
     menu_game.rest[1] = 5;
     queen_camp_clear(&menu_game, 1, 0x11, 0x26, 0x16);
-    CHECK(queen_rest(&menu_game, false, &interrupted) && !interrupted);
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
     CHECK(rest_seen_healed && !rest_seen_interrupted && menu_game.heal_ticks == 0);
     cok_ecl_store(&menu_game.vm, 0x2b, 1);
     cok_ecl_store(&menu_game.vm, 0x2c, 100);
     rest_seen_healed = false;
     menu_game.rest[1] = 5;
-    CHECK(queen_rest(&menu_game, false, &interrupted) && interrupted);
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && interrupted);
     CHECK(rest_seen_interrupted && !rest_seen_healed);
     delay_probe = NULL;
     menu_close();
@@ -5654,7 +5683,7 @@ static void test_rest_moons(void)
         script.keys = keys;
         script.at = 0;
         bool interrupted;
-        CHECK(queen_rest(&menu_game, true, &interrupted));
+        CHECK(queen_rest(&menu_game, true, &interrupted, true));
         for (unsigned i = 0; i < 6; ++i)
             CHECK(cok_ecl_load_var(&menu_game.vm, (uint16_t)(0x1fa + i)) ==
                   (hours == 24 ? after : before)[i]);
@@ -5673,8 +5702,521 @@ static void test_rest_learn_ticks(void)
     rest_open();
     memset(menu_game.learn_ticks, 9, sizeof menu_game.learn_ticks);
     bool interrupted;
-    CHECK(queen_rest(&menu_game, false, &interrupted));
+    CHECK(queen_rest(&menu_game, false, &interrupted, true));
     CHECK(menu_game.learn_ticks[0] == 0 && menu_game.learn_ticks[1] == 9);
+    menu_close();
+}
+
+/* Part 45b: learning at rest (queen_camp.c's study routines: 1396:0c2c, 0cda, 089b, 0995, 442e, 0f69) in the
+ * menu harness, CINDER the member (the camp's mode 2). Every learning message is a speed wait, so the probe
+ * (delay_probe) records the tick the rest is at (heal_ticks counts the five-minute ticks), the memorised marks
+ * and the scroll marks still on the party when the message is said. */
+struct study_seen {
+    unsigned tick, memorised, scroll;
+};
+static struct study_seen study_log[8];
+static unsigned study_logged;
+
+static void study_probe(void)
+{
+    if (study_logged >= 8) return;
+    struct study_seen *s = &study_log[study_logged++];
+    s->tick = menu_game.heal_ticks;
+    s->memorised = s->scroll = 0;
+    for (size_t i = 0; i < menu_game.party.count; ++i) {
+        cok_character *m = menu_game.party.members[i];
+        for (size_t k = 0; k < 0x89; ++k)
+            if ((m->record[0xce + k] & 0x80) != 0) ++s->memorised;
+        for (size_t n = 0; n < m->item_count; ++n)
+            for (size_t j = 0x36; j <= 0x38; ++j)
+                if (m->items[n][j] > 0x80) ++s->scroll;
+    }
+}
+
+static void study_begin(void)
+{
+    study_logged = 0;
+    memset(study_log, 0, sizeof study_log);
+    delay_probe = study_probe;
+}
+
+/* The rest's state as rest_open leaves it, without reopening the game (which would free the items a test
+ * has set). */
+static void study_reset(void)
+{
+    memset(menu_game.rest, 0, sizeof menu_game.rest);
+    menu_game.heal_ticks = 0;
+    menu_game.rest_ticks = 0;
+    menu_game.resting = false;
+    memset(menu_game.learn_ticks, 0, sizeof menu_game.learn_ticks);
+    cok_ecl_store(&menu_game.vm, 0x2b, 0);
+    cok_ecl_store(&menu_game.vm, 0x2c, 0);
+}
+
+/* The first spell of a table level (the spell table's byte at +2, as test_rest_minutes reads it). */
+static unsigned study_spell_of_level(unsigned level)
+{
+    for (unsigned id = 1; id < 0x8c; ++id)
+        if (cok_data_held(R->data, 0x27e9 + (long)id * 0x16 + 2) == level) return id;
+    return 0;
+}
+
+/* A scroll item (kind 0x27) with count 0x64 + left and its three spell bytes. */
+static void study_scroll(uint8_t item[COK_ITEM_SIZE], unsigned left, uint8_t a, uint8_t b, uint8_t c)
+{
+    memset(item, 0, COK_ITEM_SIZE);
+    item[0x28] = 0x27;
+    item[0x29] = (uint8_t)(0x64 + left);
+    item[0x36] = a;
+    item[0x37] = b;
+    item[0x38] = c;
+}
+
+/* Learning with the table's levels: a member with two first-level marks and four study hours: nothing until
+ * tick 48 (the fourth hour ends and the timer starts at 3), the first learned at 51, the second at 54, the
+ * timer then 0 and nothing more (the rest's 57 ticks). */
+static void test_study_timer(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; learning at rest not checked");
+        return;
+    }
+    rest_open();
+    uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+    size_t saved_count = menu_c->item_count;
+    menu_c->items = NULL; /* no scrolls: the memorised spells only */
+    menu_c->item_count = 0;
+    uint8_t *c = menu_c->record;
+    unsigned one = study_spell_of_level(1);
+    CHECK(one != 0);
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = c[0xcf] = (uint8_t)(0x80 | one);
+    c[0x86] = 4;
+    menu_game.rest[3] = 4;
+    menu_game.rest[2] = 4;
+    menu_game.rest[1] = 5; /* 4:45, 57 ticks */
+    study_begin();
+    bool interrupted = true;
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(study_logged == 2);
+    CHECK(study_log[0].tick == 51 && study_log[0].memorised == 1);
+    CHECK(study_log[1].tick == 54 && study_log[1].memorised == 0);
+    CHECK(c[0x86] == 0 && menu_game.learn_ticks[0] == 0 && menu_game.heal_ticks == 57);
+    CHECK(c[0xce] == one && c[0xcf] == one);
+    delay_probe = NULL;
+    menu_c->items = saved;
+    menu_c->item_count = saved_count;
+    menu_close();
+}
+
+/* A special spell (0x39: the table's level, else 4 by 1396:0f69) learned 3 ticks a level after tick 48: 60 with
+ * level 4. A third-level spell with six hours: tick 72 + 9 = 81. */
+static void test_study_levels(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; learning at rest's levels not checked");
+        return;
+    }
+    rest_open();
+    uint8_t *c = menu_c->record;
+    unsigned table39 = cok_data_held(R->data, 0x27e9 + 0x39L * 0x16 + 2);
+    unsigned want39 = table39 != 0 ? table39 : 4;
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = 0x80 | 0x39;
+    c[0x86] = 4;
+    menu_game.rest[3] = 6; /* 72 ticks */
+    study_begin();
+    bool interrupted = true;
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(study_logged == 1 && study_log[0].tick == 48 + 3 * want39 && study_log[0].memorised == 0);
+    CHECK(c[0xce] == 0x39);
+    delay_probe = NULL;
+
+    rest_open();
+    c = menu_c->record;
+    unsigned three = study_spell_of_level(3);
+    CHECK(three != 0);
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = 0x80 | (uint8_t)three;
+    c[0x86] = 6;
+    menu_game.rest[3] = 6;
+    menu_game.rest[2] = 4;
+    menu_game.rest[1] = 5; /* 6:45, 81 ticks */
+    study_begin();
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(study_logged == 1 && study_log[0].tick == 81 && study_log[0].memorised == 0);
+    CHECK(c[0xce] == three);
+    delay_probe = NULL;
+    menu_close();
+}
+
+/* A scroll's spell and a memorised one, both first level, four hours: the scroll first (tick 51, its spell
+ * scribed and its known bit set; the scroll's count 0x65 goes to 0x64 and the item stays), then the memorised
+ * one (tick 54, "has memorized"). */
+static void test_study_scroll_first(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; learning from a scroll not checked");
+        return;
+    }
+    rest_open();
+    uint8_t *c = menu_c->record;
+    const cok_character_layout *L = R->character;
+    unsigned one = study_spell_of_level(1);
+    uint8_t items[1][COK_ITEM_SIZE];
+    study_scroll(items[0], 1, (uint8_t)(0x80 | one), 0, 0);
+    uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+    size_t saved_count = menu_c->item_count;
+    menu_c->items = items;
+    menu_c->item_count = 1;
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = (uint8_t)(0x80 | one);
+    c[0x86] = 4;
+    menu_game.rest[3] = 4;
+    menu_game.rest[2] = 4;
+    menu_game.rest[1] = 5; /* 57 ticks */
+    study_begin();
+    bool interrupted = true;
+    size_t known = cok_field_offset(L, COK_FIELD_KNOWN_SPELL_BITS) + (one - 1) / 8;
+    CHECK(cok_field_offset(L, COK_FIELD_KNOWN_SPELL_BITS) == 0x157);
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(study_logged == 2);
+    CHECK(study_log[0].tick == 51 && study_log[0].memorised == 1 && study_log[0].scroll == 0);
+    CHECK(study_log[1].tick == 54 && study_log[1].memorised == 0 && study_log[1].scroll == 0);
+    CHECK((c[known] & (1u << ((one - 1) % 8))) != 0);
+    CHECK(menu_c->item_count == 1 && items[0][0x29] == 0x64 && items[0][0x36] == 0);
+    delay_probe = NULL;
+    menu_c->items = saved;
+    menu_c->item_count = saved_count;
+    menu_close();
+}
+
+/* The measured scribing (the original, DOSBox-X): a scroll with spell 30 marked in its third byte and
+ * 31 in the known bits (+0x15a) becomes 63 at tick 54 (48 + 2 * 3: the spell's level 2), with one draw of
+ * RandSeed (the message's wait); the rest is 4:30. The scroll's count 0x66 goes to 0x65 and the item stays. */
+static void test_study_scribe_measured(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the measured scribing not checked");
+        return;
+    }
+    rest_open();
+    uint8_t *c = menu_c->record;
+    static const uint8_t snippet[17] = {0x27, 0x66, 0x27, 0x89, 0x01, 0x00, 0xb8, 0x0b, 0x01,
+                                        0x00, 0x00, 0x20, 0x00, 0x00, 0x0b, 0x9e, 0x20};
+    uint8_t items[1][COK_ITEM_SIZE];
+    memset(items, 0, sizeof items);
+    memcpy(items[0] + 0x28, snippet, sizeof snippet); /* the item's +0x28 on */
+    uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+    size_t saved_count = menu_c->item_count;
+    menu_c->items = items;
+    menu_c->item_count = 1;
+    memset(c + 0xce, 0, 0x89);
+    c[0x86] = 4;
+    c[0x15a] = 31;
+    menu_game.rest[3] = 4;
+    menu_game.rest[2] = 3; /* 4:30, 54 ticks */
+    study_begin();
+    uint32_t want = menu_game.vm.seed;
+    cok_tp_random(&want, 1000);
+    bool interrupted = true;
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(study_logged == 1 && study_log[0].tick == 54 && study_log[0].scroll == 0);
+    CHECK(c[0x15a] == 63);
+    CHECK(items[0][0x37] == 0 && items[0][0x29] == 0x65 && menu_c->item_count == 1);
+    CHECK(menu_game.vm.seed == want);
+    delay_probe = NULL;
+    menu_c->items = saved;
+    menu_c->item_count = saved_count;
+    menu_close();
+}
+
+/* An inactive member (+0x18b 0) learns nothing from memory (089b) but scribes from a scroll (0995 does not
+ * test it): the scroll's spell at 51, the memorised mark left, and no timer after. */
+static void test_study_inactive(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the inactive member's learning not checked");
+        return;
+    }
+    rest_open();
+    uint8_t *c = menu_c->record;
+    unsigned one = study_spell_of_level(1);
+    uint8_t items[1][COK_ITEM_SIZE];
+    study_scroll(items[0], 1, (uint8_t)(0x80 | one), 0, 0);
+    uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+    size_t saved_count = menu_c->item_count;
+    menu_c->items = items;
+    menu_c->item_count = 1;
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = (uint8_t)(0x80 | one);
+    cok_field_set8(R->character, c, COK_FIELD_ACTIVE, 0);
+    c[0x86] = 4;
+    menu_game.rest[3] = 4;
+    menu_game.rest[2] = 4;
+    menu_game.rest[1] = 5;
+    study_begin();
+    bool interrupted = true;
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(study_logged == 1 && study_log[0].tick == 51 && study_log[0].memorised == 1 &&
+          study_log[0].scroll == 0);
+    CHECK(c[0xce] == (0x80 | one) && menu_game.learn_ticks[0] == 0);
+    delay_probe = NULL;
+    cok_field_set8(R->character, c, COK_FIELD_ACTIVE, 1);
+    menu_c->items = saved;
+    menu_c->item_count = saved_count;
+    menu_close();
+}
+
+/* The walk: a scroll used up (count 0x64, one spell: 0x63, removed) and a second marked scroll: the walk ends
+ * with the removed one (its next pointer is nil, 177e:148c), so the second is not found and the timer stays 0.
+ * A bit 7 alone (0x80) in a scroll is no spell. A bundle with count 0 is passed over; with contents it stops
+ * (1396:09e2). */
+static void test_study_walk(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the study walk not checked");
+        return;
+    }
+    rest_open();
+    uint8_t *c = menu_c->record;
+    unsigned one = study_spell_of_level(1), two = study_spell_of_level(2);
+    CHECK(one != 0 && two != 0);
+    uint8_t items[2][COK_ITEM_SIZE];
+    study_scroll(items[0], 0, (uint8_t)(0x80 | one), 0, 0);
+    study_scroll(items[1], 1, (uint8_t)(0x80 | two), 0, 0);
+    uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+    size_t saved_count = menu_c->item_count;
+    menu_c->items = items;
+    menu_c->item_count = 2;
+    memset(c + 0xce, 0, 0x89);
+    menu_game.rest[1] = 5; /* one tick: the study hours are 0, so the walk runs at once */
+    study_begin();
+    bool interrupted = true;
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(study_logged == 1 && study_log[0].tick == 1 && study_log[0].scroll == 1);
+    CHECK(menu_c->item_count == 1 && items[0][0x36] == (0x80 | two));
+    CHECK(menu_game.learn_ticks[0] == 0);
+    delay_probe = NULL;
+
+    /* A bit 7 alone: no spell, nothing scribed, the item kept. */
+    study_reset();
+    study_scroll(items[0], 1, 0x80, 0, 0);
+    menu_c->items = items;
+    menu_c->item_count = 1;
+    menu_game.rest[1] = 5;
+    study_begin();
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(study_logged == 0 && items[0][0x36] == 0x80 && menu_c->item_count == 1);
+    CHECK(menu_game.learn_ticks[0] == 0);
+    delay_probe = NULL;
+
+    /* A bundle with no contents is passed over; with contents it stops (09e2). */
+    uint8_t bundle[1][COK_ITEM_SIZE];
+    memset(bundle, 0, sizeof bundle);
+    bundle[0][0x28] = 0x49;
+    menu_c->items = bundle;
+    menu_c->item_count = 1;
+    study_reset();
+    bundle[0][0x35] = 0;
+    menu_game.rest[1] = 5;
+    CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    study_reset();
+    bundle[0][0x35] = 1;
+    menu_game.rest[1] = 5;
+    CHECK(!queen_rest(&menu_game, false, &interrupted, true));
+    CHECK(menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "09e2") != NULL);
+    CHECK(!menu_game.resting);
+    menu_c->items = saved;
+    menu_c->item_count = saved_count;
+    menu_close();
+}
+
+/* Scrolls and the walk after a use-up, each case as measured in the original (DOSBox-X, the marks written into
+ * the items while the camp's menu waited, variable 0x2b 0): 0x0b and 0x81 are of level 1, 0x9e and 0x96 of
+ * level 2. The ticks are the ones each spell is said at. */
+static void test_study_scrolls_measured(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the measured scrolls not checked");
+        return;
+    }
+    static const struct {
+        uint8_t kind;         /* +0x28: 0x27 or 0x28 */
+        uint8_t scroll[2][4]; /* the count (+0x29) and the three spells; a count of 0: no such scroll */
+        uint8_t memorised;
+        unsigned said, tick[3];
+        size_t left;       /* the scrolls left */
+        uint8_t last[4];   /* the last of them after the rest */
+    } cases[] = {
+        /* Two equal marks on a scroll that stays: the last goes, and nothing more is found on it. */
+        {0x27, {{0x65, 0x8b, 0x8b, 0}}, 0, 2, {51, 52}, 0, {0}},
+        /* A scroll removed, then a marked one: scribed a tick later, not 3 ticks a level. */
+        {0x27, {{0x64, 0x8b, 0, 0}, {0x65, 0x9e, 0, 0}}, 0, 2, {51, 52}, 1, {0x64, 0, 0, 0}},
+        /* The same with a memorised mark: its level sets the timer, but the scroll goes first. */
+        {0x27, {{0x64, 0x8b, 0, 0}, {0x65, 0x9e, 0, 0}}, 0x81, 3, {51, 54, 57}, 1, {0x64, 0, 0, 0}},
+        /* Two equal marks on a scroll that goes: the used byte is 0 in the freed record too. */
+        {0x27, {{0x64, 0x8b, 0x8b, 0}}, 0x96, 2, {51, 57}, 0, {0}},
+        /* Two marks on an item of kind 0x28 and a memorised one: the scroll's level sets the timer. */
+        {0x28, {{0x65, 0x8b, 0x9e, 0}}, 0x81, 3, {51, 57, 60}, 0, {0}},
+    };
+    for (size_t n = 0; n < sizeof cases / sizeof *cases; ++n) {
+        rest_open();
+        uint8_t *c = menu_c->record;
+        uint8_t items[2][COK_ITEM_SIZE];
+        size_t held = 0;
+        for (size_t k = 0; k < 2; ++k) {
+            const uint8_t *s = cases[n].scroll[k];
+            if (s[0] == 0) continue;
+            study_scroll(items[held], (unsigned)(s[0] - 0x64), s[1], s[2], s[3]);
+            items[held++][0x28] = cases[n].kind;
+        }
+        uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+        size_t saved_count = menu_c->item_count;
+        menu_c->items = items;
+        menu_c->item_count = held;
+        memset(c + 0xce, 0, 0x89);
+        c[0xce] = cases[n].memorised;
+        c[0x86] = 4;
+        menu_game.rest[3] = 5; /* 60 ticks */
+        study_begin();
+        bool interrupted = true;
+        CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+        CHECK(study_logged == cases[n].said);
+        for (unsigned k = 0; k < study_logged && k < 3; ++k) CHECK(study_log[k].tick == cases[n].tick[k]);
+        CHECK(menu_c->item_count == cases[n].left);
+        if (menu_c->item_count != 0) {
+            const uint8_t *item = items[menu_c->item_count - 1];
+            CHECK(item[0x29] == cases[n].last[0] && memcmp(item + 0x36, cases[n].last + 1, 3) == 0);
+        }
+        CHECK(c[0xce] == (cases[n].memorised & 0x7f));
+        delay_probe = NULL;
+        menu_c->items = saved;
+        menu_c->item_count = saved_count;
+        menu_close();
+    }
+}
+
+/* A mark with no spell (0x80) in the memorised bytes: 089b takes it (it tests bit 7 alone) and would read
+ * the name of spell 0, which has none: the run stops as undefined, and reads nothing outside a table. */
+static void test_study_mark_alone(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the mark alone not checked");
+        return;
+    }
+    rest_open();
+    uint8_t *c = menu_c->record;
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = 0x80;
+    c[0x86] = 0;
+    menu_game.rest[1] = 5;
+    bool interrupted = true;
+    CHECK(!queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(menu_game.vm.status == COK_ECL_UNDEFINED && strstr(menu_game.error, "7fd8:45d7") != NULL);
+    CHECK(!menu_game.resting);
+    menu_close();
+}
+
+/* 442e: a scroll's last matching spell byte goes; the count goes down; below 0x64 the item is removed. Three
+ * spells with count 0x66: the second (6) goes at 0x65, the first (5) at 0x64, the third (7) at 0x63 and the item
+ * is removed. Two equal spells: the last goes. */
+static void test_study_use_up(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the scroll use-up not checked");
+        return;
+    }
+    rest_open();
+    uint8_t items[2][COK_ITEM_SIZE];
+    study_scroll(items[0], 2, 5, 6, 7);
+    study_scroll(items[1], 1, 4, 4, 0);
+    uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+    size_t saved_count = menu_c->item_count;
+    menu_c->items = items;
+    menu_c->item_count = 2;
+    bool removed = true;
+    CHECK(queen_scroll_use_up(&menu_game, menu_c, 0, 6, &removed) && !removed);
+    CHECK(items[0][0x37] == 0 && items[0][0x36] == 5 && items[0][0x38] == 7 && items[0][0x29] == 0x65);
+    CHECK(queen_scroll_use_up(&menu_game, menu_c, 0, 5, &removed) && !removed);
+    CHECK(items[0][0x36] == 0 && items[0][0x29] == 0x64);
+    CHECK(queen_scroll_use_up(&menu_game, menu_c, 0, 7, &removed) && removed);
+    CHECK(menu_c->item_count == 1);
+    /* Now the second scroll, 4, 4, 0 with count 0x65: the last of the two 4s goes, the count 0x64, kept. */
+    CHECK(queen_scroll_use_up(&menu_game, menu_c, 0, 4, &removed) && !removed);
+    CHECK(items[0][0x36] == 4 && items[0][0x37] == 0 && items[0][0x29] == 0x64);
+    menu_c->items = saved;
+    menu_c->item_count = saved_count;
+    menu_close();
+}
+
+/* b7fb (a Fix rest, learn false): nothing is learned, the marks stay, and the timers are 0 after. */
+static void test_study_no_learning(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the rest with no learning not checked");
+        return;
+    }
+    rest_open();
+    uint8_t *c = menu_c->record;
+    unsigned one = study_spell_of_level(1);
+    uint8_t items[1][COK_ITEM_SIZE];
+    study_scroll(items[0], 1, (uint8_t)(0x80 | one), 0, 0);
+    uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+    size_t saved_count = menu_c->item_count;
+    menu_c->items = items;
+    menu_c->item_count = 1;
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = (uint8_t)(0x80 | one);
+    c[0x86] = 4;
+    memset(menu_game.learn_ticks, 9, sizeof menu_game.learn_ticks);
+    menu_game.rest[3] = 4;
+    menu_game.rest[2] = 4;
+    menu_game.rest[1] = 5;
+    study_begin();
+    bool interrupted = true;
+    CHECK(queen_rest(&menu_game, false, &interrupted, false) && !interrupted);
+    CHECK(study_logged == 0 && c[0xce] == (0x80 | one) && items[0][0x36] == (0x80 | one));
+    CHECK(menu_game.learn_ticks[0] == 0);
+    delay_probe = NULL;
+    menu_c->items = saved;
+    menu_c->item_count = saved_count;
+    menu_close();
+}
+
+/* The camp's rest runs as long as the longest member's study (queen_camp_rest): CINDER with a first-level
+ * mark (4:15) and a second member with a third-level one (6:45): 81 ticks. Her mark goes at 51, the second's
+ * at 81. */
+static void test_study_longest(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the longest study not checked");
+        return;
+    }
+    rest_open();
+    cok_character *second = calloc(1, sizeof *second);
+    CHECK(second != NULL);
+    memcpy(second->record, menu_c->record, sizeof second->record);
+    second->combat = NULL;
+    CHECK(cok_party_add(&menu_game.party, R, second));
+    CHECK(menu_game.party.count == 2);
+    uint8_t *a = menu_c->record, *b = second->record;
+    unsigned one = study_spell_of_level(1), three = study_spell_of_level(3);
+    memset(a + 0xce, 0, 0x89);
+    memset(b + 0xce, 0, 0x89);
+    a[0xce] = (uint8_t)(0x80 | one);
+    b[0xce] = (uint8_t)(0x80 | three);
+    script.keys = "R";
+    script.at = 0;
+    script.pending = false;
+    study_begin();
+    bool interrupted = true;
+    CHECK(queen_camp_rest(&menu_game, &interrupted) && !interrupted);
+    CHECK(study_logged == 2 && study_log[0].tick == 51 && study_log[0].memorised == 1);
+    CHECK(study_log[1].tick == 81 && study_log[1].memorised == 0);
+    CHECK(menu_game.heal_ticks == 81);
+    delay_probe = NULL;
+    script.keys = "";
     menu_close();
 }
 
@@ -5711,7 +6253,7 @@ static void test_rest_picture(void)
     menu_game.rest[1] = 10;
     rest_reads = rest_animated = 0;
     bool interrupted;
-    CHECK(queen_rest(&menu_game, true, &interrupted));
+    CHECK(queen_rest(&menu_game, true, &interrupted, true));
     CHECK(rest_reads == 3 && rest_animated == 0);
     script.look = NULL;
     script.pending = false;
@@ -5759,7 +6301,7 @@ static void test_rest_keys_out(void)
     script.wait_at = 1;
     menu_game.rest[1] = 10;
     bool interrupted = true;
-    CHECK(!queen_rest(&menu_game, true, &interrupted) && !interrupted);
+    CHECK(!queen_rest(&menu_game, true, &interrupted, true) && !interrupted);
     CHECK(!menu_game.resting);
     script.pending = false;
     script.wait_at = 0;
@@ -6235,6 +6777,73 @@ static void test_memo_list(void)
     menu_close();
 }
 
+/* The pixels of the cell at column x, row row. */
+static void tails_cell(const cok_adventure *game, int x, int row, uint8_t out[64])
+{
+    for (size_t y = 0; y < 8; ++y)
+        memcpy(out + 8 * y, game->screen.pixels + (8 * (size_t)row + y) * 320 + 8 * (size_t)x, 8);
+}
+
+/* 5e22:0065: a member's row drawn again is not cleared first, so hit points that lose a digit leave the old first digit
+ * standing until the whole list is drawn (measured: 10 to 9 shows "19"); its name is light cyan only where the call says
+ * selected: a poison's point (78e4:0920) and a heal (177e:187a) say so for the selected member, 0xc4's (1396:02ff) never
+ * does (measured: the selected member's name goes grey). A list key (5e22:067c) draws the two members' rows the same way. */
+static void test_tails_party_row(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the party's rows not checked");
+        return;
+    }
+    static cok_adventure game;
+    cok_keyboard keys = {no_keys, NULL, NULL, NULL};
+    cok_adventure_hooks hooks = {0};
+    CHECK(cok_adventure_open(&game, R, "DQKAssets", &keys, &hooks));
+    const cok_character_layout *L = R->character;
+    cok_character *c[2];
+    for (unsigned k = 0; k < 2; ++k) {
+        c[k] = calloc(1, sizeof *c[k]);
+        CHECK(c[k] != NULL && cok_party_add(&game.party, R, c[k]));
+        memcpy(c[k]->record + 0x68, "MEMBER", 6);
+        cok_field_set8(L, c[k]->record, COK_FIELD_MAX_HIT_POINTS, 50);
+        cok_field_set8(L, c[k]->record, COK_FIELD_HIT_POINTS, 10);
+        cok_field_set8(L, c[k]->record, COK_FIELD_ACTIVE, 1);
+    }
+    game.vm.mode = 2;
+    game.vm.character = c[0]->record;
+    cok_adventure_party(&game);
+    CHECK(row_has(&game, 0x11, 0x16, 4, 0x0b) && row_has(&game, 0x11, 0x16, 5, 0x07));
+    CHECK(row_has(&game, 0x25, 0x25, 4, 0x0b) && row_has(&game, 0x26, 0x26, 4, 0x0b));
+    /* The wasting's point (0x2c): 10 to 9, the tens' digit left, the selected member's name still light cyan. */
+    uint8_t zero[64], unit[64];
+    tails_cell(&game, 0x26, 4, zero);
+    cok_character_add_effect(c[0], 0x2c, 1, 0x05, true);
+    queen_camp_timers_on(&game);
+    CHECK(queen_pass_time(&game, 1, 1) && cok_field_u8(L, c[0]->record, COK_FIELD_HIT_POINTS) == 9);
+    CHECK(row_has(&game, 0x25, 0x25, 4, 0x0b) && row_has(&game, 0x11, 0x16, 4, 0x0b));
+    tails_cell(&game, 0x26, 4, unit);
+    CHECK(memcmp(zero, unit, sizeof unit) != 0); /* the 9 over the 0 */
+    /* Down: both rows, the digit left still; the list drawn whole clears it. */
+    queen_member_key(&game, 0x84);
+    CHECK(game.vm.character == c[1]->record);
+    CHECK(row_has(&game, 0x11, 0x16, 4, 0x07) && !row_has(&game, 0x11, 0x16, 4, 0x0b));
+    CHECK(row_has(&game, 0x11, 0x16, 5, 0x0b) && row_has(&game, 0x25, 0x25, 4, 0x0b));
+    cok_adventure_party(&game);
+    CHECK(!row_has(&game, 0x25, 0x25, 4, 0x0b) && row_has(&game, 0x26, 0x26, 4, 0x0b));
+    /* The green fire (0xc4) on the selected member: its name in its own colour. */
+    CHECK(cok_effects_remove(&game.effects, c[0], NULL, 0x2c));
+    cok_field_set8(L, c[1]->record, COK_FIELD_HIT_POINTS, 40);
+    cok_character_add_effect(c[1], 0xc4, 1, 0xff, true);
+    queen_camp_timers_on(&game);
+    CHECK(queen_pass_time(&game, 1, 1) && cok_field_u8(L, c[1]->record, COK_FIELD_HIT_POINTS) < 40);
+    CHECK(row_has(&game, 0x11, 0x16, 5, 0x07) && !row_has(&game, 0x11, 0x16, 5, 0x0b));
+    /* A heal on the selected member (177e:187a): light cyan again. */
+    CHECK(queen_healed(&game, c[1]) && row_has(&game, 0x11, 0x16, 5, 0x0b));
+    /* "Goes Down" is cleared after its wait (148f:2523's 177e:1665). */
+    CHECK(queen_cast_damage(&game, c[1], 45, 0, false) && cok_field_u8(L, c[1]->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(rest_window_blank(&game, 18, 22));
+    cok_adventure_close(&game);
+}
+
 int main(void)
 {
     test_wilderness();
@@ -6258,6 +6867,8 @@ int main(void)
     test_round_end();
     test_auto_seed_line();
     test_timer_walk();
+    test_tails_timers_camp();
+    test_tails_party_row();
     test_command_menu_items();
     test_command_turn();
     test_command_menu_text();
@@ -6319,6 +6930,18 @@ int main(void)
     test_rest_messages();
     test_rest_moons();
     test_rest_learn_ticks();
+    /* Part 45b: learning at rest. */
+    test_study_timer();
+    test_study_levels();
+    test_study_scroll_first();
+    test_study_scribe_measured();
+    test_study_inactive();
+    test_study_walk();
+    test_study_scrolls_measured();
+    test_study_mark_alone();
+    test_study_use_up();
+    test_study_no_learning();
+    test_study_longest();
     test_rest_picture();
     test_rest_encamp_entry();
     test_rest_keys_out();

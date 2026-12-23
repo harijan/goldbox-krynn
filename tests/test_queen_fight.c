@@ -1928,6 +1928,19 @@ static void test_qsquare_round_end(void)
     game.vm.seed = qsquare_seed(20);
     CHECK(queen_square(&game, m, false, true) && game.vm.status == COK_ECL_OK);
     CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100 && game.effects.rolls.damage_type == 0x88);
+    /* The whole round's end (5045:0f6c, cok_combat_end_round) in the battle: acid in the first cell of a size 2 footprint,
+     * floor in the rest, counts: its 1d6 is said and dealt. */
+    qsquare_fresh();
+    m = qsquare_member(10, 10, 2);
+    int8_t dx = 0, dy = 0;
+    unsigned probe = 0;
+    while (probe < 8 && !cok_combat_footprint(R, 2, probe, &dx, &dy)) ++probe;
+    CHECK(probe < 8);
+    game.combat.cells[10 + dy][10 + dx] = 0x46;
+    game.vm.seed = qsquare_seed(20);
+    bool done = false;
+    CHECK(game.vm.mode == 5 && cok_combat_end_round(&game, &done) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) < 100 && LOGGED("from Acid"));
     qsquare_fresh();
 }
 
@@ -4691,10 +4704,80 @@ static void clear_effect(cok_character *c, uint8_t id)
     game.effects.rolls.curing = 0;
 }
 
+/* Whether the draws of a wait are the text's: DS:ae65 (the slow text) is set, one random(1000) a character. The probe is the
+ * window's text of one character, as the camp's own test does. */
+static bool tails_slow(void)
+{
+    game.vm.seed = 0x3039;
+    CHECK(queen_print_window(&game, "X", 1, 0x11, 0x26, 0x16, 7, true));
+    return game.vm.seed != 0x3039;
+}
+
+/* 148f:2214 outside a battle (45c, the camp's branch): the damage's text said in the camp's shape with its wait (one draw),
+ * the hit points dealt, and no "lost a spell" though the target holds a pending spell (the battle's only). Inactive: "Goes
+ * Down" with no wait, then the speed's wait alone (two draws in all); status 5 adds " and is Dying"; status 6 says "is killed".
+ * Mutant: the wait taken off the text, the battle branch (the 0x0d event, the kill) run in camp. */
+static void test_tails_damage_camp(void)
+{
+    cok_character *a, *t;
+    duel(&a, &t);
+    game.vm.mode = 2;
+    game.vm.abort = false; /* an earlier test's stop leaves it set, and a set abort skips the waits */
+    bool slow = tails_slow();
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 10);
+    t->combat->spell = 3; /* a pending spell: lost a spell is the battle's */
+    game.vm.seed = 0x3039;
+    log_text[0] = '\0';
+    CHECK(queen_cast_damage(&game, t, 3, 0, false) && game.vm.status == COK_ECL_OK);
+    CHECK(hit_points_of(t) == 7 && LOGGED("takes 3 points of damage ") && !LOGGED("lost a spell"));
+    CHECK(t->combat->spell == 3 && cok_field_u8(R->character, t->record, COK_FIELD_ACTIVE) == 1);
+    if (!slow) {
+        uint32_t want = 0x3039;
+        cok_tp_random(&want, 1000); /* the flash's text wait */
+        CHECK(game.vm.seed == want);
+    }
+    /* Inactive, status 5: "Goes Down and is Dying", the waits: the flash's and the speed's. */
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 2);
+    cok_field_set8(R->character, t->record, COK_FIELD_STATUS, 0);
+    game.vm.seed = 0x3039;
+    log_text[0] = '\0';
+    CHECK(queen_cast_damage(&game, t, 5, 0, false) && game.vm.status == COK_ECL_OK);
+    CHECK(hit_points_of(t) == 0 && cok_field_u8(R->character, t->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 5);
+    CHECK(LOGGED("Goes Down and is Dying") && !LOGGED("lost a spell"));
+    if (!slow) {
+        uint32_t want = 0x3039;
+        cok_tp_random(&want, 1000);
+        cok_tp_random(&want, 1000);
+        CHECK(game.vm.seed == want);
+    }
+    /* A member in camp has no combat record: nothing of it is read. The quiet flag (8 at +0xc8): "Goes Down" only. */
+    free(t->combat);
+    t->combat = NULL;
+    uint8_t flags = cok_field_u8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1);
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, (uint8_t)(flags | 8));
+    cok_field_set8(R->character, t->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 2);
+    cok_field_set8(R->character, t->record, COK_FIELD_STATUS, 0);
+    log_text[0] = '\0';
+    CHECK(queen_cast_damage(&game, t, 5, 0, false) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 5 && LOGGED("Goes Down") && !LOGGED("Dying"));
+    cok_field_set8_at(R->character, t->record, COK_FIELD_CREATURE_FLAGS, 1, flags);
+    /* Status 6 (over 9 hit points): "is killed", not "Dying". */
+    cok_field_set8(R->character, t->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 1);
+    cok_field_set8(R->character, t->record, COK_FIELD_STATUS, 0);
+    log_text[0] = '\0';
+    CHECK(queen_cast_damage(&game, t, 12, 0, false) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 6 && LOGGED("is killed") && !LOGGED("Dying"));
+    game.vm.mode = 5;
+    battle_clear();
+}
+
 /* 78e4:023d (0x0f, poison; either flag): removed, it adds 0x1a for ten minutes with its value (the original's
  * re-add of 0x1a, not 0x0f) and takes a point ("takes 1 point of damage ") from a character with more than one hit
  * point; run (flag 0) the same; at one hit point, the 0x1a only; with rolls.curing set, nothing is added and nothing
- * hurts. Outside a battle, the damage's cited stop (148f:2214) stops the run; no node is a stop too. */
+ * hurts. Outside a battle the point is the camp's (said, dealt, the party's list drawn again); no node is a stop too. */
 static void test_effects5_poison(void)
 {
     game.vm.mode = 5; /* the battle */
@@ -4738,11 +4821,14 @@ static void test_effects5_poison(void)
     CHECK(cok_effects_remove(&game.effects, t, e, 0x0f) && game.vm.status == COK_ECL_OK);
     game.effects.rolls.curing = 0;
     CHECK(cok_character_find_effect(t, 0x1a) == NULL && hit_points_of(t) == 10 && !LOGGED("takes"));
-    /* Outside a battle: the damage's stop. */
+    /* Outside a battle (the camp): the point is said in the camp's shape and dealt (148f:2214's camp branch), and the 0x1a
+     * is added for its ten minutes. */
     game.vm.mode = 2;
     e = cok_character_add_effect(t, 0x0f, 0, 0x05, true);
-    CHECK(!cok_effects_remove(&game.effects, t, e, 0x0f) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.effects.error, "dqk 148f:2214 outside combat") != NULL);
+    log_text[0] = '\0';
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x0f) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(t, 0x1a) != NULL && hit_points_of(t) == 9 && LOGGED("takes 1 point of damage "));
+    clear_effect(t, 0x1a);
     game.vm.mode = 5;
     game.vm.status = COK_ECL_OK;
     game.error[0] = game.effects.error[0] = '\0';
@@ -4994,14 +5080,20 @@ static void test_effects5_drain(void)
     CHECK(effects_of(t, 0x1f) == 2 && effects_with(t, 0x1f, 0xff) == 1 && held_for_good(t, 0x1f, 0xff));
     CHECK(cok_character_find_effect(t, 0x2b) != NULL);
     clear_effect(t, 0x2b);
-    /* Outside a battle the say (177e:156e in the camp's shape) is a cited stop; the 0x2b is added first. */
+    /* Outside a battle the say is the camp's (177e:156e in its shape, with its wait): "is weakened", the strength down by one,
+     * the 0x2b added again for 60 minutes. */
     game.vm.mode = 2;
     cok_field_set8_at(R->character, t->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 10);
     e = cok_character_add_effect(t, 0x2b, 0, 0x05, true);
+    game.vm.abort = false; /* an earlier stop leaves it set, and a set abort skips the waits */
+    bool slow = tails_slow();
     log_text[0] = '\0';
-    CHECK(!cok_effects_remove(&game.effects, t, e, 0x2b) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "dqk 177e:156e outside combat") != NULL && !LOGGED("is weakened"));
-    CHECK(strength_of(t) == 10);
+    game.vm.seed = 0x3039;
+    CHECK(cok_effects_remove(&game.effects, t, e, 0x2b) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("is weakened") && strength_of(t) == 9 && cok_character_find_effect(t, 0x2b) != NULL);
+    uint32_t waited = 0x3039;
+    cok_tp_random(&waited, 1000);
+    CHECK(slow || game.vm.seed == waited);
     game.vm.mode = 5;
     game.vm.status = COK_ECL_OK;
     game.error[0] = game.effects.error[0] = '\0';
@@ -13736,8 +13828,8 @@ static uint8_t timers_charisma(cok_character *c)
 
 /* 78e4:0df6 (0x3e) and 78e4:4ee7 (0xd7), the mending, no flag test: the removal re-adds the node with its id and value
  * (flag 1) for 60 minutes (0x3e) or 0x3840 (0xd7); a hurt holder in battle is healed by 1 ("is partially healed", 177e:187a);
- * at full hit points nothing is healed or said; while curing (DS:b184) nothing is added at all; in camp a hurt holder stops
- * at queen_healed (dqk 5e22:0065), the node re-added already. */
+ * at full hit points nothing is healed or said; while curing (DS:b184) nothing is added at all; in camp a hurt holder is healed
+ * and said the same, then the party's list is drawn (177e:187a's 5e22:0065), the node re-added already. */
 static void test_timers_mending(void)
 {
     cok_character *a, *t;
@@ -13775,18 +13867,17 @@ static void test_timers_mending(void)
     n = cok_character_find_effect(a, 0xd7);
     CHECK(n != NULL && n->duration == 0x3840 && n->value == 0xff && n->on_remove && hp_of(a) == 12 &&
           LOGGED("is fully healed"));
-    /* Camp, hurt: the heal's text is the camp's (queen_healed stops, cited); the node is re-added first. */
     clear_effect(a, 0xd7);
-    /* Camp, hurt: the node is re-added, the heal is made, and its text stops (queen_healed, cited). */
+    /* Camp, hurt: the node is re-added, the heal is made (11 to 12), and "is fully healed" is said (its wait, then the list). */
     duel(&a, &t);
-    game.vm.mode = 4;
+    game.vm.mode = 2;
     cok_field_set8(R->character, a->record, COK_FIELD_MAX_HIT_POINTS, 12);
     cok_field_set8(R->character, a->record, COK_FIELD_HIT_POINTS, 11);
     e = cok_character_add_effect(a, 0x3e, 0, 0xff, true);
     CHECK(e != NULL);
     b_reset();
-    CHECK(!cok_effects_remove(&game.effects, a, e, 0x3e) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "5e22:0065") != NULL && cok_character_find_effect(a, 0x3e) != NULL);
+    CHECK(cok_effects_remove(&game.effects, a, e, 0x3e) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(a, 0x3e) != NULL && hp_of(a) == 12 && LOGGED("is fully healed"));
     /* Camp, at full hit points: re-added, nothing said. */
     duel(&a, &t);
     game.vm.mode = 4;
@@ -13856,8 +13947,7 @@ static void test_timers_rot(void)
 
 /* 78e4:37aa in camp (mode not 5): "Rots..." in the camp's shape (177e:156e: dark_queen.c's cok_dark_queen_camp_say), whose
  * slow text draws one random(1000) per character and whose wait draws one: 8 draws for "Rots..." (the flow timers measured
- * RandSeed 0x3039 -> 0xed699511, 8 steps of 2102:0234). COK's camp say (cok_arena_say outside a battle) draws none. The
- * death outside a battle stops, cited (the kill's camp text). */
+ * RandSeed 0x3039 -> 0xed699511, 8 steps of 2102:0234). The death (148f:00d4): two draws more. */
 static void test_timers_rot_camp(void)
 {
     cok_character *a, *t;
@@ -13881,12 +13971,21 @@ static void test_timers_rot_camp(void)
     CHECK(game.vm.seed == want && (!slow || want == 0xed699511u));
     cok_effect *n = cok_character_find_effect(a, 0xac);
     CHECK(n != NULL && n->value == 0x5f && n->duration == 0xa8c0 && timers_charisma(a) == 10);
-    /* The last round in camp: the death's camp text is not ported, a stop. */
+    /* The last round in camp: the death as in a battle ("Dies rots away", 148f:00d4: status 8, no hit points, inactive, the
+     * node gone). Its draws: "Rots..." one (its wait), then the kill's pause and the speed's wait, two more (when the text is
+     * not slow). */
     n->value = 0x3f;
+    uint32_t before = game.vm.seed;
     b_reset();
-    CHECK(!cok_effects_remove(&game.effects, a, n, 0xac) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "78e4:382a outside combat") != NULL);
-    CHECK(cok_field_u8(R->character, a->record, COK_FIELD_STATUS) != 8);
+    CHECK(cok_effects_remove(&game.effects, a, n, 0xac) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("Dies rots away") && cok_field_u8(R->character, a->record, COK_FIELD_STATUS) == 8);
+    CHECK(hp_of(a) == 0 && cok_field_u8(R->character, a->record, COK_FIELD_ACTIVE) == 0);
+    CHECK(cok_character_find_effect(a, 0xac) == NULL && timers_charisma(a) == 8);
+    if (!slow) {
+        uint32_t after = before;
+        for (int k = 0; k < 3; ++k) cok_tp_random(&after, 1000);
+        CHECK(game.vm.seed == after);
+    }
     cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 0);
     battle_clear();
 }
@@ -15615,7 +15714,7 @@ static unsigned gf_said(const char *text)
 /* 78e4:445c (0xc4; flag 1, no flag test): in a battle a hurt holder takes 1d8 of fire, "is turning to green fire!", and is
  * re-added for one minute (value 0xff, flag 1); at 0 it says "is engulfed by green fire!" (status 4 or 5 becomes 6), no
  * re-add; at full hit points or curing nothing is drawn and nothing is re-added; at 0 hit points nothing. Outside a battle the
- * damage is the camp's (148f:2214): a stop, cited. Mutants: hp > max for >= (the full holder burns), the re-add at 0, curing
+ * damage is the camp's (148f:2214: said, dealt, ten minutes again). Mutants: hp > max for >= (the full holder burns), the re-add at 0, curing
  * ignored, the damage type 0, 10 minutes in a battle, no re-add. */
 static void test_greenfire_burn(void)
 {
@@ -15660,13 +15759,33 @@ static void test_greenfire_burn(void)
     game.effects.rolls.curing = 1;
     CHECK(gf_burn(t) && game.vm.seed == seed && gf_count(t, 0xc4) == 0);
     game.effects.rolls.curing = 0;
-    /* Outside a battle the damage is the camp's (148f:2214): a stop, cited (the member is up again: the kill above left
-     * it inactive, and an inactive one takes no damage). */
+    /* Outside a battle (mode 2, the camp) the burn is the camp's: the damage (148f:2214's text and wait), "is turning to green
+     * fire!", and the re-add for ten minutes (78e4:445c's minutes outside a battle). The member is up again: the kill above
+     * left it inactive, and an inactive one takes no damage. */
     cok_field_set8(R->character, t->record, COK_FIELD_ACTIVE, 1);
-    game.vm.mode = 0;
-    CHECK(!gf_burn(t) && strstr(game.error, "2214") != NULL);
-    game.vm.status = COK_ECL_OK;
-    game.error[0] = '\0';
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 5);
+    cok_field_set8(R->character, t->record, COK_FIELD_STATUS, 0);
+    game.vm.mode = 2;
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 2, 2});
+    b_reset();
+    CHECK(gf_burn(t) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_HIT_POINTS) == 3 && LOGGED("is turning to green fire!"));
+    CHECK(gf_count(t, 0xc4) == 1 && held_green(t)->duration == 10);
+    gf_drop(t, 0xc4);
+    /* Burnt down in camp: "Goes Down", the status 6, then the kill (148f:00d4) says its text and returns at once, for the
+     * status is 6 already: no wait, so the die and the damage's two waits are all the draws (measured: flow deaths2). */
+    game.vm.abort = false; /* an earlier stop leaves it set, and a set abort skips the waits */
+    bool slow = tails_slow();
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 2);
+    game.vm.seed = seed_from(1, (const unsigned[]){8, 5, 5});
+    uint32_t burnt = game.vm.seed;
+    cok_dice(&burnt, 1, 8);
+    cok_tp_random(&burnt, 1000);
+    cok_tp_random(&burnt, 1000);
+    b_reset();
+    CHECK(gf_burn(t) && game.vm.status == COK_ECL_OK && LOGGED("Goes Down") && LOGGED("is engulfed by green fire!"));
+    CHECK(cok_field_u8(R->character, t->record, COK_FIELD_STATUS) == 6 && gf_count(t, 0xc4) == 0);
+    CHECK(slow || game.vm.seed == burnt);
     game.vm.mode = 5;
     gf_drop(t, 0xc4);
     battle_clear();
@@ -18991,6 +19110,7 @@ int main(void)
     test_band_b3_lightning();
     test_band_b3_lightning_wet();
     test_band_b3_javelin();
+    test_tails_damage_camp();
     test_effects5_poison();
     test_effects5_drain();
     test_effects5_wasting();

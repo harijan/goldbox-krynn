@@ -25,6 +25,18 @@ The flows (--flows, one or more of them):
           suddenly interrupted!", the vectors 3 and 4 (5f07:0b3b), then the adventure's screen.
   stop    saved game A: Rest, Days, Add, Rest; a key during the rest (x), No (n), another key (x),
           Yes (y): "Stop Resting?" redraws the time, No goes on, Yes ends the rest and drops the time left.
+  timers  (part 45c) the fixture of probes/mk45.py's timers: Rest, Add three times, Rest: 15 minutes; the timers
+          0x3e, 0x2b and 0x16 run out in the rest (the mending's heal, the drain's "is weakened").
+  timers2 the fixture timers2: Rest, Add, Rest; Rest, Add twice, Rest: 5 then 10 minutes; 0x2c and 0x16. TIMASALIN goes
+          from 10 hit points to 9 and 8: the member's row drawn again (5e22:0065) leaves the 1 of the 10.
+  deaths  the fixture deaths, eclplay's --seed 21: Up (WALKER selected: 0xc4's row draws the name in grey), Rest,
+          Add twice, Rest: 10 minutes; the rot's death and the green fire's 1d8 of 1 (WALKER to 1 hit point, "is turning to green fire!").
+  deaths2 the same with --seed 1: the green fire's 1d8 is 2 or more (WALKER goes down: "Goes Down", "is engulfed").
+  study   TIMASALIN's marks (Bless twice, 0xce and 0xcf, and the special Detect Magic, 0xd0, 0xbc) on saved
+          game A: Rest, Mins, Subtract, Rest (r, m, s, r): a rest a tick short of the 57 the three need, so
+          the third (tick 57; the others at 51 and 54, "has memorized", one draw each) stays marked: a spell
+          learned at the wrong tick shows. Then Rest, Rest (r, r): four hours again, the third at tick 51.
+          The vector's 0x2b 16 rolls at every 16th tick, and eclplay's --seed STUDY_SEED lets none interrupt.
 
     python3 tools/dosbox/checks/dqk_rest.py [--workdir DIR] [--flows plain,day] [--verbose]
 
@@ -67,6 +79,11 @@ TICK_VARS = frozenset(list(range(5, 12)) + list(range(0x1FA, 0x200)))
 # 310 and 367 follow.
 BROKEN_SEED = 3
 WALK_DAY = {0: {0x198: 100}, 1: {0x198: 30}}  # ROLAND's and TIMASALIN's hit points (the `day` fixture)
+# TIMASALIN's memorised bytes marked to learn (+0xce.. at bit 7): Bless twice and the special Detect Magic.
+WALK_STUDY = {1: {0xCE: 0x81, 0xCF: 0x81, 0xD0: 0xBC}}
+# eclplay's --seed for `study` (None: its default, which lets none of the rolls at the vector's 0x2b 16
+# (ticks 16, 32, 48 and on) interrupt the rest; seed 3 is the interrupted one, as in `broken`).
+STUDY_SEED = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -86,6 +103,12 @@ class Flow:
     fixture: object = None   # bytes for SAVGAMA.QSV, None for saved game A
     seed: object = None      # eclplay's --seed, None for its default
 
+
+# eclplay's --seed for the deaths: WALKER's green fire's 1d8 is what the flow reads. 21 gives 1 (WALKER to 1 hit point,
+# "is turning to green fire!": the measured case); 1 gives 2 or more (WALKER to 0: the unmeasured case of the burn's step 3).
+# Found by N = 1, 2, ... in eclplay (the seeds of 1 to 40 at the deaths fixture; 21, 22 and 23 give 1).
+DEATHS_SEED = 21
+DEATHS2_SEED = 1
 
 FLOWS = {
     "plain": Flow("plain", (
@@ -114,6 +137,44 @@ FLOWS = {
         Step("Stop Resting? again after No and another key", "n\\[x\\]", "question", tick=True),
         Step("the camp's menu after Yes (the time left dropped)", "y", "rest", tick=True),
     )),
+    "study": Flow("study", (
+        Step("the rest menu after r", "r", "menu"),
+        Step("the rest menu after five minutes are taken off", "ms", "menu"),
+        Step("the camp's menu after 56 ticks (two of the three learned)", "r", "rest"),
+        Step("the rest menu for the third", "r", "menu"),
+        Step("the camp's menu after the third is learned", "r", "rest"),
+    ), fixture="study", seed=STUDY_SEED),
+    # part 45c (dqk-45c-tails): the timers running out in a rest (0x3e, 0x2b, 0x16; 0x2c, 0x16) and the deaths in it (0xb9,
+    # 0xac, 0xc4). The ORIGINAL_WALK's minutes are the fixture's less what the walk takes.
+    "timers": Flow("timers", (
+        Step("the rest menu after r", "r", "menu"),
+        Step("the rest menu after a", "a", "menu"),
+        Step("the rest menu after a second", "a", "menu"),
+        Step("the rest menu after a third", "a", "menu"),
+        Step("the camp's menu after a 15-minute rest", "r", "rest"),
+    ), fixture="timers"),
+    "timers2": Flow("timers2", (
+        Step("the rest menu after r", "r", "menu"),
+        Step("the rest menu after a", "a", "menu"),
+        Step("the camp's menu after a five-minute rest", "r", "rest"),
+        Step("the rest menu after r again", "r", "menu"),
+        Step("the rest menu after a second", "a", "menu"),
+        Step("the rest menu after a third", "a", "menu"),
+        Step("the camp's menu after a 10-minute rest", "r", "rest"),
+    ), fixture="timers2"),
+    "deaths": Flow("deaths", (
+        Step("the camp's menu with WALKER selected", "\\^", "menu"),
+        Step("the rest menu after r", "r", "menu"),
+        Step("the rest menu after a", "a", "menu"),
+        Step("the rest menu after a second", "a", "menu"),
+        Step("the camp's menu after a 10-minute rest", "r", "rest"),
+    ), fixture="deaths", seed=DEATHS_SEED),
+    "deaths2": Flow("deaths2", (
+        Step("the rest menu after r", "r", "menu"),
+        Step("the rest menu after a", "a", "menu"),
+        Step("the rest menu after a second", "a", "menu"),
+        Step("the camp's menu after a 10-minute rest", "r", "rest"),
+    ), fixture="deaths2", seed=DEATHS2_SEED),
 }
 
 
@@ -128,9 +189,27 @@ class Port:
     effects: pathlib.Path
 
 
+# part 45c (dqk-45c-tails): the fixtures of the timers and the deaths, as probes/mk45.py makes them but for
+# timers2's hit points (the rewrites are the nodes (id, minutes, value, flag) of a member's chain; the changes its record bytes).
+TIMERS_FIXTURES = {
+    "timers": {"rewrites": {1: {0: (0x3e, 7, 8, 1)}, 3: {0: (0x2b, 12, 8, 1)},
+                            4: {0: (0x37, 0, 0xff, 0), 1: (0x16, 22, 8, 1)}},
+               "changes": {1: {0x198: 30}}},
+    "timers2": {"rewrites": {1: {0: (0x2c, 7, 8, 1)}, 4: {0: (0x37, 0, 0xff, 0), 1: (0x16, 12, 8, 1)}},
+                "changes": {1: {0x198: 10}}},
+    "deaths": {"rewrites": {3: {0: (0xb9, 900, 0xff, 1)}, 4: {0: (0xac, 7, 0x3f, 1)}, 5: {0: (0xc4, 12, 0xff, 1)}},
+               "changes": {0: {0x198: 50}, 1: {0xce: 0x24, 0xcf: 0x24}, 5: {0x198: 2}}},
+}
+TIMERS_FIXTURES["deaths2"] = TIMERS_FIXTURES["deaths"]
+
+
 def fixture_bytes(name):
     if name == "day":
         return dqk_modify.modified(changes=WALK_DAY)
+    if name in TIMERS_FIXTURES:
+        return dqk_modify.modified(**TIMERS_FIXTURES[name])
+    if name == "study":
+        return dqk_modify.modified(changes=WALK_STUDY)
     return None
 
 

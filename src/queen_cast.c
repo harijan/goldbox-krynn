@@ -10,6 +10,7 @@
 #include "effect.h"
 #include "field.h"
 #include "party.h"
+#include "queen_view.h"
 #include "round.h"
 
 #include <stdio.h>
@@ -327,9 +328,6 @@ bool queen_cast_damage_typed(cok_adventure *game, cok_character *t, uint16_t amo
     }
     r->amount = (uint8_t)r->amount16;
     if (r->amount16 <= 0 || cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0) return true;
-    if (game->vm.mode != 5)
-        return cok_adventure_not_yet(game, "damage outside combat (the camp's text and wait)",
-                                     "dqk 148f:2214 outside combat");
     /* "takes N points of damage " (N as the word; 1 is "takes 1 point of damage "), then the
      * type's source. The type word is tested as the original tests it: (type & 0xfff7) is 1, 2, 4 or
      * 0x100 (acid), then "from Magic" where (type & 8) == type. */
@@ -343,19 +341,26 @@ bool queen_cast_damage_typed(cok_adventure *game, cok_character *t, uint16_t amo
             sourced = true;
         }
     if (!sourced && (type & 8) == type) strcat(text, words.from_magic);
-    /* 177e:085f's panel (the battle's: combat.panel is set in mode 5), the flash, then 177e:17a0. */
-    game->combat.panel = true;
-    if (!cok_arena_panel(game, t)) return false;
+    /* 177e:085f's panel (the battle's: DS:c6b7 is 1 only in mode 5, where combat.panel is set; outside
+     * one it draws nothing and is skipped), the flash, then 177e:17a0 with the mode. */
+    bool battle = game->vm.mode == 5;
+    if (battle) {
+        game->combat.panel = true;
+        if (!cok_arena_panel(game, t)) return false;
+    }
     if (!cok_arena_flash(game, t, 0, text)) return false;
-    if (!cok_combat_damage(&game->combat, t, R, (uint16_t)r->amount16, 5))
+    if (!cok_combat_damage(&game->combat, t, R, (uint16_t)r->amount16, game->vm.mode))
         return undefined(game, "a record on a side other than 0 or 1 (+0x18a) is counted past DS:6b2d "
                                "(6346:24d7)");
-    /* Mode 5: a hurt one may no longer cast, and one casting "lost a spell" and its turn ends. */
-    if (t->combat == NULL)
-        return undefined(game, "a record with no combat record is read through NULL in combat "
-                               "(60f4:1f95)");
-    t->combat->may_cast = 0;
-    if (t->combat->spell > 0 && !lost_spell(game, t)) return false;
+    /* Mode 5: a hurt one may no longer cast, and one casting "lost a spell" and its turn ends. Outside a
+     * battle (148f:2214's 23e5) none of this is run. */
+    if (battle) {
+        if (t->combat == NULL)
+            return undefined(game, "a record with no combat record is read through NULL in combat "
+                                   "(60f4:1f95)");
+        t->combat->may_cast = 0;
+        if (t->combat->spell > 0 && !lost_spell(game, t)) return false;
+    }
     if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0) {
         /* The creature flags' quiet bit (8 in the second byte, +0xc8): "Goes Down" only. */
         bool quiet = (cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 1) &
@@ -369,20 +374,26 @@ bool queen_cast_damage_typed(cok_adventure *game, cok_character *t, uint16_t amo
         }
         /* 148f:2214's say on the row after the cursor's (DS:ae4e, set by the panel to 5), no wait. */
         if (!cok_arena_say(game, t, line, (uint8_t)(game->vm.cursor.y + 1), false)) return false;
-        if (!cok_combat_battle_only(game, t)) return false;
-        int stale = cok_character_find_named(t, R, COK_EFFECT_BERSERK) != NULL
-                        ? COK_ARENA_STALE_UNKNOWN
-                        : 0;
-        if (!dispatch_at(game, &t, 0x0d)) return false;
-        if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0 &&
-            cok_field_u8(L, t->record, COK_FIELD_STATUS) != STATUS_TEN) {
-            cok_arena_reachable also = cok_cast_reachable(game);
-            if (!cok_arena_kill(game, t, stale, &also)) return false;
+        if (!battle) {
+            /* Outside a battle: 1a62:0960, the speed's wait alone (one draw). No battle-only removal, no
+             * event 0x0d, no kill (148f:2214's 24ff-251e: the camp takes the else branch). */
+            cok_dark_queen_speed_wait(game);
         } else {
-            cok_dark_queen_speed_wait(game); /* 1a62:0960, the speed's wait (one draw) */
+            if (!cok_combat_battle_only(game, t)) return false;
+            int stale = cok_character_find_named(t, R, COK_EFFECT_BERSERK) != NULL
+                            ? COK_ARENA_STALE_UNKNOWN
+                            : 0;
+            if (!dispatch_at(game, &t, 0x0d)) return false;
+            if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0 &&
+                cok_field_u8(L, t->record, COK_FIELD_STATUS) != STATUS_TEN) {
+                cok_arena_reachable also = cok_cast_reachable(game);
+                if (!cok_arena_kill(game, t, stale, &also)) return false;
+            } else {
+                cok_dark_queen_speed_wait(game); /* 1a62:0960, the speed's wait (one draw) */
+            }
         }
     }
-    cok_arena_clear_text(game);
+    cok_arena_clear_text(game); /* 177e:1665 (the camp's text cleared outside a battle) */
     return true;
 }
 
@@ -525,15 +536,16 @@ bool queen_spell_apply(cok_adventure *game, uint8_t spell, uint8_t value, bool o
     return cok_combat_pending_lists(game, "dqk 849a:10f9's end (148f:2ab8)");
 }
 
+/* 177e:187a: "is fully/partially healed" said with its wait (the camp's shape outside a battle), then, outside
+ * a battle, the member's row of the party's list drawn again (5e22:0065). */
 bool queen_healed(cok_adventure *game, cok_character *c)
 {
-    if (game->vm.mode != 5)
-        return cok_adventure_not_yet(game, "a heal's text outside combat (the party list)",
-                                     "dqk 5e22:0065");
     const cok_character_layout *L = cok_game_rules(game)->character;
     bool full = cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) ==
                 cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
-    return cok_arena_say(game, c, full ? words.fully_healed : words.partly_healed, 10, true);
+    if (!cok_arena_say(game, c, full ? words.fully_healed : words.partly_healed, 10, true)) return false;
+    if (game->vm.mode != 5) queen_party_row(game, c->record, c->record == game->vm.character);
+    return true;
 }
 
 /* The caster's deity is 4 (the word at +0x19b: 7fd8:00f8, 1c2e, 2073), whose cleric adds a d8 to a heal. */

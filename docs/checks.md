@@ -634,7 +634,7 @@ and the variables; the saved game D is compared as C is, and the bytes the save 
 item table (`604b:3352-3366`, from `DS:c6de`'s heap: the port writes 0) are masked. Magic, Rest,
 Fix, Icon and Load's yes are not run (they stop eclplay). All agree (2026-11-03).
 
-`dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`)
+`dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`, `study`, and part 45c's `timers`, `timers2`, `deaths`, `deaths2`)
 runs the camp's Rest (part 45a) from the same walk and Encamp: saved game A, or with ROLAND and
 TIMASALIN hurt (`day`), eclplay's `--seed 3` (`broken`: the 16th tick's roll is 1, so the rest is
 interrupted at once). Each step's screen in RGB (the mouse's pointer masked, the camping picture
@@ -645,7 +645,14 @@ Add, Rest (288 ticks: the healing, the moons, the 18 rolls). `broken`: Rest, Hou
 interrupted rest's text and vectors, then the adventure's screen). `stop`: Rest, Days, Add, Rest and a
 key during the rest (`\[x\]`, typed ahead of the rest's first poll), No, another key, Yes: the
 question's screen with the rest time line and the clock masked, the clock and moon variables not
-compared, the Yes drops the time left. The RandSeed is copied before Encamp and agrees at every step.
+compared, the Yes drops the time left. `study` (part 45b): TIMASALIN's three marks (Bless twice, 0xce and 0xcf, and the special
+Detect Magic, 0xd0 = 0xbc) from `dqk_modify`, Rest, Mins, Subtract, Rest: a rest of 56 ticks, one short of what the
+three need, learns two of them (ticks 51 and 54) and leaves the third marked (it would go at 57), so a spell learned at
+the wrong tick shows in the records; then Rest, Rest: the third is learned at tick 51 of the next one. eclplay's
+default seed (`STUDY_SEED` None) lets none of the vector's 0x2b 16 rolls interrupt them. Scribing is not in the flow:
+Encamp clears the scrolls' marks (`7070:0218`), so they can only be made by Magic's Scribe (46b). It was measured
+in the original with the marks written into the items while the camp's menu waited (2026-12-23; the
+values are `test_study_scrolls_measured`'s). The RandSeed is copied before Encamp and agrees at every step.
 The memory cache's purges are frozen in the box (`dqk_fight_lib.freeze_purges`, below): left alone, each
 draws a random(3) at `27fa:0f2c`, 1 to 3 of them at Encamp and 0 to 3 in the interrupted rest, as DS:d9ba
 counts them (2026-12-23, every draw's caller logged). The mutants that each made a
@@ -668,6 +675,8 @@ both ends, the first heading) and `view` pages through more than 17 rows, the sc
 view's picture is masked only where a step shows no list. In `refuse` the dropped marks leave a 0 before
 and after the learned spells, and Memorize again sorts a mark into it. All three agree (2026-12-23). Not
 compared: the scroll bar's mouse zones; Scribe, Display and Cast (46b, 46c).
+
+Part 45c's four (`dqk-45c-tails`, fixtures as `probes/mk45.py`'s `timers`, `timers2` and `deaths`): `timers` (box 1: Rest, Add three times, Rest: 15 minutes) and `timers2` (box 2: Rest, Add, Rest; Rest, Add twice, Rest: 5 then 10 minutes) run the timers that run out in a rest, and `deaths` (Rest, Add twice, Rest: 10 minutes) the rot's death and the green fire. All four AGREE at every step (the screen, the variables, RandSeed, the mode, the records, the effect chains). `timers`: TIMASALIN's 0x3e is added again at 60 (50 left after the rest), BALTHIR's 0x2b at 60 (50 left, strength down by one, re-added last in his chain), ROARK's 0x16 runs from 22 to 4. `timers2`: 0x2c added again at 10 (TIMASALIN from 10 hit points to 9 and 8, which the original's list shows as "19" and "18"), and ROARK's 0x16 runs out in the second rest, the node gone and nothing said while he holds 0x37. `deaths` (WALKER selected first, with Up: the green fire's row draws the name in grey): eclplay's `--seed 21` (the port's RandSeed at the camp's menu is that seed's, copied before Encamp), so WALKER's green fire takes 1 ("takes 1 point of damage", "is turning to green fire!", hit points 2 to 1; the measured case), ROARK "Rots..." then "Dies rots away" (status 8, 0 hit points, inactive, the node gone). `deaths2` (`--seed 1`): the fire takes 2, WALKER goes down ("Goes Down", then "is engulfed by green fire!" with no further draw), the case the scoping did not measure: the original agrees. A mutant (the camp's speed wait removed from the damage) makes `deaths2` DIFFER at its last step's RandSeed (original 1685243156, port 2128560087), so the flow can fail.
 
 `dqk_ecl_text.py` (about a minute and a half for its eight blocks; in `make dqk-checks`)
 runs the text, picture and wait opcodes the same way, with `dqk_views.py`'s screens:
