@@ -57,6 +57,8 @@ The flows (--flows, one or more of them):
             Strength on BALTHIR and WALKER, Neutralize twice on BALTHIR (the second "is unaffected"), Raise Dead on CINDER
             (an elf: nothing) and ROLAND (raised), Restoration three times on ROARK (thief, then the undrained experience
             with a fighter level), Resurrection on ROARK; then the Magic menu and the camp's menu, Escape to the adventure.
+  restore   Restoration's other cases (RESTORE_CHANGES): a knight below the top level, two pairs of classes that need the same
+            experience, a constitution of 3, a human who changed class, and nothing lost.
 
 Not compared: Scribe and Display (their stops; part 46b). Rest is compared at its end in `memorize` only;
 dqk_rest.py's flows compare the rest itself.
@@ -273,6 +275,46 @@ RAISE_STEPS = (
     Step("Escape from the camp: the adventure", "\\e"),
 )
 
+# restore: Restoration's other cases, each member drained alive. ROLAND, a knight of 8 of 11 (constitution 17: 3 a level below
+# the top of 10); TIMASALIN, cleric 11 and White Robe 11 of 12 (both need 1,000,000: the mage, the later; then the cleric, the
+# last level: the experience before); CINDER, cleric 3 and mage 4 of 5, constitution 3 (-2 over the two classes with a level
+# before the drain: the fighter's byte is 0); BALTHIR made a human who was a cleric of 8 and is a ranger of 9 of 10: the old class
+# is taken for a drained one, and he becomes a cleric of 1 with no experience, as the original has it; ROARK, fighter 6 and
+# thief 7 of 8 (both need 70,001: the thief); WALKER with nothing lost and experience for a level: only may-train.
+def restore_drained(level, undrained, most, most_before, base, points, experience, before):
+    """A drained member's bytes: the levels now and before, the most hit points now and before, their base, the hit points,
+    the experience now and before."""
+    return {**{0xA5 + k: v for k, v in enumerate(level)}, **{0x9E + k: v for k, v in enumerate(undrained)},
+            0x89: most, 0xBE: most_before, 0xC0: base, 0x198: points,
+            **raise_le(experience, 4, 0x44), **raise_le(before, 4, 0x48)}
+
+
+RESTORE_CHANGES = {
+    0: restore_drained((0, 8, 0, 0, 0, 0, 0), (0, 11, 0, 0, 0, 0, 0), 100, 134, 73, 5, 300000, 1000001),
+    1: {**restore_drained((11, 0, 9, 0, 0, 11, 0), (12, 0, 9, 0, 0, 12, 0), 61, 90, 61, 40, 900000, 2000000),
+        **{MEMO_BYTES + i: 0x66 for i in range(8)}},
+    2: {**restore_drained((3, 0, 9, 0, 0, 4, 0), (5, 0, 0, 0, 0, 5, 0), 40, 77, 40, 250, 20000, 30000), 0x80: 3, 0x81: 3},
+    3: {**restore_drained((0, 0, 0, 0, 9, 0, 0), (8, 0, 0, 0, 10, 0, 0), 70, 106, 60, 3, 300000, 500000),
+        0x58: 6, 0xAC: 8, 0x92: 8},
+    4: restore_drained((0, 0, 6, 0, 0, 0, 7), (0, 0, 8, 0, 0, 0, 8), 60, 75, 35, 60, 65000, 60000),
+    5: restore_drained((10, 0, 0, 0, 0, 0, 12), (10, 0, 0, 0, 0, 0, 12), 60, 69, 69, 69, 900000, 0),
+}
+
+
+def restore_steps(casts):
+    """Two steps a cast: the picker (on the last pick), and the keys to the member and Select."""
+    steps = [Step("the Magic menu", "m"), Step("TIMASALIN selected in the Magic menu", "\\v"),
+             Step("Cast: TIMASALIN's list", "c", picture=False)]
+    for who, move in casts:
+        steps += [Step(f"the picker for {who}", "c", "say"), Step(f"Restoration on {who}", move + "s", picture=False)]
+    return tuple(steps)
+
+
+RESTORE_STEPS = restore_steps((
+    ("ROLAND (knight 9)", "\\^"), ("TIMASALIN (mage 12)", "\\v"), ("TIMASALIN again (cleric 12, the last level)", ""),
+    ("CINDER (constitution 3)", "\\v"), ("BALTHIR (a class changed)", "\\v"), ("ROARK (thief 8)", "\\v"),
+    ("WALKER (nothing lost)", "\\v")))
+
 FLOWS = {
     "memorize": Flow("memorize", MEMORIZE_STEPS),
     "view": Flow("view", VIEW_STEPS, fixture={0: {MEMO_BYTES: 0x81},
@@ -285,6 +327,7 @@ FLOWS = {
     "heal": Flow("heal", HEAL_STEPS, fixture=HEAL_CHANGES, rewrites=HEAL_REWRITES),
     "command": Flow("command", COMMAND_STEPS, fixture=CAST_CHANGES, camp=False),
     "raise": Flow("raise", RAISE_STEPS, fixture=RAISE_CHANGES, rewrites=RAISE_REWRITES, seed=3),
+    "restore": Flow("restore", RESTORE_STEPS, fixture=RESTORE_CHANGES),
 }
 
 
