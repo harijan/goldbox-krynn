@@ -12,6 +12,15 @@
 /* View's start (86b8:0b1d): the member the pickers of Trade start on is the
  * one viewed. */
 void queen_view_start(cok_character *member);
+/* The last member given to, viewed or cast on (DS:c3eb), shared by Trade and Cast's picker (part 46c): read, set, and
+ * forgotten at a new game or a load (the port's: see queen_view.c). It may be a member removed since: do not read it. */
+cok_character *queen_view_last(void);
+void queen_view_set_last(cok_character *member);
+void queen_view_forget_last(void);
+/* 86b8:3ae5: the party's list picker (Select, Exit) with prompt, starting on to (NULL for the first); the member
+ * picked, NULL for none (Exit, Escape); *failed where the run stopped. Trade and Cast's "Cast Spell on whom" use it. */
+cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_character *to,
+                                  bool *failed);
 /* Items (86b8:0f41). done is NULL outside a battle; in one (mode 5), where a readied item of 0x8c
  * is held after a choice, it is set and the menu left (86b8:16bc). */
 bool queen_view_items(cok_adventure *game, cok_character *character, bool *done);
@@ -57,6 +66,9 @@ bool queen_print_window(cok_adventure *game, const char *s, int x1, int y1, int 
 /* The party's list (5e22:023b) with the member `selected` (a record, or
  * NULL for none) in light cyan. */
 void queen_party_list(cok_adventure *game, const uint8_t *selected);
+/* One member's row of the list drawn again (5e22:0065), its name in light cyan where selected. The row is not
+ * cleared first: hit points that lose a digit leave the old first digit standing, as the original's do. */
+void queen_party_row(cok_adventure *game, const uint8_t *c, bool selected);
 /* A question with Yes and No (1bdb:0424), the small picture animating
  * where anim. */
 int queen_ask(cok_adventure *game, const char *prompt, bool anim);

@@ -77,15 +77,16 @@ bool queen_spell_usable(cok_adventure *game, const cok_character *character, uin
     }
 }
 
-/* A memorised spell in the list (05cc's row: the spell's id and how many are memorised). */
+/* A memorised spell in a list (05cc's row): the spell's id (bit 7 off) and how many are memorised. */
 typedef struct {
     uint8_t spell;
     uint8_t count;
+    uint8_t marked; /* the lead " *": a marked byte (bit 7), or a mark list's row */
 } spell_row;
 
 /* 849a:05cc: the sorted insert. The spell goes before the first spell of a higher level, after
  * the spells of its own level, and the same spell adds one to its count. */
-static void add_spell(const cok_rules *rules, spell_row *rows, size_t *n, uint8_t spell)
+static void add_spell(const cok_rules *rules, spell_row *rows, size_t *n, uint8_t spell, uint8_t marked)
 {
     unsigned level = spell_level(rules, spell);
     size_t at = 0;
@@ -98,42 +99,159 @@ static void add_spell(const cok_rules *rules, spell_row *rows, size_t *n, uint8_
     memmove(rows + at + 1, rows + at, (*n - at) * sizeof *rows);
     rows[at].spell = spell;
     rows[at].count = 1;
+    rows[at].marked = marked;
     ++*n;
 }
 
-/* 849a:0b39 (kind 0): the list of the spells memorised that the character may cast, in order. */
-static size_t spell_list(cok_adventure *game, const cok_character *character, spell_row *rows)
+/* The list kinds (849a:2080's first argument): 0 the memorised spells that may be cast (kind 0
+ * of 0b39), 5 the marked ones (kind 5: the bytes with bit 7), 1 the known spells (the grimoire,
+ * kind 1 of 0b39). */
+enum { MEMO_LIST_MEMORIZED = 0, MEMO_LIST_KNOWN = 1, MEMO_LIST_MARKED = 5 };
+/* The modes (849a:2080's second argument): 0 View's Spells, 1 the battle's Cast, 2 Memorize's
+ * choice, 5 the marks' list with none, 8 "spells OK?". */
+enum { MEMO_MODE_VIEW = 0, MEMO_MODE_CAST = 1, MEMO_MODE_CHOOSE = 2, MEMO_MODE_NONE = 5, MEMO_MODE_KEEP = 8 };
+enum { MEMO_KNOWN_BITS = 0x157, MEMO_KNOWN_LAST = 0x7e, MEMO_CLASS_SPECIAL = 3 };
+
+/* 849a:0b39: whether the spell is known (the bit of id - 1 in the known bits, DS:68bc). */
+static bool memo_known(const cok_character *character, unsigned id)
+{
+    return (character->record[MEMO_KNOWN_BITS + (id - 1) / 8] >> ((id - 1) % 8) & 1) != 0;
+}
+
+/* Whether the spell is memorised, marked or not, in the memorised bytes m (0x89 of them). */
+static bool memo_memorised(const uint8_t *m, unsigned id)
+{
+    for (unsigned k = 0; k < SPELL_BYTES; ++k)
+        if (m[k] != 0 && (m[k] & 0x7f) == id) return true;
+    return false;
+}
+
+/* 849a:0a4a's scroll rows (part 46b; kinds 3 and 6), with 08cb (one scroll) and 03e6 (the row). The scrolls
+ * are the member's items in order: a spell item (type 0x27, 0x28 or 0x49) of the order's bit (order 1: 0x20 in
+ * +0x33, order 2: 0x10; any other order has none). A bundle (0x49) walks its contents, which the port does not
+ * hold: one with a count is a stop, an empty one has none. Each scroll (08cb), with the cleric's scrolls (slot
+ * 0x0c of the item type table) skipped: the bits 0-2 of +0x33 are cleared where the member holds effect 0x10 (Read
+ * Magic) or has a cleric level and the slot is 0x0c (the scroll is read for good); a scroll whose bits 0-2 stay
+ * set is hidden. Its bytes +0x36 to +0x38 go to the rows where queen_spell_usable allows them: marked (kind 6)
+ * above 0x80, else above 0 (a marked byte too, with its low 7 bits and " *"). The rows are in order, with no
+ * sorting and no count (03e6). Returns false where the run stopped. */
+enum { SCROLL_KIND = 0x28, SCROLL_FLAGS = 0x33, SCROLL_COUNT = 0x35, SCROLL_SPELLS = 0x36, SCROLL_SPELL_BYTES = 3,
+       SCROLL_BUNDLE = 0x49, SCROLL_SPELL_SCROLL = 0x27, SCROLL_SPELL_ITEM = 0x28, SCROLL_CLERIC_SLOT = 0x0c,
+       SCROLL_READ_MAGIC = 0x10, SCROLL_ORDER_ONE = 0x20, SCROLL_ORDER_TWO = 0x10, SCROLL_READ_BITS = 0x07,
+       SCROLL_ORDER = 0x19d, SCROLL_ORDER_ONE_KEY = 1, SCROLL_ORDER_TWO_KEY = 2 };
+
+/* The item type table's slot (byte 0 of its 16-byte row, DS:ae3e + 16 * type) for an item's type. Types past the
+ * table (COK_ITEM_TYPES) read 0 here: the DQK items have none. */
+static unsigned scroll_slot(const cok_adventure *game, uint8_t kind)
+{
+    return kind < COK_ITEM_TYPES ? game->item_types.type[kind][0] : 0;
+}
+
+/* 08cb's rows for one scroll (item) of the member: marked is the kind's (kind 6 marked). */
+static void scroll_rows(cok_adventure *game, cok_character *character, uint8_t *item, bool marked,
+                        spell_row *rows, size_t *n)
+{
+    unsigned slot = scroll_slot(game, item[SCROLL_KIND]);
+    /* 08cb's first test: a cleric's scroll (by scroll) is skipped. */
+    if (slot == SCROLL_CLERIC_SLOT) return;
+    bool read = cok_character_find_effect(character, SCROLL_READ_MAGIC) != NULL ||
+                (character->record[CLASS_LEVELS] > 0 && slot == SCROLL_CLERIC_SLOT);
+    if (read) item[SCROLL_FLAGS] &= (uint8_t)~SCROLL_READ_BITS;
+    if ((item[SCROLL_FLAGS] & SCROLL_READ_BITS) != 0) return; /* hidden */
+    for (unsigned k = 0; k < SCROLL_SPELL_BYTES; ++k) {
+        uint8_t b = item[SCROLL_SPELLS + k];
+        bool listed = marked ? b > 0x80 : b > 0;
+        if (!listed || !queen_spell_usable(game, character, b, true)) continue;
+        if (*n >= SPELL_BYTES) return; /* 3 bytes a scroll, a member's scrolls: the row table is this big */
+        rows[*n].spell = (uint8_t)(b & 0x7f);
+        rows[*n].count = 0;
+        rows[*n].marked = (uint8_t)(b & 0x80);
+        ++*n;
+    }
+}
+
+/* 0a4a(marked, by scroll 1) for the selected member; see above. */
+static bool scroll_list(cok_adventure *game, cok_character *character, bool marked, spell_row *rows, size_t *n)
+{
+    *n = 0;
+    unsigned order = character->record[SCROLL_ORDER];
+    for (size_t i = 0; i < character->item_count; ++i) {
+        uint8_t *item = character->items[i];
+        unsigned kind = item[SCROLL_KIND];
+        if (kind != SCROLL_SPELL_SCROLL && kind != SCROLL_SPELL_ITEM && kind != SCROLL_BUNDLE) continue;
+        bool wanted = (order == SCROLL_ORDER_ONE_KEY && (item[SCROLL_FLAGS] & SCROLL_ORDER_ONE) != 0) ||
+                      (order == SCROLL_ORDER_TWO_KEY && (item[SCROLL_FLAGS] & SCROLL_ORDER_TWO) != 0);
+        if (!wanted) continue;
+        if (kind == SCROLL_BUNDLE) {
+            if (item[SCROLL_COUNT] != 0)
+                return cok_adventure_not_yet(game, "a bundle's scrolls in the scribe's list",
+                                             "dqk 849a:0a4a (a bundle's scrolls)");
+            continue; /* an empty bundle holds no scroll */
+        }
+        scroll_rows(game, character, item, marked, rows, n);
+    }
+    return true;
+}
+
+/* 849a:0b39: the rows of a list of kind (see the list kinds): the memorised bytes without bit 7 (kind 0) or
+ * with it (kind 5), those queen_spell_usable allows; the known spells, usable and not refused by 849a:200f (a
+ * class 3 spell already memorised, marked or not, is left out); or the scroll rows (kinds 3 and 6). Each memorised
+ * or known row is added through add_spell, so the rows are sorted by level with a count above one for the same
+ * spell. False where the run stopped. */
+static bool memo_rows(cok_adventure *game, cok_character *character, int kind, spell_row *rows, size_t *n)
 {
     const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
-    const uint8_t *c = character->record + cok_field_offset(L, COK_FIELD_MEMORIZED);
-    size_t n = 0;
-    for (unsigned k = 0; k < SPELL_BYTES; ++k) {
-        uint8_t b = c[k];
-        if (b == 0 || b >= 0x80) continue; /* not memorised, or the bit 7 (not in kind 0) */
-        if (queen_spell_usable(game, character, b, false)) add_spell(rules, rows, &n, b);
+    uint8_t *m = character->record + cok_field_offset(L, COK_FIELD_MEMORIZED);
+    *n = 0;
+    if (kind == QUEEN_LIST_SCROLLS || kind == QUEEN_LIST_TO_SCRIBE)
+        return scroll_list(game, character, kind == QUEEN_LIST_TO_SCRIBE, rows, n);
+    if (kind == MEMO_LIST_KNOWN) {
+        for (unsigned id = 1; id <= MEMO_KNOWN_LAST; ++id) {
+            if (!memo_known(character, id)) continue;
+            if (!queen_spell_usable(game, character, (uint8_t)id, false)) continue;
+            if (spell_kind(rules, id) == MEMO_CLASS_SPECIAL && memo_memorised(m, id)) continue; /* 200f */
+            add_spell(rules, rows, n, (uint8_t)id, 0);
+        }
+        return true;
     }
-    return n;
+    for (unsigned k = 0; k < SPELL_BYTES; ++k) {
+        uint8_t b = m[k];
+        if (b == 0 || (b >= 0x80) != (kind == MEMO_LIST_MARKED)) continue;
+        if (queen_spell_usable(game, character, b, false))
+            add_spell(rules, rows, n, b & 0x7f, kind == MEMO_LIST_MARKED ? 1 : 0);
+    }
+    return true;
+}
+
+bool queen_spell_listed(cok_adventure *game, const cok_character *character, int kind)
+{
+    spell_row rows[SPELL_BYTES];
+    size_t n = 0;
+    if (!memo_rows(game, (cok_character *)character, kind, rows, &n)) return false;
+    return n > 0;
 }
 
 /* The menu's rows: a heading before the first spell and before each spell whose level is above
- * the one before it (849a:0b39's tail), the spells as a TAB and their name, and " (n)" for n above
- * one. Returns the number of rows. */
-static size_t menu_rows(const cok_rules *rules, const spell_row *rows, size_t n,
-                        const char **items, char (*text)[64], bool *heading,
-                        uint8_t *spells)
+ * the one before it (849a:0b39's tail), the spell's name after lead (a TAB, or " *" for the marks),
+ * and " (n)" for n above one. Returns the number of rows. */
+static size_t menu_rows(const cok_rules *rules, const spell_row *rows, size_t n, const char **items,
+                        char (*text)[64], bool *heading, uint8_t *spells, bool scroll)
 {
     size_t m = 0;
     unsigned prev = 0;
     for (size_t i = 0; i < n; ++i) {
         unsigned level = spell_level(rules, rows[i].spell);
-        if (i == 0 || level > prev) {
+        /* 03e6 (the scroll rows) heads a level wherever it differs from the row before, the first included. */
+        bool head = scroll ? level != prev : (i == 0 || level > prev);
+        if (head) {
             items[m] = level < 10 ? cok_dark_queen_spell_levels[level] : "";
             heading[m] = true;
             spells[m++] = 0;
         }
         /* the names table starts at id 1 */
-        snprintf(text[i], sizeof text[i], "\t%s", cok_dark_queen_spell_names[rows[i].spell - 1]);
+        snprintf(text[i], sizeof text[i], "%s%s", rows[i].marked ? " *" : "\t",
+                 cok_dark_queen_spell_names[rows[i].spell - 1]);
         if (rows[i].count > 1) {
             size_t used = strlen(text[i]);
             snprintf(text[i] + used, sizeof text[i] - used, " (%u)", rows[i].count);
@@ -146,39 +264,105 @@ static size_t menu_rows(const cok_rules *rules, const spell_row *rows, size_t n,
     return m;
 }
 
-int queen_spell_pick(cok_adventure *game, cok_character *character, int mode)
+/* The heading after "Spells " in the title (849a:2080's table by kind). */
+static const char *memo_heading(int kind)
 {
-    if (mode != 1) {
-        char what[48];
-        snprintf(what, sizeof what, "a spell list (mode %d)", mode);
+    switch (kind) {
+    case MEMO_LIST_KNOWN: return "in Grimoire";
+    case MEMO_LIST_MARKED: return "to Memorize";
+    case QUEEN_LIST_SCROLLS: return "on Scrolls";
+    case QUEEN_LIST_TO_SCRIBE: return "to Scribe";
+    default: return "in Memory";
+    }
+}
+
+int queen_spell_list(cok_adventure *game, cok_character *character, int kind, int mode, int *index,
+                     bool *nonempty)
+{
+    *nonempty = false;
+    bool kind_ok = kind == MEMO_LIST_MEMORIZED || kind == MEMO_LIST_KNOWN || kind == MEMO_LIST_MARKED ||
+                   kind == QUEEN_LIST_SCROLLS || kind == QUEEN_LIST_TO_SCRIBE;
+    bool mode_ok = mode == MEMO_MODE_VIEW || mode == MEMO_MODE_CAST || mode == MEMO_MODE_CHOOSE ||
+                   mode == MEMO_MODE_NONE || mode == MEMO_MODE_KEEP || mode == QUEEN_MODE_SCRIBE ||
+                   mode == QUEEN_MODE_SCRIBE_KEEP;
+    if (!kind_ok || !mode_ok) {
+        char what[64];
+        snprintf(what, sizeof what, "a spell list (kind %d, mode %d)", kind, mode);
         cok_adventure_not_yet(game, what, "dqk 849a:2080");
         return -1;
     }
     const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
     spell_row rows[SPELL_BYTES];
-    size_t n = spell_list(game, character, rows);
+    size_t n = 0;
+    if (!memo_rows(game, character, kind, rows, &n)) return -1;
     if (n == 0) return 0; /* 2080's *nonempty 0: nothing drawn */
-    /* 2080: the full window in the battle, else the title window, then the name (177e:1697). */
-    if (game->vm.mode == MODE_BATTLE) queen_full_window(game);
-    else queen_title_window(game);
+    *nonempty = true;
+    /* 2080: the window when the list starts (index below 0) or is the battle's Cast; in a battle the
+     * full window, else the title window, but none in mode 2 (the caller drew it). */
+    if (*index < 0 || mode == MEMO_MODE_CAST) {
+        if (game->vm.mode == MODE_BATTLE) queen_full_window(game);
+        else if (mode != MEMO_MODE_CHOOSE) queen_title_window(game);
+    }
+    /* The name with "'s" and the heading, on row 1 (177e:1697 and 1df9:04f3). */
     queen_name_line(game, character, 1, 1, true);
     char name[17];
     cok_field_name(L, character->record, name);
-    queen_say(game, (int)strlen(name) + 4, 1, "Spells in Memory", 7);
+    char title[32];
+    snprintf(title, sizeof title, "Spells %s", memo_heading(kind));
+    queen_say(game, (int)strlen(name) + 4, 1, title, 7);
 
     char text[SPELL_BYTES][64];
     const char *items[MENU_ROWS];
     bool heading[MENU_ROWS];
     uint8_t spells[MENU_ROWS];
-    size_t count = menu_rows(rules, rows, n, items, text, heading, spells);
+    bool scroll = kind == QUEEN_LIST_SCROLLS || kind == QUEEN_LIST_TO_SCRIBE;
+    size_t count = menu_rows(rules, rows, n, items, text, heading, spells, scroll);
     for (size_t i = 0; i < count; ++i)
         cok_adventure_log(game, heading[i] ? "heading" : "item", items[i]);
-    static const char *const bar[] = {"Cast", "Exit"}; /* 019c's "Cast Exit" */
-    size_t at = 0;
-    int picked = queen_list_menu_rows(game, "Choose Spell:", bar, 2, items, heading, count, &at,
-                                      1, 5, 0x16, 0x26);
+
+    static const char *const cast_bar[] = {"Cast", "Exit"};
+    static const char *const memorize_bar[] = {"Memorize", "Exit"};
+    static const char *const keep_bar[] = {"Keep", "Exit"};
+    static const char *const scribe_bar[] = {"Scribe", "Exit"};
+    static const char *const exit_bar[] = {"Exit"};
+    const char *prompt = "";
+    const char *const *bar = exit_bar;
+    size_t bar_count = 1;
+    int last = 0x16;
+    switch (mode) {
+    case MEMO_MODE_CAST: prompt = "Choose Spell:"; bar = cast_bar; bar_count = 2; break;
+    case MEMO_MODE_CHOOSE:
+        prompt = "Choose Spell:"; bar = memorize_bar; bar_count = 2; last = 0x0f;
+        break;
+    case MEMO_MODE_KEEP: prompt = "spells OK? "; bar = keep_bar; bar_count = 2; break;
+    case QUEEN_MODE_SCRIBE: prompt = "Choose Spell:"; bar = scribe_bar; bar_count = 2; break;
+    case QUEEN_MODE_SCRIBE_KEEP: prompt = "scribe these spells? "; bar = keep_bar; bar_count = 2; break;
+    default: break;
+    }
+    size_t at = *index < 0 ? 0 : (size_t)*index;
+    int picked = queen_list_menu_rows(game, prompt, bar, bar_count, items, heading, count, &at, 1,
+                                      5, last, 0x26);
+    *index = (int)at;
     if (picked < 0) return -1;
-    if (picked != 0) return 0; /* Exit, or Escape (0x1b) */
+    if (picked != 0) return 0; /* the second button, or Escape (0x1b) */
     return spells[at];
+}
+
+int queen_spell_pick(cok_adventure *game, cok_character *character, int mode)
+{
+    int index = -1;
+    bool nonempty = false;
+    return queen_spell_list(game, character, MEMO_LIST_MEMORIZED, mode, &index, &nonempty);
+}
+
+/* View's Spells (86b8:0d24): the memorised spells' list in mode 0 from a fresh index, then the
+ * sheet drawn again; nothing memorised draws nothing. False where the run stopped. */
+bool queen_view_spells(cok_adventure *game, cok_character *character)
+{
+    int index = -1;
+    bool nonempty = false;
+    if (queen_spell_list(game, character, MEMO_LIST_MEMORIZED, MEMO_MODE_VIEW, &index, &nonempty) < 0)
+        return false;
+    return !nonempty || queen_sheet(game, character);
 }

@@ -10,6 +10,8 @@
 #include "effect.h"
 #include "field.h"
 #include "party.h"
+#include "queen_camp.h"
+#include "queen_view.h"
 #include "round.h"
 
 #include <stdio.h>
@@ -327,9 +329,6 @@ bool queen_cast_damage_typed(cok_adventure *game, cok_character *t, uint16_t amo
     }
     r->amount = (uint8_t)r->amount16;
     if (r->amount16 <= 0 || cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0) return true;
-    if (game->vm.mode != 5)
-        return cok_adventure_not_yet(game, "damage outside combat (the camp's text and wait)",
-                                     "dqk 148f:2214 outside combat");
     /* "takes N points of damage " (N as the word; 1 is "takes 1 point of damage "), then the
      * type's source. The type word is tested as the original tests it: (type & 0xfff7) is 1, 2, 4 or
      * 0x100 (acid), then "from Magic" where (type & 8) == type. */
@@ -343,19 +342,26 @@ bool queen_cast_damage_typed(cok_adventure *game, cok_character *t, uint16_t amo
             sourced = true;
         }
     if (!sourced && (type & 8) == type) strcat(text, words.from_magic);
-    /* 177e:085f's panel (the battle's: combat.panel is set in mode 5), the flash, then 177e:17a0. */
-    game->combat.panel = true;
-    if (!cok_arena_panel(game, t)) return false;
+    /* 177e:085f's panel (the battle's: DS:c6b7 is 1 only in mode 5, where combat.panel is set; outside
+     * one it draws nothing and is skipped), the flash, then 177e:17a0 with the mode. */
+    bool battle = game->vm.mode == 5;
+    if (battle) {
+        game->combat.panel = true;
+        if (!cok_arena_panel(game, t)) return false;
+    }
     if (!cok_arena_flash(game, t, 0, text)) return false;
-    if (!cok_combat_damage(&game->combat, t, R, (uint16_t)r->amount16, 5))
+    if (!cok_combat_damage(&game->combat, t, R, (uint16_t)r->amount16, game->vm.mode))
         return undefined(game, "a record on a side other than 0 or 1 (+0x18a) is counted past DS:6b2d "
                                "(6346:24d7)");
-    /* Mode 5: a hurt one may no longer cast, and one casting "lost a spell" and its turn ends. */
-    if (t->combat == NULL)
-        return undefined(game, "a record with no combat record is read through NULL in combat "
-                               "(60f4:1f95)");
-    t->combat->may_cast = 0;
-    if (t->combat->spell > 0 && !lost_spell(game, t)) return false;
+    /* Mode 5: a hurt one may no longer cast, and one casting "lost a spell" and its turn ends. Outside a
+     * battle (148f:2214's 23e5) none of this is run. */
+    if (battle) {
+        if (t->combat == NULL)
+            return undefined(game, "a record with no combat record is read through NULL in combat "
+                                   "(60f4:1f95)");
+        t->combat->may_cast = 0;
+        if (t->combat->spell > 0 && !lost_spell(game, t)) return false;
+    }
     if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0) {
         /* The creature flags' quiet bit (8 in the second byte, +0xc8): "Goes Down" only. */
         bool quiet = (cok_field_u8_at(L, t->record, COK_FIELD_CREATURE_FLAGS, 1) &
@@ -369,20 +375,26 @@ bool queen_cast_damage_typed(cok_adventure *game, cok_character *t, uint16_t amo
         }
         /* 148f:2214's say on the row after the cursor's (DS:ae4e, set by the panel to 5), no wait. */
         if (!cok_arena_say(game, t, line, (uint8_t)(game->vm.cursor.y + 1), false)) return false;
-        if (!cok_combat_battle_only(game, t)) return false;
-        int stale = cok_character_find_named(t, R, COK_EFFECT_BERSERK) != NULL
-                        ? COK_ARENA_STALE_UNKNOWN
-                        : 0;
-        if (!dispatch_at(game, &t, 0x0d)) return false;
-        if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0 &&
-            cok_field_u8(L, t->record, COK_FIELD_STATUS) != STATUS_TEN) {
-            cok_arena_reachable also = cok_cast_reachable(game);
-            if (!cok_arena_kill(game, t, stale, &also)) return false;
+        if (!battle) {
+            /* Outside a battle: 1a62:0960, the speed's wait alone (one draw). No battle-only removal, no
+             * event 0x0d, no kill (148f:2214's 24ff-251e: the camp takes the else branch). */
+            cok_dark_queen_speed_wait(game);
         } else {
-            cok_dark_queen_speed_wait(game); /* 1a62:0960, the speed's wait (one draw) */
+            if (!cok_combat_battle_only(game, t)) return false;
+            int stale = cok_character_find_named(t, R, COK_EFFECT_BERSERK) != NULL
+                            ? COK_ARENA_STALE_UNKNOWN
+                            : 0;
+            if (!dispatch_at(game, &t, 0x0d)) return false;
+            if (cok_field_u8(L, t->record, COK_FIELD_ACTIVE) == 0 &&
+                cok_field_u8(L, t->record, COK_FIELD_STATUS) != STATUS_TEN) {
+                cok_arena_reachable also = cok_cast_reachable(game);
+                if (!cok_arena_kill(game, t, stale, &also)) return false;
+            } else {
+                cok_dark_queen_speed_wait(game); /* 1a62:0960, the speed's wait (one draw) */
+            }
         }
     }
-    cok_arena_clear_text(game);
+    cok_arena_clear_text(game); /* 177e:1665 (the camp's text cleared outside a battle) */
     return true;
 }
 
@@ -453,6 +465,8 @@ bool queen_save(cok_adventure *game, cok_character *t, uint8_t type, uint8_t bon
     return true;
 }
 
+static cok_character *caster_member(cok_adventure *game);
+
 /* 849a:10f9's touch on *slot: the stats recomputed (0be2), the event 0x0b on the slot, then the hit roll (148f:1771) of the
  * caster against the target's armour class (*hit). False where the run stopped (the slot NULL after the event, or the caster
  * with no combatant, undefined). Otto's Irresistible Dance calls it on a copy of its target (queen_band_d.c). */
@@ -467,6 +481,8 @@ bool queen_touch(cok_adventure *game, cok_character **slot, bool *hit)
     uint8_t *caster = caster_of(game);
     if (caster == NULL) return false;
     cok_character *attacker = combatant_of(game, caster);
+    /* Outside a battle the caster is her party member (part 46c: 148f:1771 reads her record only). */
+    if (attacker == NULL && game->vm.mode != 5) attacker = caster_member(game);
     if (attacker == NULL)
         return undefined(game, "the caster has no combatant for the touch's hit roll (DS:ad67, "
                                "148f:1771)");
@@ -525,15 +541,16 @@ bool queen_spell_apply(cok_adventure *game, uint8_t spell, uint8_t value, bool o
     return cok_combat_pending_lists(game, "dqk 849a:10f9's end (148f:2ab8)");
 }
 
+/* 177e:187a: "is fully/partially healed" said with its wait (the camp's shape outside a battle), then, outside
+ * a battle, the member's row of the party's list drawn again (5e22:0065). */
 bool queen_healed(cok_adventure *game, cok_character *c)
 {
-    if (game->vm.mode != 5)
-        return cok_adventure_not_yet(game, "a heal's text outside combat (the party list)",
-                                     "dqk 5e22:0065");
     const cok_character_layout *L = cok_game_rules(game)->character;
     bool full = cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) ==
                 cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS);
-    return cok_arena_say(game, c, full ? words.fully_healed : words.partly_healed, 10, true);
+    if (!cok_arena_say(game, c, full ? words.fully_healed : words.partly_healed, 10, true)) return false;
+    if (game->vm.mode != 5) queen_party_row(game, c->record, c->record == game->vm.character);
+    return true;
 }
 
 /* The caster's deity is 4 (the word at +0x19b: 7fd8:00f8, 1c2e, 2073), whose cleric adds a d8 to a heal. */
@@ -686,8 +703,7 @@ static bool queen_cure_blindness(cok_adventure *game)
  * the spell's effect (its +0xe) for its duration with the text said, after the saves and the touch as the
  * spell's record gives. ds is the DS offset the routine pushes (the string there, checked by the tests); the
  * empty text at 879d adds the effect silently. 0x50 (Invisibility to Animals) is a touch castable in combat
- * and camp: outside combat its touch's combatant is undefined here (the original's 148f:1771 is well
- * defined), not reachable before part 46's camp Cast. 0x12, 0x16 and 0x1f are camp-only ("Camp Only Spell"
+ * and camp: outside combat the touch's attacker is the caster's party member (queen_touch, part 46c). 0x12, 0x16 and 0x1f are camp-only ("Camp Only Spell"
  * in a battle) and 0x82, 0x87 and 0x88 are items' (Use, part 50): the same routines, reached by those. */
 typedef struct {
     uint8_t id;
@@ -1417,11 +1433,133 @@ static bool flight(cok_adventure *game, cok_character *c, uint8_t spell)
     return true;
 }
 
+/* Part 46c: the cast outside a battle (849a:145b's camp branch, 135e, and 7070:0688, the picker and the cast
+ * again and again). The caster is the selected member (c); the targets are the word +8 of the spell's row
+ * (135e), its last pick kept by queen_view.c (View's and Trade's, DS:c3eb). */
+enum { CAMPCAST_LIST_MEMORIZED = 0, CAMPCAST_MODE_CAST = 1 };
+
+/* 849a:135e (camp): the targets of spell for c by the word +8 of the spell's row: 1 the caster alone; 2 one picked
+ * by the picker "Cast Spell on whom" (its answer the new last pick; Exit gives none, count 0 and done clear); 3 every
+ * member of the party in order; anything else done clear. False where the run stopped (the keys ran out). */
+static bool campcast_targets(cok_adventure *game, cok_character *c, uint8_t spell, bool *done)
+{
+    *done = true;
+    game->spell_target_count = 1;
+    game->spell_targets[1] = c;
+    switch (queen_spell_word(game, spell, 8)) {
+    case 1:
+        return true;
+    case 2: {
+        if (!queen_screen_as_it_was(game)) return false;
+        cok_character *start = queen_view_last();
+        if (start == NULL) start = c;
+        bool failed = false;
+        cok_character *who = queen_which_member(game, "Cast Spell on whom", start, &failed);
+        if (failed) return false;
+        queen_view_set_last(who);
+        if (who == NULL) {
+            game->spell_target_count = 0;
+            *done = false;
+            return true;
+        }
+        game->spell_targets[1] = who;
+        return true;
+    }
+    case 3: {
+        size_t n = game->party.count;
+        if (n > sizeof game->spell_targets / sizeof game->spell_targets[0] - 1)
+            return undefined(game, "a party larger than the spell's target list (849a:135e)");
+        for (size_t i = 0; i < n; ++i) game->spell_targets[i + 1] = game->party.members[i];
+        game->spell_target_count = (uint8_t)n;
+        return true;
+    }
+    default:
+        *done = false;
+        return true;
+    }
+}
+
+/* 849a:145b outside a battle: one cast of spell by the selected member c, announced ("casts") unless an item. A
+ * spell with no word +8 is not castable in camp: "Can't be cast here..." under its name, then "Lose it? " (Yes forgets
+ * it); a combat-only item is a cited stop (part 50). False where the run stopped. */
+static bool campcast_cast(cok_adventure *game, cok_character *c, uint8_t spell, bool announce, bool *done)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    bool item = game->effects.rolls.item != 0;
+    bool go = true;
+    *done = false;
+    if (queen_spell_word(game, spell, 8) == 0) {
+        if (item)
+            return cok_adventure_not_yet(game, "a combat-only item used in camp (part 50)",
+                                         "dqk 849a:1509 (a combat-only item used in camp)");
+        queen_camp_clear(game, 1, 0x12, 0x26, 0x16);
+        queen_camp_text(game, 1, 0x13, rules->spells.names[spell - 1], 7);
+        queen_camp_text(game, 1, 0x14, "Can't be cast here...", 7);
+        int answer = queen_camp_yes_no(game, "Lose it? ", game->picture_shown);
+        if (answer < 0) return false;
+        if (answer == 1) cok_combat_forget(rules, c->record, spell);
+        go = false;
+        announce = false;
+    }
+    if (announce && !item) queen_camp_spell_text(game, c->record, "casts", spell);
+    while (go) {
+        if (!campcast_targets(game, c, spell, done)) return false;
+        go = false;
+        if (!*done) break; /* the spell is kept, back to the list */
+        if (!cok_combat_reveal(game, c)) return false; /* 148f:1b2a */
+        if (!item && spell > 0) cok_combat_forget(rules, c->record, spell);
+        game->effects.rolls.spell = spell;
+        if (!handle_spell(game, spell)) return false;
+        if (game->vm.abort) return false; /* the keys ran out in the handler (Fire Shield's "Flame type: ") */
+        game->effects.rolls.spell = 0;
+        game->effects.rolls.images = 0;
+    }
+    queen_camp_clear_text(game); /* 177e:1665 */
+    return true;
+}
+
+/* 7070:0688: the Cast picker and the cast, again and again, on the selected member (the Magic menu's Cast and the
+ * adventure's Cast command). The spell list (the memorised spells that may be cast, the index kept so the list comes
+ * back where it was); after a cast the cells of the list are cleared. Nothing memorised, or nothing left after a
+ * cast, says "has no spells memorized" with its wait. The screen as it was where a cast or the list was drawn. A
+ * refusal of 05b1 (cannot cast in this area, or the condition) ends it at once. False where the run stopped. */
+bool queen_cast_menu(cok_adventure *game)
+{
+    cok_character *c = caster_member(game);
+    if (c == NULL) return true;
+    int may = queen_magic_may(game, c, 1);
+    if (may < 0) return false;
+    if (may == 0) return true;
+    int index = -1;
+    bool redraw = false, nonempty = false, done = false;
+    for (;;) {
+        int spell = queen_spell_list(game, c, CAMPCAST_LIST_MEMORIZED, CAMPCAST_MODE_CAST, &index,
+                                     &nonempty);
+        if (spell < 0) return false;
+        if (spell == 0) {
+            if (nonempty) {
+                redraw = true;
+            } else {
+                cok_dark_queen_camp_say(game, c->record, "has no spells memorized", true);
+                if (game->vm.abort) return false;
+            }
+            break;
+        }
+        redraw = true;
+        queen_camp_clear(game, 1, 0x11, 0x26, 0x16);
+        if (!queen_cast(game, (uint8_t)spell, false, true, &done)) return false;
+    }
+    return !redraw || queen_screen_as_it_was(game);
+}
+
 bool queen_cast(cok_adventure *game, uint8_t spell, bool ai, bool announce, bool *done)
 {
-    if (game->vm.mode != 5)
-        return cok_adventure_not_yet(game, "a spell cast outside combat (camp, part 46)",
-                                     "dqk 849a:145b outside combat (camp, part 46)");
+    if (game->vm.mode != 5) {
+        cok_character *m = caster_member(game);
+        if (m == NULL) return undefined(game, "the caster is read through NULL with no character "
+                                              "selected (DS:ad67)");
+        return campcast_cast(game, m, spell, announce, done);
+    }
     cok_character *c = caster_member(game);
     if (c == NULL) return undefined(game, "the caster is read through NULL with no character "
                                           "selected (DS:ad67)");

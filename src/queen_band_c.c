@@ -5,8 +5,10 @@
 #include "cast.h"
 #include "combat.h"
 #include "ecl.h"
+#include "data.h"
 #include "effect.h"
 #include "field.h"
+#include "queen_levels.h"
 #include "party.h"
 #include "round.h"
 
@@ -521,17 +523,26 @@ static bool cure_disease(cok_adventure *game, bool *cured)
     return true;
 }
 
-/* 7fd8:0e9f, Heal (0x24). Out of combat the camp's Heal is part 46's: stopped, cited, as queen_healed stops. In combat the
- * first target's cures in order, each with its text: 0xb9 ("is no longer diseased" after its "is Cured"), the cure of
+/* 7fd8:1044, Cure Disease (0x27, 0x6a; part 46c): 7fd8:0dc0 (cure_disease) on the first target, then "is cured" said with no
+ * wait where any was held. Out of combat too (the camp's say is the say's own). */
+static bool cure_disease_spell(cok_adventure *game)
+{
+    bool cured = false;
+    if (!cure_disease(game, &cured)) return false;
+    if (!cured) return true;
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    return cok_arena_say(game, t, "is cured", 10, false);
+}
+
+/* 7fd8:0e9f, Heal (0x24). Out of combat the code is the same (part 46c: the camp's text and the party list are the
+ * say's and the row's own). The first target's cures in order, each with its text: 0xb9 ("is no longer diseased" after its "is Cured"), the cure of
  * disease ("is cured" if any was held), blindness 0x21 ("is no longer blind"), the mind 0x44 ("regains intellect", and the
  * mind scores 1 and 2 recomputed). Then d4 is always drawn, and the hit points are healed to the maximum less d4: nothing
  * when the hit points with d4 already reach it (the sum a word; a target one below its maximum gets 0). "is Healed" whenever
  * 25f7 (148f:25f7, flag 0) reports the heal, even for 0. */
 static bool heal(cok_adventure *game)
 {
-    if (game->vm.mode != 5)
-        return cok_adventure_not_yet(game, "a Heal outside combat (the camp's text and the party list, part 46)",
-                                     "dqk 7fd8:0e9f outside combat");
     const cok_character_layout *L = cok_game_rules(game)->character;
     cok_character *t = queen_first_target(game);
     if (t == NULL) return false;
@@ -860,6 +871,274 @@ static bool fire_shield(cok_adventure *game)
     }
 }
 
+/* 46d: the camp's spells with no handler before this part (Friends 7fd8:04cd, Slow Poison 0778, Strength 0c83, Neutralize
+ * Poison 1e5d, Raise Dead 219f, Restoration 2ccc, Resurrection 2f60). Each is cast in camp or by the adventure's Cast; no
+ * routine tests the mode. t is the first target (queen_first_target) where one is read. The status is the word +0x64, the
+ * record's active byte +0x18b, hit points +0x198 and the maximum +0x89. */
+enum {
+    RAISE_EFFECT_POISON = 0x37,        /* the poison's mark: cured by Neutralize, removed by a raise */
+    RAISE_EFFECT_POISON_DEATH = 0x16,  /* "dies from poison"; its routine removes the first 0x0f */
+    RAISE_EFFECT_POISON_DAMAGE = 0x0f, /* a point of damage every ten minutes */
+    RAISE_EFFECT_STRENGTH = 0x26,      /* Strength's raised strength, its value r + 100 */
+    RAISE_STATUS_OK = 0,
+    RAISE_STATUS_ANIMATED = 1,
+    RAISE_STATUS_DEAD = 6,
+    RAISE_RACE_SILVANESTI = 0,         /* the two elves; 2 is the half-elf, 6 the human */
+    RAISE_RACE_QUALINESTI = 1,
+    RAISE_SPELL_FRIENDS = 0x0e,
+    RAISE_SPELL_SLOW_POISON = 0x1a,
+    RAISE_SPELL_STRENGTH = 0x23,
+};
+
+/* A raise (Raise Dead, Resurrection): the base constitution above 0 and a race that is no elf (the word +0x58: 0 Silvanesti,
+ * 1 Qualinesti; the half-elf, 2, and all the others are raised). */
+static bool raise_may_restore(cok_adventure *game, const cok_character *t)
+{
+    const cok_rules *R = cok_game_rules(game);
+    if (cok_field_u8_at(R->character, t->record, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION) == 0) return false;
+    unsigned race = cok_combat_field_word(R, t->record, COK_FIELD_RACE);
+    return race != RAISE_RACE_SILVANESTI && race != RAISE_RACE_QUALINESTI;
+}
+
+/* 8bcc:0e9c for Restoration: the experience class k needs at level (a byte); a class with no row is undefined. */
+static bool raise_experience(cok_adventure *game, const uint8_t *r, unsigned level, unsigned k, int32_t *xp)
+{
+    char error[200];
+    if (cok_queen_experience(cok_game_rules(game), r, level, k, xp, error, sizeof error)) return true;
+    cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s (dqk 7fd8:2d6a, 8bcc:0e9c)", error);
+    return false;
+}
+
+/* 7fd8:04cd, Friends (0x0e; mage 1, self): the dice first, 2d4 (148f:1968), then the effect with that value for its
+ * duration, on remove, "is friendly" (the spell's apply). The selected member's charisma is then recomputed (stat 5,
+ * 148f:1dfc). The end of the effect recomputes it again (queen_effect.c's remove). */
+static bool raise_friends(cok_adventure *game)
+{
+    uint8_t value = cok_dice(&game->vm.seed, 2, 4);
+    if (!queen_spell_apply(game, RAISE_SPELL_FRIENDS, value, true, 0, 0, "is friendly")) return false;
+    cok_character *c = caster_member(game);
+    if (c == NULL) return undefined(game, "the selected member is read through NULL (DS:ad67, 04cd)");
+    return cok_effects_ability(&game->effects, c, COK_SCORE_CHARISMA) || cok_adventure_effect_failed(game);
+}
+
+/* 7fd8:0778, Slow Poison (0x1a; cleric 2, one). An animated target (status 1) is dropped from the targets: nothing said. A
+ * target without the poison (0x37) is left alone. Else the hit points of 0 become 1, the status is 0 and the target active,
+ * whatever it was (dead too); the spell's apply with value 0xff and on remove ("is affected": 0x16 for 3780
+ * minutes; its run-out in camp kills nobody, as its routine 78e4:0337 does nothing on a removal), then the poison's damage 0x0f for ten minutes, added raw, last in the chain (no event 9). */
+static bool raise_slow_poison(cok_adventure *game)
+{
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    if (cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == RAISE_STATUS_ANIMATED) {
+        game->spell_targets[1] = NULL;
+        return true;
+    }
+    if (cok_character_find_effect(t, RAISE_EFFECT_POISON) == NULL) return true;
+    if (cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 0) cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 1);
+    cok_combat_set_field_word(R, t->record, COK_FIELD_STATUS, RAISE_STATUS_OK);
+    cok_field_set8(L, t->record, COK_FIELD_ACTIVE, 1);
+    if (!queen_spell_apply(game, RAISE_SPELL_SLOW_POISON, 0xff, true, 0, 0, "is affected")) return false;
+    return queen_add_raw(game, t, RAISE_EFFECT_POISON_DAMAGE, 10, 0xff, true);
+}
+
+/* 7fd8:0c83, Strength (0x23; mage 2, one). The die by the classes (level bytes +0xa5 + class: 0 cleric, 1 knight, 2 fighter,
+ * 3 paladin, 4 ranger, 5 mage, 6 thief): a mage rolls 1d4, a cleric or thief 1d6, a knight, fighter, paladin or ranger 1d8,
+ * each that applies in that order, the last one rolled counting. No class at all: the die is never set (undefined).
+ * Strength is the current one plus the die; above 18, a fighter-type (levels 1 to 4) gets the exceptional strength
+ * (current +0x84 plus 10 a point over 18, at most 100) and the strength is 18. The base strength is raised by enlarges
+ * (148f:1c87), else nothing is said and nothing changes. Then the effect 0x26 is added for 60 minutes at a caster's level,
+ * value die + 100 (the original's: a value of 101 reads back as 18/100, effect.c's strength), on remove, and the strength
+ * recomputed (stat 0). Nothing is said. */
+static bool raise_strength(cok_adventure *game)
+{
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    uint8_t *r = t->record;
+    unsigned level[7];
+    for (unsigned k = 0; k < 7; ++k) level[k] = cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, k);
+    bool fighter = level[1] > 0 || level[2] > 0 || level[3] > 0 || level[4] > 0;
+    bool set = false;
+    uint8_t die = 0;
+    if (level[5] > 0) {
+        die = cok_dice(&game->vm.seed, 1, 4);
+        set = true;
+    }
+    if (level[0] > 0 || level[6] > 0) {
+        die = cok_dice(&game->vm.seed, 1, 6);
+        set = true;
+    }
+    if (fighter) {
+        die = cok_dice(&game->vm.seed, 1, 8);
+        set = true;
+    }
+    if (!set) return undefined(game, "dqk 7fd8:0c83, [bp-3]: the strength's die is never set (no class level)");
+    unsigned str = cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_STRENGTH) + die;
+    unsigned exc = 0;
+    if (str > 18) {
+        if (fighter) {
+            unsigned e = cok_field_u8(L, r, COK_FIELD_STRENGTH_EXCEPTIONAL) + (str - 18) * 10;
+            exc = e > 100 ? 100 : e;
+        }
+        str = 18;
+    }
+    uint8_t value = 0;
+    if (!enlarges(game, t, (uint8_t)str, (uint8_t)exc, &value)) return true;
+    uint16_t minutes = 0;
+    if (!queen_spell_duration(game, RAISE_SPELL_STRENGTH, &minutes)) return false;
+    if (!queen_add_raw(game, t, RAISE_EFFECT_STRENGTH, minutes, (uint8_t)(die + 100), true)) return false;
+    return cok_effects_ability(&game->effects, t, COK_SCORE_STRENGTH) || cok_adventure_effect_failed(game);
+}
+
+/* 7fd8:1e5d, Neutralize Poison (0x43 and 0x6b; cleric 4, druid 3, one). An animated target is dropped from the targets
+ * (nothing said). A target without the poison (0x37) is "is unaffected" (one draw). Else the hit points of 0 become 1; the
+ * curing flag is set while the poison's effects 0x37, 0x16 and 0x0f are removed in that order (0x16's own routine removes
+ * the first 0x0f and leaves the flag clear), then "is unpoisoned"; the target active, status 0. */
+static bool raise_neutralize(cok_adventure *game)
+{
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    if (cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == RAISE_STATUS_ANIMATED) {
+        game->spell_targets[1] = NULL;
+        return true;
+    }
+    if (cok_character_find_effect(t, RAISE_EFFECT_POISON) == NULL) return cok_arena_say(game, t, "is unaffected", 10, true);
+    if (cok_field_u8(L, t->record, COK_FIELD_HIT_POINTS) == 0) cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 1);
+    game->effects.rolls.curing = 1;
+    if (!remove_first(game, t, RAISE_EFFECT_POISON) || !remove_first(game, t, RAISE_EFFECT_POISON_DEATH) ||
+        !remove_first(game, t, RAISE_EFFECT_POISON_DAMAGE))
+        return false;
+    game->effects.rolls.curing = 0;
+    if (!cok_arena_say(game, t, "is unpoisoned", 10, true)) return false;
+    cok_field_set8(L, t->record, COK_FIELD_ACTIVE, 1);
+    cok_combat_set_field_word(R, t->record, COK_FIELD_STATUS, RAISE_STATUS_OK);
+    return true;
+}
+
+/* 7fd8:219f, Raise Dead (0x4b; cleric 5, one). Only a dead (6) or animated (1) target with the raise's constitution and race
+ * (raise_may_restore) is raised; any other is left as it is, nothing said and no draw. Else the poison (0x37) is removed
+ * under the curing flag, the status is 0 and the target active, the base constitution is one less, the hit points are
+ * recomputed for it (stat 4: the most falls with it), and the hit points are 1 (after the recompute), "is raised". */
+static bool raise_dead(cok_adventure *game)
+{
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    unsigned status = cok_combat_field_word(R, t->record, COK_FIELD_STATUS);
+    if ((status != RAISE_STATUS_DEAD && status != RAISE_STATUS_ANIMATED) || !raise_may_restore(game, t)) return true;
+    game->effects.rolls.curing = 1;
+    if (!remove_first(game, t, RAISE_EFFECT_POISON)) return false;
+    game->effects.rolls.curing = 0;
+    cok_combat_set_field_word(R, t->record, COK_FIELD_STATUS, RAISE_STATUS_OK);
+    cok_field_set8(L, t->record, COK_FIELD_ACTIVE, 1);
+    uint8_t con = cok_field_u8_at(L, t->record, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION);
+    cok_field_set8_at(L, t->record, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION, (uint8_t)(con - 1));
+    if (!cok_effects_ability(&game->effects, t, COK_SCORE_CONSTITUTION)) return cok_adventure_effect_failed(game);
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, 1);
+    return cok_arena_say(game, t, "is raised", 10, true);
+}
+
+/* 7fd8:2f60, Resurrection (0x69; cleric 7, one). Only a dead (6) target with the raise's constitution and race is raised:
+ * the poison (0x37) removed (no curing flag: its routine is empty), status 0, active, hit points the most (+0x89), "is
+ * resurrected". The constitution keeps its value. */
+static bool raise_resurrection(cok_adventure *game)
+{
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    if (cok_combat_field_word(R, t->record, COK_FIELD_STATUS) != RAISE_STATUS_DEAD || !raise_may_restore(game, t)) return true;
+    if (!remove_first(game, t, RAISE_EFFECT_POISON)) return false;
+    cok_combat_set_field_word(R, t->record, COK_FIELD_STATUS, RAISE_STATUS_OK);
+    cok_field_set8(L, t->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, t->record, COK_FIELD_HIT_POINTS, cok_field_u8(L, t->record, COK_FIELD_MAX_HIT_POINTS));
+    return cok_arena_say(game, t, "is resurrected", 10, true);
+}
+
+/* 7fd8:2ccc, Restoration (0x66; cleric 7, one). A drained level back, with no status test (the dead get it too) and nothing
+ * said. classes is the count of the classes with a level before a drain (+0x9e + k); lost sums the levels still missing (a
+ * byte). For each class with a level under its undrained one, the experience of its next level (8bcc:0e9c) is compared
+ * signed: the least, the later class on a tie, is best. Of best: where the maximum is under the undrained maximum (+0xbe),
+ * gain = (undrained - maximum) / lost (a byte; 0 lost is a divide error, undefined), and the constitution's hit points (the
+ * class's, 177e:20ce, divided by classes, signed, 0 at the table's top 640a) are taken off the base (a constitution
+ * under 3 or over 19 leaves 20ce's local unset, undefined: the original took 7 from the stack, measured): hit points and maximum
+ * gain, base hit points gain less the constitution. Then best's level goes up (8bcc:07f1), and the experience is the
+ * undrained one when one level was lost and the experience is below it, else least. The may-train state (177e:1fe5) is set
+ * whatever was lost. Mutants: the classes count's test, need's tie, the lost == 1 test. */
+static bool raise_restoration(cok_adventure *game)
+{
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    uint8_t *r = t->record;
+    unsigned classes = 0;
+    for (unsigned k = 0; k < 7; ++k)
+        if (cok_field_u8_at(L, r, COK_FIELD_UNDRAINED_LEVEL, k) > 0) ++classes;
+    uint8_t lost = 0;
+    int best = -1;
+    int32_t least = 0x7fffffff;
+    for (unsigned k = 0; k < 7; ++k) {
+        uint8_t level = cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, k);
+        uint8_t undrained = cok_field_u8_at(L, r, COK_FIELD_UNDRAINED_LEVEL, k);
+        if (level >= undrained) continue;
+        lost = (uint8_t)(lost + (uint8_t)(undrained - level));
+        int32_t need = 0;
+        if (!raise_experience(game, r, (uint8_t)(level + 1), k, &need)) return false;
+        if (need <= least) {
+            least = need;
+            best = (int)k;
+        }
+    }
+    if (best >= 0) {
+        unsigned b = (unsigned)best;
+        uint8_t level = cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, b);
+        uint8_t most = cok_field_u8(L, r, COK_FIELD_MAX_HIT_POINTS);
+        uint8_t undrained_most = cok_field_u8(L, r, COK_FIELD_UNDRAINED_MAX_HIT_POINTS);
+        if (most < undrained_most) {
+            if (lost == 0) return undefined(game, "dqk 7fd8:2de5: the levels lost wrap to 0 (256), a divide error");
+            uint8_t gain = (uint8_t)((uint8_t)(undrained_most - most) / lost);
+            int con = 0;
+            if (level + 1 < cok_data_held(R->data, 0x640a + (long)b)) {
+                uint8_t score = cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION);
+                if (score < 3 || score > 19)
+                    return undefined(game, "dqk 7fd8:2e0c, 177e:20ce [bp-1]: a constitution under 3 or over 19 sets no hit points");
+                int8_t c = cok_queen_constitution(R, r, b);
+                con = (int)c / (int)classes;
+            }
+            uint8_t hp = cok_field_u8(L, r, COK_FIELD_HIT_POINTS);
+            uint8_t base = cok_field_u8(L, r, COK_FIELD_BASE_HIT_POINTS);
+            cok_field_set8(L, r, COK_FIELD_HIT_POINTS, (uint8_t)(hp + gain));
+            cok_field_set8(L, r, COK_FIELD_BASE_HIT_POINTS, (uint8_t)(base + gain - con));
+            cok_field_set8(L, r, COK_FIELD_MAX_HIT_POINTS, (uint8_t)(most + gain));
+        }
+        cok_field_add8_at(L, r, COK_FIELD_CLASS_LEVEL, b, 1);
+        char error[300];
+        if (!cok_queen_levels(t, R, &game->item_types, error, sizeof error)) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s (dqk 7fd8:2e57, 8bcc:07f1)", error);
+            return false;
+        }
+        int32_t experience = (int32_t)cok_field_u32(L, r, COK_FIELD_EXPERIENCE);
+        int32_t undrained_experience = (int32_t)cok_field_u32(L, r, COK_FIELD_UNDRAINED_EXPERIENCE);
+        bool back = lost == 1 && experience < undrained_experience;
+        cok_field_set32(L, r, COK_FIELD_EXPERIENCE, (uint32_t)(back ? undrained_experience : least));
+    }
+    bool may = false;
+    char error[300];
+    if (!cok_queen_may_train(R, r, &may, error, sizeof error)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s (dqk 7fd8:2ea9, 177e:1fe5)", error);
+        return false;
+    }
+    cok_field_set8(L, r, COK_FIELD_MAY_TRAIN, may);
+    return true;
+}
+
 queen_spell_fn *queen_band_c_handler(uint8_t id)
 {
     switch (id) {
@@ -893,6 +1172,8 @@ queen_spell_fn *queen_band_c_handler(uint8_t id)
 
     /* c6: the cures and the computer-only spells (queen_band_c.c's c6 section) */
     case 0x24: return heal;
+    case 0x27:
+    case 0x6a: return cure_disease_spell;
     case 0x46: return sticks;
     case 0x28: return cause_disease;
     case 0x44: return poison;
@@ -904,6 +1185,17 @@ queen_spell_fn *queen_band_c_handler(uint8_t id)
     case 0x2e: return dispel_magic;
     case 0x53: return dimension_door;
     case 0x55: return fire_shield;
+
+    /* 46d: the camp's spells with no handler before (the block above): Friends, Slow Poison, Strength, Neutralize Poison,
+     * Raise Dead, Resurrection, Restoration */
+    case 0x0e: return raise_friends;
+    case 0x1a: return raise_slow_poison;
+    case 0x23: return raise_strength;
+    case 0x43:
+    case 0x6b: return raise_neutralize;
+    case 0x4b: return raise_dead;
+    case 0x69: return raise_resurrection;
+    case 0x66: return raise_restoration;
 
     default: return NULL;
     }

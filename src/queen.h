@@ -367,22 +367,42 @@ bool queen_meteor_try(cok_adventure *game, int8_t cx, int8_t cy, int8_t tx, int8
  * battle (game's mode 5), with scroll the class 6 level too. */
 bool queen_spell_usable(cok_adventure *game, const cok_character *character, uint8_t spell,
                         bool scroll);
-/* 849a:2080 for kind 0 in mode 1 (Cast): the list "Choose Spell:" of the memorised spells the
- * character may cast. The spell's id, 0 for Exit, Escape or no spell listed, -1 where the keys
- * ran out. Other modes stop (cok_adventure_not_yet). */
+/* 849a:2080 (queen_spells.c): the spell list of kind (0 the memorised spells that may be cast, 1 the known
+ * spells of the grimoire, 5 the marked ones) in mode (0 View's Spells, 1 Cast, 2 Memorize's choice, 5 none,
+ * 8 "spells OK?"). index is the row, -1 to start at the top (it is set to the row after); nonempty is
+ * whether the list has rows (none is drawn when not). Returns the row's spell for the first button (or
+ * for Exit in a list with one), 0 for the second or Escape, -1 where the run stopped or the keys ran out.
+ * Kinds and modes outside these stop (cok_adventure_not_yet, "dqk 849a:2080"). */
+int queen_spell_list(cok_adventure *game, cok_character *character, int kind, int mode, int *index,
+                     bool *nonempty);
+/* 849a:0b39: whether the list of kind has rows (drawn nothing). */
+bool queen_spell_listed(cok_adventure *game, const cok_character *character, int kind);
+/* The scroll lists (part 46b, queen_spells.c's scroll rows, 849a:0a4a, 08cb, 03e6) and Scribe's modes (7070:0e63):
+ * kind 3 the spells on the scrolls that can be read, marked or not ("on Scrolls", 0a4a(0, 1)); kind 6 the marked ones
+ * ("to Scribe", 0a4a(1, 1)). Mode 3 is "Choose Spell:" with Scribe and Exit; mode 9 "scribe these spells? " with
+ * Keep and Exit. The rows are the scrolls' order, no count; a marked byte is listed with its low 7 bits and " *". */
+enum { QUEEN_LIST_SCROLLS = 3, QUEEN_LIST_TO_SCRIBE = 6, QUEEN_MODE_SCRIBE = 3, QUEEN_MODE_SCRIBE_KEEP = 9 };
+/* 849a:2080 for kind 0 in mode 1 (Cast): queen_spell_list with a fresh index; the spell, 0 for Exit,
+ * Escape or no spell listed, -1 where the keys ran out. */
 int queen_spell_pick(cok_adventure *game, cok_character *character, int mode);
+/* View's Spells (86b8:0d24): the list in mode 0, then the sheet drawn again (queen_sheet) when a spell is
+ * listed. False where the run stopped. */
+bool queen_view_spells(cok_adventure *game, cok_character *character);
 /* 52db:2543 (the Cast command, queen_cast.c): the picker when spell is 0, the camp-only and underwater
  * refusals, the arena again unless redrawn, then the cast at once (time 0: queen_cast, the turn ended)
  * or "Begins Casting" with the caster moved in the turn list. done is set where the turn ends. False
  * where the run stopped; true, with the turn not ended, where the keys ran out. */
 bool queen_cast_command(cok_adventure *game, cok_character *c, uint8_t spell, bool redrawn,
                         bool *done);
-/* 849a:145b (queen_cast.c): the cast of spell by the selected member (vm.character) in a battle:
+/* 849a:145b (queen_cast.c): the cast of spell by the selected member (vm.character), in a battle or outside one (part 46c's camp branch):
  * the announce (when announce and not an item), the targets (queen_targets) until one is done, its
  * flight, the reveal, the forget (unless an item), the handler (queen_spell_handler, or the cited
  * stop). ai is the computer's (part 29: its aim stops). done is what the targets gave. False where
  * the run stopped; true, with the turn not ended, where the keys ran out. */
 bool queen_cast(cok_adventure *game, uint8_t spell, bool ai, bool announce, bool *done);
+/* 7070:0688 (queen_cast.c, part 46c): the Cast picker and the cast again and again on the selected member, in the
+ * camp (the Magic menu's Cast) and from the adventure's Cast command. False where the run stopped. */
+bool queen_cast_menu(cok_adventure *game);
 /* 52db:1f78 (queen_cast.c): the targets of spell for c (the caster) into spell_targets, its count and
  * the cell (spell_x, spell_y); done is cleared where no target is picked. False where the run
  * stopped; true with vm.abort set where the keys ran out. */

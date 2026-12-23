@@ -48,15 +48,22 @@ void queen_camp_moons(cok_adventure *game);
  * ("Your repose is suddenly interrupted!") ended the rest. */
 bool queen_camp_rest(cok_adventure *game, bool *interrupted);
 
-/* 1396:0d7d: the rest itself, interactive (the camp's, with its menu and questions) or not. True where
- * the run went on; *interrupted is set where the rest was interrupted. resting (DS:af40) is set while
- * it runs and cleared on every way out. */
-bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted);
+/* 1396:0d7d: the rest itself, interactive (the camp's, with its menu and questions) or not. learn is
+ * whether the members learn the spells they have marked (45b: 1396:0c2c, 0cda, 089b, 0995); Fix's rests
+ * (7070:2b88, 2cc0, part 47) do not. True where the run went on; *interrupted is set where the rest was
+ * interrupted. resting (DS:af40) is set while it runs and cleared on every way out. */
+bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted, bool learn);
 
 /* 7fd8:45d7 outside a battle: the camp's spell text for the member c (the window cleared from row 0x12,
  * c's name on 0x13, the text after it, the spell's name on 0x14, in colour 7; the speed's wait, then the
  * camp's text cleared). Callers: "has memorized" and "has scribed" (45b), "casts" (46c). */
 void queen_camp_spell_text(cok_adventure *game, const uint8_t *c, const char *text, unsigned spell);
+
+/* 442e (45b; Use an item will need it, 86b8:2492): a scroll's spell used up. The item is index in c's items:
+ * its last spell byte (+0x36 to +0x38) with the spell becomes 0, and its count goes down; below 0x64 the
+ * item is removed (*removed set). A bundle is a cited stop. True where the run went on. */
+bool queen_scroll_use_up(cok_adventure *game, cok_character *c, size_t index, unsigned spell,
+                         bool *removed);
 
 /* 1396:04de on the rest's units, the rest as it stands (game->rest): amount of unit taken off, the
  * time carried and normalised after. Champions' cok_camp_subtract is the same algorithm (the test). */
@@ -69,5 +76,29 @@ bool queen_camp_minutes(cok_adventure *game, cok_character *m, unsigned *minutes
 /* 1396:0f69: the level a special spell (0x39, 0x3b, 0x3d) counts for when the spell table says 0 (45b
  * uses it): 0x39 4, 0x3d 3, 0x3b 2, any other 1. */
 unsigned queen_camp_special_level(unsigned spell);
+
+/* queen_magic.c: the camp's Magic (part 46a). 7070:1671: the Magic menu "Cast Memorize Scribe Display Rest
+ * Exit" (Rest left out as the camp's menu leaves it); Memorize (7070:0c33) is queen_magic_memorize; Cast
+ * is queen_cast_menu (46c, queen_cast.c); Scribe and Display stop (46b). Rest is queen_camp_rest. True where the run went on; *interrupted is
+ * set where an interrupted rest ends the menu. */
+bool queen_magic_menu(cok_adventure *game, bool *interrupted);
+
+/* 7070:0c33: Memorize for the selected member (the table, the list of the spells to choose, the marks
+ * dropped or kept, "spells OK?"). True where the run went on (a refusal is said and is not a stop). */
+bool queen_magic_memorize(cok_adventure *game);
+/* The routines Memorize uses, exported for the repo tests: 0328 (what is left of level for class, 0-2 and
+ * 3 special; false where the run stopped), c281 (the mage's bonus), 073b (the table; true if a row was shown,
+ * *bonus its c281) and 0b64 (the memorised bytes sorted). */
+bool queen_magic_left(cok_adventure *game, cok_character *m, unsigned level, unsigned cls, int *left);
+int queen_magic_bonus(cok_adventure *game, cok_character *m);
+bool queen_magic_table(cok_adventure *game, cok_character *m, int *bonus);
+void queen_magic_sort(cok_adventure *game, cok_character *m);
+/* queen_magic.c: 7070:05b1, may m do what kind says (1 cast, 2 memorise, 3 scribe): 1 yes, 0 refused (said), -1 where the keys ran out. Exported for 46b and 46c. */
+int queen_magic_may(cok_adventure *game, cok_character *m, unsigned kind);
+/* queen_magic.c (part 46b): 7070:0e63, Scribe for the selected member (the scrolls' spells marked; Exit at the
+ * last question clears the marks, Keep keeps them), and 7070:12b6, Display (each member's effects by name in the full window). True
+ * where the run went on; a refusal is said and is not a stop. */
+bool queen_magic_scribe(cok_adventure *game);
+bool queen_magic_display(cok_adventure *game);
 
 #endif

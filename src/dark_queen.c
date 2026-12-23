@@ -179,6 +179,9 @@ typedef struct {
     /* The flight's frames (51c2:0005's scratch slots 0x99-0x9c): the icon's picture decoded and
      * mirrored as drawn, and the 24 by 24 pixels under the last one drawn (19a4:09eb's save). */
     cok_vga_image missile[4];
+    /* DS:1d14: the row at the top of the last list shown (1bdb:1f25 starts there, 21b4 stores
+     * it): a list that comes back at a row kept comes back scrolled as it was. */
+    size_t list_top;
     uint8_t missile_under[COK_QUEEN_ARENA_SAVE * COK_QUEEN_ARENA_SAVE];
 } queen;
 
@@ -1729,53 +1732,106 @@ static bool is_heading(const bool *heading, size_t i)
     return heading != NULL && heading[i];
 }
 
-/* The row from at one way (step 1 or -1), wrapping, that is no heading; at when none is. */
-static size_t next_row(const bool *heading, size_t count, size_t at, int step)
+/* A list as its keys move it: the rows' headings, their number, the rows shown, the row at the
+ * top and the current one. */
+typedef struct {
+    const bool *heading;
+    size_t count, rows, top, at;
+} list_state;
+
+/* 1b05:0b03: target (kept in the list) made the current row, the rows scrolling (0055) as far as
+ * they must to show it. A heading scrolls them but is not made current: false. */
+static bool list_select(list_state *l, long target)
 {
-    for (size_t i = 1; i < count; ++i) {
-        size_t j = step > 0 ? (at + i) % count : (at + count - i) % count;
-        if (!is_heading(heading, j)) return j;
-    }
-    return at;
+    size_t i = target < 0 ? 0 : (size_t)target >= l->count ? l->count - 1 : (size_t)target;
+    if (i < l->top) l->top = i;
+    if (i >= l->top + l->rows) l->top = i + 1 - l->rows;
+    if (is_heading(l->heading, i)) return false;
+    l->at = i;
+    return true;
 }
 
-/* 1b05:0ca2's move from at to target with headings: a heading there moves one row further the
- * same way (clamped to the list), else one row back from target; at where that is a heading too
- * (PgUp and PgDn: the heading at the top or bottom row shown is passed, the list scrolling). */
-static size_t heading_move(const bool *heading, size_t count, size_t at, size_t target)
+/* 1b05:0ca2: the current row moved by delta (kept in the list); from a heading one row further
+ * the same way (up where delta is 0), and from another, or the list's end, one row back from the
+ * first. The rows stay where each try scrolled them. True where the current row did not change. */
+static bool list_move(list_state *l, long delta)
 {
-    if (!is_heading(heading, target)) return target;
-    size_t t = target > at ? (target + 1 < count ? target + 1 : count - 1)
-                           : (target > 0 ? target - 1 : 0);
-    if (!is_heading(heading, t)) return t;
-    t = target > at ? target - 1 : target + 1;
-    return is_heading(heading, t) ? at : t;
+    size_t was = l->at;
+    long at = (long)l->at, to = at + delta, last = (long)l->count - 1;
+    long by = (to < 0 ? 0 : to > last ? last : to) - at;
+    if (!list_select(l, at + by)) {
+        by += by > 0 ? 1 : -1;
+        if (!list_select(l, at + by)) list_select(l, at + by + (by > 0 ? -2 : 2));
+    }
+    return l->at == was;
+}
+
+/* 1b05:0664's keys on a list that is not empty: Up or Home the row before, the last where there is
+ * none and the rows began at the top; Down or End the one after, else the first; PgUp the top row
+ * shown, from there a page (less a row) up; PgDn the bottom one, or a page down. */
+static void list_state_key(list_state *l, int key)
+{
+    long top = (long)l->top, at = (long)l->at, rows = (long)l->rows;
+    switch (key) {
+    case KEY_UP: case KEY_HOME:
+        if (list_move(l, -1) && top == 0) list_move(l, (long)l->count - 1);
+        break;
+    case KEY_DOWN: case KEY_END:
+        if (list_move(l, 1)) list_move(l, -(long)l->at);
+        break;
+    case KEY_PGUP: list_move(l, at == top ? 1 - rows : top - at); break;
+    case KEY_PGDN: list_move(l, at == top + rows - 1 ? rows - 1 : top + rows - 1 - at); break;
+    default: break;
+    }
+}
+
+/* The scroll bar of a list longer than its rows (1b05:09aa-0ac3, 21e9:082d's messages 1 and
+ * 0x20): from the list's first row at col, the arrow up (ALWAYS 12), 10 pixels down the track
+ * (FRAME 22, 21 or 20: 32, 52 or 110 pixels for fewer than 7 rows, 7 to 12, more), 10 below its
+ * end the arrow down (ALWAYS 14); on the track the thumb (FRAME 19) at top's part of the rows that
+ * can be scrolled off (21e9:0000). Its mouse zones (21e9:0a0f: the arrows a row, the track a page,
+ * the thumb dragged) are not ported. */
+static void scroll_bar(cok_adventure *game, int row, int col, const list_state *l)
+{
+    int length = l->rows < 7 ? 32 : l->rows <= 12 ? 52 : 110;
+    unsigned track = l->rows < 7 ? 22 : l->rows <= 12 ? 21 : 20;
+    const hlib_library *always = lib(game, LIB_ALWAYS);
+    draw_frame_record(game, track, row + 10, col, NULL);
+    draw(game, always, 12, row, col, NULL, NULL);
+    draw(game, always, 14, row + 10 + length + 10, col, NULL, NULL);
+    draw_frame_record(game, 19, row + 10 + (int)l->top * length / (int)(l->count - l->rows), col, NULL);
 }
 
 /* The list (1bdb:1f25, 1b05:08b3, 0055, keys 0664) of count items in
- * rows y1 to y2 - 1 from cell 1 to x2 (one less with more items than rows,
- * room for the scroll bar), each row cleared, the current one (*at) in
- * light cyan (0x8b), the others 0x87, under the bar's menu (1bdb:0d26:
- * the prompt boxed, then its items' buttons): Up or Home the one before,
- * Down or End the one after, wrapping; PgUp the top row shown or a page up
- * from it, PgDn the bottom one or a page down; the rows scrolling to the
- * current one. A bar item's letter (or a click on its button) ends it,
+ * rows y1 to y2 - 1 from cell x1 to x2 - 1 where x2 is 38, else to x2, the
+ * last of these cells the scroll bar's where there are more items than
+ * rows, each row cleared, the current one (*at, the last where it is
+ * past it) in light cyan (0x8b), the others 0x87, under the bar's menu
+ * (1bdb:0d26: the prompt boxed, then its items' buttons). The rows start at
+ * the last list's top (DS:1d14), *at's where that is above it, and scroll
+ * to the current one; list_state_key moves it. A bar item's letter (or a click on its button) ends it,
  * giving its index; Return its first; Escape (or '`') 0x1b; a click on a
  * row makes it current, on the current one its first item. Returns that,
- * -1 if the keys ran out. The scroll bar (21e9:082d) is not decoded nor
- * drawn. With heading (not NULL) the rows it marks are headings: drawn in
+ * -1 if the keys ran out. With heading (not NULL) the rows it marks are headings: drawn in
  * light red (0x8c), no one's choice (the keys skip them, a click is none),
  * and a start on one moves to the next row (Cast's spell list, 849a:019c). */
 static int list_menu_rows(cok_adventure *game, const char *prompt, const char *const *bar,
                           size_t bar_count, const char *const *items, const bool *heading,
                           size_t count, size_t *at, int x1, int y1, int y2, int x2)
 {
-    int rows = y2 - y1, cols = x2 - 1;
+    int rows = y2 - y1, cols = x2 - x1;
     if (rows < 1) rows = 1;
-    if ((size_t)rows < count) --cols; /* room for the scroll bar */
-    size_t top = 0;
-    if (*at >= count) *at = 0;
-    if (count > 0 && is_heading(heading, *at)) *at = next_row(heading, count, *at, 1);
+    bool scrolls = (size_t)rows < count; /* the scroll bar, in the cell past the rows' */
+    if (scrolls && x2 == 0x26) --cols;
+    if (!scrolls && x2 != 0x26) ++cols;
+    queen *q = own(game);
+    list_state l = {heading, count, (size_t)rows, q->list_top, *at};
+    if (l.at < l.top) l.top = l.at;
+    while (l.at < count && is_heading(heading, l.at)) ++l.at;
+    size_t most = scrolls ? count - (size_t)rows : 0; /* 1b05:0055 keeps both in the list */
+    if (l.top > most) l.top = most;
+    if (count > 0) list_select(&l, (long)l.at);
+    else l.at = 0;
     char box[96];
     snprintf(box, sizeof box, "%s", prompt);
     size_t n = strlen(box);
@@ -1793,18 +1849,19 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
         button(game, BAR_ROW, col, bar[i], width, 0);
         col += (width + 1) * 8;
     }
-    rect list = {8 * y1, 8 * x1, 8 * (y1 + rows), 8 * (1 + cols)};
+    rect list = {8 * y1, 8 * x1, 8 * (y1 + rows), 8 * (x1 + cols)};
     control_add(game, list);
     int result = -1;
     while (result < 0) {
-        if (*at < top) top = *at;
-        if (*at >= top + (size_t)rows) top = *at + 1 - (size_t)rows;
+        *at = l.at;
+        q->list_top = l.top;
+        if (scrolls) scroll_bar(game, 8 * y1, 8 * (x1 + cols), &l);
         for (int i = 0; i < rows; ++i) {
-            clear_cells(game, x1, y1 + i, cols, y1 + i);
-            size_t item = top + (size_t)i;
+            clear_cells(game, x1, y1 + i, x1 + cols - 1, y1 + i);
+            size_t item = l.top + (size_t)i;
             if (item < count)
                 text(game, 8 * (y1 + i), 8 * x1, items[item],
-                     item == *at ? 0x8b : is_heading(heading, item) ? 0x8c : 0x87);
+                     item == l.at ? 0x8b : is_heading(heading, item) ? 0x8c : 0x87);
         }
         input in;
         int key = read_input(game, &in);
@@ -1820,30 +1877,20 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
                     taken = true;
                 }
             if (!taken && inside(&list, in.x, in.y) && count > 0) {
-                size_t item = top + (size_t)((in.y - 8 * y1) / 8);
+                size_t item = l.top + (size_t)((in.y - 8 * y1) / 8);
                 if (item >= count) item = count - 1;
                 if (!is_heading(heading, item)) {
-                    if (item == *at) result = 0;
-                    *at = item;
+                    if (item == l.at) result = 0;
+                    l.at = item;
                 }
             } else if (!taken) {
                 beep(game);
             }
             continue;
         }
-        size_t page = rows > 1 ? (size_t)rows - 1 : 1, bottom = top + (size_t)rows - 1;
-        if (bottom >= count) bottom = count > 0 ? count - 1 : 0;
         switch (in.key) {
-        case KEY_UP: case KEY_HOME: *at = next_row(heading, count, *at, -1); break;
-        case KEY_DOWN: case KEY_END: *at = next_row(heading, count, *at, 1); break;
-        case KEY_PGUP:
-            if (count == 0) break;
-            *at = heading_move(heading, count, *at, *at != top ? top : *at > page ? *at - page : 0);
-            break;
-        case KEY_PGDN:
-            if (count == 0) break;
-            *at = heading_move(heading, count, *at,
-                               *at != bottom ? bottom : *at + page < count ? *at + page : count - 1);
+        case KEY_UP: case KEY_HOME: case KEY_DOWN: case KEY_END: case KEY_PGUP: case KEY_PGDN:
+            if (count > 0) list_state_key(&l, in.key);
             break;
         case '\r': case '\n': result = 0; break;
         case 0x1b: case 0x60: result = 0x1b; break;
@@ -1859,7 +1906,6 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
             break;
         }
         }
-        if (count == 0) *at = 0;
     }
     controls_clear(game);
     if (result != 0x1b)
@@ -2172,6 +2218,7 @@ static void ending(cok_adventure *game)
 static bool pass_time(cok_adventure *game, unsigned count, unsigned unit);
 static cok_ecl_status camp(cok_adventure *game, bool from_main, bool *begin);
 static void party_list(cok_adventure *game);
+static void party_rows(cok_adventure *game, const uint8_t *before, const uint8_t *c, bool selected);
 static void status_line(cok_adventure *game);
 static bool view_character(cok_adventure *game, bool *done);
 static bool save_game(cok_adventure *game);
@@ -2290,7 +2337,7 @@ static bool list_key(int key)
 
 /* 5e22:067c: a list key picks the member selected (vm->character): Down and End the next,
  * the head after the last; Up and Home the previous, the last before the head. Then the
- * list is drawn again (5e22:0065's two rows). With the list empty, nothing. Other keys do
+ * two members' rows are drawn again (5e22:0065). With the list empty, nothing. Other keys do
  * nothing. The treasure menu, the temple, the camp's Alt, Order and Encamp and the commands use it. */
 static void member_key(cok_adventure *game, int key)
 {
@@ -2299,8 +2346,9 @@ static void member_key(cok_adventure *game, int key)
     size_t i = cok_party_index(&game->party, vm->character), n = game->party.count;
     if (key == 0x84 || key == 0x85) i = i + 1 < n ? i + 1 : 0;
     else i = i > 0 && i < n ? i - 1 : n - 1;
+    const uint8_t *before = vm->character;
     vm->character = cok_party_record(&game->party, i);
-    party_list(game);
+    party_rows(game, before, vm->character, true);
 }
 
 /* The selected member's name line and the text under it (177e:156e, the camp's shape:
@@ -2623,7 +2671,7 @@ static void forget_members(cok_adventure *game)
  * loop loads it, and main takes the camp from main (start). Save saves the game (604b:3395) and asks
  * "Exit to DOS? " (DS:4776), Yes quitting. Alt is alt (7070:1ce2). Rest is queen_camp_rest,
  * and an interrupted rest ends the menu (*interrupted, for encamp's vectors). Magic and Fix
- * stop (7070:1671, 2ad0). Exit puts the mode back, clears the spells' marks
+ * stop (2ad0; Magic is queen_magic_menu, 7070:1671). Exit puts the mode back, clears the spells' marks
  * (02f2), the status line and rows 18-22 and the bar. */
 static bool encamp_menu(cok_adventure *game, bool *interrupted)
 {
@@ -2692,7 +2740,8 @@ static bool encamp_menu(cok_adventure *game, bool *interrupted)
             break;
         }
         case ENCAMP_MAGIC:
-            return cok_adventure_not_yet(game, "Magic in the adventure's camp", "dqk 7070:1671");
+            if (!queen_magic_menu(game, interrupted)) return false; /* 7070:1671: queen_magic.c */
+            break;
         case ENCAMP_REST:
             if (!queen_camp_rest(game, interrupted)) return false;
             break;
@@ -3221,6 +3270,28 @@ static bool camp_screen(cok_adventure *game)
     return true;
 }
 
+/* A member's row of the party's list at row y: its name from column x0, its AC and its hit points (see
+ * party_list). */
+static void party_member(cok_adventure *game, const uint8_t *c, int x0, int y, bool selected)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    char name[17];
+    cok_field_name(L, c, name);
+    unsigned fg = selected ? 0x0b : name_colour(game, c);
+    text(game, 8 * y, 8 * x0, name, 0x80 | fg);
+    uint8_t ac = cok_field_u8(L, c, COK_FIELD_AC);
+    int value = ac - 0x3c;
+    char line[16];
+    snprintf(line, sizeof line, "%s%d ", value > 0 ? "-" : "", value < 0 ? -value : value);
+    int pad = ac > 0x45 ? 0 : ac > 0x32 && ac <= 0x3c ? 2 : 1;
+    text(game, 8 * y, 8 * (0x20 + pad), line, 0x87);
+    uint8_t hp = cok_field_u8(L, c, COK_FIELD_HIT_POINTS);
+    pad = hp > 99 ? 0 : hp > 9 ? 1 : 2;
+    snprintf(line, sizeof line, "%u", hp);
+    text(game, 8 * y, 8 * (0x24 + pad), line,
+         hp < cok_field_u8(L, c, COK_FIELD_MAX_HIT_POINTS) ? 0x8b : 0x87);
+}
+
 /* The party's list (5e22:023b, its selected member given): not on the
  * overland (mode 3 with variable 0x24 1) nor under a big picture shown
  * outside it (DS:b256); from column 1 in the camp (mode 0), else 0x11:
@@ -3238,7 +3309,6 @@ static void party_list(cok_adventure *game)
 {
     queen *q = own(game);
     cok_ecl *vm = &game->vm;
-    const cok_character_layout *L = cok_game_rules(game)->character;
     if ((vm->mode == 3 && cok_ecl_load_var(vm, 0x24) == 1) || q->big_no_party) return;
     int x0 = vm->mode == 0 ? 1 : 0x11, y = 2;
     text(game, 8 * y, 8 * x0, "Name", 0x8c);
@@ -3247,23 +3317,31 @@ static void party_list(cok_adventure *game)
     for (size_t i = 0; i < game->party.count; ++i, ++y) {
         const uint8_t *c = game->party.members[i]->record;
         clear_cells(game, x0, y, 0x26, y);
-        char name[17];
-        cok_field_name(L, c, name);
-        unsigned fg = c == vm->character ? 0x0b : name_colour(game, c);
-        text(game, 8 * y, 8 * x0, name, 0x80 | fg);
-        uint8_t ac = cok_field_u8(L, c, COK_FIELD_AC);
-        int value = ac - 0x3c;
-        char line[16];
-        snprintf(line, sizeof line, "%s%d ", value > 0 ? "-" : "", value < 0 ? -value : value);
-        int pad = ac > 0x45 ? 0 : ac > 0x32 && ac <= 0x3c ? 2 : 1;
-        text(game, 8 * y, 8 * (0x20 + pad), line, 0x87);
-        uint8_t hp = cok_field_u8(L, c, COK_FIELD_HIT_POINTS);
-        pad = hp > 99 ? 0 : hp > 9 ? 1 : 2;
-        snprintf(line, sizeof line, "%u", hp);
-        text(game, 8 * y, 8 * (0x24 + pad), line,
-             hp < cok_field_u8(L, c, COK_FIELD_MAX_HIT_POINTS) ? 0x8b : 0x87);
+        party_member(game, c, x0, y, c == vm->character);
     }
     if (y < 0x0c) clear_cells(game, x0, y, 0x26, y);
+}
+
+/* A member's rows of the list drawn again (5e22:0065), under the list's own conditions: c's (light cyan
+ * where selected is given, else its state's colour, though it is the selected member) and before's (DS:c6e9,
+ * the member selected before a list key; NULL for none), then the row after the list cleared. A row is NOT
+ * cleared first, unlike the list's (5e22:023b): hit points that lose a digit leave the old first digit
+ * standing (10 to 9 shows "19", 100 to 99 "199", until the list is drawn again: measured). */
+static void party_rows(cok_adventure *game, const uint8_t *before, const uint8_t *c, bool selected)
+{
+    cok_ecl *vm = &game->vm;
+    if ((vm->mode == 3 && cok_ecl_load_var(vm, 0x24) == 1) || own(game)->big_no_party) return;
+    int x0 = vm->mode == 0 ? 1 : 0x11, y = 4;
+    for (size_t i = 0; i < game->party.count; ++i, ++y) {
+        const uint8_t *m = game->party.members[i]->record;
+        if (m == c || m == before) party_member(game, m, x0, y, selected && m == c);
+    }
+    if (y < 0x0c) clear_cells(game, x0, y, 0x26, y);
+}
+
+void queen_party_row(cok_adventure *game, const uint8_t *c, bool selected)
+{
+    party_rows(game, NULL, c, selected);
 }
 
 static void party_hook(cok_adventure *game)
@@ -3687,6 +3765,10 @@ static bool view_character(cok_adventure *game, bool *done)
         if (k < 0) continue;
         log_choice(game, k);
         if (k == 7) return true;
+        if (k == 1) {
+            if (!queen_view_spells(game, member)) return false; /* 86b8:0d24: the list, then the sheet */
+            continue;
+        }
         if (k == 0) {
             if (!queen_view_items(game, member, done)) return false;
             if (done != NULL && *done) return true; /* 0b0c's d66 and d79: no sheet again */
@@ -3707,7 +3789,7 @@ static bool view_character(cok_adventure *game, bool *done)
             queen_sheet_coins(game, member);
             continue;
         }
-        static const char *const routines[] = {"dqk 86b8:0f41", "dqk 849a:2080",
+        static const char *const routines[] = {"dqk 86b8:0f41", "dqk 849a:2080 (View's Spells, ported)",
                                                "dqk 86b8:286a", "dqk 86b8:2c32",
                                                "dqk 86b8:2c32", "dqk 86b8:3200",
                                                "dqk 86b8:3319"};
@@ -3790,6 +3872,7 @@ static void file_name(const char *name, char out[9])
 static void new_game(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
+    queen_view_forget_last(); /* the last member picked (part 46c): the port's, queen_view.c */
     for (uint16_t a = 1; a <= 0x400; ++a) cok_ecl_store(vm, a, 0);
     cok_ecl_store(vm, 0x27, 3);
     cok_ecl_store(vm, 0x22, 1);
@@ -4377,6 +4460,7 @@ static bool load_saved(cok_adventure *game, const char *path)
 static bool load_game(cok_adventure *game)
 {
     queen *q = own(game);
+    queen_view_forget_last(); /* the last member picked (part 46c): the port's, queen_view.c */
     full_window(game); /* 20b2:0030 */
     static const char *const where[] = {"Tdqk", "Dkk", "Exit"}; /* DS:500c */
     cok_adventure_log(game, "menu", "Tdqk Dkk Exit");
@@ -4948,9 +5032,11 @@ static bool pass_time(cok_adventure *game, unsigned count, unsigned unit)
                 bool last = e->next == NULL;
                 if (!cok_effects_remove(&game->effects, c, e, id))
                     return cok_adventure_effect_failed(game);
+                /* 0xc4's call (1396:019f's 02dd-030d): outside these modes the member's row is drawn again
+                 * after the burn (5e22:0065 with 0: the selected member's name in its state's colour too,
+                 * measured). */
                 if (id == 0xc4 && vm->mode != 5 && vm->mode != 3 && vm->mode != 0 && vm->mode != 10)
-                    return cok_adventure_not_yet(game, "the effect 0xc4's call (5e22:0065)",
-                                                 "dqk 5e22:0065");
+                    party_rows(game, NULL, c->record, false);
                 q->timed[i] = 1;
                 /* The removed node was the last: the walk of this record ends (031c's next is
                  * NULL), and a node its handler appended (148f:19c2 appends: 0xc4's, 0x2b's and
@@ -5122,6 +5208,25 @@ static const rect view_areas[] = {{0, 0, 100, 40}, {0, 40, 100, 96}, {0, 96, 100
 static const uint8_t view_cursors[] = {26, 11, 25, 27};
 static const int view_codes[] = {0x86, 0x88, 0x82, 0x84};
 
+/* 6fea:048c-049a, the adventure's Cast: with the selected member's status word not 0 nothing happens; else the Cast picker
+ * and the cast (7070:0688, queen_cast_menu). With no member selected the word is read through NULL: undefined. */
+static bool command_cast(cok_adventure *game)
+{
+    const uint8_t *c = game->vm.character;
+    if (c == NULL) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 6fea:0490 reads the selected member's status through NULL "
+                                                    "(DS:ad67)");
+        return false;
+    }
+    if ((uint16_t)(c[0x64] | c[0x65] << 8) != 0) return true; /* the status word (+0x64) not 0 */
+    return queen_cast_menu(game);
+}
+
+bool cok_dark_queen_command_cast_for_test(cok_adventure *game)
+{
+    return command_cast(game);
+}
+
 /* The adventure's commands in 3D (6fea:0365, mode 4): variable 3 0, then
  * the bar's "Area Cast View Encamp Search Look Inv" (DS:5088 but Move,
  * 1bdb:0005; 1aef: the extended keys' filter) until one ends it: Right,
@@ -5134,8 +5239,8 @@ static const int view_codes[] = {0x86, 0x88, 0x82, 0x84};
  * the rebuilt flag of 1bdb:0d26, and the port's gate is mouse.on). Encamp
  * ends it (4); Search turns variable 0x19's bit 0 and draws the status;
  * Look sets its bit 1, draws the status, passes ten minutes and ends it
- * (6); Area, Cast, View and Inv are not ported yet (the run stops). Then
- * the text window cleared where text was shown
+ * (6); Cast is command_cast, View the sheet; Area and Inv are not ported yet
+ * (the run stops). Then the text window cleared where text was shown
  * (DS:b2fb). Returns the command, -1 where the run stopped. */
 static int commands(cok_adventure *game)
 {
@@ -5174,7 +5279,9 @@ static int commands(cok_adventure *game)
         log_choice(game, choice + 1);
         switch (choice + 1) {
         case 1: cok_adventure_not_yet(game, "Area", "dqk 6fea:0427"); return -1;
-        case 2: cok_adventure_not_yet(game, "Cast", "dqk 6070:0688"); return -1;
+        case 2:
+            if (!command_cast(game)) return -1;
+            break;
         case 3:
             /* 2d99:0fef, then the screen as it was (177e:1ad1). */
             if (!view_character(game, NULL)) return -1;
@@ -6624,9 +6731,6 @@ static bool treasure_take_money(cok_adventure *game)
             which[n++] = j;
         }
         if (n == 0) return true;
-        /* A row taken whole can leave the cursor past the last row: 1f25's list (1b05:08b3 ->
-         * 0055) keeps it to the last row, max(0, min(count - 1, at)); list_menu would reset it. */
-        if (at >= n) at = n - 1;
         int picked = queen_list_menu(game, "select type of coin ", bar, 2, shown, n, &at, 2, 2, 8,
                                      0x12);
         if (picked < 0) return false;
@@ -6683,8 +6787,6 @@ static bool treasure_take_items(cok_adventure *game)
             shown[i] = names + 96 * i;
             cok_adventure_log(game, "item", shown[i]);
         }
-        /* A row taken can leave the cursor past the last row: kept on the last (1b05:0055). */
-        if (at >= n) at = n - 1;
         log_menu(game, bar, 2);
         int picked = queen_list_menu(game, "items : ", bar, 2, shown, n, &at, 1, 1, 0x16, 0x26);
         free(names);

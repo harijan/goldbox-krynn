@@ -634,7 +634,7 @@ and the variables; the saved game D is compared as C is, and the bytes the save 
 item table (`604b:3352-3366`, from `DS:c6de`'s heap: the port writes 0) are masked. Magic, Rest,
 Fix, Icon and Load's yes are not run (they stop eclplay). All agree (2026-11-03).
 
-`dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`)
+`dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`, `study`, and part 45c's `timers`, `timers2`, `deaths`, `deaths2`)
 runs the camp's Rest (part 45a) from the same walk and Encamp: saved game A, or with ROLAND and
 TIMASALIN hurt (`day`), eclplay's `--seed 3` (`broken`: the 16th tick's roll is 1, so the rest is
 interrupted at once). Each step's screen in RGB (the mouse's pointer masked, the camping picture
@@ -645,14 +645,75 @@ Add, Rest (288 ticks: the healing, the moons, the 18 rolls). `broken`: Rest, Hou
 interrupted rest's text and vectors, then the adventure's screen). `stop`: Rest, Days, Add, Rest and a
 key during the rest (`\[x\]`, typed ahead of the rest's first poll), No, another key, Yes: the
 question's screen with the rest time line and the clock masked, the clock and moon variables not
-compared, the Yes drops the time left. The RandSeed is copied before Encamp and agrees at every step.
+compared, the Yes drops the time left. `study` (part 45b): TIMASALIN's three marks (Bless twice, 0xce and 0xcf, and the special
+Detect Magic, 0xd0 = 0xbc) from `dqk_modify`, Rest, Mins, Subtract, Rest: a rest of 56 ticks, one short of what the
+three need, learns two of them (ticks 51 and 54) and leaves the third marked (it would go at 57), so a spell learned at
+the wrong tick shows in the records; then Rest, Rest: the third is learned at tick 51 of the next one. eclplay's
+default seed (`STUDY_SEED` None) lets none of the vector's 0x2b 16 rolls interrupt them. Scribing is not in the flow:
+Encamp clears the scrolls' marks (`7070:0218`), so they can only be made by Magic's Scribe (46b). It was measured
+in the original with the marks written into the items while the camp's menu waited (2026-12-23; the
+values are `test_study_scrolls_measured`'s). The RandSeed is copied before Encamp and agrees at every step.
 The memory cache's purges are frozen in the box (`dqk_fight_lib.freeze_purges`, below): left alone, each
 draws a random(3) at `27fa:0f2c`, 1 to 3 of them at Encamp and 0 to 3 in the interrupted rest, as DS:d9ba
 counts them (2026-12-23, every draw's caller logged). The mutants that each made a
 flow differ: the rest's clock step at four minutes (`plain`), healing one tick late (`day`), the roll's
 boundary (`broken`), Yes not ending the rest (`stop`). All agree (2026-12-23).
 
-`dqk_ecl_text.py` (about a minute and a half for its seven blocks; in `make dqk-checks`)
+`dqk_magic.py` (about a minute a flow; in `make dqk-checks`, flows `memorize`, `view`, `refuse`, `cast`, `heal`,
+`command`, `sweep`, `sweep2`, `scribe`, `display`, `raise`, `restore`) runs the
+camp's Magic (part 46a) from the same walk and Encamp, each step compared as `dqk_rest.py`'s are (the
+screen, the variables, the RandSeed, the mode, the records, the effect chains; the RandSeed copied
+before Encamp, the purges frozen). `memorize`: Magic, TIMASALIN (`\v`), Memorize, three spells marked
+(Detect Magic, then Bless twice), Escape to "spells OK? ", Keep, and the menus left: the list's rows,
+the marks sorted, the table, the marks kept. `view`: a fixture (`dqk_modify`) with ROLAND's one spell
+marked only (nothing listed, nothing drawn) and TIMASALIN with 22 bytes memorised (spell 3 twice): the sheet's
+Spells as a list "in Memory", then the sheet again, then the camp's menu. `refuse`: a fixture with
+TIMASALIN's cleric level 1 a day at 1 and CINDER inactive: a second Bless ignored (the level used up),
+Exit at "spells OK? " (the marks dropped), ROLAND's "cannot memorize any spells", and
+CINDER's "is in no condition to memorize spells" (two Downs). TIMASALIN's grimoire is longer than its
+ten rows, so `memorize` also scrolls it (past the window's end, back inside it with a mark there, pages,
+both ends, the first heading), and after Keep Rest (r) in the Magic menu: the rest menu's time is 05:00 (four
+marks at level 1: Detect Magic, Bless twice, the scrolled Enlarge; 4 hours and 15 minutes a level), and the rest runs
+without an interruption to the Magic menu, and `view` pages through more than 17 rows, the scroll bar compared; the
+view's picture is masked only where a step shows no list. In `refuse` the dropped marks leave a 0 before
+and after the learned spells, and Memorize again sorts a mark into it. All three agree (2026-12-23). Not
+compared: the scroll bar's mouse zones.
+
+Part 46c's three (`cast`, `heal`, `command`; about a minute each; the same walk, Encamp first, except `command`). A
+fixture (`dqk_modify`): TIMASALIN with eight memorised spells (Bless, Cure Light Wounds twice, Detect Magic, Burning
+Hands, Enlarge, Shocking Grasp, Cure Disease) and 30 hit points, ROLAND at 100. `cast`: the Magic menu's list, Bless on
+the party, Cure Light Wounds on TIMASALIN (the picker on the caster, Return ignored, Select), the cast's picker left by
+Escape with the spell kept, Burning Hands refused ("Can't be cast here...", "Lose it? ": No, then Yes), Detect Magic on
+the caster, the list's Escape, the Magic menu and the camp's menu. `heal`: ROLAND at 50, two Heals (0x24) and CINDER's
+first node a disease (0xb9): Heal on ROLAND, Heal on CINDER ("is Cured", the disease's death), the list empty ("has no
+spells memorized"). `command`: no Encamp; the adventure's command bar, End to TIMASALIN, the commands' Cast: Bless, then
+Escape to the 3D view. Each step that opens a picker after a timed message ("casts") waits with `say`, so the picker's
+screen is compared with the picker and not with the message. All three agree at each step, three runs each (2026-12-23).
+`sweep` and `sweep2` (two minutes each; the fixture `sweep_fixture`, the messages' speed 0) cast 21 more: Cure Light
+Wounds on the dead and the stoned, Enlarge, Reduce, Invisibility to Animals (a touch), Spiritual Hammer, Invisibility,
+Mirror Image, Cure Disease, Cure Blindness; Remove Curse (a cursed item, then nothing), Haste, Dispel Magic, Fire Shield
+(its menu left by Escape, and answered), Stone to Flesh, Mind Blank.
+Not compared: the mouse pointer, and the camping picture where no list covers it (it animates there).
+
+Part 46b adds `scribe` and `display`. `scribe`: TIMASALIN with Shield made unknown and six scrolls written into the
+items: Shield alone (count 0x64, so used up by it); Detect Magic, Invisibility and Cone of Cold; Read Magic; and three that
+are not listed (order 2's, one not yet read, a cleric's). Scribe marks Shield and Invisibility and refuses the others
+("already know", "already scribing", "can not scribe"); Exit at "scribe these spells? " clears the marks; made again and
+kept, they bring the question first the next time. CINDER (order 2) is shown the order 2 scroll only, BALTHIR (made order 3)
+"has no copyable scrolls". The rest is cut to 04:40, 56 ticks: Shield is learned at tick 51 and its scroll removed, which
+ends that tick's walk, and Invisibility comes at 52; a walk that went on would bring it at 57, and the flow then DIFFERS (the
+RandSeed, the records and the items; tried). The items are compared at every step against eclplay's `--items`
+(dqk_treasure's `member_items`). With Invisibility alone marked, 04:25 (53 ticks) ends with no study hours left and nothing
+learned in both; it needs 54. `display`: ROLAND has the four effects whose name is empty (20, 3e, 4b, 7e: each is a blank
+row, and "<No Spell Effects>" is not said), TIMASALIN all 56 that have one, CINDER 17 that are left out, BALTHIR a mix; the
+list is paged through with its scroll bar. Both agree (2026-12-23). Not compared: the texts of the timed messages; the
+scroll bar's mouse zones.
+
+Part 46d's `raise` (`dqk_magic.py`; about two minutes): a fixture with ROLAND, CINDER and BALTHIR dead (BALTHIR poisoned), ROARK dead and drained (fighter 8 of 9, thief 8 of 10, experience 130,000 of 500,000) and TIMASALIN with eleven memorised spells (Friends, Slow Poison, Strength, Neutralize Poison twice, Raise Dead twice, Restoration three times, Resurrection); eclplay's `--seed 3`. The Magic menu's list casts each row in turn: Friends on TIMASALIN (self), Slow Poison and Strength on BALTHIR and WALKER, Neutralize twice on BALTHIR (the second "is unaffected"), Raise Dead on CINDER (an elf: nothing) and ROLAND, Restoration three times on ROARK, Resurrection on ROARK, then Escape to the camp's menu and the adventure. Each picker's "casts" waits with `say`; the picker screens keep the camping picture (masked). The records, the effect chains, the RandSeed and the variables agree at each step (2026-12-23). Not compared: the mouse pointer. `restore` is Restoration's other cases, seven casts: ROLAND (knight 8 of 11, constitution 17), TIMASALIN twice (cleric and mage 11 of 12, which need the same experience: the mage, then the cleric with the experience before the drain), CINDER (constitution 3 over two classes), BALTHIR (a human who changed class: the old class is taken for a drained one, and he becomes a cleric of 1 with no experience), ROARK (fighter 6 and thief 7 of 8, the same experience again) and WALKER (nothing lost: may-train only).
+
+Part 45c's four (`dqk-45c-tails`, fixtures as `probes/mk45.py`'s `timers`, `timers2` and `deaths`): `timers` (box 1: Rest, Add three times, Rest: 15 minutes) and `timers2` (box 2: Rest, Add, Rest; Rest, Add twice, Rest: 5 then 10 minutes) run the timers that run out in a rest, and `deaths` (Rest, Add twice, Rest: 10 minutes) the rot's death and the green fire. All four AGREE at every step (the screen, the variables, RandSeed, the mode, the records, the effect chains). `timers`: TIMASALIN's 0x3e is added again at 60 (50 left after the rest), BALTHIR's 0x2b at 60 (50 left, strength down by one, re-added last in his chain), ROARK's 0x16 runs from 22 to 4. `timers2`: 0x2c added again at 10 (TIMASALIN from 10 hit points to 9 and 8, which the original's list shows as "19" and "18"), and ROARK's 0x16 runs out in the second rest, the node gone and nothing said while he holds 0x37. `deaths` (WALKER selected first, with Up: the green fire's row draws the name in grey): eclplay's `--seed 21` (the port's RandSeed at the camp's menu is that seed's, copied before Encamp), so WALKER's green fire takes 1 ("takes 1 point of damage", "is turning to green fire!", hit points 2 to 1; the measured case), ROARK "Rots..." then "Dies rots away" (status 8, 0 hit points, inactive, the node gone). `deaths2` (`--seed 1`): the fire takes 2, WALKER goes down ("Goes Down", then "is engulfed by green fire!" with no further draw), the case the scoping did not measure: the original agrees. A mutant (the camp's speed wait removed from the damage) makes `deaths2` DIFFER at its last step's RandSeed (original 1685243156, port 2128560087), so the flow can fail.
+
+`dqk_ecl_text.py` (about a minute and a half for its eight blocks; in `make dqk-checks`)
 runs the text, picture and wait opcodes the same way, with `dqk_views.py`'s screens:
 each block starts with the jumper's LOAD FILES 2 1 and its SAVEs of the party's square
 to 3,3 (ECL 1 at 8025 and 802b), then a PRESS KEY. The original is compared with eclplay
@@ -667,7 +728,8 @@ long text that waits at the window's end, numbers (an immediate, a wide word, a
 variable), PRINT RETURN and DELAY; JOURNAL in colour 3 and in colour 7; PICTURE none, PIC
 A, PIC C and a big picture; the view again after PIC A and after the big picture; PRINT
 RETURN at the window's last row; CLEAR BOX between PRINTs, then CLEAR EXIT (compared
-after it, the bottom bar left out). All agree (2026-11-02). Found and fixed on the way:
+after it, the bottom bar left out). All agree (2026-11-02). `list_bar` (2026-12-23): VERTICAL MENU with
+eight items in four rows, the shortest scroll bar; agrees. Found and fixed on the way:
 JOURNAL's and ASK MENU's colour (`test_adventure`'s `test_dark_queen_journal` and
 `test_dark_queen_ask`), the backdrop's square byte and the view's mode test
 (`test_dark_queen_view_square` and `test_dark_queen_view_modes`).
