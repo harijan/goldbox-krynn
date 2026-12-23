@@ -442,6 +442,59 @@ static void timer_walk(bool kept_removed)
     cok_adventure_close(&game);
 }
 
+/* 1396:019f in camp (mode 2, the timers' flags set by queen_camp_timers_on), one minute, each member's node running out:
+ * 0x3e (60 minutes again, a hit point back), 0x2b (60 again, strength 10 to 9), 0x2c (10 again, a hit point off), 0x0f (0x1a for
+ * 10 minutes, a point off) and 0xc4 (10 again, the burn). Each is a member of its own; the state is checked, the texts and the
+ * party's list are the flow's (45c's timers). */
+static void test_tails_timers_camp(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's timers not checked");
+        return;
+    }
+    static cok_adventure game;
+    cok_keyboard keys = {no_keys, NULL, NULL, NULL};
+    cok_adventure_hooks hooks = {0};
+    CHECK(cok_adventure_open(&game, R, "DQKAssets", &keys, &hooks));
+    const cok_character_layout *L = R->character;
+    cok_character *c[5];
+    for (unsigned k = 0; k < 5; ++k) {
+        c[k] = calloc(1, sizeof *c[k]);
+        CHECK(c[k] != NULL && cok_party_add(&game.party, R, c[k]));
+        cok_field_set8(L, c[k]->record, COK_FIELD_MAX_HIT_POINTS, 10);
+        cok_field_set8(L, c[k]->record, COK_FIELD_HIT_POINTS, 10);
+        cok_field_set8(L, c[k]->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8_at(L, c[k]->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, 10);
+    }
+    cok_field_set8(L, c[0]->record, COK_FIELD_HIT_POINTS, 9);
+    cok_field_set8(L, c[4]->record, COK_FIELD_HIT_POINTS, 9); /* a 1d8 leaves it above 0: the re-add */
+    cok_character_add_effect(c[0], 0x3e, 1, 0x21, true);
+    cok_character_add_effect(c[1], 0x2b, 1, 0x05, true);
+    cok_character_add_effect(c[2], 0x2c, 1, 0x05, true);
+    cok_character_add_effect(c[3], 0x0f, 1, 0x05, true);
+    cok_character_add_effect(c[4], 0xc4, 1, 0xff, true);
+    game.vm.mode = 2;
+    game.vm.seed = 0x3039;
+    /* Without the timers' flags (DS:a260) set, the camp's clock walks no node: the 0x3e is still one minute. */
+    CHECK(queen_pass_time(&game, 1, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c[0], 0x3e)->duration == 1);
+    /* queen_camp_timers_on (the rest's 0d7d memset): every member's flag set, so the walk runs them out. */
+    queen_camp_timers_on(&game);
+    CHECK(queen_pass_time(&game, 1, 1) && game.vm.status == COK_ECL_OK);
+    const cok_effect *e = cok_character_find_effect(c[0], 0x3e);
+    CHECK(e != NULL && e->duration == 60 && e->value == 0x21);
+    CHECK(cok_field_u8(L, c[0]->record, COK_FIELD_HIT_POINTS) == 10);
+    e = cok_character_find_effect(c[1], 0x2b);
+    CHECK(e != NULL && e->duration == 60 && cok_field_u8_at(L, c[1]->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == 9);
+    e = cok_character_find_effect(c[2], 0x2c);
+    CHECK(e != NULL && e->duration == 10 && cok_field_u8(L, c[2]->record, COK_FIELD_HIT_POINTS) == 9);
+    e = cok_character_find_effect(c[3], 0x1a);
+    CHECK(e != NULL && e->duration == 10 && cok_field_u8(L, c[3]->record, COK_FIELD_HIT_POINTS) == 9);
+    e = cok_character_find_effect(c[4], 0xc4);
+    CHECK(e != NULL && e->duration == 10 && cok_field_u8(L, c[4]->record, COK_FIELD_HIT_POINTS) < 9);
+    cok_adventure_close(&game);
+}
+
 static void test_timer_walk(void)
 {
     if (!have_assets()) {
@@ -527,7 +580,7 @@ static void test_round_end(void)
     cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
     cok_field_set8(L, r, COK_FIELD_STATUS, 0);
     /* Size 2: acid in the first cell of the footprint, floor in the rest: the acid counts, so its 1d6 is dealt (148f:2214,
-     * which outside a battle stops, cited there). */
+     * outside a battle as well, with the camp's text). */
     k->combatant[1].size = 2;
     CHECK(cok_combat_occupy(k, R));
     int8_t dx0 = 0, dy0 = 0;
@@ -546,8 +599,12 @@ static void test_round_end(void)
     k->cells[5 + dy0][5 + dx0] = 0x46;
     game.error[0] = '\0';
     bool done3 = false;
-    CHECK(!cok_combat_end_round(&game, &done3) && game.vm.status == COK_ECL_UNPORTED &&
-          strstr(game.error, "148f:2214") != NULL);
+    /* The fixture's mode is 4 (outside a battle): the acid's damage is the camp's (148f:2214 with its text and wait),
+     * dealt before the round reads the combat map, which this fixture does not build (6beb:096b, cited there). The
+     * record loses hit points or changes its status. */
+    uint8_t hp3 = cok_field_u8(L, r, COK_FIELD_HIT_POINTS), status3 = cok_field_u8(L, r, COK_FIELD_STATUS);
+    CHECK(!cok_combat_end_round(&game, &done3) && strstr(game.error, "6beb:096b") != NULL);
+    CHECK(cok_field_u8(L, r, COK_FIELD_HIT_POINTS) < hp3 || cok_field_u8(L, r, COK_FIELD_STATUS) != status3);
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
     k->combatant[1].size = 1;
@@ -5750,6 +5807,7 @@ int main(void)
     test_round_end();
     test_auto_seed_line();
     test_timer_walk();
+    test_tails_timers_camp();
     test_command_menu_items();
     test_command_turn();
     test_command_menu_text();

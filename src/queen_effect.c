@@ -379,15 +379,13 @@ static bool no_timer_node(cok_adventure *game, const char *routine)
 }
 
 /* The timers' point of damage (poison 023d and wasting 0920): 1 of type 0, not saved, through
- * queen_cast_damage (148f:2214); then outside a battle the party list is drawn again, which stops
- * (5e22:0065). The caller has checked that the character has more than one hit point (+0x198). */
+ * queen_cast_damage (148f:2214); then outside a battle the party list is drawn again (5e22:0065; the
+ * port draws the whole list). The caller has checked that the character has more than one hit point (+0x198). */
 static bool ticking_damage(cok_adventure *game, cok_character *c)
 {
     game->effects.rolls.damage_type = 0;
     if (!queen_cast_damage(game, c, 1, 0, false)) return false;
-    if (game->vm.mode != 5)
-        return cok_adventure_not_yet(game, "the party list drawn again after a poison's point",
-                                     "dqk 5e22:0065");
+    if (game->vm.mode != 5) cok_adventure_party(game);
     return true;
 }
 
@@ -424,11 +422,8 @@ static bool drain(cok_adventure *game, cok_character *c, cok_effect *effect)
     if (!again(game, c, 0x2b, effect->value, 60, &added)) return false;
     if (!added) return true;
     if (cok_field_u8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH) > 3) {
-        /* Outside a battle (a 0x2b counted down while walking or resting) 177e:156e says it in the
-         * camp's shape (dark_queen.c's member_say, colour 7), not cok_arena_say's COK camp text. */
-        if (game->vm.mode != 5)
-            return cok_adventure_not_yet(game, "the drain's text outside combat (the camp's text and wait)",
-                                         "dqk 177e:156e outside combat");
+        /* Outside a battle (a 0x2b counted down while walking or resting) 177e:156e says it in the camp's shape
+         * (cok_arena_say's camp say: dark_queen.c's member_say, colour 7, with its wait). */
         if (!cok_arena_say(game, c, "is weakened", 10, true)) return false;
         cok_field_add8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_STRENGTH, -1);
         return true;
@@ -2485,7 +2480,8 @@ static bool greenfire_touch(cok_adventure *game, cok_character *c)
  * points, or at or above its maximum (+0x89, unsigned), nothing more: no burn, no re-add. The minutes are 1 in a battle
  * (vm.mode 5), else 10. A cure in progress (rolls.curing, DS:b184): nothing, no re-add. The rest flag DS:b7fb (set around
  * the camp's 1396:0d7d at 7070:2b88 and 2cc0, not modelled) is 0 in modes 5, 3, 0 and 10, the modes pass_time lets 0xc4
- * through, so the burn always runs here. The burn: the damage type fire (DS:bebd 1), 1d8 counted (148f:199e) as damage of
+ * through, so the burn always runs here. The original skips the burn while DS:b7fb is set (Fix's rests): that is part 47's,
+ * and the camp's rests here run it (b7fb 0). The burn: the damage type fire (DS:bebd 1), 1d8 counted (148f:199e) as damage of
  * kind 0, not saved (148f:2214). With damage left and status not 3: a holder at 0 hit points gets status 6 where it is 4
  * or 5, and says "is engulfed by green fire!" in a battle (row 10, waited), else is killed with it (148f:00d4, status 6);
  * one with hit points says "is turning to green fire!". Then, with hit points, the re-add (again, 78e4:00bf: value 0xff,
@@ -3292,7 +3288,8 @@ static bool weapons_vorpal(cok_adventure *game, cok_character *c)
  * is re-added with its own id and value (again, flag 1) for its minutes: 60 for 0x3e, 0x3840 for 0xd7. The minutes are
  * picked here by the id, not passed as the row's value (a uint8_t, where 0x3840 does not fit). Then one hit point is
  * healed (148f:25f7 with flag 1: only below the maximum) and "is fully/partially healed" said (177e:187a) if it was.
- * Outside a battle queen_healed stops, cited (dqk 5e22:0065), so a hurt holder whose node runs out in camp stops there.
+ * Outside a battle queen_healed draws the party's list after its text (177e:187a's 5e22:0065), so a hurt holder whose node
+ * runs out in camp is healed and said there too.
  * Any other id is not this routine's: a stop. No node: a stop. */
 static bool timers_mending(cok_adventure *game, cok_character *c, cok_effect *effect)
 {
@@ -3316,21 +3313,18 @@ static bool timers_mending(cok_adventure *game, cok_character *c, cok_effect *ef
 /* 78e4:37aa (0xac, the MUMMY's rot; no flag test). While curing (DS:b184) nothing. Else "Rots..." (row 10, waited), the
  * charisma (+0x83, unsigned) down by 2 above 3, then at least 3. Then the node's value (the rot's rounds: 0x20 a round)
  * above 1 in rounds (unsigned idiv: value / 0x20 > 1) takes 0x20 off the node and re-adds it for 30 days (0xa8c0) with that
- * value, else the holder dies: "Dies rots away" (148f:00d4, status 8). The node is the one being removed (017d runs its
- * handler first), so its value written here is what again passes on. No node: a stop. */
+ * value, else the holder dies: "Dies rots away" (148f:00d4, status 8; cok_combat_kill in a battle and outside one). The
+ * node is the one being removed (017d runs its handler first), so its value written here is what again passes on. No
+ * node: a stop. */
 static bool timers_rot(cok_adventure *game, cok_character *c, cok_effect *effect)
 {
     enum { ROT_MINUTES = 0xa8c0, ROT_ROUND = 0x20, ROT_STATUS_DEAD = 8 };
     if (effect == NULL) return no_node(game, 0xac, 0x37aa);
     if (game->effects.rolls.curing != 0) return true;
-    /* 177e:156e: in a battle the arena's say; outside one (the usual case: the node lasts 30 days) the camp's shape, whose
-     * text and wait draw (one per character while the text is slow, one for the wait: 8 for "Rots..."), measured by the
-     * flow timers. cok_arena_say outside a battle is COK's camp say, which draws none. */
-    if (game->vm.mode == 5) {
-        if (!cok_arena_say(game, c, "Rots...", 10, true)) return false;
-    } else {
-        cok_dark_queen_camp_say(game, c->record, "Rots...", true);
-    }
+    /* 177e:156e: cok_arena_say, which in a battle is the arena's say and outside one (the usual case: the node lasts
+     * 30 days) the camp's shape, whose text and wait draw (one per character while the text is slow, one for the wait:
+     * 8 for "Rots...", measured by the flow timers). */
+    if (!cok_arena_say(game, c, "Rots...", 10, true)) return false;
     const cok_character_layout *L = cok_game_rules(game)->character;
     uint8_t charisma = cok_field_u8_at(L, c->record, COK_FIELD_SCORE, COK_SCORE_CHARISMA);
     if (charisma > 3) charisma = (uint8_t)(charisma - 2);
@@ -3341,11 +3335,8 @@ static bool timers_rot(cok_adventure *game, cok_character *c, cok_effect *effect
         bool added;
         return again(game, c, 0xac, effect->value, ROT_MINUTES, &added);
     }
-    /* The death outside a battle: 148f:00d4's say is 177e:156e's camp shape (its slow text's draws), which cok_combat_kill
-     * (cok_arena_say outside a battle: COK's camp say) does not draw: a stop, cited, until the kill's camp text is ported. */
-    if (game->vm.mode != 5)
-        return cok_adventure_not_yet(game, "the rot's death outside a battle (the kill's camp text and its draws)",
-                                     "dqk 78e4:382a outside combat (148f:00d4, 177e:156e)");
+    /* 148f:00d4, in a battle and outside one alike (the say is the camp's shape outside, with no wait; the kill's pause,
+     * the speed's wait, the clear, then the party list). */
     return cok_combat_kill(game, c, ROT_STATUS_DEAD, "Dies rots away");
 }
 

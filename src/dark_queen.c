@@ -4948,9 +4948,10 @@ static bool pass_time(cok_adventure *game, unsigned count, unsigned unit)
                 bool last = e->next == NULL;
                 if (!cok_effects_remove(&game->effects, c, e, id))
                     return cok_adventure_effect_failed(game);
+                /* 0xc4's call (1396:019f's 02dd-030d): outside these modes the party's list is drawn again
+                 * (5e22:0065, with the record and 0) after the burn. */
                 if (id == 0xc4 && vm->mode != 5 && vm->mode != 3 && vm->mode != 0 && vm->mode != 10)
-                    return cok_adventure_not_yet(game, "the effect 0xc4's call (5e22:0065)",
-                                                 "dqk 5e22:0065");
+                    party_list(game);
                 q->timed[i] = 1;
                 /* The removed node was the last: the walk of this record ends (031c's next is
                  * NULL), and a node its handler appended (148f:19c2 appends: 0xc4's, 0x2b's and
