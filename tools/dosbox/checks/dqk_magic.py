@@ -38,22 +38,21 @@ The flows (--flows, one or more of them):
 
     python3 tools/dosbox/checks/dqk_magic.py [--workdir DIR] [--flows memorize,view] [--verbose]
 
-  scribe    (part 46b) a fixture (scribe_fixture): TIMASALIN's five memorised spells (0x01 0x03 0x09 0x12 0x16)
-            and two scrolls, item 4 (count 0x66: Detect Magic 0x0b, Invisibility 0x1e, Mirror Image 0x20) and item 5
-            (count 0x64: Read Magic 0x12). Magic (m), TIMASALIN (\\v), Scribe (s): the list "on Scrolls"; Detect Magic is
-            already known; Invisibility is marked (its byte 0x1e -> 0x9e), and marked again ("already scribing");
-            Read Magic is already known too (its message is timed: the bar comes back after it). Escape to "scribe these
-            spells? " and Keep (\\r), then Rest (r): the rest menu's 00:04:30, and Rest (r) again: the rest runs, and
-            Invisibility is learned (+0x15a 0x1f -> 0x3f); item 4's count drops to 0x65 and its Invisibility byte clears.
-            The items are compared at every step: dqk_treasure's member_items (the 17 bytes at +0x28 of each record's
-            +8 list) against eclplay's --items. Shortening the rest by five minutes (Mins, Subtract) ends it before the
-            learning, so the flow does not do that.
-  display   (part 46b) a fixture (display_fixture): BALTHIR (member 3) with two shown effects (Blessed, POISONED), ROARK
-            and WALKER with one each, the rest as saved game A. Magic (m), Display (d), Escape (\\e): the screen (the
-            names as headings, each effect's name, "<No Spell Effects>" for a member with none), the variables, the
-            RandSeed and the effect chains agree at each step.
+  scribe    (part 46b) a fixture (scribe_fixture): TIMASALIN with five memorised spells, Shield (0x13) not known, and
+            six scrolls: one with Shield alone (count 0x64, used up by it); Detect Magic, Invisibility and Cone of Cold;
+            Read Magic; and three not listed (order 2's, one not read, a cleric's). CINDER (order 2) has one of each
+            order's, BALTHIR (made order 3) one with both orders' bits. Magic (m), TIMASALIN (\\v), Scribe (s): each
+            answer in turn (marked, known, already, none a day), "scribe these spells? " with Exit (cleared), the two
+            marks again with Keep, Scribe again (the question first), CINDER's and BALTHIR's Scribe, then Rest cut to 04:40
+            (56 ticks): Shield is learned at tick 51, its scroll is removed, and Invisibility comes at 52, where a walk
+            that went on to the next scroll would bring it at 57. The items are compared at every step: dqk_treasure's
+            member_items (the 17 bytes at +0x28 of each record's +8 list) against eclplay's --items.
+  display   (part 46b) a fixture (display_fixture): ROLAND has the four effects with an empty name (a blank row each),
+            TIMASALIN every one with a name (56), CINDER ones that are left out ("<No Spell Effects>"), BALTHIR a mix.
+            Magic (m), Display (d), the list paged through (the scroll bar), a blank row the current one, Escape; again,
+            and Return.
 
-Not compared: Cast (its stop; part 46c). Rest is compared at its end in `memorize` only; dqk_rest.py's flows
+Not compared: Cast (its stop; part 46c); the texts of the timed messages (gone at the step's end). Rest is compared at its end in `memorize` only; dqk_rest.py's flows
 compare the rest itself.
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
 import argparse
@@ -177,60 +176,119 @@ def scroll_bytes(count, spells, flag=0x20):
                  + list(spells) + [0] * (3 - len(spells)))
 
 
-def scroll_item(data, member, item, spells, count, flag=0x20):
-    """The member's item INDEX replaced by a scroll (its kind 0x27 and the spells)."""
+def scroll_item(data, member, item, scroll):
+    """The member's item INDEX replaced by a scroll (scroll_bytes' 17 bytes)."""
     d = bytearray(data)
     at = dqk_modify.record_at(d, member)
     if d[at + 8] <= item:
         raise cokbox.BoxError(f"member {member} has {d[at + 8]} items, not {item + 1}")
     a = at + 0x19E + 17 * item
-    d[a:a + 17] = scroll_bytes(count, spells, flag)
+    d[a:a + 17] = scroll
     return bytes(d)
 
 
-def scroll_add(data, member, spells, count, flag=0x20):
+def scroll_add(data, member, scroll):
     """A scroll as the member's next item: 17 bytes inserted after the items (the effects follow them in the
     file, as dqk_modify.record_at reads them), the item count at +8 raised by one."""
     d = bytearray(data)
     at = dqk_modify.record_at(d, member)
     n = d[at + 8] | d[at + 9] << 8
-    d[at + 0x19E + 17 * n:at + 0x19E + 17 * n] = scroll_bytes(count, spells, flag)
+    d[at + 0x19E + 17 * n:at + 0x19E + 17 * n] = scroll
     d[at + 8:at + 10] = (n + 1).to_bytes(2, "little")
     return bytes(d)
 
 
+def effects_set(data, member, ids):
+    """The member's effect chain replaced by one of IDS, in order (each: no minutes, value 0xff, flag 0): 9 bytes
+    each after the items, the next pointer (+5, and the record's +4 to the first) nil only in the last."""
+    d = bytearray(data)
+    at = dqk_modify.record_at(d, member)
+    end = dqk_modify.record_at(d, member + 1)
+    start = at + 0x19E + 17 * (d[at + 8] | d[at + 9] << 8)
+    nodes = b"".join(bytes([id_, 0, 0, 0xFF, 0]) + (bytes(4) if k == len(ids) - 1 else b"\1\0\0\x50")
+                     for k, id_ in enumerate(ids))
+    d[start:end] = nodes
+    d[at + 4:at + 8] = b"\1\0\0\x50" if ids else bytes(4)
+    return bytes(d)
+
+
 def scribe_fixture():
-    base = dqk_modify.modified(changes={1: {**{0xCE + i: b for i, b in enumerate(SCRIBE_MEMO)}, 0x198: 30}})
-    first = scroll_item(base, 1, 4, (0x0B, 0x1E, 0x20), count=0x66)
-    return scroll_add(first, 1, (0x12,), count=0x64)
+    """TIMASALIN (order 1, mage 8: spells a day to level 4) does not know Shield (0x13, bit 2 of +0x159) or
+    Invisibility (0x1e). BALTHIR (ranger 10, so the mage's spells are usable) is made of order 3."""
+    first = dqk_modify.modified()
+    known = first[dqk_modify.record_at(first, 1) + 0x159]
+    data = dqk_modify.modified(changes={1: {**{0xCE + i: b for i, b in enumerate(SCRIBE_MEMO)}, 0x198: 30,
+                                            0x159: known & ~4}, 3: {0x19D: 3}})
+    data = scroll_item(data, 1, 4, scroll_bytes(0x64, (0x13,)))          # used up by its one spell: removed
+    for scroll in (scroll_bytes(0x66, (0x0B, 0x1E, 0x5C)),               # known; to mark; level 5: none a day
+                   scroll_bytes(0x64, (0x12,)),                          # a level below the row before
+                   scroll_bytes(0x64, (0x1F,), 0x10),                    # order 2's: not listed
+                   scroll_bytes(0x64, (0x23,), 0x21),                    # not read (bit 0): not listed
+                   b"\x28" + scroll_bytes(0x64, (0x01,))[1:]):           # a cleric's: not listed
+        data = scroll_add(data, 1, scroll)
+    data = scroll_add(data, 2, scroll_bytes(0x64, (0x1D,), 0x20))        # CINDER, order 2: order 1's, not listed
+    data = scroll_add(data, 2, scroll_bytes(0x64, (0x21,), 0x10))        # and order 2's
+    return scroll_add(data, 3, scroll_bytes(0x64, (0x1E,), 0x30))        # order 3: neither bit counts
+
+
+# Every id 7070:12b6 names, in its order; ids it leaves out though the table DS:6524 has a name for them; and
+# the four it counts with an empty name.
+DISPLAY_SHOWN = (0x01, 0x02, 0x04, 0x05, 0x06, 0x08, 0x09, 0x0A, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x13, 0x14, 0x15,
+                 0x17, 0x18, 0x19, 0x1C, 0x1D, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x29, 0x2A, 0x2D, 0x2E,
+                 0x31, 0x32, 0x36, 0x37, 0x38, 0x39, 0x3D, 0x3F, 0x44, 0x45, 0x47, 0x4A, 0x4E, 0x59, 0x5C, 0x5D,
+                 0x62, 0x73, 0x77, 0x79, 0x7A, 0x7B, 0xAC)
+DISPLAY_LEFT_OUT = (0x03, 0x07, 0x0B, 0x12, 0x1B, 0x1E, 0x1F, 0x34, 0x35, 0x49, 0x4C, 0x4D, 0x6A, 0x6B, 0x6F, 0x71,
+                    0x82)
+DISPLAY_NAMELESS = (0x20, 0x3E, 0x4B, 0x7E)
 
 
 def display_fixture():
-    rewrites = {3: {0: (0x01, 60, 9, 0), 1: (0x37, 0, 0xFF, 0)},     # Blessed, POISONED: two shown effects
-                4: {0: (0xAC, 7, 0x3F, 1)}, 5: {0: (0xC4, 12, 0xFF, 1)}}
-    return dqk_modify.modified(rewrites=rewrites, changes={0: {0x198: 50}, 1: {0xCE: 0x24, 0xCF: 0x24}, 5: {0x198: 2}})
+    data = dqk_modify.modified()
+    data = effects_set(data, 0, DISPLAY_NAMELESS)
+    data = effects_set(data, 1, DISPLAY_SHOWN)            # more than the 18 rows shown
+    data = effects_set(data, 2, DISPLAY_LEFT_OUT)         # "<No Spell Effects>"
+    return effects_set(data, 3, (0x5F, 0x01, 0x20, 0x37))
 
 
 SCRIBE_STEPS = (
     Step("the Magic menu", "m"),
     Step("TIMASALIN selected in Magic", "\\v"),
-    Step("Scribe: the list on Scrolls, Detect Magic first", "s", picture=False),
-    Step("Detect Magic: already known", "s", "say", picture=False),
-    Step("Invisibility's row (Down)", "\\v", picture=False),
-    Step("Invisibility marked (its byte 0x9e)", "s", picture=False),
+    Step("Scribe: the list on Scrolls, Shield first", "s", picture=False),
+    Step("Shield marked: the first scroll's one spell", "s", picture=False),
+    Step("Detect Magic: already known", "\\vs", "say", picture=False),
+    Step("Invisibility marked", "\\vs", picture=False),
     Step("Invisibility again: already scribing", "s", "say", picture=False),
-    Step("Down twice: the second scroll's 0x12", "\\v\\v", picture=False),
-    Step("READ MAGIC (known): already known, the bar after its message", "s", "say", picture=False),
+    Step("Cone of Cold: no spells a day of its level", "\\vs", "say", picture=False),
+    Step("Read Magic, under a second 1st Level heading: already known", "\\vs", "say", picture=False),
     Step("scribe these spells? after Escape", "\\e", picture=False),
-    Step("the Magic menu after Keep: the marks kept", "\\r"),
-    Step("Rest in the Magic menu: the rest menu", "r"),
-    Step("the rest: the spells learned, the scroll's count dropped", "r", "rest", tick=True),
+    Step("the Magic menu after Exit: the marks cleared", "e"),
+    Step("Scribe again: the list with no marks", "s", picture=False),
+    Step("Shield and Invisibility marked again", "s\\v\\vs", picture=False),
+    Step("the Magic menu after Escape and Keep", "\\e\\r"),
+    Step("Scribe with marks made: scribe these spells? first", "s", picture=False),
+    Step("the Magic menu after Keep", "\\r"),
+    Step("CINDER's Scribe: order 2's scroll only", "\\vs", picture=False),
+    Step("the Magic menu after Escape: nothing marked, nothing asked", "\\e"),
+    Step("BALTHIR's Scribe, order 3: no copyable scrolls", "\\vs", "say"),
+    Step("Rest in the Magic menu: 04:45 for the two marks", "r"),
+    Step("Mins, Subtract: 04:40, 56 ticks", "ms"),
+    # Shield at tick 51 uses its scroll up, which ends that tick's walk: Invisibility comes at 52 (45b), not at
+    # 57, past the rest's end.
+    Step("the rest: both learned, the first scroll gone", "r", "rest"),
 )
 
 DISPLAY_STEPS = (
-    Step("the Magic menu (TIMASALIN's Display)", "m"),
-    Step("Display: each member's effects by name", "d", picture=False),
+    Step("the Magic menu (ROLAND)", "m"),
+    Step("Display: ROLAND's four nameless effects, TIMASALIN's first ones", "d", picture=False),
+    Step("Down twice: a nameless row is the current one, blank", "\\v\\v", picture=False),
+    Step("PgDn: the bottom row shown", "\\#51", picture=False),
+    Step("PgDn: a page down", "\\#51", picture=False),
+    Step("PgDn: another", "\\#51", picture=False),
+    Step("PgDn: another, to CINDER's <No Spell Effects>", "\\#51", picture=False),
+    Step("Up past the start: the last row", "\\#49" * 8 + "\\^", picture=False),
     Step("the Magic menu after Escape", "\\e"),
+    Step("Display again", "d", picture=False),
+    Step("the Magic menu after Return", "\\r"),
 )
 
 FLOWS = {

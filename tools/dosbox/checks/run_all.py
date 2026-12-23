@@ -245,8 +245,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_rest-timers": 1, "dqk_rest-timers2": 1, "dqk_rest-deaths": 1, "dqk_rest-deaths2": 1,
         # part 46a: the camp's Magic
         "dqk_magic-memorize": 3, "dqk_magic-view": 2, "dqk_magic-refuse": 3,
-        # part 46b (dqk-46b-scribe): minutes not yet measured in a full run (a guess)
-        "dqk_magic-scribe": 4, "dqk_magic-display": 1}
+        # part 46b (dqk-46b-scribe): measured alone, two at a time
+        "dqk_magic-scribe": 2, "dqk_magic-display": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
