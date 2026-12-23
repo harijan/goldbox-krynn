@@ -536,7 +536,9 @@ def run_flow(verdict, flow, work, verbose):
                           port.log.strip().splitlines()[-1])
     files = {"SAVE/SAVGAMA.QSV": fixture} if fixture is not None else None
     box_dir = work / f"box-{flow.name}"
-    with cokbox.Box(workdir=box_dir, game="dark-queen", verbose=verbose, timeout=900,
+    # The timeout is DOSBox-X's -time-limit, in the game's seconds: a turbo box runs about seven a second, so sweep's two
+    # minutes came to its end at 900.
+    with cokbox.Box(workdir=box_dir, game="dark-queen", verbose=verbose, timeout=1800,
                     files=files) as box:
         for _ in range(600):
             shot = box.screenshot()
