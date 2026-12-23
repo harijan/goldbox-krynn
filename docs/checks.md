@@ -652,6 +652,21 @@ counts them (2026-12-23, every draw's caller logged). The mutants that each made
 flow differ: the rest's clock step at four minutes (`plain`), healing one tick late (`day`), the roll's
 boundary (`broken`), Yes not ending the rest (`stop`). All agree (2026-12-23).
 
+`dqk_magic.py` (about a minute a flow; in `make dqk-checks`, flows `memorize`, `view`, `refuse`) runs the
+camp's Magic (part 46a) from the same walk and Encamp, each step compared as `dqk_rest.py`'s are (the
+screen, the variables, the RandSeed, the mode, the records, the effect chains; the RandSeed copied
+before Encamp, the purges frozen). `memorize`: Magic, TIMASALIN (`\v`), Memorize, three spells marked
+(Detect Magic, then Bless twice), Escape to "spells OK? ", Keep, and the menus left: the list's rows,
+the marks sorted, the table, the marks kept. `view`: a fixture (`dqk_modify`) with ROLAND's one spell
+marked only (nothing listed, nothing drawn) and TIMASALIN's spells 1, 3 and 3 memorised: the sheet's
+Spells as a list "in Memory", then the sheet again, then the camp's menu. `refuse`: a fixture with
+TIMASALIN's cleric level 1 a day at 1 and CINDER inactive: a second Bless ignored (the level used up),
+Exit at "spells OK? " (the marks dropped), ROLAND's "cannot memorize any spells", and
+CINDER's "is in no condition to memorize spells" (two Downs). TIMASALIN's grimoire is cut to three
+known spells in `memorize` and `refuse`, so the list fits its window: a longer list draws the scroll
+bar (`21e9:082d`), which the port does not draw (`docs/games.md`, VERTICAL MENU). All three agree
+(2026-12-23). Not compared: a list of more than 17 rows; Scribe, Display and Cast (46b, 46c).
+
 `dqk_ecl_text.py` (about a minute and a half for its seven blocks; in `make dqk-checks`)
 runs the text, picture and wait opcodes the same way, with `dqk_views.py`'s screens:
 each block starts with the jumper's LOAD FILES 2 1 and its SAVEs of the party's square

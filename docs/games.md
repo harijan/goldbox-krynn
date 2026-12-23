@@ -797,8 +797,9 @@ run, citing their handlers (`unported`). It holds:
   `queen_camp.c`: the rest menu `1396:06dc`, the rest `0d7d` and its minutes `7070:0001`, the day's
   healing `07f6`, the time carried and subtracted `041c`, `04de`; an interrupted rest runs vector
   4 (DS:af41, `5f07:0b5a`), then vector 5 (DS:af43) while a load was asked). Learning (`1396:0c2c`,
-  part 45b) and the effects in camp (part 45c) still stop. Magic (`7070:1671`) and Fix (`7070:2ad0`)
-  stop with their cites; PROGRAM 9 on the overland stops at `5f07:01ae`. Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
+  part 45b) and the effects in camp (part 45c) still stop. Magic (`7070:1671`, part 46a, `queen_magic.c`)
+  is ported for its bar, Memorize and Rest: Cast (`7070:0688`), Scribe (`0e63`) and Display (`12b6`)
+  stop with their cites until parts 46b and 46c; Fix (`7070:2ad0`) stops with its cite; PROGRAM 9 on the overland stops at `5f07:01ae`. Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
   index; Escape is Exit; Drop only with more than one member, variable 0x20): Order (`19a3`)
   Select or Place toggles the moving state ("has been selected" over the member, `177e:156e`),
   Down or End (`179b`, `18b6`: `cok_party_move`, the order wrapping) and Up or Home move it while
@@ -838,6 +839,15 @@ run, citing their handlers (`unported`). It holds:
   the port does not model and the check freezes. The camping picture stands still in the rest's menu and
   in "Stop Resting?" (`1bdb:1e29`'s last argument 0, and DS:ae64 0). 24 hours added in the menu turn the
   moons (`1396:0368` carries the rest's time and the clock alike).
+  Magic (part 46a; `dqk_magic.py`, 2026-12-23): the bar "Cast Memorize Scribe Display Rest Exit" with
+  TIMASALIN selected by a Down; Memorize's list (`849a:2080` in mode 2: the grimoire's known spells, the
+  special one out once marked, the row kept after a choice), the table (`073b`, `0328`: the classes' and
+  the special's values, the mage's bonus), three marks sorted (`0b64`: Bless twice, then Detect Magic,
+  by id), "spells OK? " with Keep, a second Bless ignored at a used-up level, Exit at "spells
+  OK? " dropping the marks (`01d4`), "cannot memorize any spells" (no spells), and "is in
+  no condition to memorize spells" (inactive). All agree with the original at each step: the screen, the
+  variables, the RandSeed, the records and the effect chains. Not drawn in the port: the scroll bar
+  (`21e9:082d`) of a list longer than its window (17 rows here), so a longer grimoire is not compared.
 - its encounter (step 4, part 6; `dqk_fight.py`'s flow `encounter`; `monster.c` and
   `dark_queen.c`'s `encounter`, the drawing hook `cok_drawing.encounter`). SETUP MONSTERS
   (`6c70:2db1`) takes four operands: the sprite (op 1, a SPRIT.TLB record, 82 in block 7:
@@ -1523,8 +1533,9 @@ Deposit, Sell and Id, which stop cited), the coins' Trade (`86b8:286a`, the
 picker's "trade to?", "select type of coin " over the coins' box, a number
 typed on the bar `86b8:2586`, "Overloaded" `86b8:27ac`) and Drop
 (`86b8:2c32`), and the stats' recompute it starts with (`177e:0be2`). Spells
-(`7a87:10cb`), Deposit (the vault's), Lay and Cure (`86b8:3200`, `3319`:
-they heal and cure by effects, step 4) are not ported yet. Begin Adventuring
+(`86b8:0d24`, part 46a: the list in mode 0, then the sheet again; checked by `dqk_magic.py`'s `view`)
+is ported; Deposit (the vault's), Lay and Cure (`86b8:3200`, `3319`: they heal and cure by effects,
+step 4) are not ported yet. Begin Adventuring
 returns to main, the mode the last (4 for none), its screen
 (`7368:07af`-`0804`): a game not loaded with small picture 9 not shown
 (`DS:ae42`) the overland's frame on the overland in mode 3, else the
