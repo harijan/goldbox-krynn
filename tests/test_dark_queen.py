@@ -1718,13 +1718,20 @@ class DarkQueenTests(unittest.TestCase):
                          result.stdout)
 
     def test_encamp_arrows(self):
-        # The camp's menu takes the arrow keys as the adventure's commands do: Down picks
-        # a member (5e22:067c), not ported, so the run stops there, cited.
+        # The camp's menu takes the arrow keys as the adventure's commands do: Down picks the
+        # next member (5e22:067c, part 45a's member_key) and the menu is drawn again; Escape
+        # leaves it for the commands. The log does not name the member; the repo test
+        # test_member_keys (tests/test_dark_queen.c) checks which one is picked.
         walk = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r\^\^\^"
         result = self.play("--start-menu", "--keys", walk + "E\\v\\e", ASSETS)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("not yet ported: The Dark Queen of Krynn's a member picked by a key "
-                      "(dqk 5e22:067c)", result.stderr + result.stdout)
+        self.assertNotIn("not yet ported", result.stderr + result.stdout)
+        lines = result.stdout.splitlines()
+        camp = "menu: View Magic Rest Alt Fix Load Save Exit"
+        at = lines.index(camp)
+        # The camp's menu drawn, Down's pick drawn again, then Escape's exit to the commands.
+        self.assertEqual(lines[at + 1], camp)
+        self.assertEqual(lines[at + 2], "choice: 7")
+        self.assertTrue(lines[at + 3].startswith("menu: Area Cast View Encamp"), lines[at + 3])
 
     def test_ground(self):
         # The battle's ground (queen_arena.c, eclplay --ground): a made-up map of 50
