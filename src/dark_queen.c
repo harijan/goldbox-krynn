@@ -5235,6 +5235,11 @@ static bool command_cast(cok_adventure *game)
     return queen_cast_menu(game);
 }
 
+bool cok_dark_queen_command_cast_for_test(cok_adventure *game)
+{
+    return command_cast(game);
+}
+
 static int commands(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;

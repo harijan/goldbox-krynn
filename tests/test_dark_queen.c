@@ -6878,6 +6878,55 @@ static void test_campcast_lose(void)
 /* Cast's targets outside a battle (135e): the word +8 of the spell's row picks the caster (1), a picked member (2, the
  * picker; Exit gives none) or the whole party (3). The 0x50 touch outside a battle has its attacker: a hit and a miss by
  * the seed (the caster's party member is the attacker, the cok_combat_hit roll). */
+/* The refusal of 05b1 comes first (part 46c's review): "cannot cast spells in this area" (var 2 above 0) is the only text
+ * said, for an active member, an inactive one and a status-1 one, from the Magic menu (queen_cast_menu) and from the
+ * adventure's Cast command (cok_dark_queen_command_cast_for_test). The command tests the status word first (6fea:0490):
+ * a status-1 member gets nothing from it. Nothing follows the text: no list, no menu, no other print (the prints are
+ * compared whole). */
+static void test_campcast_refusal(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's refusal not checked");
+        return;
+    }
+    memo_open();
+    campcast_memorise(3);
+    cok_ecl_store(&menu_game.vm, 2, 1);
+    script.keys = "";
+
+    campcast_clear_said();
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strcmp(script.prints, "cannot cast spells in this area;") == 0 && script.menus == 0 &&
+          menu_game.vm.status == COK_ECL_OK);
+    menu_c->record[0x18b] = 0;
+    campcast_clear_said();
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strcmp(script.prints, "cannot cast spells in this area;") == 0 && script.menus == 0);
+    menu_c->record[0x18b] = 1;
+    menu_c->record[0x64] = 1;
+    campcast_clear_said();
+    CHECK(queen_cast_menu(&menu_game));
+    CHECK(strcmp(script.prints, "cannot cast spells in this area;") == 0 && script.menus == 0);
+    menu_c->record[0x64] = 0;
+
+    campcast_clear_said();
+    CHECK(cok_dark_queen_command_cast_for_test(&menu_game));
+    CHECK(strcmp(script.prints, "cannot cast spells in this area;") == 0 && script.menus == 0 &&
+          menu_game.vm.status == COK_ECL_OK);
+    menu_c->record[0x18b] = 0;
+    campcast_clear_said();
+    CHECK(cok_dark_queen_command_cast_for_test(&menu_game));
+    CHECK(strcmp(script.prints, "cannot cast spells in this area;") == 0 && script.menus == 0);
+    menu_c->record[0x18b] = 1;
+    /* a status-1 member: the command's status test ends it first, nothing is said or listed */
+    menu_c->record[0x64] = 1;
+    campcast_clear_said();
+    CHECK(cok_dark_queen_command_cast_for_test(&menu_game));
+    CHECK(script.prints[0] == '\0' && script.menus == 0 && menu_game.vm.status == COK_ECL_OK);
+    menu_c->record[0x64] = 0;
+    cok_ecl_store(&menu_game.vm, 2, 0);
+}
+
 static void test_campcast_touch(void)
 {
     if (!have_assets()) {
@@ -7129,6 +7178,7 @@ int main(void)
     test_campcast_list();
     test_campcast_last_pick();
     test_campcast_lose();
+    test_campcast_refusal();
     test_campcast_touch();
     test_campcast_every_id();
     test_memo_list();
