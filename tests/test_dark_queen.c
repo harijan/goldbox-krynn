@@ -5817,8 +5817,8 @@ static void test_study_inactive(void)
     menu_close();
 }
 
-/* The walk: a scroll used up (count 0x64, one spell: 0x63, removed) and a second marked scroll: the walk goes on
- * to the item now at the index, whose spell is found (not scribed) and counted (learn_ticks 3 a level, 6 here).
+/* The walk: a scroll used up (count 0x64, one spell: 0x63, removed) and a second marked scroll: the walk ends
+ * with the removed one (its next pointer is nil, 177e:148c), so the second is not found and the timer stays 0.
  * A bit 7 alone (0x80) in a scroll is no spell. A bundle with count 0 is passed over; with contents it stops
  * (1396:09e2). */
 static void test_study_walk(void)
@@ -5845,7 +5845,7 @@ static void test_study_walk(void)
     CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
     CHECK(study_logged == 1 && study_log[0].tick == 1 && study_log[0].scroll == 1);
     CHECK(menu_c->item_count == 1 && items[0][0x36] == (0x80 | two));
-    CHECK(menu_game.learn_ticks[0] == 6);
+    CHECK(menu_game.learn_ticks[0] == 0);
     delay_probe = NULL;
 
     /* A bit 7 alone: no spell, nothing scribed, the item kept. */
@@ -5878,6 +5878,92 @@ static void test_study_walk(void)
     CHECK(!menu_game.resting);
     menu_c->items = saved;
     menu_c->item_count = saved_count;
+    menu_close();
+}
+
+/* Scrolls and the walk after a use-up, each case as measured in the original (DOSBox-X, the marks written into
+ * the items while the camp's menu waited, variable 0x2b 0): 0x0b and 0x81 are of level 1, 0x9e and 0x96 of
+ * level 2. The ticks are the ones each spell is said at. */
+static void test_study_scrolls_measured(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the measured scrolls not checked");
+        return;
+    }
+    static const struct {
+        uint8_t kind;         /* +0x28: 0x27 or 0x28 */
+        uint8_t scroll[2][4]; /* the count (+0x29) and the three spells; a count of 0: no such scroll */
+        uint8_t memorised;
+        unsigned said, tick[3];
+        size_t left;       /* the scrolls left */
+        uint8_t last[4];   /* the last of them after the rest */
+    } cases[] = {
+        /* Two equal marks on a scroll that stays: the last goes, and nothing more is found on it. */
+        {0x27, {{0x65, 0x8b, 0x8b, 0}}, 0, 2, {51, 52}, 0, {0}},
+        /* A scroll removed, then a marked one: scribed a tick later, not 3 ticks a level. */
+        {0x27, {{0x64, 0x8b, 0, 0}, {0x65, 0x9e, 0, 0}}, 0, 2, {51, 52}, 1, {0x64, 0, 0, 0}},
+        /* The same with a memorised mark: its level sets the timer, but the scroll goes first. */
+        {0x27, {{0x64, 0x8b, 0, 0}, {0x65, 0x9e, 0, 0}}, 0x81, 3, {51, 54, 57}, 1, {0x64, 0, 0, 0}},
+        /* Two equal marks on a scroll that goes: the used byte is 0 in the freed record too. */
+        {0x27, {{0x64, 0x8b, 0x8b, 0}}, 0x96, 2, {51, 57}, 0, {0}},
+        /* Two marks on an item of kind 0x28 and a memorised one: the scroll's level sets the timer. */
+        {0x28, {{0x65, 0x8b, 0x9e, 0}}, 0x81, 3, {51, 57, 60}, 0, {0}},
+    };
+    for (size_t n = 0; n < sizeof cases / sizeof *cases; ++n) {
+        rest_open();
+        uint8_t *c = menu_c->record;
+        uint8_t items[2][COK_ITEM_SIZE];
+        size_t held = 0;
+        for (size_t k = 0; k < 2; ++k) {
+            const uint8_t *s = cases[n].scroll[k];
+            if (s[0] == 0) continue;
+            study_scroll(items[held], (unsigned)(s[0] - 0x64), s[1], s[2], s[3]);
+            items[held++][0x28] = cases[n].kind;
+        }
+        uint8_t (*saved)[COK_ITEM_SIZE] = menu_c->items;
+        size_t saved_count = menu_c->item_count;
+        menu_c->items = items;
+        menu_c->item_count = held;
+        memset(c + 0xce, 0, 0x89);
+        c[0xce] = cases[n].memorised;
+        c[0x86] = 4;
+        menu_game.rest[3] = 5; /* 60 ticks */
+        study_begin();
+        bool interrupted = true;
+        CHECK(queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+        CHECK(study_logged == cases[n].said);
+        for (unsigned k = 0; k < study_logged && k < 3; ++k) CHECK(study_log[k].tick == cases[n].tick[k]);
+        CHECK(menu_c->item_count == cases[n].left);
+        if (menu_c->item_count != 0) {
+            const uint8_t *item = items[menu_c->item_count - 1];
+            CHECK(item[0x29] == cases[n].last[0] && memcmp(item + 0x36, cases[n].last + 1, 3) == 0);
+        }
+        CHECK(c[0xce] == (cases[n].memorised & 0x7f));
+        delay_probe = NULL;
+        menu_c->items = saved;
+        menu_c->item_count = saved_count;
+        menu_close();
+    }
+}
+
+/* A mark with no spell (0x80) in the memorised bytes: 089b takes it (it tests bit 7 alone) and would read
+ * the name of spell 0, which has none: the run stops as undefined, and reads nothing outside a table. */
+static void test_study_mark_alone(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the mark alone not checked");
+        return;
+    }
+    rest_open();
+    uint8_t *c = menu_c->record;
+    memset(c + 0xce, 0, 0x89);
+    c[0xce] = 0x80;
+    c[0x86] = 0;
+    menu_game.rest[1] = 5;
+    bool interrupted = true;
+    CHECK(!queen_rest(&menu_game, false, &interrupted, true) && !interrupted);
+    CHECK(menu_game.vm.status == COK_ECL_UNDEFINED && strstr(menu_game.error, "7fd8:45d7") != NULL);
+    CHECK(!menu_game.resting);
     menu_close();
 }
 
@@ -6238,6 +6324,8 @@ int main(void)
     test_study_scribe_measured();
     test_study_inactive();
     test_study_walk();
+    test_study_scrolls_measured();
+    test_study_mark_alone();
     test_study_use_up();
     test_study_no_learning();
     test_study_longest();

@@ -317,30 +317,26 @@ static unsigned study_memorised(cok_adventure *game, cok_character *m, bool lear
  * *did clear, the first marked spell (a byte above 0x80, bit 7 and a spell) is scribed: its known bit set,
  * the spell used up on the item (queen_scroll_use_up), the time shown, "has scribed" said, and did set. With
  * did set, the level of the next marked spell is returned (the table's). The walk goes on through the same
- * item after a use-up: a removed item is read as it was (the freed record keeps its bytes, 1df9:03c1), an
- * item still held as it now is. A bundle with contents stops (1396:09e2). 0 for the level when learning is off. */
+ * item after a use-up, as 442e left it (the used byte 0), whether it is still held or removed: the freed
+ * record keeps its bytes (1df9:03c1 only clears its bit in the pool's map). But 177e:148c made a removed
+ * item's next pointer nil, so the walk ends with it: a later scroll is not looked at until the next tick
+ * that learns (measured). A bundle with contents stops (1396:09e2). 0 for the level when learning is off. */
 static bool study_scrolls(cok_adventure *game, cok_character *m, bool learning, bool *did,
                           unsigned *level)
 {
     *level = 0;
     if (!learning) return true;
-    size_t i = 0;
-    while (i < m->item_count && *level == 0) {
+    bool removed = false;
+    for (size_t i = 0; i < m->item_count && *level == 0 && !removed; ++i) {
         uint8_t item[COK_ITEM_SIZE];
         memcpy(item, m->items[i], sizeof item);
-        if (!study_holds(item)) {
-            ++i;
-            continue;
-        }
+        if (!study_holds(item)) continue;
         if (item[REST_ITEM_KIND] == REST_KIND_BUNDLE) {
             if (item[REST_ITEM_COUNT] != 0)
                 return cok_adventure_not_yet(game, "a bundle's scrolls in the camp's study",
                                              "dqk 1396:09e2 (a bundle's scrolls)");
-            ++i;
             continue;
         }
-        /* The walk's next item: the one now at this index, when the scroll was used up and removed. */
-        size_t next = i + 1;
         for (unsigned j = 1; j <= REST_ITEM_SPELL_COUNT && *level == 0; ++j) {
             uint8_t b = item[REST_ITEM_SPELLS + j - 1];
             if (b <= 0x80) continue;
@@ -350,15 +346,14 @@ static bool study_scrolls(cok_adventure *game, cok_character *m, bool learning, 
                 continue;
             }
             study_know(game, m, spell);
-            bool removed = false;
             if (!queen_scroll_use_up(game, m, i, spell, &removed)) return false;
-            if (removed) next = i;
-            else memcpy(item, m->items[i], sizeof item);
+            unsigned used = REST_ITEM_SPELL_COUNT;
+            while ((item[REST_ITEM_SPELLS + used - 1] & 0x7f) != spell) --used;
+            item[REST_ITEM_SPELLS + used - 1] = 0; /* as 442e did: the last one with the spell */
             rest_time_line(game, 0);
             queen_camp_spell_text(game, m->record, "has scribed", spell);
             *did = true;
         }
-        i = next;
     }
     return true;
 }
