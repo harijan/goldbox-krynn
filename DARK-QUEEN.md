@@ -416,7 +416,7 @@ menu, Alt, Order and the commands stop today.
 | 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` (all removed in 45c) | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
 | 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells (checked: `dqk_magic.py`'s `memorize`, `view`, `refuse` agree; with the lists' scroll bar, `21e9:082d`, but not its mouse zones) | stops `7070:0688`, `0e63`, `12b6` (the menu's Cast, Scribe, Display, left to 46b and 46c); `7070:01d4 0328 05b1 073b 0b64 0c33 1671`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A (`memorize`); fixtures: marks only and a long list (`view`), a used-up level and an inactive member (`refuse`) |
 | 46b `dqk-46b-scribe`: Scribe and Display | `7070:0e63 12b6 1246`, `849a:08cb 0a4a 03e6` | ~3.0 KB | a scroll written into TIMASALIN's items |
-| 46c `dqk-46c-cast`: Cast in camp and from the commands | stops `849a:145b` and `7fd8:0e9f` outside a battle, the commands' Cast; `7070:0688`, `849a:135e` | ~1.6 KB | memorised spells written into TIMASALIN's record |
+| 46c `dqk-46c-cast`: Cast in camp and from the commands (repo tests pass; flows OPEN: `command` agrees; `cast` and `heal` differ on the picker screens, see the finding below) | stops `849a:145b` (outside a battle) and `7fd8:0e9f` (Heal out of combat) removed; the commands' Cast (`6fea:0476`) ported; `7070:0688`, `849a:135e`, `7fd8:1044` (Cure Disease) ported; 7 handlers still stop (Friends 0x0e, Slow Poison 0x1a, Strength 0x23, Neutralize Poison 0x43/0x6b, Raise Dead 0x4b, Restoration 0x66, Resurrection 0x69) | ~1.6 KB | memorised spells written into TIMASALIN's record; the picker's last pick |
 
 - **45a: done (2026-12-23, `dqk-45a-rest`).** The rest is ported in `src/queen_camp.c`, with the camp's
   say and clear as two hooks of `cok_drawing` (`camp_say`, `camp_clear_text`; NULL for Champions).
@@ -563,6 +563,15 @@ From part 32 (spell band c, 2026-11-22):
   stop goes (part 46c). Heal outside a battle still stops at `7fd8:0e9f`;
   the original runs the battle's code there (measured), so 46c only removes
   the stop.
+- **The camp's picker keeps the cast's text (open, part 46c).** After a camp
+  cast the original's "Cast Spell on whom | SELECT | EXIT" picker still shows
+  "TIMASALIN CASTS / CURE LIGHT WOUNDS" on rows 19-20 (the picker's text is
+  drawn over them); the port clears those rows (`queen_camp_spell_text`'s end
+  clear, `177e:1665`). The `cast` flow's two picker screens differ by 19,205
+  and 19,231 px, `heal`'s picker screens by 18,843 and 18,859 px, the rest
+  (the list, the self cast) agree. The original's disassembly (`7fd8:45d7`'s
+  camp branch ends in `1a62:0960`, then `177e:1665`) suggests the clear should
+  run, so the cause is not settled. Unresolved; not masked in the flows.
 - **Item powers** (part 50): in `86b8:16f7` powers 2, 4, 6, 7 and 8 do nothing
   and 3 and 5 only recompute strength; power 0 is ported (part 32e).
 - **Berserk at a battle's end** (a fixture with confusion's 61-80 roll): 0x4d
