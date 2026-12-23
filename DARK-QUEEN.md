@@ -428,7 +428,8 @@ menu, Alt, Order and the commands stop today.
   `1396:0c2c` and `0cda` (the timer and the hour), `089b` and `0995` (the marked spells, "has memorized" and
   "has scribed"), `7fd8:442e` (`queen_scroll_use_up`, for Use) and `0f69`. `queen_rest` takes a learn flag (Fix's
   rests pass false). A bundle with contents stops at `1396:09e2`. `dqk_rest.py`'s `study` flow agrees with the
-  original at each step (18 checks; the marks learned at ticks 51, 54 and 57). The repo tests are `test_study_*`.
+  original at each step (36 checks): a rest of 56 ticks learns two of the three marks (ticks 51 and 54), the next one the third.
+  Scribing was measured with poked marks (its repo test); 46b's flow compares it. The repo tests are `test_study_*`.
 - **The order.** 45a first and alone. Then 45b, 45c and 46a side by side
   (merge 45c, 45b, then 46a). Then 46b and 46c side by side (merge either
   first). Only 45a touches code that Champions and Death Knights run, so only

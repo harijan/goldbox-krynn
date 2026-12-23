@@ -646,11 +646,13 @@ interrupted rest's text and vectors, then the adventure's screen). `stop`: Rest,
 key during the rest (`\[x\]`, typed ahead of the rest's first poll), No, another key, Yes: the
 question's screen with the rest time line and the clock masked, the clock and moon variables not
 compared, the Yes drops the time left. `study` (part 45b): TIMASALIN's three marks (Bless twice, 0xce and 0xcf, and the special
-Detect Magic, 0xd0 = 0xbc) from `dqk_modify`, Rest, Rest: the rest learns them at ticks 51, 54 and 57, and the
-records after it agree with the original's (the marks cleared, +0x86 back to 0). eclplay's default seed
-(`STUDY_SEED` None) lets none of the vector's 0x2b 16 rolls interrupt it. Results (2026-12-23): `study` agrees,
-18 checks; with the port's clear of the mark broken (one line in `1396:089b`), it DIFFERS on the records at
-+0xce to +0xd0 (the original 1, 1, 60; the port 129, 129, 188). The RandSeed is copied before Encamp and agrees at every step.
+Detect Magic, 0xd0 = 0xbc) from `dqk_modify`, Rest, Mins, Subtract, Rest: a rest of 56 ticks, one short of what the
+three need, learns two of them (ticks 51 and 54) and leaves the third marked (it would go at 57), so a spell learned at
+the wrong tick shows in the records; then Rest, Rest: the third is learned at tick 51 of the next one. eclplay's
+default seed (`STUDY_SEED` None) lets none of the vector's 0x2b 16 rolls interrupt them. Scribing is not in the flow:
+Encamp clears the scrolls' marks (`7070:0218`), so they can only be made by Magic's Scribe (46b). It was measured
+in the original with the marks written into the items while the camp's menu waited (2026-12-23; the
+values are `test_study_scrolls_measured`'s). The RandSeed is copied before Encamp and agrees at every step.
 The memory cache's purges are frozen in the box (`dqk_fight_lib.freeze_purges`, below): left alone, each
 draws a random(3) at `27fa:0f2c`, 1 to 3 of them at Encamp and 0 to 3 in the interrupted rest, as DS:d9ba
 counts them (2026-12-23, every draw's caller logged). The mutants that each made a
