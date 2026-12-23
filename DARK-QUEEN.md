@@ -415,7 +415,7 @@ menu, Alt, Order and the commands stop today.
 | 45b `dqk-45b-study`: learning at rest | `1396:089b 0995 0c2c 0cda 0f69`, `7fd8:442e`; stop `1396:09e2` (a bundle's scrolls) | ~1.8 KB | `dqk_rest`: `study` (marks written into TIMASALIN's record) |
 | 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` (all removed in 45c) | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
 | 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells (checked: `dqk_magic.py`'s `memorize`, `view`, `refuse` agree; with the lists' scroll bar, `21e9:082d`, but not its mouse zones) | stops `7070:0688`, `0e63`, `12b6` (the menu's Cast, Scribe, Display, left to 46b and 46c); `7070:01d4 0328 05b1 073b 0b64 0c33 1671`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A (`memorize`); fixtures: marks only and a long list (`view`), a used-up level and an inactive member (`refuse`) |
-| 46b `dqk-46b-scribe`: Scribe and Display | `7070:0e63 12b6 1246`, `849a:08cb 0a4a 03e6` | ~3.0 KB | a scroll written into TIMASALIN's items |
+| 46b `dqk-46b-scribe`: Scribe and Display (checked: `dqk_magic.py`'s `scribe` and `display` agree; the scrolls' lists, the marks forgotten and the learning at rest in `scribe`; a bundle with contents stays a stop, left for part 50) | `7070:0e63 12b6 0218 1246`, `849a:08cb 0a4a 03e6`; a bundle with contents stops at `7070:0e63`, `0218` and `849a:0a4a` | ~3.0 KB | a scroll written into TIMASALIN's items |
 | 46c `dqk-46c-cast`: Cast in camp and from the commands (repo tests pass; flows `cast`, `heal` and `command` agree, three runs each: `dqk_magic.py`) | stops `849a:145b` (outside a battle) and `7fd8:0e9f` (Heal out of combat) removed; the commands' Cast (`6fea:048c`) ported; `7070:0688`, `849a:135e`, `7fd8:1044` (Cure Disease) ported; eight ids still stop with cited stops, part 46d's (Friends 0x0e, Slow Poison 0x1a, Strength 0x23, Neutralize Poison 0x43 and 0x6b, Raise Dead 0x4b, Restoration 0x66, Resurrection 0x69) | ~1.6 KB | memorised spells written into TIMASALIN's record; the picker's last pick |
 
 - **45a: done (2026-12-23, `dqk-45a-rest`).** The rest is ported in `src/queen_camp.c`, with the camp's
@@ -442,7 +442,8 @@ menu, Alt, Order and the commands stop today.
 - **Fix** (`7070:2ad0`, part 47) is not in these parts: about 4.5 KB, using
   45a's rest without its menu.
 - **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
-  contents), a combat-only item used in camp.
+  contents; a bundle's contents stop Scribe, the marks forgotten and the scroll lists at `7070:0e63`, `0218` and
+  `849a:0a4a`, part 46b), a combat-only item used in camp.
 
 The full notes and the briefs are in `.claude/scope/dqk-45-46/`.
 
