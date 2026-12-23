@@ -51,6 +51,13 @@ The flows (--flows, one or more of them):
   command   the cast fixture with no Encamp: the adventure's command bar, End to TIMASALIN, Cast (c): the same list,
             Bless, and Escape back to the 3D view.
 
+  raise     a fixture (dqk_modify): ROLAND, CINDER and BALTHIR dead (BALTHIR of poison, node 0 0x37), ROARK dead and drained
+            (fighter 8 of 9, thief 8 of 10, experience 130,000 of 500,000), TIMASALIN's memorised 0x0e 0x1a 0x23 0x43 0x43
+            0x4b 0x4b 0x66 0x66 0x66 0x69, eclplay's --seed 3. Magic, TIMASALIN's list: Friends (self), Slow Poison and
+            Strength on BALTHIR and WALKER, Neutralize twice on BALTHIR (the second "is unaffected"), Raise Dead on CINDER
+            (an elf: nothing) and ROLAND (raised), Restoration three times on ROARK (thief, then the undrained experience
+            with a fighter level), Resurrection on ROARK; then the Magic menu and the camp's menu, Escape to the adventure.
+
 Not compared: Scribe and Display (their stops; part 46b). Rest is compared at its end in `memorize` only;
 dqk_rest.py's flows compare the rest itself.
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
@@ -100,6 +107,7 @@ class Flow:
     fixture: object = None   # a dict of dqk_modify changes (None: saved game A)
     rewrites: object = None  # a dict of dqk_modify rewrites (the members' effect nodes)
     camp: bool = True       # Encamp (E) first; False: the adventure's command bar (command)
+    seed: object = None     # eclplay's --seed for the port (None: its default)
 
 
 # part 46c (cast, heal, command): the fixtures and the steps. The cast fixture: TIMASALIN's memorised spells (0xce on, the
@@ -210,6 +218,61 @@ REFUSE_STEPS = (
     Step("Memorize for CINDER: no condition to memorize", "m", "say"),
 )
 
+# part 46d (raise): the camp's spells with no handler before it. The fixture: ROLAND, CINDER and BALTHIR dead (BALTHIR of
+# poison: node 0 is 0x37), ROARK dead and drained (fighter 8 of 9, thief 8 of 10, experience 130,000 of 500,000, most 80 of 98,
+# base hit points 52), TIMASALIN's memorised bytes 0x0e 0x1a 0x23 0x43 0x43 0x4b 0x4b 0x66 0x66 0x66 0x69. WALKER is alive.
+# eclplay's --seed 3: Strength's die is 1 (18/100 for WALKER, the d6 read from the seed).
+RAISE_DEAD = {0x64: 6, 0x65: 0, 0x18B: 0, 0x198: 0}   # the status word, its high byte, active, hit points
+RAISE_MEMO = (0x0E, 0x1A, 0x23, 0x43, 0x43, 0x4B, 0x4B, 0x66, 0x66, 0x66, 0x69)
+
+
+def raise_le(value, count, at):
+    """The bytes of value, little-endian, from at: count of them (the experience's longs)."""
+    return {at + i: (value >> (8 * i)) & 0xFF for i in range(count)}
+
+
+RAISE_CHANGES = {
+    0: RAISE_DEAD,
+    1: {MEMO_BYTES + i: b for i, b in enumerate(RAISE_MEMO)},
+    2: RAISE_DEAD,
+    3: RAISE_DEAD,
+    4: {**RAISE_DEAD, 0xA0: 9, 0xA7: 8, 0xA4: 10, 0xAB: 8, 0xBE: 98, 0x89: 80, 0xC0: 52,
+        **raise_le(130000, 4, 0x44), **raise_le(500000, 4, 0x48)},
+}
+RAISE_REWRITES = {3: {0: (0x37, 0, 0xFF, 0)}}
+
+# Each Cast's picker says "casts" first (wait "say"); the spells with a text say it (the self cast, Slow Poison, Neutralize,
+# Raise Dead, Resurrection); Strength, the nothing-said raises and Restoration are quiet. Each Cast's row is the first one
+# left: a cast spell (its bit 7) leaves the list. Up and Down move the picker from the last pick.
+RAISE_STEPS = (
+    Step("the Magic menu", "m"),
+    Step("TIMASALIN selected in the Magic menu", "\\v"),
+    Step("Cast: TIMASALIN's list from the first row", "c", picture=False),
+    Step("Friends cast on TIMASALIN (self): casts, the list again", "c", "say", picture=False),
+    Step("Slow Poison: the picker on TIMASALIN, casts first", "c", "say"),
+    Step("Down twice: BALTHIR; Select: Slow Poison on BALTHIR, is affected", "\\v\\vs", "say", picture=False),
+    Step("Strength: the picker on BALTHIR", "c", "say"),
+    Step("Down twice: WALKER; Select: Strength on WALKER (nothing said)", "\\v\\vs", picture=False),
+    Step("Neutralize Poison: the picker on WALKER", "c", "say"),
+    Step("Up twice: BALTHIR; Select: Neutralize on BALTHIR, is unpoisoned", "\\^\\^s", "say", picture=False),
+    Step("Neutralize again: the picker on BALTHIR", "c", "say"),
+    Step("Select: Neutralize on BALTHIR again, is unaffected", "s", "say", picture=False),
+    Step("Raise Dead: the picker on BALTHIR", "c", "say"),
+    Step("Up: CINDER; Select: Raise Dead on CINDER (an elf: nothing, used up)", "\\^s", picture=False),
+    Step("Raise Dead again: the picker on CINDER", "c", "say"),
+    Step("Up twice: ROLAND; Select: Raise Dead on ROLAND, is raised", "\\^\\^s", "say", picture=False),
+    Step("Restoration: the picker on ROLAND", "c", "say"),
+    Step("Up twice: ROARK (past the start to WALKER); Select: Restoration on ROARK", "\\^\\^s", picture=False),
+    Step("Restoration again: the picker on ROARK", "c", "say"),
+    Step("Select: Restoration on ROARK again (thief 10)", "s", picture=False),
+    Step("Restoration again: the picker on ROARK", "c", "say"),
+    Step("Select: Restoration on ROARK again (fighter 9, the undrained experience)", "s", picture=False),
+    Step("Resurrection: the picker on ROARK", "c", "say"),
+    Step("Select: Resurrection on ROARK, is resurrected; the list empty", "s", "say"),
+    Step("Escape from the Magic menu: the camp's menu", "\\e"),
+    Step("Escape from the camp: the adventure", "\\e"),
+)
+
 FLOWS = {
     "memorize": Flow("memorize", MEMORIZE_STEPS),
     "view": Flow("view", VIEW_STEPS, fixture={0: {MEMO_BYTES: 0x81},
@@ -221,6 +284,7 @@ FLOWS = {
     "cast": Flow("cast", CAST_STEPS, fixture=CAST_CHANGES),
     "heal": Flow("heal", HEAL_STEPS, fixture=HEAL_CHANGES, rewrites=HEAL_REWRITES),
     "command": Flow("command", COMMAND_STEPS, fixture=CAST_CHANGES, camp=False),
+    "raise": Flow("raise", RAISE_STEPS, fixture=RAISE_CHANGES, rewrites=RAISE_REWRITES, seed=3),
 }
 
 
@@ -246,11 +310,11 @@ def run_flow(verdict, flow, work, verbose):
     fixture = fixture_bytes(flow) if flow.fixture or flow.rewrites else None
     # The keys before the flow's steps: Encamp (E), or nothing for the command bar (no Encamp).
     prefix = dqk_camp.START + ("E" if flow.camp else "")
-    ported = [dqk_rest.port_run(work, f"{flow.name}-0", prefix, fixture)]
+    ported = [dqk_rest.port_run(work, f"{flow.name}-0", prefix, fixture, seed=flow.seed)]
     typed = ""
     for n, step in enumerate(flow.steps, 1):
         typed += step.keys
-        ported.append(dqk_rest.port_run(work, f"{flow.name}-{n}", prefix + typed, fixture))
+        ported.append(dqk_rest.port_run(work, f"{flow.name}-{n}", prefix + typed, fixture, seed=flow.seed))
     for port in ported:
         if "not yet ported" in port.log:
             verdict.check(False, f"{flow.name}: the port runs its keys (no stop)",
