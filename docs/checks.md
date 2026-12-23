@@ -645,8 +645,10 @@ Add, Rest (288 ticks: the healing, the moons, the 18 rolls). `broken`: Rest, Hou
 interrupted rest's text and vectors, then the adventure's screen). `stop`: Rest, Days, Add, Rest and a
 key during the rest (`\[x\]`, typed ahead of the rest's first poll), No, another key, Yes: the
 question's screen with the rest time line and the clock masked, the clock and moon variables not
-compared, the Yes drops the time left. The RandSeed after `broken`'s timed text may run past the
-port's by 0 to 4 draws (`TIMED_DRAWS`: the original gave 46, 47 and 49). The mutants that each made a
+compared, the Yes drops the time left. The RandSeed is copied before Encamp and agrees at every step.
+The memory cache's purges are frozen in the box (`dqk_fight_lib.freeze_purges`, below): left alone, each
+draws a random(3) at `27fa:0f2c`, 1 to 3 of them at Encamp and 0 to 3 in the interrupted rest, as DS:d9ba
+counts them (2026-12-23, every draw's caller logged). The mutants that each made a
 flow differ: the rest's clock step at four minutes (`plain`), healing one tick late (`day`), the roll's
 boundary (`broken`), Yes not ending the rest (`stop`). All agree (2026-12-23).
 

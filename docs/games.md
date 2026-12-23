@@ -814,10 +814,12 @@ run, citing their handlers (`unported`). It holds:
   the saved game after a removal holds the original's heap past the item table (the save pads
   from `DS:c6de`, `604b:3352-3366`; the port writes 0 there), which `dqk_camp.py` masks.
   Icon (`2d99:13ff`, the combat icon editor) stops for a member; an NPC has none. Escape and
-  the rest of the bar's filtered keys do what the original's do: the others nothing, Down, End, Home and Up stop as above. The camp's entry zeroes the rest time (DS:b1cc, 14 bytes) and
+  the rest of the bar's filtered keys do what the original's do: the others nothing, Down, End, Home
+  and Up pick a member (`5e22:067c`). The camp's entry zeroes the rest time (DS:b1cc, 14 bytes) and
   DS:bce1 (`2d4e-2d5c`). The port has them as `game->rest` (DS:b1cc: minutes, tens, hours, days),
-  `game->heal_ticks` (DS:bce1), `game->rest_ticks` (DS:c2e8, zeroed by a new game and a load only,
-  not by the camp's entry), `game->learn_ticks` (DS:c5da) and `game->resting` (DS:af40).
+  `game->heal_ticks` (DS:bce1), `game->rest_ticks` (DS:c2e8, zeroed by the start,
+  a new game and a Dkk import only: not by the camp's entry nor a Tdqk load),
+  `game->learn_ticks` (DS:c5da) and `game->resting` (DS:af40).
   Checked by `dqk_camp.py` (2026-11-02): the menu, View's sheet and the menu again, the adventure
   after Exit, with the variables 0x0001-0x0400 at each; Save C with No: the saved game byte for
   byte with the far pointers masked and the slots and effects' pointer by nil-ness (the original
@@ -831,10 +833,11 @@ run, citing their handlers (`unported`). It holds:
   day's rest with the healing and the interruption's rolls, an interrupted rest's text and vectors,
   and "Stop Resting?" answered No and then Yes agree with the original at each step: the screen, the
   variables (the clock and the moons not compared where a key lands in a rest), the RandSeed, the
-  mode, the records and the effect chains. The interrupted rest's RandSeed may run past the port's
-  by the draws of its timed text (0 to 4: the original gave 46, 47 and 49 for the same inputs). Open:
-  the original's Encamp entry draws one or two RandSeed draws that the port's does not (timing; 2, 2,
-  1 and 2 in four runs), so `dqk_rest.py` copies the seed after Encamp.
+  mode, the records and the effect chains. The original draws a few more at Encamp and in the
+  interrupted rest, a different number each run: its memory cache's purges (`27fa:0f14`, above), which
+  the port does not model and the check freezes. The camping picture stands still in the rest's menu and
+  in "Stop Resting?" (`1bdb:1e29`'s last argument 0, and DS:ae64 0). 24 hours added in the menu turn the
+  moons (`1396:0368` carries the rest's time and the clock alike).
 - its encounter (step 4, part 6; `dqk_fight.py`'s flow `encounter`; `monster.c` and
   `dark_queen.c`'s `encounter`, the drawing hook `cok_drawing.encounter`). SETUP MONSTERS
   (`6c70:2db1`) takes four operands: the sprite (op 1, a SPRIT.TLB record, 82 in block 7:

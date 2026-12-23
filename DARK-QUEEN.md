@@ -421,10 +421,8 @@ menu, Alt, Order and the commands stop today.
 - **45a: done (2026-12-23, `dqk-45a-rest`).** The rest is ported in `src/queen_camp.c`, with the camp's
   say and clear as two hooks of `cok_drawing` (`camp_say`, `camp_clear_text`; NULL for Champions).
   `dqk_rest.py`'s four flows (`plain`, `day`, `broken`, `stop`) agree with the original at each step.
-  Open: the Encamp entry, where the original draws one or two RandSeed draws and the port none (timing
-  in the original: 2, 2, 1, 2 in four runs; it is part 44's entry, not settled, and `dqk_rest.py` copies
-  the seed after Encamp); the interrupted rest's timed text (the original 46, 47 or 49 draws, the port
-  46: `broken` allows 0 to 4); the counters `heal_ticks` and `rest_ticks` are not in eclplay's output,
+  The original's extra draws at Encamp and in the interrupted rest are its memory cache's purges
+  (`27fa:0f14`), frozen in the box. The counters `heal_ticks` and `rest_ticks` are not in eclplay's output,
   so they are not compared directly. Learning (`1396:0c2c`, 45b) and the effects in camp (45c) still stop.
 - **The order.** 45a first and alone. Then 45b, 45c and 46a side by side
   (merge 45c, 45b, then 46a). Then 46b and 46c side by side (merge either

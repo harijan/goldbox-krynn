@@ -11,8 +11,9 @@ animates: DS:c2ef above 0, as dqk_camp does), the variables 0x0001-0x0400, the R
 0-0x43 are masked, the port holds none) and the effect chains (eclplay --effects, dqk_fight's
 chains_agree). A step marked `tick` has a key that lands in a rest at a tick that may differ between the
 original and eclplay: the clock and the rest time line are masked on its screen, and the variables the
-clock and the moons change (TICK_VARS) are not compared. A step marked `timed` lets the original's
-RandSeed run past eclplay's by up to TIMED_DRAWS draws: the draws of an interrupted rest's timed text.
+clock and the moons change (TICK_VARS) are not compared. The RandSeed is copied before Encamp and must
+agree at every step: the memory cache's purges, whose random(3) (27fa:0f2c) comes when the original's
+heap is short and so varies from run to run, draw nothing in the box (dqk_fight_lib.freeze_purges).
 
 The flows (--flows, one or more of them):
   plain   saved game A: Rest (r), Add (a), Rest (r): a five-minute rest (the clock, one tick, no draw).
@@ -76,7 +77,6 @@ class Step:
                          # "question": a key in the rest is waiting for an answer (Stop Resting?)
     tick: bool = False   # a key lands at a tick that differs between the original and eclplay: the key
                          # typed ahead (\[...\]) after a rest's Rest lands at the rest's first poll
-    timed: bool = False  # the original's RandSeed may run past eclplay's by the draws of its timed text
 
 
 @dataclasses.dataclass(frozen=True)
@@ -104,7 +104,7 @@ FLOWS = {
         Step("the rest menu after h", "h", "menu"),
         Step("the rest menu after an hour is added", "a", "menu"),
         Step("the rest menu after two hours are added", "a", "menu"),
-        Step("the adventure after the interrupted rest and its vectors", "r", "rest", timed=True),
+        Step("the adventure after the interrupted rest and its vectors", "r", "rest"),
     ), seed=BROKEN_SEED),
     "stop": Flow("stop", (
         Step("the rest menu after r", "r", "menu"),
@@ -242,31 +242,14 @@ def masks_for(box, tick):
     return masks
 
 
-# The original's draws in an interrupted rest's timed text vary from run to run (the same inputs gave
-# 47 and 49 draws past the rest's start in four runs, 46 for the port: the pauses of the timed text draw
-# with the game's clock). The RandSeed there is the port's, advanced by 0 to TIMED_DRAWS draws.
-TIMED_DRAWS = 4
-
-
-def seed_agrees(verdict, flow, label, original, port, timed):
-    if not timed:
-        verdict.value(f"{flow}: RandSeed at {label}", original, port)
-        return
-    draws = dqk_fight_lib.draws(port, original, 100000)
-    verdict.check(draws is not None and draws <= TIMED_DRAWS,
-                  f"{flow}: RandSeed at {label}: the original's is the port's advanced by "
-                  f"{draws} draws (0 to {TIMED_DRAWS} allowed: the timed text's)",
-                  f"original {original:#010x}, port {port:#010x}")
-
-
-def compare(verdict, flow, box, label, shot, port, masks, tick, timed, work):
+def compare(verdict, flow, box, label, shot, port, masks, tick, work):
     verdict.screen(f"{flow}: {label}", shot, port.shot, masks=masks, work=work)
     original = dqk_fight.block_vars(box)
     addresses = [a for a in range(1, VARIABLES + 1) if not (tick and a in TICK_VARS)]
     verdict.value(f"{flow}: the variables 0x0001-0x0400 at {label}"
                   + (" (the clock and the moons not compared: the tick)" if tick else ""),
                   dqk_camp.differing(original, port.vars, addresses), {})
-    seed_agrees(verdict, flow, label, box.ds_dword(DS_SEED), port.seed, timed)
+    verdict.value(f"{flow}: RandSeed at {label}", box.ds_dword(DS_SEED), port.seed)
     verdict.value(f"{flow}: the mode at {label}", box.ds_word(DS_MODE), port.mode)
     original_records = [raw for _, raw in dqk_fight_lib.records(box)]
     verdict.value(f"{flow}: the party's records at {label} (far pointers masked)",
@@ -311,19 +294,19 @@ def run_flow(verdict, flow, work, verbose):
         box.keys(dqk_camp.ORIGINAL_WALK)
         box.settled(tolerance=64)
 
-        # The RandSeed is copied from eclplay's at the camp's menu (its --state) once the menu waits.
-        # Not before Encamp: the original's entry draws one or two more (timing; eclplay's draws none),
-        # which the seed here would show. Those draws are not the rest's, and are reported with the flows.
+        # The RandSeed is eclplay's at the camp's menu (its --state), which is its seed before Encamp too:
+        # the entry draws nothing but the memory cache's purges, frozen here.
+        dqk_fight_lib.freeze_purges(box)
+        box.set_seed(ported[0].seed)
         box.keys("e")
         shot = dqk_camp.wait_key(box)
-        box.set_seed(ported[0].seed)
         compare(verdict, flow.name, box, "the camp's menu", shot, ported[0], masks_for(box, False),
-                False, False, work)
+                False, work)
         for n, step in enumerate(flow.steps, 1):
             type_step(box, step)
             shot = settle(box, step.wait)
             compare(verdict, flow.name, box, step.label, shot, ported[n],
-                    masks_for(box, step.tick), step.tick, step.timed, work)
+                    masks_for(box, step.tick), step.tick, work)
 
 
 def main():
