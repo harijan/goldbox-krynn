@@ -44,12 +44,17 @@ The flows (--flows, one or more of them):
             Wounds (Down, Cast: the picker on the caster, Return ignored, Select), the picker left by Escape with the
             spell kept, Burning Hands refused ("Can't be cast here...", "Lose it? ", No), Detect Magic on the caster
             (self), the list's Escape, the Magic menu and the camp's menu.
-  heal      the cast fixture's ROLAND at 50 hit points, TIMASALIN with two Heals (0x24) memorised, and BALTHIR's first
-            effect node a disease (0xb9): Heal on ROLAND (Up from the caster, Select), the second Heal on BALTHIR (the
+  heal      the cast fixture's ROLAND at 50 hit points, TIMASALIN with two Heals (0x24) memorised, and CINDER's first
+            effect node a disease (0xb9): Heal on ROLAND (Up from the caster, Select), the second Heal on CINDER (the
             picker starts on ROLAND, two Downs, Select): "is Cured", the disease's death, and the list empty ("has
-            no spells memorized"), the Magic menu after it.
+            no spells memorized", gone at the step's end), the Magic menu after it, the camp's menu, the 3D view.
   command   the cast fixture with no Encamp: the adventure's command bar, End to TIMASALIN, Cast (c): the same list,
             Bless, and Escape back to the 3D view.
+  sweep     a fixture (sweep_fixture): TIMASALIN with 12 other memorised spells (SWEEP_CASTS), the messages' speed 0,
+            ROLAND dead, ROARK stoned, CINDER diseased and slowed, BALTHIR blind, WALKER with a readied cursed item: each
+            cast in the list's order, to the camp's menu.
+  sweep2    the same with the other nine (SWEEP2_CASTS), a box of its own for the time limit: Remove Curse, Haste, Dispel
+            Magic, Fire Shield (its "Flame type: " left by Escape, No, then Yes; and answered), Stone to Flesh.
 
 Not compared: Scribe and Display (their stops; part 46b). Rest is compared at its end in `memorize` only;
 dqk_rest.py's flows compare the rest itself.
@@ -100,11 +105,12 @@ class Flow:
     fixture: object = None   # a dict of dqk_modify changes (None: saved game A)
     rewrites: object = None  # a dict of dqk_modify rewrites (the members' effect nodes)
     camp: bool = True       # Encamp (E) first; False: the adventure's command bar (command)
+    make: object = None      # a function returning the saved game's bytes (sweep_fixture), or None
 
 
 # part 46c (cast, heal, command): the fixtures and the steps. The cast fixture: TIMASALIN's memorised spells (0xce on, the
 # ids Bless 1, Cure Light Wounds 3 twice, Detect Magic 5, Burning Hands 9, Enlarge 0xc, Shocking Grasp 0x14, Cure Disease
-# 0x27) and 30 hit points; ROLAND at 100. The heal fixture: two Heals (0x24) and BALTHIR's first node a disease (0xb9).
+# 0x27) and 30 hit points; ROLAND at 100. The heal fixture: two Heals (0x24) and CINDER's first node a disease (0xb9).
 CAST_CHANGES = {0: {0x198: 100},
                 1: {0xCE: 0x01, 0xCF: 0x03, 0xD0: 0x03, 0xD1: 0x05, 0xD2: 0x09, 0xD3: 0x0C, 0xD4: 0x14,
                     0xD5: 0x27, 0x198: 30}}
@@ -137,12 +143,12 @@ HEAL_STEPS = (
     Step("Heal: the picker on the caster", "c", "say"),
     Step("Up: ROLAND", "\\^"),
     Step("Select: Heal on ROLAND", "s", "say", picture=False),
-    Step("Cast again: the picker for the second Heal", "c", "say"),
-    Step("Heal: the picker on ROLAND (the last pick)", "c", "say"),
-    Step("Down twice: BALTHIR", "\\v\\v"),
-    Step("Select: Heal on BALTHIR: cured, the disease's death", "s", "say"),
-    Step("the list empty: has no spells memorized", "\\e", "say"),
-    Step("the camp's menu after Escape", "\\e"),
+    Step("Cast again: the picker on ROLAND (the last pick)", "c", "say"),
+    Step("c at the picker: no answer of it", "c", "say"),
+    Step("Down twice: CINDER", "\\v\\v"),
+    Step("Select: Heal on CINDER: cured, the disease's death; no spells left, the Magic menu", "s", "say"),
+    Step("the camp's menu after Escape", "\\e", "say"),
+    Step("the 3D view after Escape", "\\e"),
 )
 
 COMMAND_STEPS = (
@@ -151,6 +157,75 @@ COMMAND_STEPS = (
     Step("Bless cast on the party: the list again", "c", "say", picture=False),
     Step("Escape from the list: the 3D view and the command bar", "\\e"),
 )
+
+# part 46c's review (sweep): (the spell, what is cast, the keys: a string after Cast in one step, at the picker in a second
+# step, or a tuple of keys for a step each). The order is the list's: by level, then as memorised.
+PICK, MENU = "pick", "menu"
+SWEEP_CASTS = (
+    (0x03, "Cure Light Wounds on ROLAND, dead", PICK, "\\^s"),
+    (0x03, "Cure Light Wounds on ROARK, stoned", PICK, "\\^\\^s"),
+    (0x0C, "Enlarge on WALKER", PICK, "\\vs"),
+    (0x0C, "Enlarge on WALKER again", PICK, "s"),
+    (0x0D, "Reduce on WALKER", PICK, "s"),
+    (0x50, "Invisibility to Animals, a touch, on WALKER", PICK, "s"),
+    (0x50, "Invisibility to Animals, a touch, on WALKER again", PICK, "s"),
+    (0x1C, "Spiritual Hammer", None, ""),
+    (0x1E, "Invisibility on TIMASALIN", PICK, "\\v\\vs"),
+    (0x20, "Mirror Image, TIMASALIN revealed", None, ""),
+    (0x27, "Cure Disease on CINDER", PICK, "\\vs"),
+    (0x25, "Cure Blindness on BALTHIR", PICK, "\\vs"),
+)
+SWEEP2_CASTS = (
+    (0x2B, "Remove Curse on WALKER: the item", PICK, "\\v\\v\\v\\vs"),
+    (0x2B, "Remove Curse on WALKER: nothing", PICK, "s"),
+    (0x30, "Haste: CINDER's slow cured, the others older", None, ""),
+    (0x30, "Haste again", None, ""),
+    (0x29, "Dispel Magic on WALKER", PICK, "s"),
+    (0x55, "Fire Shield left by Escape", MENU, ("\\e", "n", "\\e", "y")),
+    (0x55, "Fire Shield, cold", MENU, ("c",)),
+    (0x71, "Stone to Flesh on ROARK", PICK, "\\^s"),
+    (0x7A, "Mind Blank on ROARK", PICK, "s"),
+)
+
+
+def sweep_fixture(casts):
+    """Saved game A with the casts' spells memorised, and the members' states and effect nodes set (each node appended to
+    the member's own chain, so the file grows: 9 bytes, the next pointer nil only in the last)."""
+    slow, disease = (0x2A, 30, 5, 0), (0x22, 500, 8, 1)
+    nodes = {2: [disease, slow], 3: [(0x21, 500, 8, 1)]}
+    memorised = {0xCE + n: cast[0] for n, cast in enumerate(casts)}
+    data = bytearray(dqk_modify.modified(changes={
+        0: {0x64: 6, 0x18B: 0, 0x198: 0}, 1: {**memorised, 0xA9: 10, 0x198: 20},
+        4: {0x64: 7, 0x18B: 0}, 2: {0x198: 40}, 3: {0x198: 20}}))
+    data[0x12 - 1] = 0                                              # variable 0x12, the messages' speed
+    walker = dqk_modify.record_at(data, 5) + 0x19E
+    data[walker + 10] = data[walker + 12] = 1                       # item 0: readied, cursed
+    for member in sorted(nodes, reverse=True):
+        at, end = (dqk_modify.record_at(data, m) for m in (member, member + 1))
+        first = at + 0x19E + 17 * data[at + 8]
+        chain = [bytes(data[i:i + 5]) for i in range(first, end, 9)]
+        chain += [bytes([id_]) + minutes.to_bytes(2, "little") + bytes([value, flag])
+                  for id_, minutes, value, flag in nodes[member]]
+        data[first:end] = b"".join(node + (b"\1\0\1\0" if k + 1 < len(chain) else bytes(4))
+                                   for k, node in enumerate(chain))
+        data[at + 4:at + 8] = b"\1\0\1\0"
+    return bytes(data)
+
+
+def sweep_steps(casts):
+    steps = [Step("the Magic menu", "m"), Step("TIMASALIN selected in the Magic menu", "\\v"),
+             Step("Cast: the list", "c", picture=False)]
+    for n, (_, what, kind, keys) in enumerate(casts):
+        empty = n == len(casts) - 1                           # no list after it: the Magic menu, its picture
+        if kind == PICK:
+            steps += [Step(f"{what}: the picker", "c", "say"), Step(what, keys, "say", picture=empty)]
+        elif kind == MENU:
+            steps.append(Step(f"{what}: Flame type", "c", "say", picture=False))
+            steps += [Step(f"{what}: {key}", key, "say", picture=False) for key in keys]
+        else:
+            steps.append(Step(what, "c" + keys, "say", picture=False))
+    return (*steps, Step("the camp's menu", "\\e", "say"))
+
 
 MEMORIZE_STEPS = (
     Step("the Magic menu", "m"),
@@ -221,10 +296,14 @@ FLOWS = {
     "cast": Flow("cast", CAST_STEPS, fixture=CAST_CHANGES),
     "heal": Flow("heal", HEAL_STEPS, fixture=HEAL_CHANGES, rewrites=HEAL_REWRITES),
     "command": Flow("command", COMMAND_STEPS, fixture=CAST_CHANGES, camp=False),
+    "sweep": Flow("sweep", sweep_steps(SWEEP_CASTS), make=lambda: sweep_fixture(SWEEP_CASTS)),
+    "sweep2": Flow("sweep2", sweep_steps(SWEEP2_CASTS), make=lambda: sweep_fixture(SWEEP2_CASTS)),
 }
 
 
 def fixture_bytes(flow):
+    if flow.make:
+        return flow.make()
     return dqk_modify.modified(rewrites=flow.rewrites, changes=flow.fixture)
 
 
@@ -243,7 +322,7 @@ def settle(box, wait):
 
 
 def run_flow(verdict, flow, work, verbose):
-    fixture = fixture_bytes(flow) if flow.fixture or flow.rewrites else None
+    fixture = fixture_bytes(flow) if flow.fixture or flow.rewrites or flow.make else None
     # The keys before the flow's steps: Encamp (E), or nothing for the command bar (no Encamp).
     prefix = dqk_camp.START + ("E" if flow.camp else "")
     ported = [dqk_rest.port_run(work, f"{flow.name}-0", prefix, fixture)]
