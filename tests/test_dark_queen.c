@@ -4607,14 +4607,14 @@ static void test_cast_targets(void)
     cast_keys("ENEY");
     CHECK(queen_cast(&menu_game, 3, false, true, &done) && !done && script.at == 4);
     CHECK(cast_said("Spell Aborted"));
-    /* The dispatch: an unported spell (0x4b Raise Dead, kind 0, no Aim; Shield is a plain apply now)
-     * runs its flight and forgets it, then stops at its cited routine (7fd8:219f). The byte is marked (0xcb). */
+    /* The dispatch: an unported spell (0x7f Potion of Speed, part 50's: no handler yet; no Aim; Shield is a plain apply now)
+     * runs its flight and forgets it, then stops at its cited routine (7fd8:1bf9). The byte is marked (0xff). */
     cast_open(false);
-    menu_c->record[0xce] = 0x4b;
+    menu_c->record[0xce] = 0x7f;
     cast_keys("");
-    CHECK(!queen_cast(&menu_game, 0x4b, false, true, &done));
-    CHECK(menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "7fd8:219f") != NULL);
-    CHECK(menu_c->record[0xce] == 0xcb);
+    CHECK(!queen_cast(&menu_game, 0x7f, false, true, &done));
+    CHECK(menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "7fd8:1bf9") != NULL);
+    CHECK(menu_c->record[0xce] == 0xff);
     /* A ported handler runs: CLW on herself (the Aim's T), the spell marked, the cast over. */
     cast_open(false);
     cast_keys("T");
@@ -4733,38 +4733,38 @@ static uint32_t rings_model(uint32_t seed, unsigned first, unsigned last)
 }
 
 /* The seed at a burst at the caster's own cell: the flight's draws (the pose's, none for the missile: no missile to the
- * own cell), read where Raise Dead (0x4b, unported: its stop is 7fd8:219f, after the flight, no burst) stops. Lightning
+ * own cell), read where Potion of Speed (0x7f, unported: its stop is 7fd8:1bf9, after the flight, no burst) stops. Lightning
  * (0x33) is ported (band b3): it runs its handler at the own cell, so it no longer stops before its draws. */
 static uint32_t own_cell_flight(uint32_t start)
 {
     cast_open(false);
-    menu_c->record[0xce] = 0x4b;
+    menu_c->record[0xce] = 0x7f;
     cok_ecl_set_var(&menu_game.vm, COK_VAR_3D, 0);
     cok_ecl_set_var(&menu_game.vm, COK_VAR_RECORD_EFFECT, 0);
     cast_keys("T");
     menu_game.vm.seed = start;
     bool done = false;
-    CHECK(!queen_cast(&menu_game, 0x4b, false, true, &done));
-    CHECK(menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "7fd8:219f") != NULL);
+    CHECK(!queen_cast(&menu_game, 0x7f, false, true, &done));
+    CHECK(menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "7fd8:1bf9") != NULL);
     uint32_t entry = menu_game.vm.seed;
     menu_close();
     return entry;
 }
 
 /* The same at a foe's cell (9, 5), the caster's aim by N then T: the missile to the foe draws (its flight is not the own
- * cell's), so a foe's burst base is read the same way, where Raise Dead stops. */
+ * cell's), so a foe's burst base is read the same way, where Potion of Speed stops. */
 static uint32_t foe_flight(uint32_t start)
 {
     cast_open(false);
     aim_foe(9, 5, 1);
-    menu_c->record[0xce] = 0x4b;
+    menu_c->record[0xce] = 0x7f;
     cok_ecl_set_var(&menu_game.vm, COK_VAR_3D, 0);
     cok_ecl_set_var(&menu_game.vm, COK_VAR_RECORD_EFFECT, 0);
     cast_keys("NT");
     menu_game.vm.seed = start;
     bool done = false;
-    CHECK(!queen_cast(&menu_game, 0x4b, false, true, &done));
-    CHECK(menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "7fd8:219f") != NULL);
+    CHECK(!queen_cast(&menu_game, 0x7f, false, true, &done));
+    CHECK(menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "7fd8:1bf9") != NULL);
     uint32_t entry = menu_game.vm.seed;
     menu_close();
     return entry;
@@ -5279,12 +5279,12 @@ static void test_cast_kinds(void)
     menu_c->combat->facing = 2;
     cast_keys("T");
     CHECK(queen_cast(&menu_game, 3, false, true, &done) && done && menu_c->combat->facing == 0);
-    /* A pending spell is cleared before its cast: one that stops (Raise Dead's handler, 7fd8:219f)
+    /* A pending spell is cleared before its cast: one that stops (Potion of Speed's handler, 7fd8:1bf9)
      * leaves none pending. */
     cast_open(false);
-    menu_c->record[0xce] = 0x4b;
-    menu_c->combat->spell = 0x4b;
-    CHECK(!menu_run("") && strstr(menu_game.error, "7fd8:219f") != NULL);
+    menu_c->record[0xce] = 0x7f;
+    menu_c->combat->spell = 0x7f;
+    CHECK(!menu_run("") && strstr(menu_game.error, "7fd8:1bf9") != NULL);
     CHECK(menu_c->combat->spell == 0);
     menu_close();
 }
@@ -6956,24 +6956,8 @@ static void test_campcast_touch(void)
 }
 
 /* Every castable id (a word +8 not 0, but 0x5f, 0x61 and 0x63, which have no handler; the kinds 4 and above are the items')
- * cast in camp on CINDER at mode 2, with the picker's Select: no stop, and no camp text of the port's own ("cok_camp_"),
- * except the ids whose handler is not ported yet (campcast_unported: each stops, cited, as it does in a battle). */
-static bool campcast_unported(unsigned id)
-{
-    switch (id) {
-    case 0x0e: /* Friends (7fd8:04cd) */
-    case 0x1a: /* Slow Poison (7fd8:0778) */
-    case 0x23: /* Strength (7fd8:0c83) */
-    case 0x43: /* Neutralize Poison (7fd8:1e5d) */
-    case 0x6b: /* Neutralize Poison, druid (7fd8:1e5d) */
-    case 0x4b: /* Raise Dead (7fd8:219f) */
-    case 0x66: /* Restoration (7fd8:2ccc) */
-    case 0x69: /* Resurrection (7fd8:2f60) */
-        return true;
-    default:
-        return false;
-    }
-}
+ * cast in camp on CINDER at mode 2, with the picker's Select: no stop, and no camp text of the port's own ("cok_camp_").
+ * Every member's spell has a handler (part 46d: the camp's seven that had none). */
 
 static void test_campcast_every_id(void)
 {
@@ -6982,7 +6966,7 @@ static void test_campcast_every_id(void)
         return;
     }
     memo_open();
-    unsigned checked = 0, stopped = 0;
+    unsigned checked = 0;
     for (unsigned id = 1; id <= 0x8c; ++id) {
         if (id == 0x5f || id == 0x61 || id == 0x63) continue;
         if (queen_spell_word(&menu_game, id, 8) == 0) continue;
@@ -6993,23 +6977,17 @@ static void test_campcast_every_id(void)
         bool done = false;
         menu_game.vm.seed = 0x12345678;
         bool ok = queen_cast(&menu_game, (uint8_t)id, false, true, &done);
-        if (campcast_unported(id)) {
-            CHECK(!ok && menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "dqk 7fd8:") != NULL);
-            ++stopped;
-            menu_game.vm.status = COK_ECL_OK;
-        } else {
-            if (!ok || menu_game.vm.status != COK_ECL_OK) {
-                fprintf(stderr, "camp spell 0x%02x: status %d: %s\n", id, (int)menu_game.vm.status,
-                        menu_game.error);
-            }
-            CHECK(ok && menu_game.vm.status == COK_ECL_OK);
-            CHECK(strstr(menu_game.error, "cok_camp_") == NULL && strstr(script.all, "cok_camp_") == NULL &&
-                  strstr(script.prints, "cok_camp_") == NULL);
+        if (!ok || menu_game.vm.status != COK_ECL_OK) {
+            fprintf(stderr, "camp spell 0x%02x: status %d: %s\n", id, (int)menu_game.vm.status,
+                    menu_game.error);
         }
+        CHECK(ok && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strstr(menu_game.error, "cok_camp_") == NULL && strstr(script.all, "cok_camp_") == NULL &&
+              strstr(script.prints, "cok_camp_") == NULL);
         menu_game.vm.abort = false;
         ++checked;
     }
-    CHECK(checked > 40 && stopped == 8);
+    CHECK(checked > 40);
 }
 
 /* The list's kinds: 5 has " *" before each marked spell's name, 1 leaves out a special spell already
