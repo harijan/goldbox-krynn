@@ -276,6 +276,13 @@ typedef struct {
     /* The battle's text cleared (cok_arena_clear_text's place in mode 5, dqk 177e:1665: cells
      * 0x17-0x26 by 0x0a-0x15 in the grey). NULL: arena.c's own clear. */
     void (*arena_clear_text)(cok_adventure *game);
+    /* A member's say outside a battle (cok_arena_say's place for the camp, 177e:156e outside
+     * mode 5: the window in the camp's shape, resting or not, with wait the speed's wait and the
+     * clear). NULL: cok_camp_say (Champions', Death Knights'). */
+    void (*camp_say)(cok_adventure *game, const uint8_t *c, const char *text, bool wait);
+    /* The camp's text cleared outside a battle (cok_arena_clear_text's place outside mode 5,
+     * dqk 177e:1665: cells 1-38 by 18-22). NULL: cok_camp_clear_text. */
+    void (*camp_clear_text)(cok_adventure *game);
     /* The battle's wait (cok_arena_wait's place, dqk 1df9:052a: one random draw for ms != 0),
      * and its pause (cok_arena_pause's, dqk 1a62:0949: variable 0x12 times 100 ms through the
      * same wait). NULL: cok_adventure_wait, at the speed. */

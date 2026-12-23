@@ -956,7 +956,9 @@ static void say(cok_adventure *game, cok_character *c, const char *text, uint8_t
 {
     const cok_character_layout *L = cok_game_rules(game)->character;
     if (game->vm.mode != 5) {
-        cok_camp_say(game, c->record, text, wait);
+        const cok_drawing *own = cok_adventure_drawing(game);
+        if (own != NULL && own->camp_say != NULL) own->camp_say(game, c->record, text, wait);
+        else cok_camp_say(game, c->record, text, wait);
         return;
     }
     clear_cells(game, 0x17, row, 0x26, 0x15);
@@ -1030,7 +1032,9 @@ void cok_arena_clear_text(cok_adventure *game)
         else
             clear_cells(game, 0x17, 0x0a, 0x26, 0x15);
     } else {
-        cok_camp_clear_text(game);
+        const cok_drawing *own = cok_adventure_drawing(game);
+        if (own != NULL && own->camp_clear_text != NULL) own->camp_clear_text(game);
+        else cok_camp_clear_text(game);
     }
 }
 

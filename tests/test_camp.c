@@ -1006,6 +1006,26 @@ static void test_say_typed(void)
     free(c);
 }
 
+/* The seam (arena.c's say outside a battle, for a game whose hooks are NULL): cok_arena_say's camp text
+ * is cok_camp_say's, typed as its text delay says (the same as test_say_typed). */
+static void test_arena_say_camp(void)
+{
+    cok_character *c = member("ANN", 5, 5, 0);
+    uint8_t mode = game.vm.mode;
+    game.speed = 9;
+    game.vm.mode = 2;
+    for (int on = 0; on < 2; ++on) {
+        keys("");
+        game.text_delay = on;
+        typed = 0;
+        CHECK(cok_arena_say(&game, c, "is cured.", 10, false));
+        CHECK(typed == (on ? strlen("is cured.") : 0u) && game.text_delay == on);
+    }
+    game.vm.mode = mode;
+    game.speed = 4;
+    free(c);
+}
+
 int main(void)
 {
     open_game();
@@ -1020,6 +1040,7 @@ int main(void)
     test_magic();
     test_save_errors();
     test_say_typed();
+    test_arena_say_camp();
     cok_adventure_close(&game);
     test_round_trip();
     puts("camp tests passed");
