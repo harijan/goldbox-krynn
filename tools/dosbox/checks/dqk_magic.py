@@ -38,12 +38,29 @@ The flows (--flows, one or more of them):
 
     python3 tools/dosbox/checks/dqk_magic.py [--workdir DIR] [--flows memorize,view] [--verbose]
 
-Not compared: Scribe, Display and Cast (their stops; parts 46b and 46c). Rest is compared at its end in
-`memorize` only; dqk_rest.py's flows compare the rest itself.
+  scribe    (part 46b) a fixture (scribe_fixture): TIMASALIN's five memorised spells (0x01 0x03 0x09 0x12 0x16)
+            and two scrolls, item 4 (count 0x66: Detect Magic 0x0b, Invisibility 0x1e, Mirror Image 0x20) and item 5
+            (count 0x64: Read Magic 0x12). Magic (m), TIMASALIN (\\v), Scribe (s): the list "on Scrolls"; Detect Magic is
+            already known; Invisibility is marked (its byte 0x1e -> 0x9e), and marked again ("already scribing");
+            Read Magic is already known too (its message is timed: the bar comes back after it). Escape to "scribe these
+            spells? " and Keep (\\r), then Rest (r): the rest menu's 00:04:30, and Rest (r) again: the rest runs, and
+            Invisibility is learned (+0x15a 0x1f -> 0x3f); item 4's count drops to 0x65 and its Invisibility byte clears.
+            The items are compared at every step: dqk_treasure's member_items (the 17 bytes at +0x28 of each record's
+            +8 list) against eclplay's --items. Shortening the rest by five minutes (Mins, Subtract) ends it before the
+            learning, so the flow does not do that.
+  display   (part 46b) a fixture (display_fixture): BALTHIR (member 3) with two shown effects (Blessed, POISONED), ROARK
+            and WALKER with one each, the rest as saved game A. Magic (m), Display (d), Escape (\\e): the screen (the
+            names as headings, each effect's name, "<No Spell Effects>" for a member with none), the variables, the
+            RandSeed and the effect chains agree at each step.
+
+Not compared: Cast (its stop; part 46c). Rest is compared at its end in `memorize` only; dqk_rest.py's flows
+compare the rest itself.
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
 import argparse
 import dataclasses
 import pathlib
+import shutil
+import subprocess
 import sys
 import time
 
@@ -55,6 +72,7 @@ import dqk_fight_lib  # noqa: E402
 import dqk_lib  # noqa: E402
 import dqk_modify  # noqa: E402
 import dqk_rest  # noqa: E402
+import dqk_treasure  # noqa: E402
 
 cokbox = checklib.cokbox
 VARIABLES = 0x400
@@ -78,6 +96,8 @@ class Step:
     wait: str = "menu"   # "menu": a key is waited for; "say": a timed message first, then the key wait
     picture: bool = True # the camping picture is on the screen, animating: masked. A list or a sheet
                          # covers it (DS:c2ef stays above 0): there its cells hold the spells' names
+    tick: bool = False   # a key that lands in a rest at a tick that may differ: the clock, the rest time line
+                         # and the variables the clock changes are not compared (dqk_rest's tick)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -85,6 +105,8 @@ class Flow:
     name: str
     steps: tuple
     fixture: object = None   # a dict of dqk_modify changes (None: saved game A)
+    make: object = None      # a function returning the saved game's bytes (part 46b's fixtures), or None
+    items: bool = False      # the items are compared at each step (eclplay --items; the box's record +8 chain)
 
 
 MEMORIZE_STEPS = (
@@ -145,6 +167,72 @@ REFUSE_STEPS = (
     Step("Memorize for CINDER: no condition to memorize", "m", "say"),
 )
 
+# part 46b: the scribe fixture. The scroll's 17 bytes in the file, from +0x28: type 0x27, the use count (+0x29), 0x27,
+# 0x89, the word 1 at +0x2c, 0xb8 0x0b, 1 at +0x30, flags (+0x33: 0x20 for order 1), the spells (+0x36 to +0x38).
+SCRIBE_MEMO = (0x01, 0x03, 0x09, 0x12, 0x16)
+
+
+def scroll_bytes(count, spells, flag=0x20):
+    return bytes([0x27, count, 0x27, 0x89, 1, 0, 0xB8, 0x0B, 1, 0, 0, flag, 0, 0]
+                 + list(spells) + [0] * (3 - len(spells)))
+
+
+def scroll_item(data, member, item, spells, count, flag=0x20):
+    """The member's item INDEX replaced by a scroll (its kind 0x27 and the spells)."""
+    d = bytearray(data)
+    at = dqk_modify.record_at(d, member)
+    if d[at + 8] <= item:
+        raise cokbox.BoxError(f"member {member} has {d[at + 8]} items, not {item + 1}")
+    a = at + 0x19E + 17 * item
+    d[a:a + 17] = scroll_bytes(count, spells, flag)
+    return bytes(d)
+
+
+def scroll_add(data, member, spells, count, flag=0x20):
+    """A scroll as the member's next item: 17 bytes inserted after the items (the effects follow them in the
+    file, as dqk_modify.record_at reads them), the item count at +8 raised by one."""
+    d = bytearray(data)
+    at = dqk_modify.record_at(d, member)
+    n = d[at + 8] | d[at + 9] << 8
+    d[at + 0x19E + 17 * n:at + 0x19E + 17 * n] = scroll_bytes(count, spells, flag)
+    d[at + 8:at + 10] = (n + 1).to_bytes(2, "little")
+    return bytes(d)
+
+
+def scribe_fixture():
+    base = dqk_modify.modified(changes={1: {**{0xCE + i: b for i, b in enumerate(SCRIBE_MEMO)}, 0x198: 30}})
+    first = scroll_item(base, 1, 4, (0x0B, 0x1E, 0x20), count=0x66)
+    return scroll_add(first, 1, (0x12,), count=0x64)
+
+
+def display_fixture():
+    rewrites = {3: {0: (0x01, 60, 9, 0), 1: (0x37, 0, 0xFF, 0)},     # Blessed, POISONED: two shown effects
+                4: {0: (0xAC, 7, 0x3F, 1)}, 5: {0: (0xC4, 12, 0xFF, 1)}}
+    return dqk_modify.modified(rewrites=rewrites, changes={0: {0x198: 50}, 1: {0xCE: 0x24, 0xCF: 0x24}, 5: {0x198: 2}})
+
+
+SCRIBE_STEPS = (
+    Step("the Magic menu", "m"),
+    Step("TIMASALIN selected in Magic", "\\v"),
+    Step("Scribe: the list on Scrolls, Detect Magic first", "s", picture=False),
+    Step("Detect Magic: already known", "s", "say", picture=False),
+    Step("Invisibility's row (Down)", "\\v", picture=False),
+    Step("Invisibility marked (its byte 0x9e)", "s", picture=False),
+    Step("Invisibility again: already scribing", "s", "say", picture=False),
+    Step("Down twice: the second scroll's 0x12", "\\v\\v", picture=False),
+    Step("READ MAGIC (known): already known, the bar after its message", "s", "say", picture=False),
+    Step("scribe these spells? after Escape", "\\e", picture=False),
+    Step("the Magic menu after Keep: the marks kept", "\\r"),
+    Step("Rest in the Magic menu: the rest menu", "r"),
+    Step("the rest: the spells learned, the scroll's count dropped", "r", "rest", tick=True),
+)
+
+DISPLAY_STEPS = (
+    Step("the Magic menu (TIMASALIN's Display)", "m"),
+    Step("Display: each member's effects by name", "d", picture=False),
+    Step("the Magic menu after Escape", "\\e"),
+)
+
 FLOWS = {
     "memorize": Flow("memorize", MEMORIZE_STEPS),
     "view": Flow("view", VIEW_STEPS, fixture={0: {MEMO_BYTES: 0x81},
@@ -153,11 +241,66 @@ FLOWS = {
     "refuse": Flow("refuse", REFUSE_STEPS, fixture={1: {MEMO_CLERIC_LEVEL_1: 1, MEMO_BYTES: 0x0F,
                                                      MEMO_BYTES + 1: 0x2F},
                                                     2: {MEMO_INACTIVE: 0}}),
+    # part 46b (dqk-46b-scribe): Scribe and Display; the items are compared at each step of scribe
+    "scribe": Flow("scribe", SCRIBE_STEPS, make=scribe_fixture, items=True),
+    "display": Flow("display", DISPLAY_STEPS, make=display_fixture),
 }
 
 
 def fixture_bytes(changes):
     return dqk_modify.modified(changes=changes)
+
+
+def port_run(work, name, keys, fixture=None):
+    """dqk_rest.port_run with --items too: the port's items (the pool's, then each record's: a line "pool" and a
+    line "i" then its items' hex, the 17 bytes from +0x28), as parse_items reads them."""
+    saves = work / f"saves-{name}"
+    if saves.exists():
+        shutil.rmtree(saves)
+    shutil.copytree(dqk_lib.ASSETS / "SAVE", saves)
+    if fixture is not None:
+        (saves / "SAVGAMA.QSV").write_bytes(fixture)
+    shots = work / f"shots-{name}"
+    if shots.exists():
+        shutil.rmtree(shots)
+    paths = {k: work / f"{k}-{name}.{ext}" for k, ext in
+             (("vars", "bin"), ("state", "txt"), ("records", "bin"), ("effects", "txt"), ("items", "txt"))}
+    args = [str(cokbox.ECLPLAY), "--game", "dark-queen", "--mouse", "--start-menu", "--saves", str(saves),
+            "--shots", str(shots), "--keys", keys, "--vars", str(paths["vars"]),
+            "--state", str(paths["state"]), "--records", str(paths["records"]),
+            "--effects", str(paths["effects"]), "--items", str(paths["items"])]
+    result = subprocess.run([*args, str(dqk_lib.ASSETS)], capture_output=True, text=True,
+                            cwd=dqk_rest.ROOT, timeout=300)
+    log = result.stdout + result.stderr
+    (work / f"port-{name}.txt").write_text(log)
+    files = sorted(shots.glob("*.bmp"), key=lambda p: int(p.stem))
+    if not files:
+        raise cokbox.BoxError(f"eclplay wrote no screen for {name}: {log[-300:]}")
+    shot = cokbox.RGBScreen.load(files[-1])
+    state = dict(line.split(maxsplit=1) for line in paths["state"].read_text().splitlines()
+                 if line.split(maxsplit=1)[0] in ("mode", "seed"))
+    raw = paths["records"].read_bytes()
+    members = (len(raw) - 3) // dqk_rest.RECORD
+    records = [raw[i * dqk_rest.RECORD:(i + 1) * dqk_rest.RECORD] for i in range(members)]
+    items = parse_items(paths["items"].read_text()) if paths["items"].exists() else None
+    return dqk_rest.Port(shot, log, paths["vars"].read_bytes(), int(state["mode"]),
+                         int(state["seed"], 16), records, paths["effects"]), items
+
+
+def parse_items(text):
+    """The port's party items: per record (its index first), the list of hex strings of its items."""
+    out = []
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and parts[0].isdigit():
+            out.append(parts[1:])
+    return out
+
+
+def items_agree(verdict, flow, label, box, port_items):
+    original = dqk_treasure.member_items(box)
+    verdict.value(f"{flow}: the items at {label} (the 17 bytes from +0x28, members in order)",
+                  original, port_items)
 
 
 def settle(box, wait):
@@ -175,14 +318,13 @@ def settle(box, wait):
 
 
 def run_flow(verdict, flow, work, verbose):
-    fixture = fixture_bytes(flow.fixture) if flow.fixture else None
-    ported = [dqk_rest.port_run(work, f"{flow.name}-0", dqk_camp.START + "E", fixture)]
+    fixture = flow.make() if flow.make else (fixture_bytes(flow.fixture) if flow.fixture else None)
+    ported = [port_run(work, f"{flow.name}-0", dqk_camp.START + "E", fixture)]
     typed = ""
     for n, step in enumerate(flow.steps, 1):
         typed += step.keys
-        ported.append(dqk_rest.port_run(work, f"{flow.name}-{n}", dqk_camp.START + "E" + typed,
-                                        fixture))
-    for port in ported:
+        ported.append(port_run(work, f"{flow.name}-{n}", dqk_camp.START + "E" + typed, fixture))
+    for port, _ in ported:
         if "not yet ported" in port.log:
             verdict.check(False, f"{flow.name}: the port runs its keys (no stop)",
                           port.log.strip().splitlines()[-1])
@@ -211,16 +353,21 @@ def run_flow(verdict, flow, work, verbose):
 
         # The RandSeed is the port's at the camp's menu (its --state): frozen purges, then copied.
         dqk_fight_lib.freeze_purges(box)
-        box.set_seed(ported[0].seed)
+        box.set_seed(ported[0][0].seed)
         box.keys("e")
         shot = dqk_camp.wait_key(box)
-        dqk_rest.compare(verdict, flow.name, box, "the camp's menu", shot, ported[0],
+        dqk_rest.compare(verdict, flow.name, box, "the camp's menu", shot, ported[0][0],
                          dqk_rest.masks_for(box, False), False, work)
+        if flow.items:
+            items_agree(verdict, flow.name, "the camp's menu", box, ported[0][1])
         for n, step in enumerate(flow.steps, 1):
             dqk_rest.type_step(box, step)
             shot = settle(box, step.wait)
-            masks = dqk_rest.masks_for(box, False) if step.picture else [POINTER]
-            dqk_rest.compare(verdict, flow.name, box, step.label, shot, ported[n], masks, False, work)
+            masks = dqk_rest.masks_for(box, step.tick) if step.picture else [POINTER]
+            dqk_rest.compare(verdict, flow.name, box, step.label, shot, ported[n][0], masks, step.tick,
+                             work)
+            if flow.items:
+                items_agree(verdict, flow.name, step.label, box, ported[n][1])
 
 
 def main():
