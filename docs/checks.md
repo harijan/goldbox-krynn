@@ -634,7 +634,7 @@ and the variables; the saved game D is compared as C is, and the bytes the save 
 item table (`604b:3352-3366`, from `DS:c6de`'s heap: the port writes 0) are masked. Magic, Rest,
 Fix, Icon and Load's yes are not run (they stop eclplay). All agree (2026-11-03).
 
-`dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`)
+`dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`, `study`)
 runs the camp's Rest (part 45a) from the same walk and Encamp: saved game A, or with ROLAND and
 TIMASALIN hurt (`day`), eclplay's `--seed 3` (`broken`: the 16th tick's roll is 1, so the rest is
 interrupted at once). Each step's screen in RGB (the mouse's pointer masked, the camping picture
@@ -645,7 +645,12 @@ Add, Rest (288 ticks: the healing, the moons, the 18 rolls). `broken`: Rest, Hou
 interrupted rest's text and vectors, then the adventure's screen). `stop`: Rest, Days, Add, Rest and a
 key during the rest (`\[x\]`, typed ahead of the rest's first poll), No, another key, Yes: the
 question's screen with the rest time line and the clock masked, the clock and moon variables not
-compared, the Yes drops the time left. The RandSeed is copied before Encamp and agrees at every step.
+compared, the Yes drops the time left. `study` (part 45b): TIMASALIN's three marks (Bless twice, 0xce and 0xcf, and the special
+Detect Magic, 0xd0 = 0xbc) from `dqk_modify`, Rest, Rest: the rest learns them at ticks 51, 54 and 57, and the
+records after it agree with the original's (the marks cleared, +0x86 back to 0). eclplay's default seed
+(`STUDY_SEED` None) lets none of the vector's 0x2b 16 rolls interrupt it. Results (2026-12-23): `study` agrees,
+18 checks; with the port's clear of the mark broken (one line in `1396:089b`), it DIFFERS on the records at
++0xce to +0xd0 (the original 1, 1, 60; the port 129, 129, 188). The RandSeed is copied before Encamp and agrees at every step.
 The memory cache's purges are frozen in the box (`dqk_fight_lib.freeze_purges`, below): left alone, each
 draws a random(3) at `27fa:0f2c`, 1 to 3 of them at Encamp and 0 to 3 in the interrupted rest, as DS:d9ba
 counts them (2026-12-23, every draw's caller logged). The mutants that each made a

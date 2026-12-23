@@ -796,8 +796,13 @@ run, citing their handlers (`unported`). It holds:
   variable 0x2b is 1 and 0x2c 0x64 or more (`2dfd-2e09`). Rest (`7070:0aac`) is ported (part 45a,
   `queen_camp.c`: the rest menu `1396:06dc`, the rest `0d7d` and its minutes `7070:0001`, the day's
   healing `07f6`, the time carried and subtracted `041c`, `04de`; an interrupted rest runs vector
-  4 (DS:af41, `5f07:0b5a`), then vector 5 (DS:af43) while a load was asked). Learning (`1396:0c2c`,
-  part 45b) and the effects in camp (part 45c) still stop. Magic (`7070:1671`) and Fix (`7070:2ad0`)
+  4 (DS:af41, `5f07:0b5a`), then vector 5 (DS:af43) while a load was asked). Learning (part 45b, `queen_camp.c`):
+  `1396:0c2c` and `0cda` (each member's learning timer and its study hours, counted by tick and by hour),
+  `089b` (the first marked memorised spell: "has memorized"), `0995` (the first marked scroll's spell:
+  "has scribed", its known bit set and the spell used up, `7fd8:442e`, by `queen_scroll_use_up`), and `0f69`
+  (the special spells' levels); a bundle with contents stops at `1396:09e2`, an empty one is passed over. Fix's
+  rests learn nothing (`queen_rest`'s learn flag, DS:b7fb, part 47). Checked by `dqk_rest.py`'s flow `study`
+  (2026-12-23). The camp's effects still stop (part 45c). Magic (`7070:1671`) and Fix (`7070:2ad0`)
   stop with their cites; PROGRAM 9 on the overland stops at `5f07:01ae`. Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
   index; Escape is Exit; Drop only with more than one member, variable 0x20): Order (`19a3`)
   Select or Place toggles the moving state ("has been selected" over the member, `177e:156e`),
