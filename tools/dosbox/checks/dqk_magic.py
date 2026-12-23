@@ -17,7 +17,11 @@ The flows (--flows, one or more of them):
             it is Bless), the table, "spells OK? " and the Magic menu again. His grimoire is longer than
             its ten rows, so the list has the scroll bar (21e9:082d); before Escape it is scrolled: past
             the window's end, back up inside it, a spell marked there (the rows stay as they were scrolled,
-            DS:1d14), a page down and up, past both ends, and up to the first heading.
+            DS:1d14), a page down and up, past both ends, and up to the first heading. After Keep, Rest (r) in
+            the Magic menu: the rest menu's time is the longest the marks need, 4 hours and 15 minutes a level
+            (the level-1 marks Detect Magic, Bless twice and the scrolled Enlarge, four in all: 05:00, 60 ticks,
+            read on both screens); Rest (r) runs it, and the Magic menu is back, the rest not interrupted (the
+            vector's rolls at ticks 16, 32 and 48 do not interrupt with eclplay's default seed).
   view      a fixture (dqk_modify): ROLAND's one memorised spell is marked only (0x81), TIMASALIN has
             22 bytes memorised, out of order, spell 3 twice (the count "(2)"), more rows than the 17
             shown. The sheet of ROLAND (v), its Spells (s): nothing drawn (the marked spell is not
@@ -34,7 +38,8 @@ The flows (--flows, one or more of them):
 
     python3 tools/dosbox/checks/dqk_magic.py [--workdir DIR] [--flows memorize,view] [--verbose]
 
-Not compared: Scribe, Display and Cast (their stops; parts 46b and 46c), and Rest (45a's flows).
+Not compared: Scribe, Display and Cast (their stops; parts 46b and 46c). Rest is compared at its end in
+`memorize` only; dqk_rest.py's flows compare the rest itself.
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
 import argparse
 import dataclasses
@@ -103,6 +108,8 @@ MEMORIZE_STEPS = (
     Step("Up: the heading shown, the first spell still the current one", "\\^", picture=False),
     Step("spells OK? after Escape from the list", "\\e", picture=False),
     Step("the Magic menu after Keep", "\\r"),
+    Step("Rest in the Magic menu: the rest menu, its time the four marks need (05:00)", "r"),
+    Step("Rest: the rest runs and is not interrupted; the Magic menu after it", "r", "rest"),
     Step("the camp's menu after Escape from Magic", "\\e"),
     Step("the adventure after Escape from the camp", "\\e"),
 )
@@ -154,10 +161,15 @@ def fixture_bytes(changes):
 
 
 def settle(box, wait):
-    """The original's state after a step's keys: a timed message (say) ends first; then the game's
-    wait for a key."""
+    """The original's state after a step's keys: a timed message (say) ends first, or a rest ends (and
+    its text), then the game's wait for a key."""
     if wait == "say":
         time.sleep(1)
+        dqk_rest.still_text(box)
+    elif wait == "rest":
+        time.sleep(1)                 # the rest starts after its key is taken
+        while box.ds_byte(dqk_rest.DS_RESTING):
+            time.sleep(0.1)
         dqk_rest.still_text(box)
     return dqk_camp.wait_key(box)
 
