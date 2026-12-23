@@ -416,7 +416,7 @@ menu, Alt, Order and the commands stop today.
 | 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` (all removed in 45c) | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
 | 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells (checked: `dqk_magic.py`'s `memorize`, `view`, `refuse` agree; with the lists' scroll bar, `21e9:082d`, but not its mouse zones) | stops `7070:0688`, `0e63`, `12b6` (the menu's Cast, Scribe, Display, left to 46b and 46c); `7070:01d4 0328 05b1 073b 0b64 0c33 1671`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A (`memorize`); fixtures: marks only and a long list (`view`), a used-up level and an inactive member (`refuse`) |
 | 46b `dqk-46b-scribe`: Scribe and Display | `7070:0e63 12b6 1246`, `849a:08cb 0a4a 03e6` | ~3.0 KB | a scroll written into TIMASALIN's items |
-| 46c `dqk-46c-cast`: Cast in camp and from the commands (repo tests pass; flows `cast`, `heal` and `command` agree, three runs each: `dqk_magic.py`) | stops `849a:145b` (outside a battle) and `7fd8:0e9f` (Heal out of combat) removed; the commands' Cast (`6fea:0476`) ported; `7070:0688`, `849a:135e`, `7fd8:1044` (Cure Disease) ported; eight ids still stop with cited stops, part 46d's (Friends 0x0e, Slow Poison 0x1a, Strength 0x23, Neutralize Poison 0x43 and 0x6b, Raise Dead 0x4b, Restoration 0x66, Resurrection 0x69) | ~1.6 KB | memorised spells written into TIMASALIN's record; the picker's last pick |
+| 46c `dqk-46c-cast`: Cast in camp and from the commands (repo tests pass; flows `cast`, `heal` and `command` agree, three runs each: `dqk_magic.py`) | stops `849a:145b` (outside a battle) and `7fd8:0e9f` (Heal out of combat) removed; the commands' Cast (`6fea:048c`) ported; `7070:0688`, `849a:135e`, `7fd8:1044` (Cure Disease) ported; eight ids still stop with cited stops, part 46d's (Friends 0x0e, Slow Poison 0x1a, Strength 0x23, Neutralize Poison 0x43 and 0x6b, Raise Dead 0x4b, Restoration 0x66, Resurrection 0x69) | ~1.6 KB | memorised spells written into TIMASALIN's record; the picker's last pick |
 
 - **45a: done (2026-12-23, `dqk-45a-rest`).** The rest is ported in `src/queen_camp.c`, with the camp's
   say and clear as two hooks of `cok_drawing` (`camp_say`, `camp_clear_text`; NULL for Champions).
@@ -465,6 +465,10 @@ The user chose on 2026-10-26:
    DOSBox-X box answers or patches it.
 
 ## Open findings
+
+From part 46c (dqk-46c-cast, 2026-12-23):
+
+- **Movement under water with variable 0x3c set is divided by 3 outside a battle too** (`177e:0be2` to `177e:0a5f`: +0x199 / 3 unless effect 0x96, and it also adds variable 0x1c and effect 0xb2). The port divides only in a battle: with 0x3c = 1 the original gives 2/4/3/4/4/3 and the port 6/12/9/12/12/9 at the command bar, before any cast (View prints the value, `86b8:0830`). Needs a part of its own.
 
 From part 39e (dqk-39e-qsquare):
 
