@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Dark Queen of Krynn's text, picture and wait opcodes run in the
 original and in eclplay (DARK-QUEEN.md's step 3d: dqk_ecl_text; docs/checks.md,
-"Checks against the original"): seven test blocks (tools/dqkecl.py, with the
+"Checks against the original"): eight test blocks (tools/dqkecl.py, with the
 text operands packed as src/ecl.c's unpack reads them) that replace block 1
 of a copy of DISK3\\ECL.GLB, as dqk_ecl.py does. Each starts with the jumper's
 LOAD FILES 2 1 and its SAVEs of the party's square to 3,3 (ECL 1 at 8025 and
@@ -26,7 +26,10 @@ CLEAR EXIT the status line is compared too. The blocks:
 - view_after_picture: the view again (PICTURE 0xff) after a small picture;
 - view_after_big: the view again after the big picture (240);
 - print_return: PRINT RETURN at the window's last row, then a PRINT;
-- box_exit: CLEAR BOX between PRINTs, then CLEAR EXIT at the end.
+- box_exit: CLEAR BOX between PRINTs, then CLEAR EXIT at the end;
+- list_bar: a VERTICAL MENU of eight items in four rows, with the shortest
+  scroll bar (21e9:082d; its arrow down is over the bottom bar), its first
+  item taken by the Return.
 
 The text speed (variable 0x12) is 0 in both, as eclplay's default. In run_all's
 set (make dqk-checks).
@@ -89,7 +92,7 @@ DELAY_OP = 0x3A  # the DELAY's 600 ms: the screen still, not a key wait
 # The opcodes this flow writes (dqkecl's table has the arithmetic and jumps).
 dqkecl.OPCODES.update({"LOAD_FILES": 0x21, "PICTURE": 0x0E, "PRINT": 0x11, "PRINTCLEAR": 0x12,
                        "JOURNAL": 0x1F, "CLEAR_EXIT": 0x23, "PRINT_RETURN": 0x33,
-                       "CLEAR_BOX": 0x3D, "DELAY": 0x3A})
+                       "CLEAR_BOX": 0x3D, "DELAY": 0x3A, "VERTICAL_MENU": 0x15})
 
 LONG = ("THE PARTY WALKS ON INTO THE DARK WOOD, WHERE THE TREES CLOSE OVERHEAD AND THE PATH "
         "IS LOST IN THE FERN. THEY STOP TO LISTEN. SOMETHING IS MOVING AHEAD, SLOW AND HEAVY, "
@@ -233,6 +236,18 @@ def box_block():
     return b
 
 
+def list_block():
+    """VERTICAL MENU with more items than its rows: the scroll bar beside them."""
+    b = Block()
+    start(b)
+    b.op("VERTICAL_MENU", var(0x100), text("PICK"), imm(8),
+         *(text(s) for s in ("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT")))
+    b.op("PRINTCLEAR", text("AFTER THE LIST"))
+    b.op("PRESS_KEY")
+    b.op("EXIT")
+    return b
+
+
 class Unfinished(cokbox.BoxError):
     """The original's run did not reach the block's stop in BLOCK_SECONDS; TRAIL
     is its (pc, opcode) states at its waits as "pc/opcode" strings, in order."""
@@ -256,7 +271,7 @@ def stop_of(block):
 
 BLOCKS = {"text": text_block, "colour_journal": colour_block, "pictures": picture_block,
           "view_after_picture": view_block, "view_after_big": view_after_big_block,
-          "print_return": print_return_block, "box_exit": box_block}
+          "print_return": print_return_block, "box_exit": box_block, "list_bar": list_block}
 
 
 def next_stop(box, block, stop, last, end, trail):

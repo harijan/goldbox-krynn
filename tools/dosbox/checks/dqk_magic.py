@@ -5,7 +5,7 @@ and View's Spells 86b8:0d24 in mode 0) in the original and in eclplay (DARK-QUEE
 46a: dqk-46a-memorize; docs/checks.md, "Checks against the original": dqk_magic). Both sides start as
 dqk_camp's walk does (saved game A, or a fixture of dqk_modify.modified), then Encamp (e) and the
 flow's keys, step by step; each step is compared as dqk_rest's are: the screen (RGB; the mouse's
-pointer masked, the camping picture masked where it animates: DS:c2ef above 0), the variables
+pointer masked, the camping picture masked on the menus that show it), the variables
 0x0001-0x0400, the RandSeed, the mode (DS:ae57), the party's records (bytes 0x44 on) and the effect
 chains. The RandSeed is copied before Encamp and must agree at every step (dqk_fight_lib.freeze_purges
 freezes the memory cache's purges, which draw nothing here).
@@ -14,15 +14,21 @@ The flows (--flows, one or more of them):
   memorize  saved game A: Magic (m), TIMASALIN (\\v), Memorize (m), three spells marked (m, m, m), Escape
             ("spells OK? "), Keep (\\r), Escape to the camp's menu, Escape to the adventure: the list's
             rows, the marks sorted (Detect Magic, the special, drops out of the list, so the row after
-            it is Bless), the table, "spells OK? " and the Magic menu again.
+            it is Bless), the table, "spells OK? " and the Magic menu again. His grimoire is longer than
+            its ten rows, so the list has the scroll bar (21e9:082d); before Escape it is scrolled: past
+            the window's end, back up inside it, a spell marked there (the rows stay as they were scrolled,
+            DS:1d14), a page down and up, past both ends, and up to the first heading.
   view      a fixture (dqk_modify): ROLAND's one memorised spell is marked only (0x81), TIMASALIN has
-            spells 1, 3, 3 memorised (the count "(2)" on the second). The sheet of ROLAND (v), its Spells
-            (s): nothing drawn (the marked spell is not listed), the sheet's menu again; Escape to the camp, TIMASALIN (\\v),
-            TIMASALIN's sheet (v), Spells (s): the list "in Memory", then the sheet again (Escape), and the camp's
-            menu (Escape).
-  refuse    a fixture: TIMASALIN's cleric level 1 a day is 1 (0x167) and CINDER is inactive (+0x18b 0).
+            22 bytes memorised, out of order, spell 3 twice (the count "(2)"), more rows than the 17
+            shown. The sheet of ROLAND (v), its Spells (s): nothing drawn (the marked spell is not
+            listed), the sheet's menu again; Escape to the camp, TIMASALIN (\\v),
+            TIMASALIN's sheet (v), Spells (s): the list "in Memory" with the longest scroll bar, two pages
+            down, then the sheet again (Escape), and the camp's menu (Escape).
+  refuse    a fixture: TIMASALIN's cleric level 1 a day is 1 (0x167), he has learned spells 0x0f and 0x2f,
+            and CINDER is inactive (+0x18b 0).
             Magic with TIMASALIN: Memorize marks Detect Magic (the special), then Bless, and a second Bless is
-            ignored (the level is used up); Escape, then Exit at "spells OK? " (the marks dropped); ROLAND
+            ignored (the level is used up); Escape, then Exit at "spells OK? " (the marks dropped, a 0 left before
+            and after the learned spells); Memorize again, Detect Magic marked and sorted, dropped by Escape; ROLAND
             (Up) has no spells: "cannot memorize any spells"; CINDER (two Downs) is inactive:
             "is in no condition to memorize spells".
 
@@ -51,17 +57,13 @@ DS_SEED = dqk_lib.DS_SEED    # DS:ca0e
 DS_MODE = 0xAE57
 C2EF = dqk_camp.C2EF
 POINTER = dqk_camp.POINTER
-PICTURE = dqk_camp.PICTURE
 # The record offsets the fixtures write (dqk_modify's changes: a member's record bytes).
 MEMO_CLERIC_LEVEL_1 = 0x166 + 1      # the spells a day: cleric (class 0), level 1
 MEMO_INACTIVE = 0x18B                # active: 0 is inactive (the refusal of 05b1)
 MEMO_BYTES = 0xCE                    # the memorised spell bytes (0x89 of them)
-# TIMASALIN's grimoire cut to three known spells, Bless (1), Cure Light Wounds (3) and Detect Magic (0x3c,
-# a special): the list has five rows and fits the window. A longer list gets the scroll bar (21e9:082d),
-# which the port does not draw (docs/games.md, VERTICAL MENU), so the flows do not show one.
-MEMO_KNOWN = 0x157                   # the known spells' bits: spell n is bit (n - 1) % 8 of byte (n - 1) / 8
-GRIMOIRE = {MEMO_KNOWN + i: b for i, b in enumerate(
-    bytes([0x05, 0, 0, 0, 0, 0, 0, 0x08, 0, 0, 0, 0, 0, 0, 0]))}
+# View's list: 22 memorised bytes TIMASALIN (cleric 9, mage 8) may cast, out of order, spell 3 twice.
+MEMO_LONG = (0x10, 3, 1, 0x3c, 0x17, 5, 6, 3, 8, 9, 0x0a, 0x0b, 0x0c, 0x16, 0x0d, 0x0e, 0x0f, 0x18, 0x19, 0x1a,
+             0x1b, 0x1c)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,6 +71,8 @@ class Step:
     label: str
     keys: str            # typed after the previous step's keys (the camp's menu is E)
     wait: str = "menu"   # "menu": a key is waited for; "say": a timed message first, then the key wait
+    picture: bool = True # the camping picture is on the screen, animating: masked. A list or a sheet
+                         # covers it (DS:c2ef stays above 0): there its cells hold the spells' names
 
 
 @dataclasses.dataclass(frozen=True)
@@ -81,36 +85,53 @@ class Flow:
 MEMORIZE_STEPS = (
     Step("the Magic menu", "m"),
     Step("TIMASALIN selected in the Magic menu", "\\v"),
-    Step("Memorize: TIMASALIN's list from the first row", "m"),
-    Step("the first spell marked (Detect Magic, the special)", "m"),
-    Step("the second marked (Bless, now the first row)", "m"),
-    Step("the third marked (Bless again)", "m"),
-    Step("spells OK? after Escape from the list", "\\e"),
+    Step("Memorize: TIMASALIN's list from the first row", "m", picture=False),
+    Step("the first spell marked (Detect Magic, the special)", "m", picture=False),
+    Step("the second marked (Bless, now the first row)", "m", picture=False),
+    Step("the third marked (Bless again)", "m", picture=False),
+    Step("Down past the window's last row: scrolled", "\\v" * 10, picture=False),
+    Step("two Ups: the rows stay scrolled", "\\^\\^", picture=False),
+    Step("a spell marked there: the list comes back scrolled as it was", "m", picture=False),
+    Step("PgDn: the bottom row shown", "\\#51", picture=False),
+    Step("PgDn again: a page down", "\\#51", picture=False),
+    Step("PgUp: the top row shown", "\\#49", picture=False),
+    Step("PgUp four times more: the first spell", "\\#49" * 4, picture=False),
+    Step("Up: past the start to the last spell", "\\^", picture=False),
+    Step("Down: past the end to the first spell, its heading shown", "\\v", picture=False),
+    Step("ten Downs and ten Ups: the first spell at the top, its heading hidden", "\\v" * 10 + "\\^" * 10,
+         picture=False),
+    Step("Up: the heading shown, the first spell still the current one", "\\^", picture=False),
+    Step("spells OK? after Escape from the list", "\\e", picture=False),
     Step("the Magic menu after Keep", "\\r"),
     Step("the camp's menu after Escape from Magic", "\\e"),
     Step("the adventure after Escape from the camp", "\\e"),
 )
 
 VIEW_STEPS = (
-    Step("the sheet of ROLAND (v)", "v"),
-    Step("ROLAND's Spells: nothing drawn, the sheet's menu again", "s"),
+    Step("the sheet of ROLAND (v)", "v", picture=False),
+    Step("ROLAND's Spells: nothing drawn, the sheet's menu again", "s", picture=False),
     Step("the camp's menu after the sheet's Escape", "\\e"),
     Step("TIMASALIN selected in the camp's menu", "\\v"),
-    Step("TIMASALIN's sheet", "v"),
-    Step("TIMASALIN's Spells: the list in Memory", "s"),
-    Step("the sheet again after the list's Escape", "\\e"),
+    Step("TIMASALIN's sheet", "v", picture=False),
+    Step("TIMASALIN's Spells: the list in Memory", "s", picture=False),
+    Step("the list two pages down", "\\#51\\#51", picture=False),
+    Step("the sheet again after the list's Escape", "\\e", picture=False),
     Step("the camp's menu after the sheet's Escape", "\\e"),
 )
 
 REFUSE_STEPS = (
     Step("the Magic menu (ROLAND)", "m"),
     Step("TIMASALIN selected in Magic", "\\v"),
-    Step("Memorize: TIMASALIN's list", "m"),
-    Step("Detect Magic marked (the special's one)", "m"),
-    Step("Bless marked (the cleric level 1's one)", "m"),
-    Step("a second Bless ignored: the level used up", "m"),
-    Step("spells OK? after Escape", "\\e"),
+    Step("Memorize: TIMASALIN's list", "m", picture=False),
+    Step("Detect Magic marked (the special's one)", "m", picture=False),
+    Step("Bless marked (the cleric level 1's one)", "m", picture=False),
+    Step("a second Bless ignored: the level used up", "m", picture=False),
+    Step("spells OK? after Escape", "\\e", picture=False),
     Step("the Magic menu after Exit: the marks dropped", "e"),
+    Step("Memorize again: the list, the marks' places empty round the two learned", "m", picture=False),
+    Step("Detect Magic marked in the first of them, and sorted", "m", picture=False),
+    Step("spells OK? after Escape again", "\\e", picture=False),
+    Step("the Magic menu after Escape: the mark dropped", "\\e"),
     Step("ROLAND selected (Up): no spells", "\\^"),
     Step("Memorize for ROLAND: cannot memorize any spells", "m", "say"),
     Step("CINDER selected (two Downs): inactive", "\\v\\v"),
@@ -118,11 +139,12 @@ REFUSE_STEPS = (
 )
 
 FLOWS = {
-    "memorize": Flow("memorize", MEMORIZE_STEPS, fixture={1: GRIMOIRE}),
+    "memorize": Flow("memorize", MEMORIZE_STEPS),
     "view": Flow("view", VIEW_STEPS, fixture={0: {MEMO_BYTES: 0x81},
-                                              1: {MEMO_BYTES: 1, MEMO_BYTES + 1: 3,
-                                                  MEMO_BYTES + 2: 3}}),
-    "refuse": Flow("refuse", REFUSE_STEPS, fixture={1: {**GRIMOIRE, MEMO_CLERIC_LEVEL_1: 1},
+                                              1: {MEMO_BYTES + i: b
+                                                  for i, b in enumerate(MEMO_LONG)}}),
+    "refuse": Flow("refuse", REFUSE_STEPS, fixture={1: {MEMO_CLERIC_LEVEL_1: 1, MEMO_BYTES: 0x0F,
+                                                     MEMO_BYTES + 1: 0x2F},
                                                     2: {MEMO_INACTIVE: 0}}),
 }
 
@@ -185,8 +207,8 @@ def run_flow(verdict, flow, work, verbose):
         for n, step in enumerate(flow.steps, 1):
             dqk_rest.type_step(box, step)
             shot = settle(box, step.wait)
-            dqk_rest.compare(verdict, flow.name, box, step.label, shot, ported[n],
-                             dqk_rest.masks_for(box, False), False, work)
+            masks = dqk_rest.masks_for(box, False) if step.picture else [POINTER]
+            dqk_rest.compare(verdict, flow.name, box, step.label, shot, ported[n], masks, False, work)
 
 
 def main():
