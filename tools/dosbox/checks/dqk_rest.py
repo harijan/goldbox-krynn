@@ -137,6 +137,13 @@ FLOWS = {
         Step("Stop Resting? again after No and another key", "n\\[x\\]", "question", tick=True),
         Step("the camp's menu after Yes (the time left dropped)", "y", "rest", tick=True),
     )),
+    "study": Flow("study", (
+        Step("the rest menu after r", "r", "menu"),
+        Step("the rest menu after five minutes are taken off", "ms", "menu"),
+        Step("the camp's menu after 56 ticks (two of the three learned)", "r", "rest"),
+        Step("the rest menu for the third", "r", "menu"),
+        Step("the camp's menu after the third is learned", "r", "rest"),
+    ), fixture="study", seed=STUDY_SEED),
     # part 45c (dqk-45c-tails): the timers running out in a rest (0x3e, 0x2b, 0x16; 0x2c, 0x16) and the deaths in it (0xb9,
     # 0xac, 0xc4). The ORIGINAL_WALK's minutes are the fixture's less what the walk takes.
     "timers": Flow("timers", (
@@ -168,13 +175,6 @@ FLOWS = {
         Step("the rest menu after a second", "a", "menu"),
         Step("the camp's menu after a 10-minute rest", "r", "rest"),
     ), fixture="deaths2", seed=DEATHS2_SEED),
-    "study": Flow("study", (
-        Step("the rest menu after r", "r", "menu"),
-        Step("the rest menu after five minutes are taken off", "ms", "menu"),
-        Step("the camp's menu after 56 ticks (two of the three learned)", "r", "rest"),
-        Step("the rest menu for the third", "r", "menu"),
-        Step("the camp's menu after the third is learned", "r", "rest"),
-    ), fixture="study", seed=STUDY_SEED),
 }
 
 
