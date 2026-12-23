@@ -659,7 +659,7 @@ counts them (2026-12-23, every draw's caller logged). The mutants that each made
 flow differ: the rest's clock step at four minutes (`plain`), healing one tick late (`day`), the roll's
 boundary (`broken`), Yes not ending the rest (`stop`). All agree (2026-12-23).
 
-`dqk_magic.py` (about a minute a flow; in `make dqk-checks`, flows `memorize`, `view`, `refuse`) runs the
+`dqk_magic.py` (about a minute a flow; in `make dqk-checks`, flows `memorize`, `view`, `refuse`, `cast`, `heal`, `command`) runs the
 camp's Magic (part 46a) from the same walk and Encamp, each step compared as `dqk_rest.py`'s are (the
 screen, the variables, the RandSeed, the mode, the records, the effect chains; the RandSeed copied
 before Encamp, the purges frozen). `memorize`: Magic, TIMASALIN (`\v`), Memorize, three spells marked
@@ -676,7 +676,19 @@ marks at level 1: Detect Magic, Bless twice, the scrolled Enlarge; 4 hours and 1
 without an interruption to the Magic menu, and `view` pages through more than 17 rows, the scroll bar compared; the
 view's picture is masked only where a step shows no list. In `refuse` the dropped marks leave a 0 before
 and after the learned spells, and Memorize again sorts a mark into it. All three agree (2026-12-23). Not
-compared: the scroll bar's mouse zones; Scribe, Display and Cast (46b, 46c).
+compared: the scroll bar's mouse zones; Scribe and Display (46b).
+
+Part 46c's three (`cast`, `heal`, `command`; about a minute each; the same walk, Encamp first, except `command`). A
+fixture (`dqk_modify`): TIMASALIN with eight memorised spells (Bless, Cure Light Wounds twice, Detect Magic, Burning
+Hands, Enlarge, Shocking Grasp, Cure Disease) and 30 hit points, ROLAND at 100. `cast`: the Magic menu's list, Bless on
+the party, Cure Light Wounds on TIMASALIN (the picker on the caster, Return ignored, Select), the cast's picker left by
+Escape with the spell kept, Burning Hands refused ("Can't be cast here...", "Lose it? ": No, then Yes), Detect Magic on
+the caster, the list's Escape, the Magic menu and the camp's menu. `heal`: ROLAND at 50, two Heals (0x24) and BALTHIR's
+first node a disease (0xb9): Heal on ROLAND, Heal on BALTHIR ("is Cured", the disease's death), the list empty ("has no
+spells memorized"). `command`: no Encamp; the adventure's command bar, End to TIMASALIN, the commands' Cast: Bless, then
+Escape to the 3D view. Each step that opens a picker after a timed message ("casts") waits with `say`, so the picker's
+screen is compared with the picker and not with the message. All three agree at each step, three runs each (2026-12-23).
+Not compared: the mouse pointer, and the camping picture where no list covers it (it animates there).
 
 Part 45c's four (`dqk-45c-tails`, fixtures as `probes/mk45.py`'s `timers`, `timers2` and `deaths`): `timers` (box 1: Rest, Add three times, Rest: 15 minutes) and `timers2` (box 2: Rest, Add, Rest; Rest, Add twice, Rest: 5 then 10 minutes) run the timers that run out in a rest, and `deaths` (Rest, Add twice, Rest: 10 minutes) the rot's death and the green fire. All four AGREE at every step (the screen, the variables, RandSeed, the mode, the records, the effect chains). `timers`: TIMASALIN's 0x3e is added again at 60 (50 left after the rest), BALTHIR's 0x2b at 60 (50 left, strength down by one, re-added last in his chain), ROARK's 0x16 runs from 22 to 4. `timers2`: 0x2c added again at 10 (TIMASALIN from 10 hit points to 9 and 8, which the original's list shows as "19" and "18"), and ROARK's 0x16 runs out in the second rest, the node gone and nothing said while he holds 0x37. `deaths` (WALKER selected first, with Up: the green fire's row draws the name in grey): eclplay's `--seed 21` (the port's RandSeed at the camp's menu is that seed's, copied before Encamp), so WALKER's green fire takes 1 ("takes 1 point of damage", "is turning to green fire!", hit points 2 to 1; the measured case), ROARK "Rots..." then "Dies rots away" (status 8, 0 hit points, inactive, the node gone). `deaths2` (`--seed 1`): the fire takes 2, WALKER goes down ("Goes Down", then "is engulfed by green fire!" with no further draw), the case the scoping did not measure: the original agrees. A mutant (the camp's speed wait removed from the damage) makes `deaths2` DIFFER at its last step's RandSeed (original 1685243156, port 2128560087), so the flow can fail.
 
