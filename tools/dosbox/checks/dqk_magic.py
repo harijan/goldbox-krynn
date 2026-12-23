@@ -38,8 +38,21 @@ The flows (--flows, one or more of them):
 
     python3 tools/dosbox/checks/dqk_magic.py [--workdir DIR] [--flows memorize,view] [--verbose]
 
-Not compared: Scribe, Display and Cast (their stops; parts 46b and 46c). Rest is compared at its end in
-`memorize` only; dqk_rest.py's flows compare the rest itself.
+  cast      a fixture (dqk_modify): TIMASALIN's grimoire holds eight memorised spells (Bless, Cure Light Wounds twice,
+            Detect Magic, Burning Hands, Enlarge, Shocking Grasp, Cure Disease) and 30 hit points; ROLAND 100. The
+            Magic menu's Cast: the list from its first row, Bless (on the party, the picker not asked), Cure Light
+            Wounds (Down, Cast: the picker on the caster, Return ignored, Select), the picker left by Escape with the
+            spell kept, Burning Hands refused ("Can't be cast here...", "Lose it? ", No), Detect Magic on the caster
+            (self), the list's Escape, the Magic menu and the camp's menu.
+  heal      the cast fixture's ROLAND at 50 hit points, TIMASALIN with two Heals (0x24) memorised, and BALTHIR's first
+            effect node a disease (0xb9): Heal on ROLAND (Up from the caster, Select), the second Heal on BALTHIR (the
+            picker starts on ROLAND, two Downs, Select): "is Cured", the disease's death, and the list empty ("has
+            no spells memorized"), the Magic menu after it.
+  command   the cast fixture with no Encamp: the adventure's command bar, End to TIMASALIN, Cast (c): the same list,
+            Bless, and Escape back to the 3D view.
+
+Not compared: Scribe and Display (their stops; part 46b). Rest is compared at its end in `memorize` only;
+dqk_rest.py's flows compare the rest itself.
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
 import argparse
 import dataclasses
@@ -85,7 +98,59 @@ class Flow:
     name: str
     steps: tuple
     fixture: object = None   # a dict of dqk_modify changes (None: saved game A)
+    rewrites: object = None  # a dict of dqk_modify rewrites (the members' effect nodes)
+    camp: bool = True       # Encamp (E) first; False: the adventure's command bar (command)
 
+
+# part 46c (cast, heal, command): the fixtures and the steps. The cast fixture: TIMASALIN's memorised spells (0xce on, the
+# ids Bless 1, Cure Light Wounds 3 twice, Detect Magic 5, Burning Hands 9, Enlarge 0xc, Shocking Grasp 0x14, Cure Disease
+# 0x27) and 30 hit points; ROLAND at 100. The heal fixture: two Heals (0x24) and BALTHIR's first node a disease (0xb9).
+CAST_CHANGES = {0: {0x198: 100},
+                1: {0xCE: 0x01, 0xCF: 0x03, 0xD0: 0x03, 0xD1: 0x05, 0xD2: 0x09, 0xD3: 0x0C, 0xD4: 0x14,
+                    0xD5: 0x27, 0x198: 30}}
+HEAL_CHANGES = {0: {0x198: 50}, 1: {0xCE: 0x24, 0xCF: 0x24}}
+HEAL_REWRITES = {2: {0: (0xB9, 900, 0xFF, 1)}}
+
+CAST_STEPS = (
+    Step("the Magic menu", "m"),
+    Step("TIMASALIN selected in the Magic menu", "\\v"),
+    Step("Cast: TIMASALIN's list from the first row", "c", picture=False),
+    Step("Bless cast on the party: the list again", "c", "say", picture=False),
+    Step("Cast Cure Light Wounds (the first row): the picker on the caster", "c", "say"),
+    Step("Return ignored at the picker", "\\r"),
+    Step("Select: Cure Light Wounds on TIMASALIN", "s", "say", picture=False),
+    Step("Cast the row again: the picker opens", "c", "say"),
+    Step("Escape at the picker: the spell kept, back to the list", "\\e", picture=False),
+    Step("Down: Detect Magic's row; Cast: self, 'casts', the list again", "\\vc", "say", picture=False),
+    Step("Cast: Burning Hands's row, Can't be cast here..., Lose it? ", "c", picture=False),
+    Step("Lose it? No: nothing, the list again", "n", picture=False),
+    Step("Cast again: Lose it? ", "c", picture=False),
+    Step("Lose it? Yes: Burning Hands forgotten", "y", picture=False),
+    Step("Escape from the list: the Magic menu", "\\e"),
+    Step("Escape from Magic: the camp's menu", "\\e"),
+)
+
+HEAL_STEPS = (
+    Step("the Magic menu", "m"),
+    Step("TIMASALIN selected in the Magic menu", "\\v"),
+    Step("Cast: TIMASALIN's list", "c", picture=False),
+    Step("Heal: the picker on the caster", "c", "say"),
+    Step("Up: ROLAND", "\\^"),
+    Step("Select: Heal on ROLAND", "s", "say", picture=False),
+    Step("Cast again: the picker for the second Heal", "c", "say"),
+    Step("Heal: the picker on ROLAND (the last pick)", "c", "say"),
+    Step("Down twice: BALTHIR", "\\v\\v"),
+    Step("Select: Heal on BALTHIR: cured, the disease's death", "s", "say"),
+    Step("the list empty: has no spells memorized", "\\e", "say"),
+    Step("the camp's menu after Escape", "\\e"),
+)
+
+COMMAND_STEPS = (
+    Step("the adventure's command bar (no Encamp): TIMASALIN selected by End", "\\#4f", picture=False),
+    Step("Cast: TIMASALIN's list from the first row", "c", picture=False),
+    Step("Bless cast on the party: the list again", "c", "say", picture=False),
+    Step("Escape from the list: the 3D view and the command bar", "\\e"),
+)
 
 MEMORIZE_STEPS = (
     Step("the Magic menu", "m"),
@@ -153,11 +218,14 @@ FLOWS = {
     "refuse": Flow("refuse", REFUSE_STEPS, fixture={1: {MEMO_CLERIC_LEVEL_1: 1, MEMO_BYTES: 0x0F,
                                                      MEMO_BYTES + 1: 0x2F},
                                                     2: {MEMO_INACTIVE: 0}}),
+    "cast": Flow("cast", CAST_STEPS, fixture=CAST_CHANGES),
+    "heal": Flow("heal", HEAL_STEPS, fixture=HEAL_CHANGES, rewrites=HEAL_REWRITES),
+    "command": Flow("command", COMMAND_STEPS, fixture=CAST_CHANGES, camp=False),
 }
 
 
-def fixture_bytes(changes):
-    return dqk_modify.modified(changes=changes)
+def fixture_bytes(flow):
+    return dqk_modify.modified(rewrites=flow.rewrites, changes=flow.fixture)
 
 
 def settle(box, wait):
@@ -175,13 +243,14 @@ def settle(box, wait):
 
 
 def run_flow(verdict, flow, work, verbose):
-    fixture = fixture_bytes(flow.fixture) if flow.fixture else None
-    ported = [dqk_rest.port_run(work, f"{flow.name}-0", dqk_camp.START + "E", fixture)]
+    fixture = fixture_bytes(flow) if flow.fixture or flow.rewrites else None
+    # The keys before the flow's steps: Encamp (E), or nothing for the command bar (no Encamp).
+    prefix = dqk_camp.START + ("E" if flow.camp else "")
+    ported = [dqk_rest.port_run(work, f"{flow.name}-0", prefix, fixture)]
     typed = ""
     for n, step in enumerate(flow.steps, 1):
         typed += step.keys
-        ported.append(dqk_rest.port_run(work, f"{flow.name}-{n}", dqk_camp.START + "E" + typed,
-                                        fixture))
+        ported.append(dqk_rest.port_run(work, f"{flow.name}-{n}", prefix + typed, fixture))
     for port in ported:
         if "not yet ported" in port.log:
             verdict.check(False, f"{flow.name}: the port runs its keys (no stop)",
@@ -212,9 +281,11 @@ def run_flow(verdict, flow, work, verbose):
         # The RandSeed is the port's at the camp's menu (its --state): frozen purges, then copied.
         dqk_fight_lib.freeze_purges(box)
         box.set_seed(ported[0].seed)
-        box.keys("e")
+        if flow.camp:
+            box.keys("e")
         shot = dqk_camp.wait_key(box)
-        dqk_rest.compare(verdict, flow.name, box, "the camp's menu", shot, ported[0],
+        label = "the camp's menu" if flow.camp else "the command bar"
+        dqk_rest.compare(verdict, flow.name, box, label, shot, ported[0],
                          dqk_rest.masks_for(box, False), False, work)
         for n, step in enumerate(flow.steps, 1):
             dqk_rest.type_step(box, step)
