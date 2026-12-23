@@ -802,8 +802,8 @@ run, citing their handlers (`unported`). It holds:
   "has scribed", its known bit set and the spell used up, `7fd8:442e`, by `queen_scroll_use_up`), and `0f69`
   (the special spells' levels); a bundle with contents stops at `1396:09e2`, an empty one is passed over. Fix's
   rests learn nothing (`queen_rest`'s learn flag, DS:b7fb, part 47). Checked by `dqk_rest.py`'s flow `study`
-  (2026-12-23). The camp's effects are part 45c's, ported. Magic (`7070:1671`) and Fix (`7070:2ad0`)
-  stop with their cites; PROGRAM 9 on the overland stops at `5f07:01ae`. Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
+  (2026-12-23). The camp's effects are part 45c's, ported. Magic (`7070:1671`, part 46a, `queen_magic.c`) is ported for its bar, Memorize and Rest: Cast (`7070:0688`), Scribe (`0e63`) and Display (`12b6`) stop with their cites until parts 46b and 46c; Fix (`7070:2ad0`)
+  stops with its cite; PROGRAM 9 on the overland stops at `5f07:01ae`. Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
   index; Escape is Exit; Drop only with more than one member, variable 0x20): Order (`19a3`)
   Select or Place toggles the moving state ("has been selected" over the member, `177e:156e`),
   Down or End (`179b`, `18b6`: `cok_party_move`, the order wrapping) and Up or Home move it while
@@ -843,6 +843,15 @@ run, citing their handlers (`unported`). It holds:
   the port does not model and the check freezes. The camping picture stands still in the rest's menu and
   in "Stop Resting?" (`1bdb:1e29`'s last argument 0, and DS:ae64 0). 24 hours added in the menu turn the
   moons (`1396:0368` carries the rest's time and the clock alike).
+  Magic (part 46a; `dqk_magic.py`, 2026-12-23): the bar "Cast Memorize Scribe Display Rest Exit" with
+  TIMASALIN selected by a Down; Memorize's list (`849a:2080` in mode 2: the grimoire's known spells, the
+  special one out once marked, the row kept after a choice), the table (`073b`, `0328`: the classes' and
+  the special's values, the mage's bonus), three marks sorted (`0b64`: Bless twice, then Detect Magic,
+  by id), "spells OK? " with Keep, a second Bless ignored at a used-up level, Exit at "spells
+  OK? " dropping the marks (`01d4`), "cannot memorize any spells" (no spells), and "is in
+  no condition to memorize spells" (inactive). All agree with the original at each step: the screen, the
+  variables, the RandSeed, the records and the effect chains. Not ported: the scroll bar's mouse zones
+  (`21e9:0a0f`; see `VERTICAL MENU`).
   Part 45c (`dqk-45c-tails`): the stops outside a battle in the effects and the damage, in camp. The damage (`148f:2214`, `queen_cast_damage_typed`) says "takes N points of damage" with its wait (`cok_arena_flash`), deals the damage with the mode, and in camp leaves out the panel, the battle's lost spell, the battle-only removal, the event 0x0d and the kill: "Goes Down" (and " and is Dying" for status 5, "is killed" for 6 to 8) is said with no wait, then the speed's wait alone. A heal's "is fully/partially healed" (`177e:187a`, `queen_healed`) and the poison's and wasting's point (`ticking_damage`, `78e4:023d`, `0920`) draw the member's row of the party's list again, outside a battle (`5e22:0065`, `queen_party_row`). The original does not clear the row first, so hit points that lose a digit leave the old first digit standing until the whole list is drawn (`5e22:023b`): 10 to 9 shows "19", 100 to 99 "199" (measured, and kept). The drain's "is weakened" (`78e4:08ba`) is said in the camp's shape with its wait. The rot's death (`78e4:37aa`, "Dies rots away") is `cok_combat_kill` as in a battle (`148f:00d4`: two draws in camp, measured). `pass_time`'s 0xc4 draws the row after the burn outside the modes 5, 3, 0 and 10 (`1396:019f`), the selected member's name in its state's colour too (measured). A list key (`5e22:067c`) draws its two members' rows the same way. The same holds in 3D (a step's minute: measured). The green fire's burn (`78e4:445c`) runs in camp for 10 minutes; the original skips it while DS:b7fb is set (Fix's rests, part 47). Tests: `test_queen_fight.c` (`test_tails_damage_camp`, the poison, the drain, the mending, the rot, the green fire in camp) and `test_dark_queen.c` (`test_tails_timers_camp`: 0x3e, 0x2b, 0x2c, 0x0f, 0xc4 through `queen_pass_time` in mode 2, and the timers' flags; `test_tails_party_row`). The flows `timers`, `timers2`, `deaths` and `deaths2` (`dqk_rest.py`, checks.md) agree with the original.
 - its encounter (step 4, part 6; `dqk_fight.py`'s flow `encounter`; `monster.c` and
   `dark_queen.c`'s `encounter`, the drawing hook `cok_drawing.encounter`). SETUP MONSTERS
@@ -1183,8 +1192,12 @@ each a rectangle the mouse hits and hotkeys, polled for a key or a click
   in light cyan; Up or Home, Down or End move it, wrapping; PgUp and PgDn
   go to the top or bottom row shown, then a page; the rows scroll; Select
   (S or Return), Escape or a click on the current row end it, the index
-  stored either way; a click on another row makes it current. The scroll
-  bar of a longer list (`21e9:082d`) is not decoded nor drawn;
+  stored either way; a click on another row makes it current. A longer
+  list has the scroll bar beside it (`1b05:09aa`, `21e9:082d`: ALWAYS 12 and
+  14, the track FRAME 20, 21 or 22 by the rows, the thumb FRAME 19); its
+  mouse zones (`21e9:0a0f`) are not ported. Every list of the game is this
+  one; the rows start at the last list's top (`DS:1d14`), so a list come
+  back to keeps its scroll;
 - `INPUT NUMBER` and `INPUT STRING` (`6c70:2e7c`, `2ec8`, `1a62:0781`,
   `05c9`, the editor `6431:0001`): the bar's field, 38 cells, the text
   from cell 2 with its caret, Backspace or Left, Return; a number of five
@@ -1529,8 +1542,9 @@ Deposit, Sell and Id, which stop cited), the coins' Trade (`86b8:286a`, the
 picker's "trade to?", "select type of coin " over the coins' box, a number
 typed on the bar `86b8:2586`, "Overloaded" `86b8:27ac`) and Drop
 (`86b8:2c32`), and the stats' recompute it starts with (`177e:0be2`). Spells
-(`7a87:10cb`), Deposit (the vault's), Lay and Cure (`86b8:3200`, `3319`:
-they heal and cure by effects, step 4) are not ported yet. Begin Adventuring
+(`86b8:0d24`, part 46a: the list in mode 0, then the sheet again; checked by `dqk_magic.py`'s `view`)
+is ported; Deposit (the vault's), Lay and Cure (`86b8:3200`, `3319`: they heal and cure by effects,
+step 4) are not ported yet. Begin Adventuring
 returns to main, the mode the last (4 for none), its screen
 (`7368:07af`-`0804`): a game not loaded with small picture 9 not shown
 (`DS:ae42`) the overland's frame on the overland in mode 3, else the

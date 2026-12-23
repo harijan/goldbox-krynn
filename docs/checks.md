@@ -659,9 +659,28 @@ counts them (2026-12-23, every draw's caller logged). The mutants that each made
 flow differ: the rest's clock step at four minutes (`plain`), healing one tick late (`day`), the roll's
 boundary (`broken`), Yes not ending the rest (`stop`). All agree (2026-12-23).
 
+`dqk_magic.py` (about a minute a flow; in `make dqk-checks`, flows `memorize`, `view`, `refuse`) runs the
+camp's Magic (part 46a) from the same walk and Encamp, each step compared as `dqk_rest.py`'s are (the
+screen, the variables, the RandSeed, the mode, the records, the effect chains; the RandSeed copied
+before Encamp, the purges frozen). `memorize`: Magic, TIMASALIN (`\v`), Memorize, three spells marked
+(Detect Magic, then Bless twice), Escape to "spells OK? ", Keep, and the menus left: the list's rows,
+the marks sorted, the table, the marks kept. `view`: a fixture (`dqk_modify`) with ROLAND's one spell
+marked only (nothing listed, nothing drawn) and TIMASALIN with 22 bytes memorised (spell 3 twice): the sheet's
+Spells as a list "in Memory", then the sheet again, then the camp's menu. `refuse`: a fixture with
+TIMASALIN's cleric level 1 a day at 1 and CINDER inactive: a second Bless ignored (the level used up),
+Exit at "spells OK? " (the marks dropped), ROLAND's "cannot memorize any spells", and
+CINDER's "is in no condition to memorize spells" (two Downs). TIMASALIN's grimoire is longer than its
+ten rows, so `memorize` also scrolls it (past the window's end, back inside it with a mark there, pages,
+both ends, the first heading), and after Keep Rest (r) in the Magic menu: the rest menu's time is 05:00 (four
+marks at level 1: Detect Magic, Bless twice, the scrolled Enlarge; 4 hours and 15 minutes a level), and the rest runs
+without an interruption to the Magic menu, and `view` pages through more than 17 rows, the scroll bar compared; the
+view's picture is masked only where a step shows no list. In `refuse` the dropped marks leave a 0 before
+and after the learned spells, and Memorize again sorts a mark into it. All three agree (2026-12-23). Not
+compared: the scroll bar's mouse zones; Scribe, Display and Cast (46b, 46c).
+
 Part 45c's four (`dqk-45c-tails`, fixtures as `probes/mk45.py`'s `timers`, `timers2` and `deaths`): `timers` (box 1: Rest, Add three times, Rest: 15 minutes) and `timers2` (box 2: Rest, Add, Rest; Rest, Add twice, Rest: 5 then 10 minutes) run the timers that run out in a rest, and `deaths` (Rest, Add twice, Rest: 10 minutes) the rot's death and the green fire. All four AGREE at every step (the screen, the variables, RandSeed, the mode, the records, the effect chains). `timers`: TIMASALIN's 0x3e is added again at 60 (50 left after the rest), BALTHIR's 0x2b at 60 (50 left, strength down by one, re-added last in his chain), ROARK's 0x16 runs from 22 to 4. `timers2`: 0x2c added again at 10 (TIMASALIN from 10 hit points to 9 and 8, which the original's list shows as "19" and "18"), and ROARK's 0x16 runs out in the second rest, the node gone and nothing said while he holds 0x37. `deaths` (WALKER selected first, with Up: the green fire's row draws the name in grey): eclplay's `--seed 21` (the port's RandSeed at the camp's menu is that seed's, copied before Encamp), so WALKER's green fire takes 1 ("takes 1 point of damage", "is turning to green fire!", hit points 2 to 1; the measured case), ROARK "Rots..." then "Dies rots away" (status 8, 0 hit points, inactive, the node gone). `deaths2` (`--seed 1`): the fire takes 2, WALKER goes down ("Goes Down", then "is engulfed by green fire!" with no further draw), the case the scoping did not measure: the original agrees. A mutant (the camp's speed wait removed from the damage) makes `deaths2` DIFFER at its last step's RandSeed (original 1685243156, port 2128560087), so the flow can fail.
 
-`dqk_ecl_text.py` (about a minute and a half for its seven blocks; in `make dqk-checks`)
+`dqk_ecl_text.py` (about a minute and a half for its eight blocks; in `make dqk-checks`)
 runs the text, picture and wait opcodes the same way, with `dqk_views.py`'s screens:
 each block starts with the jumper's LOAD FILES 2 1 and its SAVEs of the party's square
 to 3,3 (ECL 1 at 8025 and 802b), then a PRESS KEY. The original is compared with eclplay
@@ -676,7 +695,8 @@ long text that waits at the window's end, numbers (an immediate, a wide word, a
 variable), PRINT RETURN and DELAY; JOURNAL in colour 3 and in colour 7; PICTURE none, PIC
 A, PIC C and a big picture; the view again after PIC A and after the big picture; PRINT
 RETURN at the window's last row; CLEAR BOX between PRINTs, then CLEAR EXIT (compared
-after it, the bottom bar left out). All agree (2026-11-02). Found and fixed on the way:
+after it, the bottom bar left out). All agree (2026-11-02). `list_bar` (2026-12-23): VERTICAL MENU with
+eight items in four rows, the shortest scroll bar; agrees. Found and fixed on the way:
 JOURNAL's and ASK MENU's colour (`test_adventure`'s `test_dark_queen_journal` and
 `test_dark_queen_ask`), the backdrop's square byte and the view's mode test
 (`test_dark_queen_view_square` and `test_dark_queen_view_modes`).

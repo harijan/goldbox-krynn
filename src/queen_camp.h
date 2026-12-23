@@ -77,4 +77,23 @@ bool queen_camp_minutes(cok_adventure *game, cok_character *m, unsigned *minutes
  * uses it): 0x39 4, 0x3d 3, 0x3b 2, any other 1. */
 unsigned queen_camp_special_level(unsigned spell);
 
+/* queen_magic.c: the camp's Magic (part 46a). 7070:1671: the Magic menu "Cast Memorize Scribe Display Rest
+ * Exit" (Rest left out as the camp's menu leaves it); Memorize (7070:0c33) is queen_magic_memorize; Cast,
+ * Scribe and Display stop (46c, 46b). Rest is queen_camp_rest. True where the run went on; *interrupted is
+ * set where an interrupted rest ends the menu. */
+bool queen_magic_menu(cok_adventure *game, bool *interrupted);
+
+/* 7070:0c33: Memorize for the selected member (the table, the list of the spells to choose, the marks
+ * dropped or kept, "spells OK?"). True where the run went on (a refusal is said and is not a stop). */
+bool queen_magic_memorize(cok_adventure *game);
+/* The routines Memorize uses, exported for the repo tests: 0328 (what is left of level for class, 0-2 and
+ * 3 special; false where the run stopped), c281 (the mage's bonus), 073b (the table; true if a row was shown,
+ * *bonus its c281) and 0b64 (the memorised bytes sorted). */
+bool queen_magic_left(cok_adventure *game, cok_character *m, unsigned level, unsigned cls, int *left);
+int queen_magic_bonus(cok_adventure *game, cok_character *m);
+bool queen_magic_table(cok_adventure *game, cok_character *m, int *bonus);
+void queen_magic_sort(cok_adventure *game, cok_character *m);
+/* queen_magic.c: 7070:05b1, may m do what kind says (1 cast, 2 memorise, 3 scribe): 1 yes, 0 refused (said), -1 where the keys ran out. Exported for 46b and 46c. */
+int queen_magic_may(cok_adventure *game, cok_character *m, unsigned kind);
+
 #endif

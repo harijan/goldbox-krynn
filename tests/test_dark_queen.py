@@ -1681,10 +1681,10 @@ class DarkQueenTests(unittest.TestCase):
         result = self.play("--start-menu", "--saves", saves, "--keys", walk + "ESCN\\e", ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((saves / "SAVGAMC.QSV").exists())
+        # Magic (7070:1671) is the bar "Cast Memorize Scribe Display Rest Exit"; the keys run out there.
         result = self.play("--start-menu", "--keys", walk + "EM", ASSETS)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("not yet ported: The Dark Queen of Krynn's Magic in the adventure's camp "
-                      "(dqk 7070:1671)", result.stderr + result.stdout)
+        self.assertIn("menu: Cast Memorize Scribe Display Rest Exit", result.stdout)
+        self.assertNotIn("not yet ported", result.stderr + result.stdout)
 
     def test_encamp_marks(self):
         # The camp forgets the scrolls' marks (7070:0218, at the camp's start and end):
