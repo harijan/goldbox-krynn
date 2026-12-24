@@ -492,7 +492,7 @@ contents stay, as cited and unreachable.
 | Sub-part, branch | Routines and stops | Bytes | Flow's fixture |
 | --- | --- | --- | --- |
 | 50a `dqk-50a-use`: Use an item. **Done** (2026-12-24): `use_item` (`86b8:2175`), the Items menu's Use, `849a:2080`'s kind 2 (one scroll's spells, `queen_scroll_pick`), a combat-only item in camp (`849a:1509`), and the potions and the wand 0x7f 0x80 0x83 0x84 0x86 0x89 (`7fd8:1bf9 1c9a 1d57 1d97 1e05 2c6e`, `queen_band_c.c`) | 1.6 KB, about 300 lines | `dqk_magic`: `use` (potions, wands, a Javelin; 13 steps) and `scroll` (six scrolls, ROARK a thief of 11; 6 steps): both agree at every step, the items compared too. Repo tests `test_use_*`. The original's Healing says "is Healed" at full hit points (`148f:25f7`, flag 0), as the port does. |
-| 50b `dqk-50b-powers`: the battle's Use, the powers put on and off | stops `86b8:0f41` (`5045:09a7`), `86b8:16f7` (0 with 0x8c, 1, 3, 5, 9), Modify's (`66e5:4d51`) and the levels' (`8bcc:0a3b`) put-by | 0.7 KB, about 170 lines | `dqk_magic`: `powers` (Girdle, Ring of Wizardry, Gauntlets, the Eyes); `dqk_fight`: `useitem`, `eyes` |
+| 50b `dqk-50b-powers`: the battle's Use, the powers put on and off | stops `86b8:0f41` (`5045:09a7`), `86b8:16f7` (0 with 0x8c, 1, 3, 5, 9), Modify's (`66e5:4d51`) and the levels' (`8bcc:0a0b`) put-by | 0.7 KB, about 170 lines | **Done** (2026-12-24): `dqk_magic`: `powers` (six steps: Girdle, Ring of Wizardry readied and again, Gauntlets, the Eyes stoned, the cursed Eyes); `dqk_fight`: `useitem` (five counts), `eyes` (six counts). All agree; the 17 flows of the part's list agree. Mutants caught: ring 2n as n, power 5's strength, the charges not used up. Decision 1 (DS:bd91) not ported. |
 
 50b stands on 50a: both edit `queen_view.c`.
 
@@ -503,7 +503,7 @@ contents stay, as cited and unreachable.
   uses the charge for nothing; a scroll of Restoration in a battle is not refused.
 - **Powers 1 and 3 are shipped too**: the Ring of Wizardry (ITEM.DAT 236) and the Gauntlets
   of Ogre Power (202). Only 9 is on no item.
-- **Not to be ported, if the user agrees**: DS:bd91 stays 1 after the cursed Eyes (0x8c) are
+- **Not ported** (decision 1, decided by the coordinator 2026-12-24): DS:bd91 stays 1 after the cursed Eyes (0x8c) are
   readied, and the next effect handler of anyone is replaced by the item power's (`78e4:4f34`),
   which reads the effect's node as an item. It depends on the order of the original's
   memory (measured once: the handler was skipped, nothing was added).
@@ -650,8 +650,9 @@ From part 32 (spell band c, 2026-11-22):
   key). The port's clear of rows 19-20 (`queen_camp_spell_text`'s end,
   `177e:1665`) was right. `cast`, `heal` and `command` agree at every step,
   three runs each. Not masked, no tolerance.
-- **Item powers** (part 50): in `86b8:16f7` powers 2, 4, 6, 7 and 8 do nothing
-  and 3 and 5 only recompute strength; power 0 is ported (part 32e).
+- **Item powers** (part 50): in `86b8:16f7` powers 2, 4, 6, 7 and 8 do nothing;
+  0 (the cursed Eyes' gaze, 32e and 50b), 1 (the mage's fifth spells), 3 and 5 (strength) and 9 (off:
+  effect 0x17) are ported in part 50b.
 - **Berserk at a battle's end** (a fixture with confusion's 61-80 roll): 0x4d
   is removed with its handler at the battle's end; the original's order there
   (`5045:0001`, removal before or after the combat blocks are freed) is not
