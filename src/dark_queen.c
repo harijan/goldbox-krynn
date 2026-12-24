@@ -7067,8 +7067,8 @@ void cok_dark_queen_battle_icons(cok_adventure *game)
  * short of it the battle finds it very old (5045:012f, 0160-019f). */
 static const uint16_t aging_limits[7] = {1600, 1600, 325, 525, 525, 199, 120};
 
-/* The limit of a race word: any other race (the NPCs and monsters, 7) reads the word after the
- * table, DS:58e6 (29477), so it is never old. */
+/* The limit of a race word: 7 (the NPCs and monsters; no record of the game has a higher one) reads the
+ * word after the table, DS:58e6 (29477), so it is never old. */
 static unsigned aging_limit(uint16_t race)
 {
     return race < 7 ? aging_limits[race] : 29477u;
@@ -7087,11 +7087,13 @@ static bool aging_text(cok_adventure *game, const char *text)
  * rounds() when effects.aging is set, DS:bce7, before the battle's end). Each member (the whole list,
  * monsters too) not at 6 or more of status, and not past the party, is looked at: over its race's
  * limit it dies of age, and it is very old 10 years short of the limit. The "very old" say is made for
- * each member looked at, over the limit or not, from a value kept from the member before (the first
- * member over the limit starts from true: the original's value there was never set, 0x07 or 0x2f in
- * its runs). A dying member gets the strain text, its breath (he, or she, by the gender word), the
- * kill (status 8, inactive, no hit points), and a text for the witnesses: the active members with
- * status 0 and side 0 (the dead member is not one). The original's slips are kept: "he" and "she" run
+ * each member looked at, over the limit or not, from a value kept from the member before. For a first
+ * member over the limit the original never set it: the stack there holds 0x07 (no round fought) or 0x2f
+ * (after a round), so it is said; an interrupt just before the call can leave a 0 (7 in 61,527 ends of a won
+ * round, measured), and then it is not. The port always says it. A dying member gets the strain text,
+ * its breath (he, or she, by the gender word), the kill (status 8, inactive, no hit points), and a text
+ * for the witnesses: the active members with status 0 and side 0 (the dead member is not one). The
+ * original's slips are kept: "he" and "she" run
  * into "breathes" with no space, and the "more" text names the last witness. The walk goes on past a
  * death, so a second death's three texts come too.
  *

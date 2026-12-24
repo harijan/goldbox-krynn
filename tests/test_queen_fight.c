@@ -1405,7 +1405,35 @@ static void test_aging_limits(void)
     cok_party_free(&game.party);
 }
 
-/* very_old: the first over the limit says it (from a value never set: true); after a member who is
+/* The rows of the panel with ink at the first delay (the say's own): 10 the name, 11 and 12 the text, 13 nothing. */
+static bool aging_say_rows[4];
+static bool aging_say_seen;
+
+static void aging_say_spy(cok_adventure *g, unsigned ms, void *context)
+{
+    (void)context;
+    if (aging_say_seen || ms == 0) return;
+    aging_say_seen = true;
+    uint8_t grey = g->screen.pixels[21 * 8 * g->screen.units * 8 + 0x17 * 8];
+    for (int k = 0; k < 4; ++k) aging_say_rows[k] = ink(g, 10 + k, 0x17, grey) > 0;
+}
+
+/* The two says' place and words: "who is looking very old" from row 10 (01ab), and the kill's "dies from age" (02ec). */
+static void test_aging_says(void)
+{
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 0, 1601);
+    aging_say_seen = false;
+    game.hooks.delay = aging_say_spy;
+    CHECK(cok_dark_queen_aging_report(&game));
+    game.hooks.delay = NULL;
+    CHECK(aging_say_seen && aging_say_rows[0] && aging_say_rows[1] && aging_say_rows[2] && !aging_say_rows[3]);
+    CHECK(aging_logged("print: dies from age;") == 1);
+    cok_party_free(&game.party);
+}
+
+/* very_old: the first over the limit says it (the port's choice for a value never set: true, as the
+ * original has it in all but 7 of 61,527 ends of a won round); after a member who is
  * not old it does not; after a very old one it does; after a race 7 it does not. */
 static void test_aging_very_old(void)
 {
@@ -1618,29 +1646,17 @@ static void test_aging_battle(void)
     cok_party_free(&game.party);
 }
 
-/* The battle left unfinished, as the old cited stop left it: its keys run out at the report, so
- * cok_combat_end returns early (the map flag stays set, the icons are not cleared). Later tests of
- * this file (test_ranger, test_strike, ...) read that state with no battle of their own. */
-static void test_aging_unfinished(void)
-{
-    aging_battle("", 1601, 0);
-    game.vm.abort = false;
-    game.vm.status = COK_ECL_OK;
-    game.effects.aging = false;
-    cok_party_free(&game.party);
-}
-
 static void test_aging(void)
 {
     test_aging_flag();
     test_aging_limits();
+    test_aging_says();
     test_aging_very_old();
     test_aging_skipped();
     test_aging_texts();
     test_aging_two_deaths();
     test_aging_keys_out();
     test_aging_battle();
-    test_aging_unfinished();
 }
 
 /* The death on the battlefield (dqk 5837:0d55, cok_arena_kill under Dark Queen's descriptor): a
@@ -19845,6 +19861,14 @@ static void test_raise_restoration_cases(void)
 }
 #undef RAISE_IS
 
+/* The battle's ground (set 1: no palette cycle, so no draw), for the report's window, with the missiles' icons, and the
+ * test's own icon. */
+static void battle_ground(void)
+{
+    CHECK(cok_adventure_drawing(&game)->arena_tiles(&game, false, 1));
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+}
+
 int main(void)
 {
     struct stat st;
@@ -19855,13 +19879,15 @@ int main(void)
     cok_keyboard keys = {no_key, NULL, NULL, NULL};
     cok_adventure_hooks hooks = {.log = log_line};
     CHECK(cok_adventure_open(&game, R, "DQKAssets", &keys, &hooks));
-    /* The battle's ground (set 1: no palette cycle, so no draw), for the report's window. */
-    CHECK(cok_adventure_drawing(&game)->arena_tiles(&game, false, 1));
-    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    battle_ground();
     test_leadership();
     test_fled();
     test_combat_records();
-    test_aging(); /* part 50c: ends with the battle unfinished, as the old stop left it */
+    test_aging();
+    /* The aging tests' battles end, which empties the icons' slots and takes the map away: the tests from here on
+     * place their records on a map of their own (battle_clear) and need both. */
+    battle_ground();
+    game.combat.active = true;
     test_pick_listed();
     test_geometry();
     test_spell_choice();
