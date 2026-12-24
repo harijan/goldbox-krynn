@@ -250,7 +250,9 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "blast",
                  "qclouds", "qsquare", "acid",
                  # part 39f
-                 "dispel_clouds")
+                 "dispel_clouds",
+                 # part 50b: the battle's Use and the powers in a battle
+                 "useitem", "eyes")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -2141,16 +2143,18 @@ def command_original(work, patched, flow, verbose):
     return out
 
 
-def command_port(work, patched, name, typed, entry=None, effects=False, exe=None):
+def command_port(work, patched, name, typed, entry=None, effects=False, exe=None, items=False):
     """eclplay's run to the stop of NAME (the first turn's menu, then TYPED; ENTRY the saved game as
     placement's; EXE a patched eclplay, or None): its variables, its last line, its text, and the files
-    its state is read from (base: field, records, blocks, turns, bmp; effects, with EFFECTS, the chains)."""
+    its state is read from (base: field, records, blocks, turns, bmp; effects, with EFFECTS, the chains;
+    items, with ITEMS, the records' items: eclplay's --items). """
     base = work / f"cmd-{name}"
     variables, last = port(work, patched, name=f"cmd-{name}", typed="\\r\\r" + typed,
                            field=base.with_suffix(".field"), records=base.with_suffix(".records"),
                            blocks=base.with_suffix(".blocks"), turns=base.with_suffix(".turns"),
                            screen=base.with_suffix(".bmp"), entry=entry,
-                           effects=base.with_suffix(".effects") if effects else None, exe=exe)
+                           effects=base.with_suffix(".effects") if effects else None, exe=exe,
+                           items=base.with_suffix(".items") if items else None)
     text = (work / f"port-cmd-{name}.txt").read_text().splitlines()
     return dict(base=base, vars=variables, last=last, text=text)
 
@@ -8015,14 +8019,16 @@ def undead_b_wait(box, traps, where):
     raise cokbox.BoxError(f"the original's trap at {where} is not reached after {TAIL_SECONDS} s")
 
 
-def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E", data=None, typed_at=None, extra=None):
+def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E", data=None, typed_at=None, extra=None,
+                      poke=None):
     """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
     given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen, and with ITEMS
     each record's item list (drop_list). FIRST is the keys typed at the first menu (E by default; part 37h's strike types
     AIM_TARGET_KEYS there, counted as one). DATA, if given, is the saved game (dqk_modify's, part 39c). TYPED_AT, if given,
     is {count: keys} typed instead of E at the menu after that count (part 39d: a pending cast's End and Aim keys, counted as
-    one); EXTRA(box), if given, is read into each state (part 39d: the cloud list). Returns the first menu and the states by
-    count."""
+    one); EXTRA(box), if given, is read into each state (part 39d: the cloud list). POKE, if given, is {typed: f(box)}: f
+    writes into the original at the menu after that count of keys, before its state is read (part 50b: DS:bd91). Returns the
+    first menu and the states by count."""
     files = L.files(patched) if data is None else {**L.files(patched), "SAVE/SAVGAMA.QSV": data}
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
                     files=files) as box:
@@ -8048,6 +8054,8 @@ def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E
                 continue
             if verbose:
                 print(f"  {tag}: menu after {typed} E, {sel}, seed {box.ds_dword(L.DS_SEED):#x}", flush=True)
+            if poke is not None and typed in poke:
+                poke[typed](box)
             st = stop_state(box) if typed in counts else None
             if st is not None and extra is not None:
                 st.update(extra(box))
@@ -10258,6 +10266,89 @@ def dispel_clouds(v, work, opts):
         print(f"eclplay (dispel_clouds, {k} keys) ends {p['last']!r}", flush=True)
 
 
+# Part 50b: the battle's Use (5045:09a7: queen_view_items in a battle, the turn ended by a used item, then 0b04) and the powers of
+# readied items in a battle (86b8:16f7: the cursed Eyes' gaze on readying, its stone, the holder off the map). Both start at
+# BALTHIR's first menu (the seed ce7f005e, the ground of dispel_clouds) from one saved game, made here (dqk_magic's put_items):
+# each count of typed keys is one party menu of the original (undead_b_original's stops, the items with ITEMS), and eclplay is run
+# to the same keys and compared at each stop (command_state, the effect chains, the items). The keys after a count are
+# USE_TYPED.get(count), E by default: the menu after count k is reached by the first keys and those typed at the menus before it.
+USE_SAVE_CHANGES = {4: {0xAB: 11}}                       # ROARK's thief level 11
+USE_SAVE_ITEMS = {1: {0: (253, {11: 0x20}), 1: (250, {}), 2: (239, {14: 2})},
+                  3: {0: (241, {14: 2}), 1: (206, {}), 2: (250, {}), 3: (209, {}), 4: (219, {10: 0})},
+                  4: {0: (251, {11: 0x10}), 1: (220, {}), 2: (243, {})},
+                  5: {1: (239, {14: 1}), 2: (219, {10: 0})}}
+USE_SEED = 0xCE7F005E                                    # BALTHIR's first menu (measured)
+# useitem: a wand of Magic Missiles on SHARKMAN 2 (BALTHIR, the charge 2 to 1); WALKER's wand of Fireballs, its last charge (the wand
+# gone); E, E (ROARK's menu); the potion of Speed (ROARK's Use on ROLAND: its aging stop, 5045:012f, the port's end: not compared).
+USEITEM_FIRST = "UuNt"
+USEITEM_TYPED = {1: "U\\vuNt", 2: "E", 3: "E", 4: "U\\v\\vu"}
+USEITEM_COUNTS = (1, 2, 3, 4, 5)
+USEITEM_AGING = (5,)                                     # the potion of Speed's aging stop (part 27e): the port's last line
+USEITEM_SEEDS = {1: 0xF74D124A, 2: 0x033383B9, 5: 0x4133259C}
+# eyes: BALTHIR's Eyes readied (a stone: his turn over, WALKER's menu, where DS:bd91 is written 0: the port does not port it, and
+# the seeds from there are the original's with it at 0, decision 1 of DARK-QUEEN.md); E, E, E (ROARK); the gaze's aim left by Escape
+# and "Abort Spell" Yes (ROLAND); E (round 2).
+EYES_FIRST = "U\\v\\v\\v\\vr"
+EYES_TYPED = {1: "E", 2: "E", 3: "E", 4: "U\\vu\\ey", 5: "E"}
+EYES_COUNTS = (1, 2, 3, 4, 5, 6)
+EYES_SEEDS = {1: 0xA37EB592, 5: 0x6EACBBD8}
+EYES_BD91 = 0xBD91                                       # DS:bd91: the power 0 routine sets it to 1 (86b8:16f7); written 0 here
+
+
+def battle_use(v, work, opts, name, first, typed_at, counts, seeds=None, poke=None, aging=()):
+    """dqk_fight's battle Use / power flows (part 50b): the original's stops after each count of keys, eclplay's to the same keys,
+    compared as dispel_clouds' are (RandSeed, records, combat blocks, turn list, effect chains, the items at each stop). AGING:
+    the counts whose port's last line is the cited aging stop (5045:012f) instead of its menu: only that is checked there."""
+    import dqk_magic  # noqa: E402 (dqk_magic imports dqk_fight's neighbours: a module-level import is a cycle)
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    save = dqk_magic.put_items(dqk_modify.modified({}, USE_SAVE_CHANGES), USE_SAVE_ITEMS)
+    o = undead_b_original(work, wild, name, counts, opts.verbose, items=True, first=first, data=save,
+                          typed_at=typed_at, poke=poke)
+    entry = saved_entry(work / f"{name}-save", save)
+    m0 = o["menu"]["seed"]
+    v.check(m0 == USE_SEED, f"the original's first menu of {name} is BALTHIR's (RandSeed {USE_SEED:#x})", f"{m0:#x}")
+    prev = m0
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name} case, the menu after {k} keys"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        if seeds and k in seeds:
+            v.check(s["seed"] == seeds[k], f"the original's RandSeed at {tag} is the one measured ({seeds[k]:#x})",
+                    f"{s['seed']:#x}")
+        keys = first + "".join(typed_at.get(j, "E") for j in range(1, k))
+        p = command_port(work, wild, f"{name}-{k}", keys, entry=entry, effects=True, items=True)
+        if k in aging:
+            v.check("5045:012f" in (p["last"] or ""), f"eclplay stops at the aging stop 5045:012f by {tag} (part 27e; the state "
+                    "there is not compared: the original goes on past it)", p["last"])
+            print(f"eclplay ({name}, {k} keys) ends {p['last']!r}", flush=True)
+            continue
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, prev)
+        prev = s["seed"]
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        ported = [line.split()[1:] for line in p["base"].with_suffix(".items").read_text().splitlines()
+                  if line.split() and line.split()[0] != "pool"]
+        v.check(ported == s["items"], f"every record's items agree at {tag} (eclplay's --items, the 17 bytes each)",
+                f"original {s['items']}, eclplay {ported}")
+        print(f"eclplay ({name}, {k} keys) ends {p['last']!r}", flush=True)
+
+
+def useitem(v, work, opts):
+    """Part 50b, useitem: the battle's Use (BALTHIR's wand of Magic Missiles, WALKER's last Fireballs, ROARK's Use on ROLAND's potion
+    of Speed), the Items' Use with the aim and the targets as the original takes them."""
+    battle_use(v, work, opts, "useitem", USEITEM_FIRST, USEITEM_TYPED, USEITEM_COUNTS, seeds=USEITEM_SEEDS, aging=USEITEM_AGING)
+
+
+def eyes(v, work, opts):
+    """Part 50b, eyes: BALTHIR's cursed Eyes readied in the battle (power 0's gaze, 0x8c: the stone, the turn over, rolls.item 0 after
+    it), the Eyes' list left by Escape and "Abort Spell" Yes, and the round after."""
+    poke = {1: lambda box: box.ds_write(EYES_BD91, b"\x00")}
+    battle_use(v, work, opts, "eyes", EYES_FIRST, EYES_TYPED, EYES_COUNTS, seeds=EYES_SEEDS, poke=poke)
+
+
 # Part 39g (queen_effect.c's acid_pools, acid_disarm): ROARK at 1 hit point in the dungeon, his node 2 (his 0x2f) rewritten to the
 # id, and TIMASALIN's Move into him answered Yes (ALLY_YES_KEYS) kills him. The turn's tail is the stop (the death's event 0x0d runs
 # the id's routine), WALKER's next menu the second. Each case's original is checked against its measured values (where measured),
@@ -10554,6 +10645,11 @@ def main():
     # part 39f
     if "dispel_clouds" in flows:
         dispel_clouds(v, work, opts)
+    # part 50b
+    if "useitem" in flows:
+        useitem(v, work, opts)
+    if "eyes" in flows:
+        eyes(v, work, opts)
     if "acid" in flows:
         acid(v, work, opts)
     if "auto" in flows:

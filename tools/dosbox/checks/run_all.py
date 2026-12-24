@@ -185,7 +185,9 @@ DQK_SPLIT = {
                   "blast",
                   "qclouds", "qsquare", "acid",
                   # part 39f
-                  "dispel_clouds"],
+                  "dispel_clouds",
+                  # part 50b (dqk-50b-powers): the battle's Use and the powers in a battle
+                  "useitem", "eyes"],
     "dqk_treasure": ["won", "fled", "lost", "pool", "bonus", "zero", "negative", "rest", "gentle",
                      "fledmix", "enemy", "enemyout", "enemyhigh", "take", "share", "gather", "overload",
                      "takeall", "items", "takeitems", "takeboth", "lost9"],
@@ -206,7 +208,9 @@ DQK_SPLIT = {
                   # part 46d (dqk-46d-raise): its flows, the seven camp spells that had no handler
                   "raise", "restore",
                   # part 50a (dqk-50a-use): Use an item and a scroll's list (the items compared at each step)
-                  "use", "scroll"],
+                  "use", "scroll",
+                  # part 50b (dqk-50b-powers): the items' powers on and off (the items compared at each step)
+                  "powers"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
@@ -263,7 +267,9 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 46d (dqk-46d-raise): its flows (measured alone: 1.9 and 1.2 minutes)
         "dqk_magic-raise": 2, "dqk_magic-restore": 1,
         # part 50a (dqk-50a-use): not yet measured (a guess of 1 each)
-        "dqk_magic-use": 1, "dqk_magic-scroll": 1}
+        "dqk_magic-use": 1, "dqk_magic-scroll": 1,
+        # part 50b (dqk-50b-powers): its flows (measured alone: 0.8, 0.5 and 0.6 minutes)
+        "dqk_magic-powers": 1, "dqk_fight-useitem": 1, "dqk_fight-eyes": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 

@@ -610,6 +610,28 @@ SCROLL_STEPS = (
     Step("d100 of 62 reads Slow, combat-only: No keeps it, then the camp's menu", "ucn\\e\\e", "say"),
 )
 
+# part 50b, powers: the items put on and taken off at the camp's Items menu (v, i, r: Rdy). TIMASALIN's spells (the level-5
+# spells a day: 4 at level 12, 8 readied and 4 again), ROLAND's Girdle (strength 23), ROARK's Gauntlets (18/99 to 18/100), and
+# BALTHIR's cursed Eyes (the gaze stones the holder on readying; a second Rdy: "It's Cursed!"). The member is the party's cursor
+# (\v: the next member, \^: the one before). The RandSeed is fa80e98d at the camp's menu.
+POWER_CHANGES = {1: {0xAA: 12, 0xCE: 0x5B, 0xCF: 0x5C, 0xD0: 0xDD, 0xD1: 0x5E, 0xD2: 0x76, 0xD3: 0x77, 0xD4: 0x2E}}
+POWER_ITEMS = {0: {0: (204, {10: 0})}, 1: {0: (236, {10: 0})}, 3: {0: (219, {10: 0})}, 4: {0: (202, {10: 0})}}
+POWER_SEED = 0xFA80E98D
+
+
+def power_fixture():
+    return put_items(dqk_modify.modified(changes=POWER_CHANGES), POWER_ITEMS)
+
+
+POWER_STEPS = (
+    Step("ROLAND's Girdle: strength 23 and the weapon's bonuses, back, on again", "virrr\\e\\e", "menu"),
+    Step("TIMASALIN's ring readied: +0x17d 8 at the menu", "\\vvir\\e\\e", "menu"),
+    Step("TIMASALIN's ring off, then on again: +0x17d 8 at the menu", "\\vvirr\\e\\e", "menu"),
+    Step("ROARK's Gauntlets: 18/99 to 18/100, back", "\\v\\v\\vvirr\\e\\e", "menu"),
+    Step("BALTHIR's Eyes: stone (status 7), 0 hit points, no Use on the bar", "\\^vir", "say", picture=False),
+    Step("the cursed Eyes: It's Cursed!, still readied", "r\\e\\e", "say"),
+)
+
 FLOWS = {
     "memorize": Flow("memorize", MEMORIZE_STEPS),
     "view": Flow("view", VIEW_STEPS, fixture={0: {MEMO_BYTES: 0x81},
@@ -631,6 +653,8 @@ FLOWS = {
     # part 50a (dqk-50a-use): Use an item and a scroll's list; the items are compared at each step
     "use": Flow("use", USE_STEPS, make=use_fixture, items=True),
     "scroll": Flow("scroll", SCROLL_STEPS, make=scroll_fixture, items=True),
+    # part 50b (dqk-50b-powers): the items' powers on and off; the items are compared at each step
+    "powers": Flow("powers", POWER_STEPS, make=power_fixture, items=True, seed=POWER_SEED),
 }
 
 
