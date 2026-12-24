@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "arena.h"
 #include "data.h"
 #include "dark_queen.h"
 #include "ecl.h"
@@ -17,6 +18,7 @@
 #include "queen_view.h"
 #include "rules.h"
 #include "rules_dark_queen_magic.h"
+#include "round.h"
 
 /* DS:27e9: the spell table, 0x16 bytes a spell by id; a spell's level is the byte at +2
  * (queen_spells.c's spell_level). */
@@ -539,4 +541,455 @@ void queen_camp_spell_text(cok_adventure *game, const uint8_t *c, const char *te
     queen_camp_text(game, 1, 0x14, cok_dark_queen_spell_names[spell - 1], 7);
     cok_dark_queen_speed_wait(game);
     queen_camp_clear_text(game);
+}
+
+/* ---- Part 47a: the camp's Fix (7070:2ad0, reached from encamp_menu's Fix; the statics below are fix_'s). ----
+ * The counts are the words of 2ad0's frame, kept in one array in the frame's order (bp-06 down to bp-20):
+ * cures walks it with a pointer that moves a word at a time (2638's [bp+1e], moved by 2). The need counts
+ * are what the members need cured; the others are what the party can do (the spells). All arithmetic is on
+ * 16-bit words, as the original's. */
+enum {
+    FIX_RESTORE,      /* bp-06: Restoration, cleric 7 (the cures' walk starts here) */
+    FIX_NEED_STONE,   /* bp-08: stoned members (status 7) without a readied 0x8c item */
+    FIX_STONE,        /* bp-0a: Stone to Flesh, mage 6 */
+    FIX_NEED_POISON,  /* bp-0c: members holding the poison 0x37 */
+    FIX_POISON,       /* bp-0e: Neutralize Poison, cleric 4 */
+    FIX_NEED_HEAL,    /* bp-10: members holding the mind 0x44 */
+    FIX_HEAL,         /* bp-12: Heal, cleric 6 */
+    FIX_NEED_SIGHT,   /* bp-14: members holding the blindness 0x21 (where not holding 0x44) */
+    FIX_SIGHT,        /* bp-16: Cure Blindness, cleric 3 */
+    FIX_NEED_CURSE,   /* bp-18: members holding Bestow Curse 0x24 */
+    FIX_CURSE,        /* bp-1a: Remove Curse, cleric 3 and mage 3 (first pass) or mage 4 (second) */
+    FIX_NEED_DEAD,    /* bp-1c: always 0: the dead (and the drained) are counted through moving pointers in the original */
+    FIX_RAISE,        /* bp-1e: Raise Dead, cleric 5 */
+    FIX_RESURRECT,    /* bp-20: Resurrection, cleric 6 (first pass) or cleric 7 (second) */
+    FIX_WORDS
+};
+
+/* The spells Fix counts (the spell ids, 1 to 0x8c) and the effects it reads (the ids; their holders). */
+enum {
+    FIX_SPELL_CURE_LIGHT = 0x03, FIX_SPELL_CURE_BLINDNESS = 0x25, FIX_SPELL_CURE_SERIOUS = 0x3a,
+    FIX_SPELL_CURE_CRITICAL = 0x47, FIX_SPELL_HEAL = 0x24, FIX_SPELL_NEUTRALIZE = 0x43,
+    FIX_SPELL_RAISE_DEAD = 0x4b, FIX_SPELL_REMOVE_CURSE_CLERIC = 0x2b,
+    FIX_SPELL_REMOVE_CURSE_MAGE = 0x59, FIX_SPELL_STONE_TO_FLESH = 0x71,
+    FIX_SPELL_RESURRECTION = 0x69, FIX_SPELL_RESTORATION = 0x66,
+    FIX_EFFECT_CURSE = 0x24,   /* Bestow Curse: Remove Curse's text and count */
+    FIX_EFFECT_MIND = 0x44,    /* the mind: Heal's */
+    FIX_EFFECT_BLIND = 0x21,   /* blindness */
+    FIX_EFFECT_POISON = 0x37,  /* the poison */
+    FIX_EFFECT_POISON_DEATH = 0x16,
+    FIX_EFFECT_POISON_DAMAGE = 0x0f,
+    FIX_STATUS_DEAD = 6,
+    FIX_STATUS_STONE = 7,
+    FIX_RACE_ABOVE = 1,        /* a raise needs a race word above this (the elves are 0 and 1) */
+    FIX_TEXT_ROW = 10,         /* the row of the cures' texts (cok_arena_say's) */
+    FIX_SPELL_CLERIC = 0, FIX_SPELL_DRUID = 1, FIX_SPELL_MAGE = 2, /* the rows of the spells a day */
+};
+
+/* The Fix's rests (DS:b7fb): true only around the two queen_rest calls below. */
+static bool fix_resting;
+
+bool queen_camp_fix_resting(void)
+{
+    return fix_resting;
+}
+
+/* 1f60: a member able to act (the status word 0). */
+static bool fix_able(const cok_rules *R, const cok_character *m)
+{
+    return cok_combat_field_word(R, m->record, COK_FIELD_STATUS) == 0;
+}
+
+/* The spells a day of class row (0 cleric, 1 druid, 2 mage) at level (+0x166 + row * 9 + level). */
+static unsigned fix_day(const cok_character_layout *L, const cok_character *m, unsigned row,
+                        unsigned level)
+{
+    return cok_field_u8_at2(L, m->record, COK_FIELD_SPELLS_A_DAY, row, level);
+}
+
+/* Whether the spell is known (+0x157: bit (spell - 1) % 8 of byte (spell - 1) / 8). */
+static bool fix_knows(const cok_character_layout *L, const cok_character *m, unsigned spell)
+{
+    size_t at = cok_field_offset(L, COK_FIELD_KNOWN_SPELL_BITS) + (spell - 1) / 8;
+    return (m->record[at] & (1u << ((spell - 1) % 8))) != 0;
+}
+
+/* A word count added to, the 16-bit wrap of the original. */
+static void fix_add(uint16_t *word, unsigned v)
+{
+    *word = (uint16_t)(*word + v);
+}
+
+/* 21ba: the hit points missing over every member, the dead too: the sum of most (+0x89) - hit points
+ * (+0x198), a word that wraps. */
+static uint16_t fix_missing(cok_adventure *game)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint16_t sum = 0;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        const cok_character *m = game->party.members[i];
+        int most = (int)cok_field_u8(L, m->record, COK_FIELD_MAX_HIT_POINTS);
+        int hp = (int)cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS);
+        fix_add(&sum, (unsigned)(most - hp));
+    }
+    return sum;
+}
+
+/* 1f81: each able member's memorisable spells: the pool (the estimate of the hit points
+ * the healing spells give) and the counts of the cures it can give. Each spell is the one it knows. */
+static void fix_memorisable(cok_adventure *game, uint16_t *w, uint16_t *pool)
+{
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        const cok_character *m = game->party.members[i];
+        if (!fix_able(R, m)) continue;
+        if (fix_knows(L, m, FIX_SPELL_CURE_LIGHT)) fix_add(pool, fix_day(L, m, FIX_SPELL_CLERIC, 1) * 9);
+        if (fix_knows(L, m, FIX_SPELL_CURE_SERIOUS)) fix_add(pool, fix_day(L, m, FIX_SPELL_CLERIC, 4) * 17);
+        if (fix_knows(L, m, FIX_SPELL_CURE_CRITICAL)) fix_add(pool, fix_day(L, m, FIX_SPELL_CLERIC, 5) * 27);
+        if (fix_knows(L, m, FIX_SPELL_HEAL)) {
+            fix_add(pool, fix_day(L, m, FIX_SPELL_CLERIC, 6) * 50);
+            fix_add(&w[FIX_HEAL], fix_day(L, m, FIX_SPELL_CLERIC, 6));
+        }
+        if (fix_knows(L, m, FIX_SPELL_NEUTRALIZE))
+            fix_add(&w[FIX_POISON], fix_day(L, m, FIX_SPELL_CLERIC, 4));
+        if (fix_knows(L, m, FIX_SPELL_RAISE_DEAD))
+            fix_add(&w[FIX_RAISE], fix_day(L, m, FIX_SPELL_CLERIC, 5));
+        if (fix_knows(L, m, FIX_SPELL_REMOVE_CURSE_CLERIC))
+            fix_add(&w[FIX_CURSE], fix_day(L, m, FIX_SPELL_CLERIC, 3));
+        /* 0x59 is Remove Curse as the mage has it: its count is the mage's level 3 (+0x17b, the original's). */
+        if (fix_knows(L, m, FIX_SPELL_REMOVE_CURSE_MAGE))
+            fix_add(&w[FIX_CURSE], fix_day(L, m, FIX_SPELL_MAGE, 3));
+        /* 0x71 is Stone to Flesh: the mage's level 6 (+0x17e). */
+        if (fix_knows(L, m, FIX_SPELL_STONE_TO_FLESH))
+            fix_add(&w[FIX_STONE], fix_day(L, m, FIX_SPELL_MAGE, 6));
+        if (fix_knows(L, m, FIX_SPELL_CURE_BLINDNESS))
+            fix_add(&w[FIX_SIGHT], fix_day(L, m, FIX_SPELL_CLERIC, 3));
+        /* 0x69 is Resurrection, a level 7 spell: the original counts the cleric's level 6 (+0x16c, a slip). */
+        if (fix_knows(L, m, FIX_SPELL_RESURRECTION))
+            fix_add(&w[FIX_RESURRECT], fix_day(L, m, FIX_SPELL_CLERIC, 6));
+    }
+}
+
+/* The end of 2202 (236b) and of 239c (256f): the minutes as the rest's hours, tens and units, with
+ * no carry into the days (the rest's own normalising does it when the time runs). */
+static void fix_set_time(cok_adventure *game, uint16_t minutes)
+{
+    uint16_t *t = game->rest;
+    t[3] = (uint16_t)(minutes / 60);
+    t[2] = (uint16_t)(minutes % 60 / 10);
+    t[1] = (uint16_t)(minutes % 10);
+}
+
+/* 2202: the first rest's time from the spells the members can memorise. dice (the spells of 1d8, 2d8+1, 3d8+3 and
+ * 4d8+3) is counted from each able member of wisdom above 3 (the cleric 1 and druid 2 for the first die, cleric
+ * 4, 5 and 6 for the others); the longest of their times is the rest's, shortened by pool / missing where the pool
+ * is over the missing (missing is not 0 here). Its study hours are not added. */
+static void fix_first_time(cok_adventure *game, uint16_t dice[4], uint16_t pool, uint16_t missing)
+{
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    for (unsigned k = 0; k < 4; ++k) dice[k] = 0;
+    uint16_t longest = 0;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        const cok_character *m = game->party.members[i];
+        if (!fix_able(R, m)) continue;
+        if (cok_field_u8_at(L, m->record, COK_FIELD_SCORE, COK_SCORE_WISDOM) <= 3) continue;
+        unsigned c1 = fix_day(L, m, FIX_SPELL_CLERIC, 1), d2 = fix_day(L, m, FIX_SPELL_DRUID, 2);
+        unsigned c4 = fix_day(L, m, FIX_SPELL_CLERIC, 4), c5 = fix_day(L, m, FIX_SPELL_CLERIC, 5);
+        unsigned c6 = fix_day(L, m, FIX_SPELL_CLERIC, 6);
+        fix_add(&dice[0], c1 + d2);
+        fix_add(&dice[1], c4);
+        fix_add(&dice[2], c5);
+        fix_add(&dice[3], c6);
+        uint16_t time = (uint16_t)(c1 * 15 + d2 * 30 + c4 * 60 + c5 * 75 + c6 * 90);
+        if (time > longest) longest = time;
+    }
+    if (missing < pool) longest = (uint16_t)(longest / (pool / missing));
+    fix_set_time(game, longest);
+}
+
+/* 2103: the spells' dice in order, one spell at a time: dice[0] of 1d8, dice[1] of 2d8 + 1, dice[2] of 3d8 + 3,
+ * dice[3] of 4d8 + 3. Each die is a draw; the total is added to the pool, which still holds the estimate. */
+static void fix_roll(cok_adventure *game, const uint16_t dice[4], uint16_t *pool)
+{
+    uint32_t *seed = &game->vm.seed;
+    for (unsigned n = 0; n < dice[0]; ++n) fix_add(pool, cok_dice(seed, 1, 8));
+    for (unsigned n = 0; n < dice[1]; ++n) fix_add(pool, cok_dice(seed, 2, 8) + 1u);
+    for (unsigned n = 0; n < dice[2]; ++n) fix_add(pool, cok_dice(seed, 3, 8) + 3u);
+    for (unsigned n = 0; n < dice[3]; ++n) fix_add(pool, cok_dice(seed, 4, 8) + 3u);
+}
+
+/* 259d: each member in order with the most (+0x89) above its hit points (+0x198): the amount, the most less the
+ * hit points or the pool, whichever is less, is healed; the pool is spent only where the heal did heal (the dead,
+ * the stoned and a holder of 0xd7 are not, and cost nothing). False where the run stopped. */
+static bool fix_heal(cok_adventure *game, uint16_t *pool)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        cok_character *m = game->party.members[i];
+        unsigned most = cok_field_u8(L, m->record, COK_FIELD_MAX_HIT_POINTS);
+        unsigned hp = cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS);
+        if (most <= hp) continue;
+        unsigned amount = most - hp;
+        if (amount > *pool) amount = *pool;
+        if (amount == 0) continue;
+        bool healed = false;
+        if (!cok_effects_heal(&game->effects, m, (uint8_t)amount, false, &healed))
+            return cok_adventure_effect_failed(game);
+        if (healed) *pool = (uint16_t)(*pool - amount);
+    }
+    return true;
+}
+
+/* 1e31: the need counts: the seven need words are 0, then each member counts what it needs cured: a stone with
+ * no readied 0x8c item (status 7), Bestow Curse (0x24), the poison (0x37), the mind (0x44) else the blindness
+ * (0x21). The original means to count the dead (status 6, race above 1) and the drained levels too, but moves its
+ * pointers instead (1e8c, 1ea0): both stay 0 here, and FIX_NEED_DEAD ends Restoration's walk as 0. */
+static void fix_needs(cok_adventure *game, uint16_t *w)
+{
+    const cok_rules *R = cok_game_rules(game);
+    w[FIX_NEED_STONE] = w[FIX_NEED_POISON] = w[FIX_NEED_HEAL] = w[FIX_NEED_SIGHT] = 0;
+    w[FIX_NEED_CURSE] = w[FIX_NEED_DEAD] = 0;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        const cok_character *m = game->party.members[i];
+        if (cok_combat_field_word(R, m->record, COK_FIELD_STATUS) == FIX_STATUS_STONE &&
+            !queen_readied_8c(m))
+            fix_add(&w[FIX_NEED_STONE], 1);
+        if (cok_character_find_effect(m, FIX_EFFECT_CURSE) != NULL) fix_add(&w[FIX_NEED_CURSE], 1);
+        if (cok_character_find_effect(m, FIX_EFFECT_POISON) != NULL) fix_add(&w[FIX_NEED_POISON], 1);
+        if (cok_character_find_effect(m, FIX_EFFECT_MIND) != NULL) {
+            fix_add(&w[FIX_NEED_HEAL], 1);
+        } else if (cok_character_find_effect(m, FIX_EFFECT_BLIND) != NULL) {
+            fix_add(&w[FIX_NEED_SIGHT], 1);
+        }
+    }
+}
+
+/* 239c: the second pass's counts, added to what the first left, for each able member (no test of what it knows):
+ * Restoration and Resurrection at cleric 7, Heal at cleric 6, Stone to Flesh at mage 6, Raise Dead at cleric 5,
+ * Neutralize at cleric 4, Remove Curse at mage 4 and cleric 3, Cure Blindness at cleric 3. Then the rest's time
+ * from the cures each need can take: the least of each count and its need, times the rest's spell time. Where
+ * Resurrection is none, Raise Dead is dropped (a slip of the original: 2510). */
+static void fix_second_time(cok_adventure *game, uint16_t *w)
+{
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        const cok_character *m = game->party.members[i];
+        if (!fix_able(R, m)) continue;
+        fix_add(&w[FIX_RESTORE], fix_day(L, m, FIX_SPELL_CLERIC, 7));
+        fix_add(&w[FIX_RESURRECT], fix_day(L, m, FIX_SPELL_CLERIC, 7));
+        fix_add(&w[FIX_HEAL], fix_day(L, m, FIX_SPELL_CLERIC, 6));
+        fix_add(&w[FIX_STONE], fix_day(L, m, FIX_SPELL_MAGE, 6));
+        fix_add(&w[FIX_RAISE], fix_day(L, m, FIX_SPELL_CLERIC, 5));
+        fix_add(&w[FIX_POISON], fix_day(L, m, FIX_SPELL_CLERIC, 4));
+        fix_add(&w[FIX_CURSE], fix_day(L, m, FIX_SPELL_MAGE, 4) + fix_day(L, m, FIX_SPELL_CLERIC, 3));
+        fix_add(&w[FIX_SIGHT], fix_day(L, m, FIX_SPELL_CLERIC, 3));
+    }
+    uint16_t heal = w[FIX_HEAL] < w[FIX_NEED_HEAL] ? w[FIX_HEAL] : w[FIX_NEED_HEAL];
+    uint16_t stone = w[FIX_STONE] < w[FIX_NEED_STONE] ? w[FIX_STONE] : w[FIX_NEED_STONE];
+    uint16_t poison = w[FIX_POISON] < w[FIX_NEED_POISON] ? w[FIX_POISON] : w[FIX_NEED_POISON];
+    uint16_t sight = w[FIX_SIGHT] < w[FIX_NEED_SIGHT] ? w[FIX_SIGHT] : w[FIX_NEED_SIGHT];
+    uint16_t curse = w[FIX_CURSE] < w[FIX_NEED_CURSE] ? w[FIX_CURSE] : w[FIX_NEED_CURSE];
+    uint16_t time = (uint16_t)(heal * 90 + stone * 90 + poison * 60 + sight * 45 + curse * 45);
+    if (w[FIX_RESURRECT] == 0) w[FIX_RAISE] = 0;
+    fix_set_time(game, time);
+}
+
+/* 7070:1dd9, the drained levels: the sum over the seven classes of the undrained level less the level,
+ * where that is above 0; a byte. */
+static unsigned fix_drained(const cok_character_layout *L, const cok_character *m)
+{
+    uint8_t total = 0;
+    for (size_t k = 0; k < 7; ++k) {
+        unsigned undrained = cok_field_u8_at(L, m->record, COK_FIELD_UNDRAINED_LEVEL, k);
+        unsigned level = cok_field_u8_at(L, m->record, COK_FIELD_CLASS_LEVEL, k);
+        if (undrained > level) total = (uint8_t)(total + (undrained - level));
+    }
+    return total;
+}
+
+/* The count at the walk's pointer p. The walk never leaves the counts: in the first pass FIX_RESTORE is 0 (nothing
+ * adds to it before 239c), and in the second it stops at FIX_NEED_DEAD (bp-1c), which 1e31 zeroes and nothing raises.
+ * The test of FIX_WORDS is only a guard. */
+static uint16_t fix_count(const uint16_t *w, unsigned p)
+{
+    return p < FIX_WORDS ? w[p] : 0;
+}
+
+/* Remove a spell's effect from c, with no handler run beyond the effect's own (148f:017d). */
+static bool fix_remove(cok_adventure *game, cok_character *c, uint8_t id)
+{
+    return cok_effects_remove(&game->effects, c, NULL, id) || cok_adventure_effect_failed(game);
+}
+
+/* 28cf-29e9, raised: the constitution one less (the base is kept) where above 0; then, with the constitution at 14
+ * or more, the most (+0x89) drops by the loss (the most over the base, +0xc0) divided by the share the classes take
+ * of the constitution: 2 * level at the constitution above 15 for the cleric, mage and thief, level for the others,
+ * and (constitution - 14) * level for the fighter-types (levels 1 to 4). With no share the whole loss goes. The
+ * most drops only where the constitution is under 17 or a fighter-type level 2 or 3 is held (the test the original
+ * ends with, level[2] > +0x92, is 0 there and never decides). */
+static void fix_raised(const cok_character_layout *L, cok_character *m)
+{
+    uint8_t *r = m->record;
+    unsigned con = cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION);
+    if (con > 0) {
+        --con;
+        cok_field_set8_at(L, r, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION, (uint8_t)con);
+    }
+    unsigned most = cok_field_u8(L, r, COK_FIELD_MAX_HIT_POINTS);
+    unsigned base = cok_field_u8(L, r, COK_FIELD_BASE_HIT_POINTS);
+    unsigned loss = most > base ? most - base : 0;
+    if (con < 14) return;
+    uint8_t share = 0;
+    for (unsigned k = 0; k < 7; ++k) {
+        unsigned level = cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, k);
+        if (level == 0) continue;
+        if (k >= 1 && k <= 4) share = (uint8_t)(share + (uint8_t)((con - 14) * level));
+        else share = (uint8_t)(share + (con > 15 ? 2 * level : level));
+    }
+    if (share > 0) loss = loss / share;
+    unsigned level2 = cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, 2);
+    unsigned level3 = cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, 3);
+    if (con < 17 || level2 > 0 || level3 > 0)
+        cok_field_set8(L, r, COK_FIELD_MAX_HIT_POINTS, (uint8_t)(most - loss));
+}
+
+/* 7070:2638, the cures with the counts w, for each member in party order: the drained levels back by the
+ * Restoration walk (queen_spell_dispatch 0x66 each, the pointer moves a count on); Heal (the mind 0x44 and
+ * the blindness 0x21 gone, the stats recomputed); Stone to Flesh; the poison (detoxified); Raise Dead and
+ * Resurrection (a dead holder of race above 1); Remove Curse (0x24 kept); and sight, for the selected member,
+ * where the member was not healed. False where the run stopped. */
+static bool fix_cures(cok_adventure *game, uint16_t *w)
+{
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    unsigned p = FIX_RESTORE;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        cok_character *m = game->party.members[i];
+        uint8_t *c = m->record;
+        bool healed = false;
+        /* 266a: the pointer moves; the count stays. */
+        while (fix_drained(L, m) > 0 && fix_count(w, p) > 0) {
+            game->spell_targets[1] = m;
+            game->effects.rolls.spell = FIX_SPELL_RESTORATION;
+            if (!queen_spell_dispatch(game, FIX_SPELL_RESTORATION)) return false;
+            ++p;
+        }
+        if (w[FIX_HEAL] > 0 && cok_character_find_effect(m, FIX_EFFECT_MIND) != NULL) {
+            if (!fix_remove(game, m, FIX_EFFECT_MIND)) return false;
+            if (cok_character_find_effect(m, FIX_EFFECT_BLIND) != NULL &&
+                !fix_remove(game, m, FIX_EFFECT_BLIND))
+                return false;
+            healed = true;
+            if (!cok_arena_say(game, m, "is healed", FIX_TEXT_ROW, true)) return false;
+            --w[FIX_HEAL];
+            /* 148f:1dfc for stats 1 and 2 (intelligence, wisdom), as the original recomputes them. */
+            if (!cok_effects_ability(&game->effects, m, COK_SCORE_INTELLIGENCE)) return cok_adventure_effect_failed(game);
+            if (!cok_effects_ability(&game->effects, m, COK_SCORE_WISDOM)) return cok_adventure_effect_failed(game);
+        }
+        if (w[FIX_STONE] > 0 && cok_combat_field_word(R, c, COK_FIELD_STATUS) == FIX_STATUS_STONE &&
+            !queen_readied_8c(m)) {
+            cok_combat_set_field_word(R, c, COK_FIELD_STATUS, 0);
+            cok_field_set8(L, c, COK_FIELD_ACTIVE, 1);
+            cok_field_set8(L, c, COK_FIELD_HIT_POINTS, 1);
+            if (!cok_arena_say(game, m, "is changed back to flesh", FIX_TEXT_ROW, true)) return false;
+            --w[FIX_STONE];
+        }
+        if (w[FIX_POISON] > 0 && cok_character_find_effect(m, FIX_EFFECT_POISON) != NULL) {
+            if (cok_field_u8(L, c, COK_FIELD_HIT_POINTS) == 0) cok_field_set8(L, c, COK_FIELD_HIT_POINTS, 1);
+            /* The curing flag is set while the three are removed; 0x16's own routine clears it in the middle
+             * (the original's, not set again). */
+            game->effects.rolls.curing = 1;
+            if (!fix_remove(game, m, FIX_EFFECT_POISON) || !fix_remove(game, m, FIX_EFFECT_POISON_DEATH) ||
+                !fix_remove(game, m, FIX_EFFECT_POISON_DAMAGE))
+                return false;
+            game->effects.rolls.curing = 0;
+            cok_field_set8(L, c, COK_FIELD_ACTIVE, 1);
+            cok_combat_set_field_word(R, c, COK_FIELD_STATUS, 0);
+            if (!cok_arena_say(game, m, "is detoxified", FIX_TEXT_ROW, true)) return false;
+            --w[FIX_POISON];
+        }
+        if ((w[FIX_RAISE] > 0 || w[FIX_RESURRECT] > 0) &&
+            cok_combat_field_word(R, c, COK_FIELD_STATUS) == FIX_STATUS_DEAD &&
+            (int16_t)cok_combat_field_word(R, c, COK_FIELD_RACE) > FIX_RACE_ABOVE) {
+            game->effects.rolls.curing = 1;
+            if (!fix_remove(game, m, FIX_EFFECT_POISON)) return false;
+            game->effects.rolls.curing = 0;
+            cok_field_set8(L, c, COK_FIELD_HIT_POINTS, 1);
+            cok_combat_set_field_word(R, c, COK_FIELD_STATUS, 0);
+            cok_field_set8(L, c, COK_FIELD_ACTIVE, 1);
+            if (w[FIX_RESURRECT] > 0) {
+                w[FIX_RAISE] = 0;
+                if (!cok_arena_say(game, m, "has been resurrected", FIX_TEXT_ROW, true)) return false;
+                --w[FIX_RESURRECT];
+            } else {
+                fix_raised(L, m);
+                if (!cok_arena_say(game, m, "has been raised from the dead", FIX_TEXT_ROW, true)) return false;
+                --w[FIX_RAISE];
+            }
+        }
+        if (w[FIX_CURSE] > 0 && cok_character_find_effect(m, FIX_EFFECT_CURSE) != NULL) {
+            /* 13ef, Remove Curse's own routine, called straight (not through 849a:21b5): the rolls' spell stays. */
+            game->spell_targets[1] = m;
+            if (!queen_band_c_handler(FIX_SPELL_REMOVE_CURSE_CLERIC)(game)) return false;
+            if (!cok_arena_say(game, m, "is relieved of a curse", FIX_TEXT_ROW, true)) return false;
+            --w[FIX_CURSE];
+        }
+        if (!healed && w[FIX_SIGHT] > 0 && cok_character_find_effect(m, FIX_EFFECT_BLIND) != NULL) {
+            /* The sight is given to the selected member (DS:ad67), not to m: the test is m's. */
+            cok_character *s = cok_adventure_selected(game);
+            if (s == NULL) {
+                cok_adventure_fail(game, COK_ECL_UNDEFINED,
+                                   "the selected member is read through NULL (dqk 7070:2a92)");
+                return false;
+            }
+            if (!fix_remove(game, s, FIX_EFFECT_BLIND)) return false;
+            if (!cok_arena_say(game, s, "regains sight", FIX_TEXT_ROW, true)) return false;
+        }
+    }
+    return true;
+}
+
+/* 7070:2ad0 (Fix): the first rest, then the cures and the healing, then the second rest (after the needs and the
+ * second pass's counts) with its cures again. Nothing is done where var 2 is set or no hit points are missing.
+ * Each rest is queen_rest without learning, with fix_resting set around it; an interrupted rest returns with the
+ * game's rest as it stands (nothing cured after it). A finished pass puts the rest back as it was. */
+bool queen_camp_fix(cok_adventure *game, bool *interrupted)
+{
+    *interrupted = false;
+    if (cok_ecl_load_var(&game->vm, 2) != 0) return true;
+    uint16_t missing = fix_missing(game);
+    if (missing == 0) return true;
+    uint16_t w[FIX_WORDS] = {0};
+    uint16_t pool = 0;
+    uint16_t dice[4];
+    uint16_t saved[7];
+    fix_memorisable(game, w, &pool);
+    memcpy(saved, game->rest, sizeof saved);
+    fix_first_time(game, dice, pool, missing);
+    fix_resting = true;
+    bool ok = queen_rest(game, false, interrupted, false);
+    fix_resting = false;
+    if (!ok) return false;
+    if (*interrupted) return true;
+    fix_roll(game, dice, &pool);
+    if (!fix_cures(game, w)) return false;
+    if (!fix_heal(game, &pool)) return false;
+    queen_camp_party_list(game);
+    queen_status_line(game);
+    memcpy(game->rest, saved, sizeof saved);
+    fix_needs(game, w);
+    fix_second_time(game, w);
+    fix_resting = true;
+    ok = queen_rest(game, false, interrupted, false);
+    fix_resting = false;
+    if (!ok) return false;
+    if (*interrupted) return true;
+    if (!fix_cures(game, w)) return false;
+    queen_camp_party_list(game);
+    queen_status_line(game);
+    memcpy(game->rest, saved, sizeof saved);
+    return true;
 }

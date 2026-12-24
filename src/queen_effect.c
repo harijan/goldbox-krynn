@@ -11,6 +11,7 @@
 #include "items.h"
 #include "party.h"
 #include "queen_items.h"
+#include "queen_camp.h"
 #include "queen_levels.h"
 #include "round.h"
 
@@ -2479,8 +2480,8 @@ static bool greenfire_touch(cok_adventure *game, cok_character *c)
  * through cok_effects_remove; 0xc9 adds it, and it re-adds itself). A holder of status 4 or 5 becomes 6 first. At 0 hit
  * points, or at or above its maximum (+0x89, unsigned), nothing more: no burn, no re-add. The minutes are 1 in a battle
  * (vm.mode 5), else 10. A cure in progress (rolls.curing, DS:b184): nothing, no re-add. The original skips the
- * burn, not the re-add, while DS:b7fb is set (44b4: around Fix's rests, 7070:2b88 and 2cc0): that is part 47's, not modelled;
- * it is 0 everywhere else, the camp's own rests too. The burn: the damage type fire (DS:bebd 1), 1d8 counted (148f:199e) as damage of
+ * burn, not the re-add, while DS:b7fb is set (44b4: around Fix's rests, 7070:2b88 and 2cc0, part 47a: queen_camp_fix
+ * sets it, queen_camp_fix_resting reads it); it is 0 everywhere else, the camp's own rests too. The burn: the damage type fire (DS:bebd 1), 1d8 counted (148f:199e) as damage of
  * kind 0, not saved (148f:2214). With damage left and status not 3: a holder at 0 hit points gets status 6 where it is 4
  * or 5, and says "is engulfed by green fire!" in a battle (row 10, waited), else is killed with it (148f:00d4, status 6);
  * one with hit points says "is turning to green fire!". Then, with hit points, the re-add (again, 78e4:00bf: value 0xff,
@@ -2495,23 +2496,26 @@ static bool greenfire_burn(cok_adventure *game, cok_character *c)
     if (hp == 0 || hp >= cok_field_u8(L, c->record, COK_FIELD_MAX_HIT_POINTS)) return true;
     uint16_t minutes = game->vm.mode == 5 ? 1 : 10;
     if (r->curing != 0) return true;
-    r->damage_type = 1;
-    uint8_t total = cok_dice_count(&game->vm.seed, 1, 8, &r->dice);
-    if (!queen_cast_damage(game, c, total, 0, false)) return false;
-    status = cok_field_u8(L, c->record, COK_FIELD_STATUS);
-    if (r->amount16 != 0 && status != 3) {
-        if (cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) == 0) {
-            if (status == 4 || status == 5) cok_field_set8(L, c->record, COK_FIELD_STATUS, 6);
-            if (game->vm.mode == 5) {
-                if (!cok_arena_say(game, c, "is engulfed by green fire!", 10, true)) return false;
-            } else if (!cok_combat_kill(game, c, 6, "is engulfed by green fire!")) {
+    /* Fix's rests (part 47a): no burn, no damage type, no die and no text; the re-add below runs as it does. */
+    if (!queen_camp_fix_resting()) {
+        r->damage_type = 1;
+        uint8_t total = cok_dice_count(&game->vm.seed, 1, 8, &r->dice);
+        if (!queen_cast_damage(game, c, total, 0, false)) return false;
+        status = cok_field_u8(L, c->record, COK_FIELD_STATUS);
+        if (r->amount16 != 0 && status != 3) {
+            if (cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) == 0) {
+                if (status == 4 || status == 5) cok_field_set8(L, c->record, COK_FIELD_STATUS, 6);
+                if (game->vm.mode == 5) {
+                    if (!cok_arena_say(game, c, "is engulfed by green fire!", 10, true)) return false;
+                } else if (!cok_combat_kill(game, c, 6, "is engulfed by green fire!")) {
+                    return false;
+                }
+            } else if (!cok_arena_say(game, c, "is turning to green fire!", 10, true)) {
                 return false;
             }
-        } else if (!cok_arena_say(game, c, "is turning to green fire!", 10, true)) {
-            return false;
         }
+        if (cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) == 0) return true;
     }
-    if (cok_field_u8(L, c->record, COK_FIELD_HIT_POINTS) == 0) return true;
     bool added;
     return again(game, c, 0xc4, 0xff, minutes, &added);
 }

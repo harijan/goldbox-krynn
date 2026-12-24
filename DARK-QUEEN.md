@@ -448,14 +448,36 @@ menu, Alt, Order and the commands stop today.
   (these handlers, once the question is ported); Neutralize Poison (`7825:0394`) is its own copy of
   the cure with no text at the end; Repair (`7825:08fa`) needs 0x69 and 0x66
   and more of its own. Stone to Flesh (`0524`) shares nothing with them. Fix
-  (`7070:2664`) and Repair (`7825:0a18`, `0a7d`) also dispatch 0x69 and 0x66.
-- **Fix** (`7070:2ad0`, part 47) is not in these parts: about 4.5 KB, using
-  45a's rest without its menu.
+  (`7070:2664`, part 47) dispatches 0x66 only, Repair (`7825:0a18`, `0a7d`) 0x69 and 0x66.
+- **Fix** (`7070:2ad0`) is part 47's, below.
 - **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
   contents; a bundle's contents stop Scribe, the marks forgotten and the scroll lists at `7070:0e63`, `0218` and
   `849a:0a4a`, part 46b), a combat-only item used in camp.
 
 The full notes and the briefs are in `.claude/scope/dqk-45-46/`.
+
+### Step 4's camp: part 47
+
+Fix, scoped in December 2026 from the disassembly and thirteen DOSBox-X runs of the
+original, all as read. It uses none of the memorised spells: it counts what the
+members could memorise in a day for the cures they know, rests about that long,
+rolls the spells and cures and heals, then rests again for the cures still needed
+and cures once more. All it calls is ported.
+
+| Sub-part, branch | Routines and stops | Bytes | Flow's fixture |
+| --- | --- | --- | --- |
+| 47a `dqk-47a-fix`: Fix (done 2026-12-24: repo tests pass; flows `dqk_rest`'s `fix`, `fixlevels`, `fixbroken` and `fixlate` agree) | stop `7070:2ad0`; `7070:1dd9 1e31 1f60 1f81 2103 21ba 2202 239c 259d 2638`; `78e4:44b4` (the green fire does not burn in Fix's rests, DS:b7fb) | 3.9 KB, about 250 lines | `dqk_rest`: `fix`, `fixlevels` (dead, stoned, blind, poisoned, drained members, spells a day written into the records), `fixbroken`, `fixlate` (either rest interrupted: eclplay's `--seed 3` and `16`) |
+
+- **Ported as they are, the original's slips** (measured): one Restoration a day can give
+  back several levels (`266a` lowers the pointer, not the count); Cure Blindness cures the
+  selected member, not the blind one (`2a8a`); a holder of 0x24 "is relieved of a curse"
+  and keeps it. Read: the dead and the drained are never counted for the second rest's time
+  (`1e8c`, `1ea0`).
+- **Stays a stop**: Restoration's undefined cases (part 46d), and "regains sight" with no
+  member selected.
+- Repair (`7825:08fa`) shares none of Fix's routines, only the handlers.
+
+The notes and the brief are in `.claude/scope/dqk-47/`.
 
 ## Size
 

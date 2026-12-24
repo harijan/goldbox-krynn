@@ -48,9 +48,19 @@ void queen_camp_moons(cok_adventure *game);
  * ("Your repose is suddenly interrupted!") ended the rest. */
 bool queen_camp_rest(cok_adventure *game, bool *interrupted);
 
+/* queen_camp.c (part 47a): the camp's Fix (7070:2ad0): the cures the able members could
+ * memorise in a day are counted (not what they have memorised), then the first pass's rest, its
+ * cures and the healing, then the second pass's rest and its cures. True where the run went on;
+ * *interrupted is set where an encounter ended one of its rests (the menu ends, as for Rest).
+ * Encamp's menu calls it for "Fix". */
+bool queen_camp_fix(cok_adventure *game, bool *interrupted);
+/* DS:b7fb: true only while one of Fix's two rests runs (queen_camp_fix); queen_effect.c's green fire
+ * then skips its burn (7070:2b88, 2cc0 around them). */
+bool queen_camp_fix_resting(void);
+
 /* 1396:0d7d: the rest itself, interactive (the camp's, with its menu and questions) or not. learn is
  * whether the members learn the spells they have marked (45b: 1396:0c2c, 0cda, 089b, 0995); Fix's rests
- * (7070:2b88, 2cc0, part 47) do not. True where the run went on; *interrupted is set where the rest was
+ * (7070:2b88, 2cc0, part 47a) do not. True where the run went on; *interrupted is set where the rest was
  * interrupted. resting (DS:af40) is set while it runs and cleared on every way out. */
 bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted, bool learn);
 

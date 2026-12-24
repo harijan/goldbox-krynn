@@ -6391,6 +6391,917 @@ static void test_camp_spell_text(void)
 }
 
 
+/* Part 47a: the camp's Fix (queen_camp.c's queen_camp_fix, 7070:2ad0), in the rest's harness. CINDER is the party's
+ * first member (rest_open); the others are clones of her record (fix_second). fix_member sets a member's state: active,
+ * status 0, hit points and most (the base most too), the scores (wisdom 9, constitution 14), the class levels with no
+ * drain, the spells a day and the known spells and the memorised ones cleared, no effects (menu_open made a new game). */
+static void fix_member(cok_character *m, unsigned hp, unsigned most)
+{
+    const cok_character_layout *L = R->character;
+    uint8_t *r = m->record;
+    cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
+    cok_combat_set_field_word(R, r, COK_FIELD_STATUS, 0);
+    cok_combat_set_field_word(R, r, COK_FIELD_RACE, 0);
+    cok_field_set8(L, r, COK_FIELD_MAX_HIT_POINTS, (uint8_t)most);
+    cok_field_set8(L, r, COK_FIELD_BASE_HIT_POINTS, (uint8_t)most);
+    cok_field_set8(L, r, COK_FIELD_HIT_POINTS, (uint8_t)hp);
+    cok_field_set8_at(L, r, COK_FIELD_SCORE, COK_SCORE_WISDOM, 9);
+    cok_field_set8_at(L, r, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION, 14);
+    cok_field_set8_at(L, r, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION, 14);
+    for (size_t k = 0; k < 7; ++k) {
+        cok_field_set8_at(L, r, COK_FIELD_CLASS_LEVEL, k, 0);
+        cok_field_set8_at(L, r, COK_FIELD_UNDRAINED_LEVEL, k, 0);
+    }
+    memset(r + 0x166, 0, 0x24);
+    memset(r + 0x157, 0, 0x10);
+    memset(r + 0xce, 0, 0x89);
+    m->item_count = 0;
+}
+
+static cok_character *fix_second(void)
+{
+    cok_character *second = calloc(1, sizeof *second);
+    CHECK(second != NULL);
+    memcpy(second->record, menu_c->record, sizeof second->record);
+    second->combat = NULL;
+    CHECK(cok_party_add(&menu_game.party, R, second));
+    return second;
+}
+
+static void fix_spell_day(cok_character *m, unsigned row, unsigned level, unsigned n)
+{
+    cok_field_set8_at2(R->character, m->record, COK_FIELD_SPELLS_A_DAY, row, level, (uint8_t)n);
+}
+
+static void fix_know_spell(cok_character *m, unsigned spell)
+{
+    size_t at = cok_field_offset(R->character, COK_FIELD_KNOWN_SPELL_BITS) + (spell - 1) / 8;
+    m->record[at] |= (uint8_t)(1u << ((spell - 1) % 8));
+}
+
+static void fix_level(cok_character *m, unsigned k, unsigned level)
+{
+    cok_field_set8_at(R->character, m->record, COK_FIELD_CLASS_LEVEL, k, (uint8_t)level);
+    cok_field_set8_at(R->character, m->record, COK_FIELD_UNDRAINED_LEVEL, k, (uint8_t)level);
+}
+
+static bool fix_holds(cok_character *m, uint8_t id)
+{
+    return cok_character_find_effect(m, id) != NULL;
+}
+
+static unsigned fix_hp(cok_character *m)
+{
+    return cok_field_u8(R->character, m->record, COK_FIELD_HIT_POINTS);
+}
+
+static unsigned fix_con(cok_character *m)
+{
+    return cok_field_u8_at(R->character, m->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION);
+}
+
+/* Fix as the camp runs it (no interruption expected): true where it went on and was not interrupted. */
+static bool fix_run(void)
+{
+    bool interrupted = true;
+    bool ok = queen_camp_fix(&menu_game, &interrupted);
+    CHECK(!queen_camp_fix_resting() && !menu_game.resting);
+    return ok && !interrupted;
+}
+
+/* Nothing to do: var 2 set (no draw, no rest), or no hit points missing (no draw, no rest). */
+static void test_fix_nothing(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's nothing not checked");
+        return;
+    }
+    rest_open();
+    fix_member(menu_c, 0, 20);
+    fix_spell_day(menu_c, 0, 1, 2);
+    menu_game.rest[1] = 10;
+    uint32_t seed = menu_game.vm.seed;
+    cok_ecl_store(&menu_game.vm, 2, 1);
+    CHECK(fix_run());
+    CHECK(menu_game.vm.seed == seed && menu_game.rest[1] == 10 && menu_game.heal_ticks == 0);
+    cok_ecl_store(&menu_game.vm, 2, 0);
+    fix_member(menu_c, 20, 20);
+    CHECK(fix_run());
+    CHECK(menu_game.vm.seed == seed && menu_game.rest[1] == 10 && menu_game.heal_ticks == 0);
+    menu_close();
+}
+
+/* The first rest's minutes: two cleric 1 spells a day are 30 minutes (6 ticks of five); knowing Cure Light Wounds
+ * (9 a day to the pool) shortens them by pool / missing (6 missing, pool 18: 30 / 3 = 10 minutes); the pool under
+ * the missing does not; wisdom 3 is left out, 4 in; a member of status 4 is left out. */
+static void test_fix_minutes(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's first rest not checked");
+        return;
+    }
+    rest_open();
+    fix_member(menu_c, 0, 40);
+    fix_spell_day(menu_c, 0, 1, 2);
+    CHECK(fix_run() && menu_game.heal_ticks == 6);
+
+    rest_open();
+    fix_member(menu_c, 34, 40);
+    fix_spell_day(menu_c, 0, 1, 2);
+    fix_know_spell(menu_c, 0x03);
+    CHECK(fix_run() && menu_game.heal_ticks == 2 && fix_hp(menu_c) == 40);
+
+    rest_open();
+    fix_member(menu_c, 10, 40);
+    fix_spell_day(menu_c, 0, 1, 2);
+    fix_know_spell(menu_c, 0x03);
+    CHECK(fix_run() && menu_game.heal_ticks == 6);
+
+    rest_open();
+    fix_member(menu_c, 0, 40);
+    fix_spell_day(menu_c, 0, 1, 2);
+    cok_field_set8_at(R->character, menu_c->record, COK_FIELD_SCORE, COK_SCORE_WISDOM, 3);
+    CHECK(fix_run() && menu_game.heal_ticks == 0);
+    cok_field_set8_at(R->character, menu_c->record, COK_FIELD_SCORE, COK_SCORE_WISDOM, 4);
+    CHECK(fix_run() && menu_game.heal_ticks == 6);
+
+    rest_open();
+    fix_member(menu_c, 0, 40);
+    fix_spell_day(menu_c, 0, 1, 2);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_STATUS, 4);
+    CHECK(fix_run() && menu_game.heal_ticks == 0);
+    menu_close();
+}
+
+/* The dice and the pool: CINDER knows Cure Light Wounds (2 a day of cleric 1: 18) and Cure Serious (1 of cleric 4: 17),
+ * so the pool is 35 and the rolls are two 1d8 (cleric 1 and druid 2) and one 2d8 + 1 (cleric 4). Her hit points are
+ * healed by the pool (none is missing beyond it): the draws are counted from the seed. */
+static void test_fix_dice_pool(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's dice and pool not checked");
+        return;
+    }
+    rest_open();
+    fix_member(menu_c, 0, 255);
+    fix_spell_day(menu_c, 0, 1, 2);
+    fix_know_spell(menu_c, 0x03);
+    fix_spell_day(menu_c, 0, 4, 1);
+    fix_know_spell(menu_c, 0x3a);
+    uint32_t want = menu_game.vm.seed;
+    unsigned a = cok_dice(&want, 1, 8), b = cok_dice(&want, 1, 8), c = cok_dice(&want, 2, 8) + 1;
+    unsigned pool = 35 + a + b + c;
+    CHECK(fix_run());
+    CHECK(menu_game.vm.seed == want);
+    CHECK(fix_hp(menu_c) == pool);
+    menu_close();
+
+    /* The pool short and shared: CINDER (most 20) takes 20, the dead and the 0xd7 holder take nothing, the next
+     * member takes what is left. */
+    rest_open();
+    cok_character *dead = fix_second();
+    cok_character *guarded = fix_second();
+    cok_character *last = fix_second();
+    fix_member(menu_c, 0, 20);
+    fix_spell_day(menu_c, 0, 1, 2);
+    fix_know_spell(menu_c, 0x03);
+    fix_member(dead, 0, 40);
+    cok_combat_set_field_word(R, dead->record, COK_FIELD_STATUS, 6);
+    fix_member(guarded, 0, 40);
+    CHECK(queen_add_raw(&menu_game, guarded, 0xd7, 5000, 0, true));
+    fix_member(last, 0, 40);
+    want = menu_game.vm.seed;
+    a = cok_dice(&want, 1, 8);
+    b = cok_dice(&want, 1, 8);
+    pool = 18 + a + b;
+    CHECK(fix_run());
+    CHECK(fix_hp(menu_c) == 20 && fix_hp(dead) == 0 && fix_hp(guarded) == 0);
+    CHECK(fix_hp(last) == pool - 20);
+    menu_close();
+}
+
+/* Heal (the mind 0x44): a Heal that is known to a cleric 6 (the pool and the count 1): the mind and the blindness go,
+ * and the hit points are healed by the pool. Without the spell the mind stays. */
+static void test_fix_heal(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's Heal not checked");
+        return;
+    }
+    rest_open();
+    fix_member(menu_c, 0, 20);
+    fix_spell_day(menu_c, 0, 6, 1);
+    fix_know_spell(menu_c, 0x24);
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x44, 5000, 8, true));
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x21, 5000, 8, true));
+    CHECK(fix_run());
+    CHECK(!fix_holds(menu_c, 0x44) && !fix_holds(menu_c, 0x21));
+    CHECK(fix_hp(menu_c) == 20);
+    menu_close();
+
+    /* Without a cleric 6 slot nothing counts for the mind: the second pass needs the slot too (Heal's count is not
+     * tested against what is known). */
+    rest_open();
+    fix_member(menu_c, 0, 20);
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x44, 5000, 8, true));
+    CHECK(fix_run());
+    CHECK(fix_holds(menu_c, 0x44) && fix_hp(menu_c) == 0);
+    menu_close();
+}
+
+/* Stone to Flesh: a stoned CINDER (status 7) is cured by a healer's mage 6 spell known: the status 0, the hit points 1,
+ * active. Its rest is the second one (90 minutes for the one stone: 18 ticks, nothing in the first). A readied 0x8c item
+ * keeps her stone and her rest out (no need). */
+static void test_fix_stone(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's stone not checked");
+        return;
+    }
+    /* The healer's mage 6 slot but no Stone to Flesh known: no first-pass cure, so the stone is the second pass's need
+     * (90 minutes: 18 ticks) and is cured there. */
+    rest_open();
+    cok_character *healer = fix_second();
+    fix_member(menu_c, 5, 20);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_STATUS, 7);
+    fix_member(healer, 20, 20);
+    fix_spell_day(healer, 2, 6, 1);
+    CHECK(fix_run());
+    CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 0);
+    CHECK(fix_hp(menu_c) == 1 && cok_field_u8(R->character, menu_c->record, COK_FIELD_ACTIVE) == 1);
+    CHECK(menu_game.heal_ticks == 18);
+    menu_close();
+
+    /* Known: cured in the first pass, so the second pass needs nothing and its rest is none. */
+    rest_open();
+    healer = fix_second();
+    fix_member(menu_c, 5, 20);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_STATUS, 7);
+    fix_member(healer, 20, 20);
+    fix_spell_day(healer, 2, 6, 1);
+    fix_know_spell(healer, 0x71);
+    CHECK(fix_run());
+    CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 0 && fix_hp(menu_c) == 1);
+    CHECK(menu_game.heal_ticks == 0);
+    menu_close();
+
+    rest_open();
+    healer = fix_second();
+    fix_member(menu_c, 5, 20);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_STATUS, 7);
+    fix_member(healer, 20, 20);
+    fix_spell_day(healer, 2, 6, 1);
+    fix_know_spell(healer, 0x71);
+    menu_c->item_count = 1;
+    menu_c->items[0][0x37] = 0x8c;
+    menu_c->items[0][0x32] = 1;
+    CHECK(fix_run());
+    CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 7 && fix_hp(menu_c) == 5);
+    CHECK(menu_game.heal_ticks == 0);
+    menu_c->item_count = 0;
+    menu_close();
+
+    rest_open();
+    fix_member(menu_c, 5, 20);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_STATUS, 7);
+    CHECK(fix_run());
+    CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 7);
+    menu_close();
+}
+
+/* Neutralize, Raise Dead and Resurrection (the dead are CINDER, a holder of race 2 unless a case says otherwise; the
+ * healer is the second member, whose spells the counts take). Poisoned: detoxified, the hit points 1; a dead poisoned
+ * one is detoxified and not raised (status 0). Dead: race 2 raised, race 0 and 1 left dead. Resurrection: the hit points
+ * 1, the constitution kept. Two dead with one of each spell: the first resurrected, the second left (the raise dropped). */
+static void fix_raise_case(unsigned race, bool poison, bool raise_spell, bool resurrect_spell)
+{
+    rest_open();
+    cok_character *healer = fix_second();
+    /* Most 1: the hit points the cure gives (1) are all there is, so the rolls the healer's slots make heal nothing. */
+    fix_member(menu_c, 0, 1);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_STATUS, 6);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_RACE, race);
+    fix_member(healer, 20, 20);
+    if (poison) {
+        CHECK(queen_add_raw(&menu_game, menu_c, 0x37, 5000, 0xff, true));
+        fix_spell_day(healer, 0, 4, 1);
+        fix_know_spell(healer, 0x43);
+    }
+    if (raise_spell) {
+        fix_spell_day(healer, 0, 5, 1);
+        fix_know_spell(healer, 0x4b);
+    }
+    if (resurrect_spell) {
+        fix_spell_day(healer, 0, 6, 1);
+        fix_know_spell(healer, 0x69);
+    }
+}
+
+static void test_fix_poison_raise(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's poison and raise not checked");
+        return;
+    }
+    fix_raise_case(0, true, false, false);
+    CHECK(fix_run());
+    CHECK(!fix_holds(menu_c, 0x37) && cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 0);
+    CHECK(fix_hp(menu_c) == 1);
+    menu_close();
+
+    /* Poisoned and dead, with a Raise Dead to hand too: detoxified first (status 0), so not raised (con kept). */
+    fix_raise_case(2, true, true, false);
+    CHECK(fix_run());
+    CHECK(!fix_holds(menu_c, 0x37) && cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 0);
+    CHECK(fix_hp(menu_c) == 1 && fix_con(menu_c) == 14);
+    menu_close();
+
+    fix_raise_case(1, false, true, false);
+    CHECK(fix_run());
+    CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 6 && fix_hp(menu_c) == 0);
+    menu_close();
+
+    fix_raise_case(0, false, true, false);
+    CHECK(fix_run());
+    CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 6);
+    menu_close();
+
+    fix_raise_case(2, false, true, false);
+    CHECK(fix_run());
+    CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 0 && fix_hp(menu_c) == 1);
+    menu_close();
+
+    fix_raise_case(2, false, false, true);
+    CHECK(fix_run());
+    CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 0 && fix_hp(menu_c) == 1);
+    CHECK(fix_con(menu_c) == 14);
+    menu_close();
+
+    /* Two dead, both race 2: CINDER is resurrected (first in order), the second stays dead (the raise was dropped). */
+    rest_open();
+    cok_character *second = fix_second();
+    cok_character *healer = fix_second();
+    fix_member(menu_c, 0, 20);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_STATUS, 6);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_RACE, 2);
+    fix_member(second, 0, 20);
+    cok_combat_set_field_word(R, second->record, COK_FIELD_STATUS, 6);
+    cok_combat_set_field_word(R, second->record, COK_FIELD_RACE, 2);
+    fix_member(healer, 20, 20);
+    fix_spell_day(healer, 0, 5, 1);
+    fix_know_spell(healer, 0x4b);
+    fix_spell_day(healer, 0, 6, 1);
+    fix_know_spell(healer, 0x69);
+    CHECK(fix_run());
+    CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 0);
+    CHECK(cok_combat_field_word(R, second->record, COK_FIELD_STATUS) == 6 && fix_hp(second) == 0);
+    menu_close();
+}
+
+/* Raised (7070:28cf): the constitution one less where above 0; with 14 or more, the most drops by the loss (most over
+ * base) divided by the classes' share. Cases (the constitution after the one less): a cleric 8 at 15 (share 8, loss 10
+ * gives 1: most 39); a fighter 8 alone at 14 (share 0: the whole loss, most 30); 12 (under 14: unchanged); a cleric 8 at
+ * 18 with a loss of 48 (share 16, the most kept, 80); a fighter 8 at 17 with the same loss (share 24: 2, most 78). */
+static void fix_raise_shares(unsigned con_before, unsigned cls, unsigned level, unsigned most,
+                             unsigned base, unsigned want_con, unsigned want_most)
+{
+    rest_open();
+    cok_character *healer = fix_second();
+    fix_member(menu_c, 0, most);
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_BASE_HIT_POINTS, (uint8_t)base);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_STATUS, 6);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_RACE, 2);
+    cok_field_set8_at(R->character, menu_c->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION, (uint8_t)con_before);
+    fix_level(menu_c, cls, level);
+    fix_member(healer, 20, 20);
+    fix_spell_day(healer, 0, 5, 1);
+    fix_know_spell(healer, 0x4b);
+    CHECK(fix_run());
+    CHECK(fix_con(menu_c) == want_con);
+    CHECK(cok_field_u8(R->character, menu_c->record, COK_FIELD_MAX_HIT_POINTS) == want_most);
+    menu_close();
+}
+
+static void test_fix_raise_shares(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's raised constitution not checked");
+        return;
+    }
+    fix_raise_shares(16, 0, 8, 40, 30, 15, 39);
+    fix_raise_shares(15, 2, 8, 40, 30, 14, 30);
+    fix_raise_shares(13, 0, 8, 40, 30, 12, 40);
+    fix_raise_shares(19, 0, 8, 80, 32, 18, 80);
+    fix_raise_shares(18, 2, 8, 80, 32, 17, 78);
+    /* Levels 1 and 4 have no share at 14 (the whole loss), 5 has; level 3 lowers the most at 17, level 4 does not. */
+    fix_raise_shares(15, 1, 8, 40, 30, 14, 30);
+    fix_raise_shares(15, 4, 8, 40, 30, 14, 30);
+    fix_raise_shares(15, 5, 8, 40, 30, 14, 39);
+    fix_raise_shares(18, 3, 8, 80, 32, 17, 78);
+    fix_raise_shares(18, 4, 8, 80, 32, 17, 80);
+}
+
+/* Restoration (7fd8:2ccc through the walk): the drained CINDER (level 8, undrained 12) and the walk over the counts.
+ * With a stoned member after her in the order, the walk takes RESTORE, NEED_STONE and STONE (each 1): three levels. With
+ * the stoned one first, her stone is cured first (STONE spent): two levels. */
+static void fix_restore_case(bool stoned_first, unsigned want_level)
+{
+    rest_open();
+    cok_character *other = fix_second();
+    cok_character *drained = stoned_first ? other : menu_c;
+    cok_character *stoned = stoned_first ? menu_c : other;
+    fix_member(stoned, 5, 20);
+    cok_combat_set_field_word(R, stoned->record, COK_FIELD_STATUS, 7);
+    fix_member(drained, 19, 20);
+    fix_level(drained, 0, 8);
+    cok_field_set8_at(R->character, drained->record, COK_FIELD_UNDRAINED_LEVEL, 0, 12);
+    fix_spell_day(drained, 0, 7, 1);
+    fix_spell_day(drained, 2, 6, 1); /* the mage 6 slot, not known: no first-pass cure of the stone */
+    CHECK(fix_run());
+    CHECK(cok_field_u8_at(R->character, drained->record, COK_FIELD_CLASS_LEVEL, 0) == want_level);
+    CHECK(cok_combat_field_word(R, stoned->record, COK_FIELD_STATUS) == 0);
+    menu_close();
+}
+
+static void test_fix_restoration(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's Restoration not checked");
+        return;
+    }
+    fix_restore_case(false, 11);
+    fix_restore_case(true, 10);
+}
+
+/* Remove Curse (0x2b, cleric 3 with the count 1) and Cure Blindness (0x25): Bestow Curse (0x24) stays on the member it is
+ * removed from; sight goes to the SELECTED member, the blind one that is not selected stays blind; no one selected is a
+ * stop (undefined, 7070:2a92). CINDER is the healer (her cleric 3 and the spells are hers). */
+static void test_fix_curse_sight(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's curse and sight not checked");
+        return;
+    }
+    rest_open();
+    cok_character *other = fix_second();
+    fix_member(menu_c, 19, 20);
+    fix_spell_day(menu_c, 0, 3, 1);
+    fix_know_spell(menu_c, 0x2b);
+    fix_know_spell(menu_c, 0x25);
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x24, 5000, 0xff, true));
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x21, 5000, 0xff, true));
+    fix_member(other, 19, 20);
+    CHECK(queen_add_raw(&menu_game, other, 0x21, 5000, 0xff, true));
+    menu_game.vm.character = menu_c->record;
+    CHECK(fix_run());
+    CHECK(fix_holds(menu_c, 0x24) && !fix_holds(menu_c, 0x21));
+    CHECK(fix_holds(other, 0x21));
+    menu_close();
+
+    rest_open();
+    fix_member(menu_c, 19, 20);
+    fix_spell_day(menu_c, 0, 3, 1);
+    fix_know_spell(menu_c, 0x25);
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x21, 5000, 0xff, true));
+    menu_game.vm.character = NULL;
+    bool interrupted = false;
+    CHECK(!queen_camp_fix(&menu_game, &interrupted) && menu_game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(!queen_camp_fix_resting());
+    menu_close();
+}
+
+/* Interrupted: an encounter in the first rest (var 0x2b 1, 0x2c 100) heals nothing; the second rest's (the first rest's
+ * five-minute ticks plus one, so the second's first tick is one) keeps the first pass: the hit points healed by the
+ * first pass stay, and the blindness the second pass would have cured is not. *interrupted is set and the rest flags
+ * are clear after each. */
+static void test_fix_interrupted(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's interruption not checked");
+        return;
+    }
+    rest_open();
+    fix_member(menu_c, 0, 20);
+    fix_spell_day(menu_c, 0, 1, 2);
+    fix_know_spell(menu_c, 0x03);
+    cok_ecl_store(&menu_game.vm, 0x2b, 1);
+    cok_ecl_store(&menu_game.vm, 0x2c, 100);
+    bool interrupted = false;
+    CHECK(queen_camp_fix(&menu_game, &interrupted) && interrupted);
+    CHECK(fix_hp(menu_c) == 0 && !menu_game.resting && !queen_camp_fix_resting());
+    menu_close();
+
+    rest_open();
+    fix_member(menu_c, 0, 20);
+    fix_spell_day(menu_c, 0, 1, 2);
+    fix_know_spell(menu_c, 0x03);
+    fix_spell_day(menu_c, 0, 3, 1);
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x21, 5000, 0xff, true));
+    cok_ecl_store(&menu_game.vm, 0x2b, 7);
+    cok_ecl_store(&menu_game.vm, 0x2c, 100);
+    interrupted = false;
+    CHECK(queen_camp_fix(&menu_game, &interrupted) && interrupted);
+    CHECK(fix_hp(menu_c) == 20 && fix_holds(menu_c, 0x21));
+    CHECK(menu_game.rest_ticks == 0 && !menu_game.resting && !queen_camp_fix_resting());
+    menu_close();
+}
+
+/* A memorised mark stays through Fix's rests (they do not learn). The green fire (0xc4) is not burnt in Fix's rest
+ * (no damage, no damage type, no draw), and is added again; the same rest through queen_rest with learning off burns
+ * (the control). */
+static void test_fix_green_fire(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's green fire not checked");
+        return;
+    }
+    rest_open();
+    fix_member(menu_c, 10, 20);
+    fix_spell_day(menu_c, 0, 1, 1);
+    menu_c->record[0xce] = 0x80 | 0x03;
+    CHECK(queen_add_raw(&menu_game, menu_c, 0xc4, 5, 0, true));
+    /* Fix rolls the one cleric 1 slot's 1d8 into the pool, which heals the 10 missing (the pool is that roll): the only
+     * draw. The burn would have drawn 1d8 more and taken hit points; neither happens. */
+    uint32_t want = menu_game.vm.seed;
+    unsigned roll = cok_dice(&want, 1, 8);
+    CHECK(fix_run());
+    CHECK(menu_game.vm.seed == want && fix_hp(menu_c) == 10 + roll && fix_holds(menu_c, 0xc4));
+    CHECK(menu_c->record[0xce] == (0x80 | 0x03));
+    menu_close();
+
+    rest_open();
+    fix_member(menu_c, 10, 20);
+    CHECK(queen_add_raw(&menu_game, menu_c, 0xc4, 5, 0, true));
+    menu_game.rest[1] = 5;
+    bool interrupted = false;
+    CHECK(queen_rest(&menu_game, false, &interrupted, false) && !interrupted);
+    CHECK(fix_hp(menu_c) < 10);
+    menu_close();
+}
+
+/* The druid 2 slot is in the first die with cleric 1 (dice[0]): with the druid's slot alone the pool is its one 1d8,
+ * which heals the 20 missing (hit points = the roll). */
+static void test_fix_druid_dice(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's druid dice not checked");
+        return;
+    }
+    rest_open();
+    fix_member(menu_c, 0, 20);
+    fix_spell_day(menu_c, 1, 2, 1);
+    uint32_t want = menu_game.vm.seed;
+    unsigned roll = cok_dice(&want, 1, 8);
+    CHECK(fix_run());
+    CHECK(menu_game.vm.seed == want && fix_hp(menu_c) == roll);
+    menu_close();
+}
+
+/* Remove Curse as the mage has it (0x59): its count is the mage's level 3 (+0x17b). With mage 3 held and no mage 4, the
+ * cursed readied item of a member holding Bestow Curse is unreadied (13ef); a mage 4 slot alone would not count it. */
+static void test_fix_remove_curse_mage(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's mage Remove Curse not checked");
+        return;
+    }
+    rest_open();
+    fix_member(menu_c, 19, 20);
+    fix_spell_day(menu_c, 2, 3, 1);
+    fix_know_spell(menu_c, 0x59);
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x24, 5000, 0xff, true));
+    menu_c->item_count = 1;
+    menu_c->items[0][0x32] = 1; /* readied */
+    menu_c->items[0][0x34] = 1; /* cursed */
+    CHECK(fix_run());
+    CHECK(menu_c->items[0][0x32] == 0 && fix_holds(menu_c, 0x24));
+    menu_c->item_count = 0;
+    menu_close();
+}
+
+/* The walk's pointer belongs to Fix, not to each member: two drained members with a cleric 7 slot each (RESTORE 2) give
+ * the first member a level back and the second none (the walk ends at NEED_STONE, 0). */
+static void test_fix_walk_members(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's walk over the members not checked");
+        return;
+    }
+    rest_open();
+    cok_character *other = fix_second();
+    fix_member(menu_c, 19, 20);
+    fix_level(menu_c, 0, 8);
+    cok_field_set8_at(R->character, menu_c->record, COK_FIELD_UNDRAINED_LEVEL, 0, 12);
+    fix_spell_day(menu_c, 0, 7, 1);
+    fix_member(other, 19, 20);
+    fix_level(other, 0, 8);
+    cok_field_set8_at(R->character, other->record, COK_FIELD_UNDRAINED_LEVEL, 0, 12);
+    fix_spell_day(other, 0, 7, 1);
+    CHECK(fix_run());
+    CHECK(cok_field_u8_at(R->character, menu_c->record, COK_FIELD_CLASS_LEVEL, 0) == 9);
+    CHECK(cok_field_u8_at(R->character, other->record, COK_FIELD_CLASS_LEVEL, 0) == 8);
+    menu_close();
+}
+
+/* The texts Fix said (cok_arena_say's "print" lines), then forgotten. */
+static bool fix_said(const char *want)
+{
+    bool same = strcmp(script.prints, want) == 0;
+    if (!same) fprintf(stderr, "said \"%s\", expected \"%s\"\n", script.prints, want);
+    script.prints[0] = '\0';
+    return same;
+}
+
+static void fix_status(cok_character *m, unsigned status)
+{
+    cok_combat_set_field_word(R, m->record, COK_FIELD_STATUS, (uint16_t)status);
+    cok_field_set8(R->character, m->record, COK_FIELD_ACTIVE, status == 0);
+}
+
+/* rest_open with CINDER one hit point short (Fix has something to do) and a healer, her clone, who needs nothing. */
+static cok_character *fix_open(void)
+{
+    rest_open();
+    script.prints[0] = '\0';
+    cok_character *healer = fix_second();
+    fix_member(menu_c, 19, 20);
+    fix_member(healer, 20, 20);
+    menu_game.vm.character = menu_c->record;
+    return healer;
+}
+
+/* The first rest's time for each kind of slot (2202: 30 minutes a druid 2, 60, 75 and 90 a cleric 4, 5 and 6), and the
+ * longest of the members' times, not their sum or the last one. */
+static void test_fix_first_times(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's first times not checked");
+        return;
+    }
+    static const struct { unsigned row, level; int ticks; } slots[] = {{1, 2, 6}, {0, 4, 12}, {0, 5, 15}, {0, 6, 18}};
+    for (size_t i = 0; i < sizeof slots / sizeof *slots; ++i) {
+        cok_character *healer = fix_open();
+        fix_spell_day(menu_c, slots[i].row, slots[i].level, 1);
+        fix_spell_day(healer, 0, 1, 1);
+        CHECK(fix_run() && menu_game.heal_ticks == slots[i].ticks);
+        menu_close();
+    }
+}
+
+/* The estimates and the dice of cleric 5 (27, 3d8 + 3) and cleric 6 (50, 4d8 + 3), known and not known. */
+static void test_fix_high_dice(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's high dice not checked");
+        return;
+    }
+    static const struct { unsigned level, spell, estimate, dice; } kinds[] = {{5, 0x47, 27, 3}, {6, 0x24, 50, 4}};
+    for (size_t i = 0; i < 4; ++i) {
+        bool known = i >= 2;
+        rest_open();
+        fix_member(menu_c, 0, 255);
+        fix_spell_day(menu_c, 0, kinds[i % 2].level, 1);
+        if (known) fix_know_spell(menu_c, kinds[i % 2].spell);
+        uint32_t want = menu_game.vm.seed;
+        unsigned pool = cok_dice(&want, (uint8_t)kinds[i % 2].dice, 8) + 3u + (known ? kinds[i % 2].estimate : 0);
+        CHECK(fix_run());
+        CHECK(menu_game.vm.seed == want && fix_hp(menu_c) == pool);
+        menu_close();
+    }
+}
+
+/* The second rest's time (239c), each need alone with a slot nobody knows a cure for (nothing in the first pass), two in
+ * need of the one slot, and a mind and blindness together (one need, the mind's). A cleric 4 or 6 slot lengthens the first
+ * rest too (12 and 18 ticks). A mage 4 slot counts for the curse, a mage 3 one does not. */
+static void fix_second_case(uint8_t effect, uint8_t also, bool two, unsigned row, unsigned level, int ticks,
+                            const char *said)
+{
+    cok_character *healer = fix_open();
+    CHECK(queen_add_raw(&menu_game, menu_c, effect, 5000, 0xff, true));
+    if (also != 0) CHECK(queen_add_raw(&menu_game, menu_c, also, 5000, 0xff, true));
+    if (two) {
+        cok_character *other = fix_second();
+        fix_member(other, 20, 20);
+        CHECK(queen_add_raw(&menu_game, other, effect, 5000, 0xff, true));
+    }
+    fix_spell_day(healer, row, level, 1);
+    if (also != 0) fix_spell_day(healer, 0, 3, 1);
+    CHECK(fix_run());
+    CHECK(menu_game.heal_ticks == ticks && fix_said(said));
+    menu_close();
+}
+
+static void test_fix_second_times(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's second times not checked");
+        return;
+    }
+    fix_second_case(0x44, 0, false, 0, 6, 18 + 18, "is healed;");
+    fix_second_case(0x44, 0, true, 0, 6, 18 + 18, "is healed;");
+    fix_second_case(0x44, 0x21, false, 0, 6, 18 + 18, "is healed;");
+    fix_second_case(0x37, 0, false, 0, 4, 12 + 12, "is detoxified;");
+    fix_second_case(0x37, 0, true, 0, 4, 12 + 12, "is detoxified;");
+    fix_second_case(0x21, 0, false, 0, 3, 9, "regains sight;");
+    fix_second_case(0x21, 0, true, 0, 3, 9, "regains sight;regains sight;");
+    fix_second_case(0x24, 0, false, 0, 3, 9, "is relieved of a curse;");
+    fix_second_case(0x24, 0, true, 0, 3, 9, "is relieved of a curse;");
+    fix_second_case(0x24, 0, false, 2, 4, 9, "is relieved of a curse;");
+    fix_second_case(0x24, 0, false, 2, 3, 0, "");
+    /* Two stones and one mage 6 slot: 90 minutes, and the first is flesh. A healer of status 4 counts for nothing. */
+    for (unsigned status = 0; status <= 4; status += 4) {
+        cok_character *healer = fix_open();
+        cok_character *other = fix_second();
+        fix_member(other, 20, 20);
+        fix_status(menu_c, 7);
+        fix_status(other, 7);
+        fix_spell_day(healer, 2, 6, 1);
+        fix_status(healer, status);
+        CHECK(fix_run());
+        CHECK(menu_game.heal_ticks == (status == 0 ? 18 : 0));
+        CHECK(fix_said(status == 0 ? "is changed back to flesh;" : ""));
+        CHECK(cok_field_u8(R->character, menu_c->record, COK_FIELD_ACTIVE) == (status == 0));
+        CHECK(cok_combat_field_word(R, other->record, COK_FIELD_STATUS) == 7);
+        menu_close();
+    }
+}
+
+/* Each cure uses its spell up: three in need and one slot a day of a known spell cure one member in each pass, in the
+ * party's order, and the third stays. The curse stays held, so the first member has both. */
+static void test_fix_used_up(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's spells used up not checked");
+        return;
+    }
+    static const struct { uint8_t effect; unsigned level, spell; const char *said; } cures[] = {
+        {0x44, 6, 0x24, "is healed;is healed;"},
+        {0x37, 4, 0x43, "is detoxified;is detoxified;"},
+        {0x24, 3, 0x2b, "is relieved of a curse;is relieved of a curse;"},
+    };
+    for (size_t i = 0; i < sizeof cures / sizeof *cures; ++i) {
+        cok_character *healer = fix_open();
+        cok_character *second = fix_second(), *third = fix_second();
+        fix_member(second, 20, 20);
+        fix_member(third, 20, 20);
+        CHECK(queen_add_raw(&menu_game, menu_c, cures[i].effect, 5000, 0xff, true));
+        CHECK(queen_add_raw(&menu_game, second, cures[i].effect, 5000, 0xff, true));
+        CHECK(queen_add_raw(&menu_game, third, cures[i].effect, 5000, 0xff, true));
+        fix_spell_day(healer, 0, cures[i].level, 1);
+        fix_know_spell(healer, cures[i].spell);
+        CHECK(fix_run() && fix_said(cures[i].said));
+        bool stays = cures[i].effect == 0x24;
+        CHECK(fix_holds(menu_c, cures[i].effect) == stays && fix_holds(second, cures[i].effect) == stays);
+        CHECK(fix_holds(third, cures[i].effect));
+        menu_close();
+    }
+    /* Two dead, one Raise Dead: the first is raised, and healed after it by the pool (3d8 + 3); the second pass has no
+     * Resurrection, so no raise. */
+    cok_character *healer = fix_open();
+    cok_character *second = fix_second();
+    fix_member(menu_c, 0, 40);
+    fix_member(second, 0, 40);
+    fix_status(menu_c, 6);
+    fix_status(second, 6);
+    cok_combat_set_field_word(R, menu_c->record, COK_FIELD_RACE, 2);
+    cok_combat_set_field_word(R, second->record, COK_FIELD_RACE, 2);
+    fix_spell_day(healer, 0, 5, 1);
+    fix_know_spell(healer, 0x4b);
+    uint32_t want = menu_game.vm.seed;
+    unsigned pool = cok_dice(&want, 3, 8) + 3u;
+    CHECK(fix_run() && fix_said("has been raised from the dead;"));
+    CHECK(fix_hp(menu_c) == 1 + pool && cok_field_u8(R->character, menu_c->record, COK_FIELD_ACTIVE) == 1);
+    CHECK(cok_combat_field_word(R, second->record, COK_FIELD_STATUS) == 6);
+    menu_close();
+    /* Nobody knows a cure, one cleric 7 slot: resurrected in the second pass. A race below 0 (a signed word) is not. */
+    for (unsigned k = 0; k < 2; ++k) {
+        healer = fix_open();
+        fix_member(menu_c, 0, 40);
+        fix_status(menu_c, 6);
+        cok_combat_set_field_word(R, menu_c->record, COK_FIELD_RACE, k == 0 ? 2 : 0xffff);
+        fix_spell_day(healer, 0, 7, 1);
+        CHECK(fix_run() && fix_said(k == 0 ? "has been resurrected;" : ""));
+        CHECK(fix_hp(menu_c) == (k == 0 ? 1 : 0) && fix_con(menu_c) == 14);
+        menu_close();
+    }
+}
+
+/* What each cure leaves: detoxified takes 0x16 and 0x0f too (0x0f's end would add 0x1a without the curing flag), makes
+ * the member active and keeps hit points above 0 (a holder of 0xd7 is not healed after it); Heal recomputes the
+ * intelligence and the wisdom from their bases; Remove Curse says its own texts first. */
+static void test_fix_cure_ends(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's cures' ends not checked");
+        return;
+    }
+    const cok_character_layout *L = R->character;
+    for (unsigned k = 0; k < 2; ++k) {
+        cok_character *healer = fix_open();
+        fix_member(menu_c, 7, 20);
+        fix_status(menu_c, 4);
+        CHECK(queen_add_raw(&menu_game, menu_c, 0xd7, 5000, 0, false));
+        CHECK(queen_add_raw(&menu_game, menu_c, 0x37, 5000, 0xff, true));
+        if (k == 1) CHECK(queen_add_raw(&menu_game, menu_c, 0x16, 5000, 0xff, true));
+        CHECK(queen_add_raw(&menu_game, menu_c, 0x0f, 5000, 0xff, true));
+        fix_spell_day(healer, 0, 4, 1);
+        fix_know_spell(healer, 0x43);
+        CHECK(fix_run() && fix_said("is detoxified;"));
+        CHECK(!fix_holds(menu_c, 0x37) && !fix_holds(menu_c, 0x16) && !fix_holds(menu_c, 0x0f));
+        CHECK(!fix_holds(menu_c, 0x1a));
+        CHECK(fix_hp(menu_c) == 7 && cok_field_u8(L, menu_c->record, COK_FIELD_ACTIVE) == 1);
+        CHECK(cok_combat_field_word(R, menu_c->record, COK_FIELD_STATUS) == 0);
+        menu_close();
+    }
+
+    cok_character *healer = fix_open();
+    cok_field_set8_at(L, menu_c->record, COK_FIELD_SCORE_BASE, COK_SCORE_INTELLIGENCE, 15);
+    cok_field_set8_at(L, menu_c->record, COK_FIELD_SCORE_BASE, COK_SCORE_WISDOM, 16);
+    cok_field_set8_at(L, menu_c->record, COK_FIELD_SCORE, COK_SCORE_INTELLIGENCE, 3);
+    cok_field_set8_at(L, menu_c->record, COK_FIELD_SCORE, COK_SCORE_WISDOM, 3);
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x44, 5000, 8, false));
+    fix_spell_day(healer, 0, 6, 1);
+    fix_know_spell(healer, 0x24);
+    CHECK(fix_run());
+    CHECK(cok_field_u8_at(L, menu_c->record, COK_FIELD_SCORE, COK_SCORE_INTELLIGENCE) == 15);
+    CHECK(cok_field_u8_at(L, menu_c->record, COK_FIELD_SCORE, COK_SCORE_WISDOM) == 16);
+    menu_close();
+
+    /* 13ef before Fix's text, in the first pass only (the drain 0x2b is gone in the second). */
+    healer = fix_open();
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x24, 5000, 0xff, true));
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x2b, 5000, 0xff, false));
+    fix_spell_day(healer, 0, 3, 1);
+    fix_know_spell(healer, 0x2b);
+    CHECK(fix_run() && fix_said("is Cured;is un-cursed;is relieved of a curse;is relieved of a curse;"));
+    CHECK(!fix_holds(menu_c, 0x2b));
+    menu_close();
+}
+
+/* The sight is not given to a member healed in the same pass (2a5a): Heal takes one 0x21, and a member blinded for good
+ * more than once holds more (148f:252c takes an older node off only where it has minutes, 2594). Three here: Heal takes
+ * one in the first pass, the sight one in the second, and one stays. */
+static void test_fix_healed_no_sight(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix's healed and blind not checked");
+        return;
+    }
+    cok_character *healer = fix_open();
+    CHECK(queen_add_raw(&menu_game, menu_c, 0x44, 0, 0, false));
+    for (unsigned k = 0; k < 3; ++k) CHECK(queen_add_raw(&menu_game, menu_c, 0x21, 0, 0, false));
+    fix_spell_day(healer, 0, 6, 1);
+    fix_know_spell(healer, 0x24);
+    fix_spell_day(healer, 0, 3, 1);
+    fix_know_spell(healer, 0x25);
+    CHECK(fix_run() && fix_said("is healed;regains sight;"));
+    CHECK(fix_holds(menu_c, 0x21));
+    menu_close();
+}
+
+/* The green fire through Fix's second rest (45 minutes for the healer's blindness, the first rest none): not burnt either, no die,
+ * and added again for 10 minutes. The rest's time is put back after it. */
+static void test_fix_second_green_fire(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the green fire in Fix's second rest not checked");
+        return;
+    }
+    cok_character *healer = fix_open();
+    fix_member(menu_c, 10, 20);
+    CHECK(queen_add_raw(&menu_game, menu_c, 0xc4, 5, 0xff, true));
+    CHECK(queen_add_raw(&menu_game, healer, 0x21, 5000, 0xff, true));
+    fix_spell_day(healer, 0, 3, 1);
+    menu_game.rest[1] = 7;
+    CHECK(fix_run() && menu_game.heal_ticks == 9 && fix_said("regains sight;"));
+    CHECK(fix_hp(menu_c) == 10 && menu_game.rest[1] == 7);
+    cok_effect *fire = cok_character_find_effect(menu_c, 0xc4);
+    CHECK(fire != NULL && fire->duration == 10);
+    menu_close();
+}
+
+/* The camp's menu: "f" (Fix) runs the rest (three ticks for one cleric 1 spell's 15 minutes), then Escape leaves it. */
+static void test_fix_encamp_key(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Fix from the camp's menu not checked");
+        return;
+    }
+    rest_open();
+    fix_member(menu_c, 0, 20);
+    fix_spell_day(menu_c, 0, 1, 1);
+    static const uint8_t code[] = {0x38, 0, 9, 0x00, 0x00};
+    memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+    memcpy(menu_game.vm.code, code, sizeof code);
+    menu_game.vm.vectors[2] = COK_ECL_BASE + 4;
+    script.keys = "f\x1b";
+    script.at = 0;
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK);
+    CHECK(menu_game.heal_ticks == 3 && menu_game.rest[1] == 0 && !queen_camp_fix_resting());
+    script.keys = "";
+    menu_close();
+}
+
 /* Memorize (7070:0c33 and queen_magic.c's routines): the list's spells (CINDER, a cleric of level 1 with two
  * spells a day of level 1, knowing Cure Light Wounds, id 3, level 1; the scripted keys are the list's). */
 static unsigned memo_find(unsigned kind, unsigned level)
@@ -7673,6 +8584,29 @@ int main(void)
     test_member_keys();
     test_camp_seam();
     test_camp_spell_text();
+    /* Part 47a: the camp's Fix (queen_camp.c). */
+    test_fix_nothing();
+    test_fix_minutes();
+    test_fix_dice_pool();
+    test_fix_heal();
+    test_fix_stone();
+    test_fix_poison_raise();
+    test_fix_raise_shares();
+    test_fix_restoration();
+    test_fix_curse_sight();
+    test_fix_interrupted();
+    test_fix_green_fire();
+    test_fix_druid_dice();
+    test_fix_remove_curse_mage();
+    test_fix_walk_members();
+    test_fix_first_times();
+    test_fix_high_dice();
+    test_fix_second_times();
+    test_fix_used_up();
+    test_fix_cure_ends();
+    test_fix_healed_no_sight();
+    test_fix_second_green_fire();
+    test_fix_encamp_key();
     puts("dark queen tests passed");
     return 0;
 }

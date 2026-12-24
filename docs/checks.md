@@ -634,7 +634,7 @@ and the variables; the saved game D is compared as C is, and the bytes the save 
 item table (`604b:3352-3366`, from `DS:c6de`'s heap: the port writes 0) are masked. Magic, Rest,
 Fix, Icon and Load's yes are not run (they stop eclplay). All agree (2026-11-03).
 
-`dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`, `study`, and part 45c's `timers`, `timers2`, `deaths`, `deaths2`)
+`dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`, `study`, and part 45c's `timers`, `timers2`, `deaths`, `deaths2`, and part 47a's `fix`, `fixlevels`, `fixbroken`, `fixlate`)
 runs the camp's Rest (part 45a) from the same walk and Encamp: saved game A, or with ROLAND and
 TIMASALIN hurt (`day`), eclplay's `--seed 3` (`broken`: the 16th tick's roll is 1, so the rest is
 interrupted at once). Each step's screen in RGB (the mouse's pointer masked, the camping picture
@@ -658,6 +658,8 @@ draws a random(3) at `27fa:0f2c`, 1 to 3 of them at Encamp and 0 to 3 in the int
 counts them (2026-12-23, every draw's caller logged). The mutants that each made a
 flow differ: the rest's clock step at four minutes (`plain`), healing one tick late (`day`), the roll's
 boundary (`broken`), Yes not ending the rest (`stop`). All agree (2026-12-23).
+
+Part 47a (`dqk-47a-fix`): the camp's Fix on the fixtures `fix`, `fixlevels`, `fixbroken` and `fixlate` (dead, stoned, blind, poisoned and drained members, spells a day written into the records). `fix`: Fix, then Fix again with nothing to do (the first rest, the cures, the second rest; the healing). `fixlevels`: TIMASALIN selected, then Fix (Restoration of one member's cleric levels, Resurrection of a dead one). `fixbroken`: `fix` with eclplay's `--seed 3`, the first rest interrupted at once. `fixlate`: `fix` with `--seed 16`, the second rest interrupted. Each step's screen, variables, RandSeed, records and effect chains are compared as above. The mutants that each made a flow differ: the green fire's skip removed (`fix`), the walk's pointer step removed (`fixlevels`), and the selected member replaced by the one walked (`fix`). All agree (2026-12-24).
 
 `dqk_magic.py` (about a minute a flow; in `make dqk-checks`, flows `memorize`, `view`, `refuse`, `cast`, `heal`,
 `command`, `sweep`, `sweep2`, `scribe`, `display`, `raise`, `restore`) runs the
