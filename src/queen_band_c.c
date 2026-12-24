@@ -1171,7 +1171,7 @@ static bool use_giant_strength(cok_adventure *game)
 }
 
 /* 7fd8:1d57 and 2c6e, Healing (0x83) and Extra Healing (0x89): 2d4 + 2 hit points to the first target (cok_effects_heal,
- * not only the hurt); "is Healed" (cok_arena_flash) where the heal reports one, so none at full hit points. */
+ * not only the hurt); "is Healed" (cok_arena_flash) where the heal reports one, which is also at full hit points (148f:25f7). */
 static bool use_heal(cok_adventure *game)
 {
     cok_character *t = queen_first_target(game);
