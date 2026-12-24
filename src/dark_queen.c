@@ -3,6 +3,7 @@
 
 #include "adventure.h"
 #include "arena.h"
+#include "attack.h"
 #include "data_dark_queen.h"
 #include "hlib.h"
 #include "magic.h"
@@ -3893,6 +3894,7 @@ static void new_game(cok_adventure *game)
     own(game)->saved = false;
     own(game)->big_no_party = false;
     own(game)->loaded_game = false; /* DS:b1ed */
+    game->effects.aging = false; /* 6478:0a01: DS:bce7 */
     vm->keep_vars = false;
 }
 
@@ -6073,6 +6075,7 @@ const cok_drawing cok_dark_queen_drawing = {
     .continue_battle = cok_dark_queen_continue_battle,
     .battle_icons = cok_dark_queen_battle_icons,
     .turn_tail_cycles = cok_dark_queen_turn_tail_cycles,
+    .aging_report = cok_dark_queen_aging_report,
     /* part 39a: the pending lists (queen_lists.c), the round's clouds and the square test (queen_cloud.c) */
     .pending_lists = queen_pending_lists,
     .round_clouds = queen_round_clouds,
@@ -7058,6 +7061,112 @@ bool cok_dark_queen_continue_battle(cok_adventure *game)
 void cok_dark_queen_battle_icons(cok_adventure *game)
 {
     for (unsigned k = 0; k <= 0x16; ++k) icon_clear(game, 0x0f + k);
+}
+
+/* The age limits by race 0-6 (DS:58d8, words). Past the limit a member dies of age; 10 years
+ * short of it the battle finds it very old (5045:012f, 0160-019f). */
+static const uint16_t aging_limits[7] = {1600, 1600, 325, 525, 525, 199, 120};
+
+/* The limit of a race word: 7 (the NPCs and monsters; no record of the game has a higher one) reads the
+ * word after the table, DS:58e6 (29477), so it is never old. */
+static unsigned aging_limit(uint16_t race)
+{
+    return race < 7 ? aging_limits[race] : 29477u;
+}
+
+/* One of the aging report's texts (1a62:093f after 1a62:0311): logged as a print, in the window of
+ * cells 0x17,0x0e to 0x26,0x15 in colour 11, then the continue prompt. False if the keys ran out. */
+static bool aging_text(cok_adventure *game, const char *text)
+{
+    cok_adventure_log(game, "print", text);
+    return print_window(game, text, 0x17, 0x0e, 0x26, 0x15, 0x0b, true) &&
+           continue_prompt(game, false, false);
+}
+
+/* The aging report at a battle's end (dqk 5045:012f, 792 bytes; the drawing's aging_report, called by
+ * rounds() when effects.aging is set, DS:bce7, before the battle's end). Each member (the whole list,
+ * monsters too) not at 6 or more of status, and not past the party, is looked at: over its race's
+ * limit it dies of age, and it is very old 10 years short of the limit. The "very old" say is made for
+ * each member looked at, over the limit or not, from a value kept from the member before. For a first
+ * member over the limit the original never set it: the stack there holds 0x07 (no round fought) or 0x2f
+ * (after a round), so it is said; an interrupt just before the call can leave a 0 (7 in 61,527 ends of a won
+ * round, measured), and then it is not. The port always says it. A dying member gets the strain text,
+ * its breath (he, or she, by the gender word), the kill (status 8, inactive, no hit points), and a text
+ * for the witnesses: the active members with status 0 and side 0 (the dead member is not one). The
+ * original's slips are kept: "he" and "she" run
+ * into "breathes" with no space, and the "more" text names the last witness. The walk goes on past a
+ * death, so a second death's three texts come too.
+ *
+ * The original then stops: each witness text is copied into the routine's frame with no limit
+ * (10d7:2564), and it is longer than the 42 bytes below the saved bp, so the return address
+ * 5045:0446 is overwritten and the game hangs or stops with a memory error after the last key press.
+ * Decision 1, by the user (2026-12-24): the port goes on instead. The member stays dead (status 8), the
+ * battle ends normally, and the crash is noted as a known difference (DARK-QUEEN.md).
+ *
+ * The keys running out at a text gives true with vm.abort set and the flag left, as the battle's end
+ * does (the keys' reader sets vm.abort). A say or a kill that fails gives false. */
+bool cok_dark_queen_aging_report(cok_adventure *game)
+{
+    if (!game->effects.aging) return true;
+    if (game->vm.abort) return true;
+    const cok_rules *R = cok_game_rules(game);
+    const cok_character_layout *L = R->character;
+    bool very_old = true;
+    for (size_t i = 0; i < game->party.count; ++i) {
+        cok_character *c = game->party.members[i];
+        uint8_t *r = c->record;
+        if ((int16_t)word_field(L, r, COK_FIELD_STATUS) >= 6) continue;
+        if (cok_character_combat(c)->not_party == 1) continue;
+        unsigned age = cok_field_u16(L, r, COK_FIELD_AGE);
+        unsigned limit = aging_limit(word_field(L, r, COK_FIELD_RACE));
+        bool over = age > limit;
+        if (!over) very_old = age > limit - 10;
+        if (very_old && !cok_arena_say(game, c, "who is looking very old", 10, true)) return false;
+        if (!over) continue;
+        char name[16], text[128];
+        cok_field_name(L, r, name);
+        clear_cells(game, 0x17, 0x0e, 0x26, 0x15);
+        snprintf(text, sizeof text, "the strain of the last battle has worn heavily on %s.\t", name);
+        if (!aging_text(game, text)) return true;
+        clear_cells(game, 0x17, 0x0e, 0x26, 0x15);
+        snprintf(text, sizeof text, "%sbreathes deeply one last time and crumples to the ground.",
+                 word_field(L, r, COK_FIELD_GENDER) == 0 ? "he" : "she");
+        if (!aging_text(game, text)) return true;
+        clear_cells(game, 0x17, 0x0e, 0x26, 0x15);
+        if (!cok_combat_kill(game, c, 8, "dies from age")) return false;
+        size_t count = 0;
+        cok_character *last = NULL;
+        for (size_t k = 0; k < game->party.count; ++k) {
+            cok_character *w = game->party.members[k];
+            const uint8_t *wr = w->record;
+            if (cok_field_u8(L, wr, COK_FIELD_ACTIVE) == 1 &&
+                word_field(L, wr, COK_FIELD_STATUS) == 0 && word_field(L, wr, COK_FIELD_HOSTILE) != 1) {
+                ++count;
+                last = w;
+            }
+        }
+        if (count == 0) {
+            snprintf(text, sizeof text, "%s",
+                     "Sadly, no party member witnesses the passing of the champion.");
+        } else {
+            char who[16];
+            cok_field_name(L, last->record, who);
+            if (count == 1)
+                snprintf(text, sizeof text, "%s weeps at the loss of such a venerable companion.",
+                         who);
+            else
+                snprintf(text, sizeof text,
+                         " The remaining party members are overcome with grief as they search %s's "
+                         "body for valuables.",
+                         who);
+        }
+        clear_cells(game, 0x17, 0x0e, 0x26, 0x15);
+        if (!aging_text(game, text)) return true;
+    }
+    game->effects.aging = false; /* 043e: DS:bce7 */
+    /* The original returns here (5045:0446) to a return address a death's witness text has
+     * overwritten (see above). The port returns true: the battle ends normally. */
+    return true;
 }
 
 /* 261b:05be after a turn (5045:066a): each colour cycle whose time has come steps once, at the

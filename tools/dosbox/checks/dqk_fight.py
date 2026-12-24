@@ -252,7 +252,9 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  # part 39f
                  "dispel_clouds",
                  # part 50b: the battle's Use and the powers in a battle
-                 "useitem", "eyes")
+                 "useitem", "eyes",
+                 # part 50c: the aging report at a battle's end
+                 "aging")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -10279,12 +10281,10 @@ USE_SAVE_ITEMS = {1: {0: (253, {11: 0x20}), 1: (250, {}), 2: (239, {14: 2})},
                   5: {1: (239, {14: 1}), 2: (219, {10: 0})}}
 USE_SEED = 0xCE7F005E                                    # BALTHIR's first menu (measured)
 # useitem: a wand of Magic Missiles on SHARKMAN 2 (BALTHIR, the charge 2 to 1); WALKER's wand of Fireballs, its last charge (the wand
-# gone); E, E (ROARK's menu); ROARK's potion of Speed (ROLAND's menu: the state is compared as the others; only eclplay's last line is
-# another: with effects.aging set, its battle ends at the cited aging report, 5045:012f, when the keys run out).
+# gone); E, E (ROARK's menu); ROARK's potion of Speed (ROLAND's menu: the state is compared as the others).
 USEITEM_FIRST = "UuNt"
 USEITEM_TYPED = {1: "U\\vuNt", 2: "E", 3: "E", 4: "U\\v\\vu"}
 USEITEM_COUNTS = (1, 2, 3, 4, 5)
-USEITEM_AGING = (5,)                                     # the counts past the potion of Speed: the aging stop (part 27e) is the last line
 USEITEM_SEEDS = {1: 0xF74D124A, 2: 0x033383B9, 5: 0x4133259C}
 # eyes: BALTHIR's Eyes readied (a stone: his turn over, WALKER's menu, where DS:bd91 is written 0: the port does not port it, and
 # the seeds from there are the original's with it at 0, decision 1 of DARK-QUEEN.md); E, E, E (ROARK); the gaze's aim left by Escape
@@ -10296,11 +10296,9 @@ EYES_SEEDS = {1: 0xA37EB592, 5: 0x6EACBBD8}
 EYES_BD91 = 0xBD91                                       # DS:bd91: the power 0 routine sets it to 1 (86b8:16f7); written 0 here
 
 
-def battle_use(v, work, opts, name, first, typed_at, counts, seeds=None, poke=None, aging=()):
+def battle_use(v, work, opts, name, first, typed_at, counts, seeds=None, poke=None):
     """dqk_fight's battle Use / power flows (part 50b): the original's stops after each count of keys, eclplay's to the same keys,
-    compared as dispel_clouds' are (RandSeed, records, combat blocks, turn list, effect chains, the items at each stop). AGING:
-    the counts whose port's last line is the cited aging stop (5045:012f, at the battle's end) instead of "(out of keys"; the state
-    eclplay writes is the menu's all the same, and is compared."""
+    compared as dispel_clouds' are (RandSeed, records, combat blocks, turn list, effect chains, the items at each stop)."""
     import dqk_magic  # noqa: E402 (dqk_magic imports dqk_fight's neighbours: a module-level import is a cycle)
     glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
     wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
@@ -10322,11 +10320,7 @@ def battle_use(v, work, opts, name, first, typed_at, counts, seeds=None, poke=No
                     f"{s['seed']:#x}")
         keys = first + "".join(typed_at.get(j, "E") for j in range(1, k))
         p = command_port(work, wild, f"{name}-{k}", keys, entry=entry, effects=True, items=True)
-        if k in aging:
-            v.check("5045:012f" in (p["last"] or ""), f"eclplay's battle ends at the aging report 5045:012f after {tag} (part 27e)",
-                    p["last"])
-        else:
-            v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
         command_state(v, tag, s, p, prev)
         prev = s["seed"]
         chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
@@ -10340,7 +10334,7 @@ def battle_use(v, work, opts, name, first, typed_at, counts, seeds=None, poke=No
 def useitem(v, work, opts):
     """Part 50b, useitem: the battle's Use (BALTHIR's wand of Magic Missiles, WALKER's last Fireballs, ROARK's potion
     of Speed), the Items' Use with the aim and the targets as the original takes them."""
-    battle_use(v, work, opts, "useitem", USEITEM_FIRST, USEITEM_TYPED, USEITEM_COUNTS, seeds=USEITEM_SEEDS, aging=USEITEM_AGING)
+    battle_use(v, work, opts, "useitem", USEITEM_FIRST, USEITEM_TYPED, USEITEM_COUNTS, seeds=USEITEM_SEEDS)
 
 
 def eyes(v, work, opts):
@@ -10348,6 +10342,207 @@ def eyes(v, work, opts):
     it), ROARK's other Eyes (0x8b) used, their aim left by Escape and "Abort Spell" Yes, and the round after."""
     poke = {1: lambda box: box.ds_write(EYES_BD91, b"\x00")}
     battle_use(v, work, opts, "eyes", EYES_FIRST, EYES_TYPED, EYES_COUNTS, seeds=EYES_SEEDS, poke=poke)
+
+
+# Part 50c (the aging report at a battle's end, dqk 5045:012f): the battle's won end after the clock's hundredth year. Block 1 is the
+# entry PRESS KEY, SAVE 9 9 5 23 29 11 99 into variables 5 to 11, ECL_CLOCK 1 0 (the year: every record a year older and effects.aging
+# set, on both sides), then the fight. The fixtures are saved game A with the ages one year below the ages wanted. AGING_CASES:
+# "nobody" (no one old: the results' key wait), "veryold" (one very old, the results' key wait), "one1" and "none1" (a death from age
+# with no witness but the dead member's own texts: the report's three texts, the kill, "Sadly ..."), "stale" (a very old member, then
+# two deaths: six waits). Each key wait of the original is compared with eclplay's stop after the same keys: RandSeed, the variables,
+# the records (pointers masked), the effect chains and the screen (the pointer masked). The original's last wait of a case with a death
+# is not answered (decision 1: the original crashes after its last key, so the port alone gives the rest). AGING_SEEDS is measured.
+AGING_CASES = ("nobody", "veryold", "one1", "none1", "stale")
+AGING_AGES = {                 # case: the ages at the report by member (0-based), other changes (status 1: not a witness)
+    "nobody": ({}, {}),
+    "veryold": ({2: 1590, 4: 516, 5: 199}, {}),          # not old, a very old one at 516 and at race 5's limit
+    "one1": ({0: 121}, {m: {0x64: 1} for m in (1, 2, 3, 4)}),
+    "none1": ({5: 200}, {m: {0x64: 1} for m in (0, 1, 2, 3, 4)}),
+    "stale": ({0: 120, 1: 1601, 5: 300}, {}),
+}
+AGING_WAITS = {"nobody": 1, "veryold": 1, "one1": 3, "none1": 3, "stale": 6}   # the key waits the original stops at
+AGING_STALE_RESULTS = 6        # port alone: one key more, the results' key wait (mode 6), members 1 and 5 dead
+AGING_SEEDS = {                # RandSeed at each key wait (measured in the original)
+    "nobody": (0x3039,),
+    "veryold": (0xF5C73FF7,),
+    "one1": (0x148F3D3E, 0x148F3D3E, 0x23057A5D),
+    "none1": (0x3039, 0x3039, 0x1756582C),
+    "stale": (0xF5C73FF7, 0xF5C73FF7, 0x64E44872, 0x64E44872, 0x64E44872, 0x427245C1),
+}
+AGING_SAVE = (9, 9, 5, 23, 29, 11, 99)   # variables 5 to 11: one clock tick from the hundredth year
+# [bp-0x33], "very old", is never set before the first member over the limit reads it (5045:01a2): what lies on the stack there
+# is 0x07 in a battle over before its first round and 0x2f after a round, but an interrupt just before the call can leave
+# another value: 0 in 7 of 61,527 ends of a won round in the original (0 in none of 52,843 of a lost one, nor in the 689 interrupts
+# seen to write it before a first round). The port takes it as set, so one1, the one case that reads it unset, has it written.
+AGING_UNSET = ("one1",)
+AGING_VERY_OLD = 0x33                    # below the report's bp
+
+
+def aging_fixture(case):
+    """Saved game A with the case's ages (one year below each age wanted: the clock adds the year) and changes."""
+    ages, changes = AGING_AGES[case]
+    ch = {m: dict(c) for m, c in changes.items()}
+    for m, a in ages.items():
+        ch.setdefault(m, {}).update({0x52: (a - 1) & 0xFF, 0x53: (a - 1) >> 8})
+    return dqk_modify.modified(changes=ch)
+
+
+def aging_block():
+    """Block 1 of the aging flow: fight_block's, with the year's clock tick after the entry's PRESS KEY."""
+    b = Block()
+    b.op("PRESS_KEY")
+    for i, value in enumerate(AGING_SAVE):
+        b.op("SAVE", imm(value), var(5 + i))
+    b.op("ECL_CLOCK", imm(1), imm(0))
+    dqkecl.fight(b, [(MONSTER, COUNT)], sprite=SPRITE, pause=True)
+    b.op("EXIT")
+    return b
+
+
+def aging_patched():
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    return hlib.replace(glb, JUMP, dqkecl.assemble(aging_block()))
+
+
+def aging_pin(box, handle):
+    """[bp-0x33] written 1 where the report reads it (5045:01a2, HANDLE's spin held), and the report let go. bp is the one whose
+    return address is 5045:077d, the report's only caller's. The value found is returned."""
+    stack = box.hook_state()["ss"] * 16
+    held = box.read(stack, 0x10000)
+    frames = [bp for bp in range(0xFE00, 0xFFF0, 2) if held[bp + 2:bp + 4] == b"\x7d\x07"]
+    if len(frames) != 1:
+        raise cokbox.BoxError(f"the aging report's frame is not found on the stack: {[hex(bp) for bp in frames]}")
+    at = frames[0] - AGING_VERY_OLD
+    box.write(stack + at, b"\x01")
+    L.untrap(box, handle)
+    return held[at]
+
+
+def aging_original(work, case, verbose):
+    """The original's run of CASE: the battle's setup as won_original's (148f:0512 spun, the SHARKMEN at 6 and dead-free, DS:b7f3 0,
+    given back), then each key wait after the battle starts: its state (snapshot, the chains) and its screen. The key is given back
+    at every wait but the last. The state is read once the screen has settled: the kill's says and waits poll the keyboard too,
+    so box.waiting() alone is true in the middle of them, with draws still to come (one1's last wait then reads 1756582c, a draw
+    short of 23057a5d). AGING_UNSET's cases: aging_pin at the report's first member."""
+    patched = aging_patched()
+    waits = []
+    with cokbox.Box(workdir=work / f"box-aging-{case}", game="dark-queen", verbose=verbose, timeout=900,
+                    files={**L.files(patched), "SAVE/SAVGAMA.QSV": aging_fixture(case)}) as box:
+        enter(box)
+        box.set_seed(SEED)
+        box.keys("\\r")
+        box.settled(tolerance=64)                       # 'monsters'
+        box.keys("\\r")
+        box.settled(tolerance=64)                       # 'loaded'
+        code = L.code(box, 0x148F, 0x0512)
+        orig = box.read(code, 2)
+        if orig != b"\x55\x8b":
+            raise cokbox.BoxError(f"148f:0512 is not where it was expected: {orig.hex()}")
+        box.write(code, b"\xeb\xfe")
+        hA = L.Trap([(code, orig)], 0x148F, 0x0512)
+        box.keys("\\r")                                 # SETUP MONSTERS, APPROACH, COMBAT
+        wait_held_at(box, hA, "148f:0512")
+        for ptr, raw in L.records(box):
+            if raw[0x68:0x70] == b"SHARKMAN":
+                a = ptr[0] * 16 + ptr[1]
+                box.write(a + 0x64, b"\x06\x00")
+                box.write(a + 0x18B, b"\x00")
+        box.ds_write(0xB7F3, b"\x00")
+        report = None
+        if case in AGING_UNSET:
+            report = L.trap(box, 0x5045, 0x01A2, seconds=10)
+        L.untrap(box, hA)
+        if report is not None:
+            wait_held_at(box, report, "5045:01a2")
+            print(f"the original's [bp-0x33] at 5045:01a2 ({case}): {aging_pin(box, report):#04x}, written 1", flush=True)
+        count = AGING_WAITS[case]
+        for k in range(count):
+            t0 = time.monotonic()
+            while not box.waiting():
+                if time.monotonic() - t0 > 300:
+                    raise cokbox.BoxError(f"no key wait {k} after the battle starts ({case})")
+                box.settle(0.2)
+            screen = box.settled(quiet=1.0, tolerance=64)   # longer than the says' and the kill's waits
+            s = snapshot(box)                           # its chains: L.effect_chains, as battle_use's
+            s["screen"] = screen
+            s["screen"].save_png(work / f"aging-{case}-{k}.png")
+            waits.append(s)
+            if k + 1 < count:
+                box.keys("\\r")
+                box.settle(0.3)
+    return waits
+
+
+def aging_port(work, case, k):
+    """eclplay's run of CASE to its key wait k (the keys to it: the entry's two and k more), in the battle's won path."""
+    base = work / f"aging-{case}-{k}"
+    entry = saved_entry(work, aging_fixture(case))
+    variables, last = port(work, aging_patched(), name=f"aging-{case}-{k}", typed="\\r\\r" + "\\r" * k, combat="won",
+                           entry=entry, records=base.with_suffix(".records"), state=base.with_suffix(".state"),
+                           effects=base.with_suffix(".effects"), screen=base.with_suffix(".bmp"))
+    return dict(base=base, vars=variables, last=last)
+
+
+def state_of(path):
+    """eclplay's --state file: each line's first word and the rest."""
+    if not path.exists():
+        return {}
+    out = {}
+    for line in path.read_text().splitlines():
+        head, _, rest = line.partition(" ")
+        out[head] = rest
+    return out
+
+
+def aging_agree(v, case, k, s, p):
+    """eclplay's stop at key wait k of CASE against the original's: the stop, RandSeed, the mode, the variables, the records, the
+    chains and the screen."""
+    tag = f"the {case} case at key wait {k}"
+    st = state_of(p["base"].with_suffix(".state"))
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    seed = int(st.get("seed", "0"), 16) if st.get("seed") else None
+    v.check(seed == s["seed"], f"RandSeed at {tag} is the original's ({s['seed']:#x})", f"eclplay {seed}")
+    v.check(st.get("mode") == str(s["mode"]), f"the mode at {tag} is the original's ({s['mode']})", st.get("mode"))
+    v.check(p["vars"] == s["variables"], f"the variables agree at {tag}")
+    ported = ported_records(p)
+    differ = [i for i in range(min(len(ported), len(s["records"])))
+              if masked(ported[i]) != masked(s["records"][i])]
+    v.check(not differ and len(ported) == len(s["records"]),
+            f"every record agrees at {tag} (pointers masked)",
+            f"{len(ported)} against {len(s['records'])}; differ: {' '.join(map(str, differ))}")
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), WON_SCREEN_MASK)
+
+
+def aging_stale_results(v, p):
+    """The stale case with one key more (port alone): the results' key wait, mode 6, members 1 and 5 dead (status 8, inactive,
+    no hit points)."""
+    st = state_of(p["base"].with_suffix(".state"))
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None and st.get("mode") == "6",
+            "eclplay reaches the results' key wait of the stale case (mode 6) with one key more", f"{p['last']} {st.get('mode')}")
+    ported = ported_records(p)
+    for i in (1, 5):
+        raw = bytes.fromhex(ported[i]) if i < len(ported) else b""
+        v.check(len(raw) > HIT_POINTS and raw[0x64] == 8 and raw[0x18B] == 0 and raw[HIT_POINTS] == 0,
+                f"member {i} of the stale case is dead at the results (status 8, inactive, 0 hit points)",
+                raw[0x64:0x64 + 1].hex() + " " + raw[0x18B:0x18C].hex() + " " + raw[HIT_POINTS:HIT_POINTS + 1].hex()
+                if len(raw) > HIT_POINTS else "no record")
+
+
+def aging(v, work, opts):
+    """Part 50c, aging: the aging report at the battle's end (5045:012f) for five cases (AGING_CASES): each key wait of the original
+    against eclplay's stop after the same keys, and the stale case's results alone (one key more)."""
+    for case in AGING_CASES:
+        waits = aging_original(work, case, opts.verbose)
+        seeds = tuple(s["seed"] for s in waits)
+        v.check(seeds == AGING_SEEDS[case], f"the original's RandSeed at each key wait of the {case} case is the measured one",
+                " ".join(f"{x:#x}" for x in seeds))
+        for k, s in enumerate(waits):
+            p = aging_port(work, case, k)
+            aging_agree(v, case, k, s, p)
+            print(f"eclplay ({case}, key wait {k}) ends {p['last']!r}", flush=True)
+        if case == "stale":
+            aging_stale_results(v, aging_port(work, case, AGING_STALE_RESULTS))
 
 
 # Part 39g (queen_effect.c's acid_pools, acid_disarm): ROARK at 1 hit point in the dungeon, his node 2 (his 0x2f) rewritten to the
@@ -10651,6 +10846,9 @@ def main():
         useitem(v, work, opts)
     if "eyes" in flows:
         eyes(v, work, opts)
+    # part 50c
+    if "aging" in flows:
+        aging(v, work, opts)
     if "acid" in flows:
         acid(v, work, opts)
     if "auto" in flows:

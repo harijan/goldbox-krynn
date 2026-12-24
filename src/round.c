@@ -1271,14 +1271,11 @@ static bool rounds(cok_adventure *game)
         if (vm->abort || !cok_combat_end_round(game, &done)) break;
     }
     if (vm->status != COK_ECL_OK) return false;
-    /* dkk 3e05:0264, after an effect 0x27 asked (DS:c463). Dark Queen's aging report (5045:012f,
-     * when effects.aging is set) is a cited stop. */
-    if (R->aging_unported != NULL) {
-        if (game->effects.aging)
-            return cok_adventure_not_yet(game, "the aging report", R->aging_unported);
-    } else if (!cok_train_aging(game)) {
+    /* dkk 3e05:0264, after an effect 0x27 asked (DS:c463); Dark Queen's aging report (5045:012f)
+     * is the drawing's aging_report, where the drawing has one. */
+    const cok_drawing *D = cok_adventure_drawing(game);
+    if ((D != NULL && D->aging_report != NULL) ? !D->aging_report(game) : !cok_train_aging(game))
         return false;
-    }
     if (game->combat_stub == COK_COMBAT_MELEE || game->combat_stub == COK_COMBAT_AUTO ||
         game->combat_stub == COK_COMBAT_PLAYER) {
         char text[32];

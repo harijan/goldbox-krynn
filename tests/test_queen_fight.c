@@ -181,47 +181,6 @@ static void test_combat_records(void)
     cok_party_free(&game.party);
 }
 
-/* The aging report (dqk 5045:012f, the battle's end: rounds()'s aging_unported) is a cited stop
- * when effects.aging is set (the year's pass_time, 1396:0368), and the battle goes on past it when
- * not. The battle is over before its first round (COK_COMBAT_WON), so the stop is the one after
- * the loop; the battle's end (cok_combat_end) is run only when the report is not due. */
-static void test_aging(void)
-{
-    for (int aged = 0; aged < 2; ++aged) {
-        cok_party_free(&game.party);
-        log_text[0] = '\0';
-        game.vm.status = COK_ECL_OK;
-        game.vm.abort = false;
-        game.error[0] = '\0';
-        game.combat_stub = COK_COMBAT_WON;
-        game.effects.aging = aged != 0;
-        /* A 3D area's battle ground: DUNGCOM's set 4 (test_dark_queen's arena_tiles). */
-        cok_ecl_set_var(&game.vm, COK_VAR_3D, 1);
-        game.wall_ids[0] = 4;
-        /* Active (+0x18b 1): a record not active is a body, placed on its cell (1c0d). */
-        const cok_character_layout *L = R->character;
-        cok_field_set8(L, record('A', 0, 0)->record, COK_FIELD_ACTIVE, 1);
-        cok_field_set8(L, record('B', 0, 0)->record, COK_FIELD_ACTIVE, 1);
-        bool ok = cok_combat_battle(&game);
-        if (aged) {
-            CHECK(!ok && game.vm.status == COK_ECL_UNPORTED);
-            CHECK(strstr(game.error, "the aging report") != NULL &&
-                  strstr(game.error, "dqk 5045:012f") != NULL);
-            CHECK(strstr(log_text, "combat: won;") != NULL);
-        } else {
-            CHECK(ok && game.vm.status == COK_ECL_OK && game.error[0] == '\0');
-            CHECK(strstr(log_text, "combat: won;") != NULL);
-        }
-    }
-    game.effects.aging = false;
-    game.wall_ids[0] = 0;
-    cok_ecl_set_var(&game.vm, COK_VAR_3D, 0);
-    game.combat_stub = COK_COMBAT_UNPORTED;
-    game.vm.status = COK_ECL_OK;
-    game.vm.abort = false;
-    cok_party_free(&game.party);
-}
-
 /* A record as a combatant at x, y on the battle's map (test_dark_queen's place), with a combat
  * record of its own, its footprint of size cells (place: 1). */
 static void place_sized(cok_character *c, int8_t x, int8_t y, uint8_t size)
@@ -1321,6 +1280,383 @@ static void test_sweep(void)
     CHECK(target->combat->hits == 1 && first->combat->hits == 1 && third->combat->hits == 0);
     CHECK(LOGGED("print: sweeps;"));
     battle_clear();
+}
+
+/* The aging report's keys: the text given, one key a read, then the keys run out (-1). */
+static const char *aging_keys = "";
+static size_t aging_at;
+
+static int aging_read(void *context)
+{
+    (void)context;
+    if (aging_keys[aging_at] == '\0') return -1;
+    return (unsigned char)aging_keys[aging_at++];
+}
+
+static void aging_script(const char *keys)
+{
+    aging_keys = keys;
+    aging_at = 0;
+    game.keys.read = aging_read;
+}
+
+/* The aging report (dqk 5045:012f, cok_dark_queen_aging_report, rounds()'s hook at the battle's end),
+ * run on records placed on the battle's map (aging_begin): the flag as asked, the keys as script. A
+ * say is logged as "print: text;" (arena_say), and so is the report's text (print_window's log). */
+static void aging_begin(const char *keys, bool aged_flag)
+{
+    cok_party_free(&game.party);
+    battle_clear();
+    game.combat.view_x = 0;
+    game.combat.view_y = 0;
+    game.combat.active = true; /* the map is there (arena.c's map_there) */
+    game.vm.mode = 5;
+    cok_ecl_set_var(&game.vm, COK_VAR_SPEED, 4);
+    log_text[0] = '\0';
+    game.vm.status = COK_ECL_OK;
+    game.vm.abort = false;
+    game.error[0] = '\0';
+    game.effects.aging = aged_flag;
+    game.vm.seed = 12345;
+    aging_script(keys);
+}
+
+/* A party record of race and age, active, at x, y on the battle's map (place: its combat record). */
+static cok_character *aged(char name, int8_t x, int8_t y, uint8_t race, uint16_t age)
+{
+    const cok_character_layout *L = R->character;
+    cok_character *c = record(name, 0, 0);
+    cok_field_set8(L, c->record, COK_FIELD_RACE, race);
+    cok_field_set16(L, c->record, COK_FIELD_AGE, age);
+    cok_field_set8(L, c->record, COK_FIELD_ACTIVE, 1);
+    place(c, x, y);
+    return c;
+}
+
+static unsigned field8(cok_character *c, cok_field f)
+{
+    return cok_field_u8(R->character, c->record, f);
+}
+
+/* The seed after n draws from seed (Turbo Pascal's generator: one step a draw). */
+static uint32_t draws(uint32_t seed, unsigned n)
+{
+    for (unsigned i = 0; i < n; ++i) cok_dice(&seed, 1, 100);
+    return seed;
+}
+
+/* How often text is in the log. */
+static size_t aging_logged(const char *text)
+{
+    size_t n = 0;
+    for (const char *p = log_text; (p = strstr(p, text)) != NULL; p += strlen(text)) ++n;
+    return n;
+}
+
+#define AGING_VERY_OLD "print: who is looking very old;"
+#define AGING_STRAIN_A "print: the strain of the last battle has worn heavily on A.\t;"
+
+/* The flag off: nothing, however old. The flag on with nobody old: true, status OK, the flag
+ * cleared, the seed unchanged, no text. */
+static void test_aging_flag(void)
+{
+    aging_begin("", false);
+    cok_character *a = aged('A', 6, 6, 0, 1700);
+    CHECK(cok_dark_queen_aging_report(&game) && game.vm.seed == 12345);
+    CHECK(field8(a, COK_FIELD_STATUS) == 0 && log_text[0] == '\0');
+    aging_begin("", true);
+    aged('A', 6, 6, 0, 0);
+    aged('B', 7, 6, 7, 0);
+    CHECK(cok_dark_queen_aging_report(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(!game.effects.aging && game.vm.seed == 12345 && log_text[0] == '\0');
+    cok_party_free(&game.party);
+}
+
+/* Each race at limit - 10 (nothing), limit - 9 and limit (very old, one draw, alive), limit + 1
+ * (dies: status 8, inactive, 0 hit points). Race 7 at 1700: nothing. The limits are the original's
+ * table (DS:58d8: 1600 1600 325 525 525 199 120). */
+static void test_aging_limits(void)
+{
+    static const unsigned limit[7] = {1600, 1600, 325, 525, 525, 199, 120};
+    for (uint8_t race = 0; race < 7; ++race) {
+        const unsigned ages[4] = {limit[race] - 10, limit[race] - 9, limit[race], limit[race] + 1};
+        for (unsigned step = 0; step < 4; ++step) {
+            aging_begin("\r\r\r", true);
+            cok_character *a = aged('A', 6, 6, race, (uint16_t)ages[step]);
+            bool ok = cok_dark_queen_aging_report(&game);
+            CHECK(ok && game.vm.status == COK_ECL_OK && !game.effects.aging);
+            if (step == 0) {
+                CHECK(game.vm.seed == 12345 && field8(a, COK_FIELD_STATUS) == 0);
+                CHECK(log_text[0] == '\0');
+            } else if (step < 3) {
+                CHECK(game.vm.seed == draws(12345, 1) && field8(a, COK_FIELD_STATUS) == 0);
+                CHECK(field8(a, COK_FIELD_ACTIVE) == 1 && aging_logged(AGING_VERY_OLD) == 1);
+            } else {
+                CHECK(field8(a, COK_FIELD_STATUS) == 8 && field8(a, COK_FIELD_ACTIVE) == 0);
+                CHECK(field8(a, COK_FIELD_HIT_POINTS) == 0 && LOGGED(AGING_STRAIN_A));
+            }
+            cok_party_free(&game.party);
+        }
+    }
+    aging_begin("", true);
+    cok_character *old = aged('A', 6, 6, 7, 1700);
+    CHECK(cok_dark_queen_aging_report(&game) && field8(old, COK_FIELD_STATUS) == 0);
+    CHECK(game.vm.seed == 12345 && log_text[0] == '\0');
+    cok_party_free(&game.party);
+}
+
+/* The rows of the panel with ink at the first delay (the say's own): 10 the name, 11 and 12 the text, 13 nothing. */
+static bool aging_say_rows[4];
+static bool aging_say_seen;
+
+static void aging_say_spy(cok_adventure *g, unsigned ms, void *context)
+{
+    (void)context;
+    if (aging_say_seen || ms == 0) return;
+    aging_say_seen = true;
+    uint8_t grey = g->screen.pixels[21 * 8 * g->screen.units * 8 + 0x17 * 8];
+    for (int k = 0; k < 4; ++k) aging_say_rows[k] = ink(g, 10 + k, 0x17, grey) > 0;
+}
+
+/* The two says' place and words: "who is looking very old" from row 10 (01ab), and the kill's "dies from age" (02ec). */
+static void test_aging_says(void)
+{
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 0, 1601);
+    aging_say_seen = false;
+    game.hooks.delay = aging_say_spy;
+    CHECK(cok_dark_queen_aging_report(&game));
+    game.hooks.delay = NULL;
+    CHECK(aging_say_seen && aging_say_rows[0] && aging_say_rows[1] && aging_say_rows[2] && !aging_say_rows[3]);
+    CHECK(aging_logged("print: dies from age;") == 1);
+    cok_party_free(&game.party);
+}
+
+/* very_old: the first over the limit says it (the port's choice for a value never set: true, as the
+ * original has it in all but 7 of 61,527 ends of a won round); after a member who is
+ * not old it does not; after a very old one it does; after a race 7 it does not. */
+static void test_aging_very_old(void)
+{
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 0, 1601);
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(aging_logged(AGING_VERY_OLD) == 1 && LOGGED(AGING_STRAIN_A));
+    cok_party_free(&game.party);
+
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 0, 1590);
+    aged('B', 7, 6, 0, 1601);
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(aging_logged(AGING_VERY_OLD) == 0 &&
+          LOGGED("print: the strain of the last battle has worn heavily on B.\t;"));
+    cok_party_free(&game.party);
+
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 0, 1595);
+    aged('B', 7, 6, 0, 1601);
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(aging_logged(AGING_VERY_OLD) == 2);
+    cok_party_free(&game.party);
+
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 7, 1700);
+    aged('B', 7, 6, 0, 1601);
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(aging_logged(AGING_VERY_OLD) == 0 &&
+          LOGGED("print: the strain of the last battle has worn heavily on B.\t;"));
+    cok_party_free(&game.party);
+}
+
+/* Skipped: status 6, 7, 8 and 9 over the limit, and a record past the party over the limit. Status 4
+ * and inactive, over the limit: dies. */
+static void test_aging_skipped(void)
+{
+    const int8_t statuses[4] = {6, 7, 8, 9};
+    for (unsigned i = 0; i < 4; ++i) {
+        aging_begin("\r\r\r", true);
+        cok_character *a = aged('A', 6, 6, 0, 1601);
+        cok_field_set8(R->character, a->record, COK_FIELD_STATUS, (uint8_t)statuses[i]);
+        CHECK(cok_dark_queen_aging_report(&game) && game.vm.seed == 12345);
+        CHECK(log_text[0] == '\0' && field8(a, COK_FIELD_STATUS) == (unsigned)statuses[i]);
+        cok_party_free(&game.party);
+    }
+    aging_begin("\r\r\r", true);
+    cok_character *p = aged('P', 6, 6, 0, 1601);
+    p->combat->not_party = 1; /* place's combat record */
+    CHECK(cok_dark_queen_aging_report(&game) && game.vm.seed == 12345);
+    CHECK(field8(p, COK_FIELD_STATUS) == 0 && log_text[0] == '\0');
+    cok_party_free(&game.party);
+
+    aging_begin("\r\r\r", true);
+    cok_character *d = aged('D', 6, 6, 0, 1601);
+    cok_field_set8(R->character, d->record, COK_FIELD_STATUS, 4);
+    cok_field_set8(R->character, d->record, COK_FIELD_ACTIVE, 0);
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(field8(d, COK_FIELD_STATUS) == 8 && field8(d, COK_FIELD_HIT_POINTS) == 0);
+    cok_party_free(&game.party);
+}
+
+/* The texts whole: "he" and "she" (no space: "hebreathes"), and 0, 1 and 2 witnesses; no witness:
+ * status not 0, inactive, side 1. A record past the party that is active, status 0 and side 0 counts. */
+static void test_aging_texts(void)
+{
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 0, 1601);
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(LOGGED(AGING_STRAIN_A) && LOGGED("print: hebreathes deeply one last time and crumples to the ground.;"));
+    CHECK(LOGGED("print: Sadly, no party member witnesses the passing of the champion.;"));
+    cok_party_free(&game.party);
+
+    aging_begin("\r\r\r", true);
+    cok_character *a = aged('A', 6, 6, 0, 1601);
+    cok_field_set8(R->character, a->record, COK_FIELD_GENDER, 1);
+    aged('B', 7, 6, 0, 0);
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(LOGGED("print: shebreathes deeply one last time and crumples to the ground.;"));
+    CHECK(LOGGED("print: B weeps at the loss of such a venerable companion.;"));
+    CHECK(!LOGGED("Sadly"));
+    cok_party_free(&game.party);
+
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 0, 1601);
+    aged('B', 7, 6, 0, 0);
+    aged('C', 8, 6, 0, 0);
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(LOGGED("print:  The remaining party members are overcome with grief as they search C's body for valuables.;"));
+    CHECK(!LOGGED("B's body"));
+    cok_party_free(&game.party);
+
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 0, 1601);
+    cok_character *n1 = aged('N', 7, 6, 0, 0);
+    cok_character *n2 = aged('O', 8, 6, 0, 0);
+    cok_character *n3 = aged('Q', 9, 6, 0, 0);
+    cok_field_set8(R->character, n1->record, COK_FIELD_STATUS, 1);
+    cok_field_set8(R->character, n2->record, COK_FIELD_ACTIVE, 0);
+    cok_field_set8(R->character, n3->record, COK_FIELD_HOSTILE, 1);
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(LOGGED("print: Sadly, no party member witnesses the passing of the champion.;"));
+    cok_party_free(&game.party);
+
+    aging_begin("\r\r\r", true);
+    aged('A', 6, 6, 0, 1601);
+    cok_character *g = aged('G', 7, 6, 0, 0);
+    g->combat->not_party = 1; /* place's combat record */
+    CHECK(cok_dark_queen_aging_report(&game));
+    CHECK(LOGGED("print: G weeps at the loss of such a venerable companion.;"));
+    cok_party_free(&game.party);
+}
+
+/* Two deaths: the second's count starts from 0 (the witnesses of the second are the one left, C);
+ * six keys; the battle ends well and the flag is cleared. */
+static void test_aging_two_deaths(void)
+{
+    aging_begin("\r\r\r\r\r\r", true);
+    cok_character *a = aged('A', 6, 6, 0, 1601);
+    cok_character *b = aged('B', 7, 6, 0, 1601);
+    aged('C', 8, 6, 0, 0);
+    CHECK(cok_dark_queen_aging_report(&game) && game.vm.status == COK_ECL_OK && !game.effects.aging);
+    CHECK(!game.vm.abort);
+    CHECK(field8(a, COK_FIELD_STATUS) == 8 && field8(b, COK_FIELD_STATUS) == 8);
+    CHECK(LOGGED("print:  The remaining party members are overcome with grief as they search C's body for valuables.;"));
+    CHECK(LOGGED("print: the strain of the last battle has worn heavily on B.\t;"));
+    CHECK(LOGGED("print: C weeps at the loss of such a venerable companion.;"));
+    cok_party_free(&game.party);
+}
+
+/* The keys running out at each of the three waits: true, vm.abort, status OK, the flag left. After
+ * the second key the member is dead (the kill comes after it), after the first it is not. */
+static void test_aging_keys_out(void)
+{
+    static const char *keys[3] = {"", "\r", "\r\r"};
+    for (unsigned wait = 0; wait < 3; ++wait) {
+        aging_begin(keys[wait], true);
+        cok_character *a = aged('A', 6, 6, 0, 1601);
+        CHECK(cok_dark_queen_aging_report(&game));
+        CHECK(game.vm.abort && game.vm.status == COK_ECL_OK && game.effects.aging);
+        CHECK(field8(a, COK_FIELD_STATUS) == (wait == 2 ? 8u : 0u));
+        CHECK(wait == 2 || field8(a, COK_FIELD_ACTIVE) == 1);
+        cok_party_free(&game.party);
+    }
+    /* Keys already out when the report is due: true at once, nobody is touched, the flag stays. */
+    aging_begin("\r\r\r", true);
+    cok_character *a = aged('A', 6, 6, 0, 1601);
+    game.vm.abort = true;
+    CHECK(cok_dark_queen_aging_report(&game) && game.vm.seed == 12345);
+    CHECK(game.vm.abort && game.vm.status == COK_ECL_OK && game.effects.aging);
+    CHECK(field8(a, COK_FIELD_STATUS) == 0 && log_text[0] == '\0');
+    cok_party_free(&game.party);
+}
+
+static cok_character *battle_a;
+
+/* The battle's route (cok_combat_battle, won): two records, A and B (race 0, ages a and b; B a witness
+ * when it is not over the limit). The keys as given; the battle's result. */
+static bool aging_battle(const char *keys, uint16_t a_age, uint16_t b_age)
+{
+    cok_party_free(&game.party);
+    log_text[0] = '\0';
+    game.vm.status = COK_ECL_OK;
+    game.vm.abort = false;
+    game.error[0] = '\0';
+    game.combat_stub = COK_COMBAT_WON;
+    game.effects.aging = true;
+    game.vm.seed = 12345;
+    cok_ecl_set_var(&game.vm, COK_VAR_PARTY_SIZE, 2);
+    cok_ecl_set_var(&game.vm, COK_VAR_3D, 1);
+    game.wall_ids[0] = 4;
+    cok_character *a = record('A', 0, 0), *b = record('B', 0, 0);
+    cok_field_set8(R->character, a->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, b->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set16(R->character, a->record, COK_FIELD_AGE, a_age);
+    cok_field_set16(R->character, b->record, COK_FIELD_AGE, b_age);
+    aging_script(keys);
+    bool ok = cok_combat_battle(&game);
+    battle_a = a;
+    game.wall_ids[0] = 0;
+    cok_ecl_set_var(&game.vm, COK_VAR_3D, 0);
+    cok_ecl_set_var(&game.vm, COK_VAR_PARTY_SIZE, 0);
+    game.combat_stub = COK_COMBAT_UNPORTED;
+    game.keys.read = no_key;
+    return ok;
+}
+
+/* The battle through: nobody old (the battle ends, the flag cleared, no text); A dies, and B (not old)
+ * witnesses it; both die (the battle ends well, the flag cleared, six keys). */
+static void test_aging_battle(void)
+{
+    bool ok = aging_battle("", 0, 0);
+    CHECK(ok && game.vm.status == COK_ECL_OK && !game.effects.aging);
+    CHECK(LOGGED("combat: won;") && log_text[0] != '\0' && !LOGGED("print:"));
+    CHECK(field8(battle_a, COK_FIELD_STATUS) == 0);
+    cok_party_free(&game.party);
+
+    ok = aging_battle("\r\r\r\r\r\r\r\r", 1601, 0);
+    CHECK(ok && game.vm.status == COK_ECL_OK && !game.effects.aging);
+    CHECK(LOGGED("combat: won;") && field8(battle_a, COK_FIELD_STATUS) == 8);
+    CHECK(LOGGED("print: the strain of the last battle has worn heavily on A.\t;"));
+    CHECK(LOGGED("print: B weeps at the loss of such a venerable companion.;"));
+    cok_party_free(&game.party);
+
+    ok = aging_battle("\r\r\r\r\r\r\r\r", 1601, 1601);
+    CHECK(ok && game.vm.status == COK_ECL_OK && !game.effects.aging);
+    CHECK(LOGGED("combat: won;") && field8(battle_a, COK_FIELD_STATUS) == 8);
+    CHECK(LOGGED("print: the strain of the last battle has worn heavily on B.\t;"));
+    CHECK(LOGGED("print: Sadly, no party member witnesses the passing of the champion.;"));
+    cok_party_free(&game.party);
+}
+
+static void test_aging(void)
+{
+    test_aging_flag();
+    test_aging_limits();
+    test_aging_says();
+    test_aging_very_old();
+    test_aging_skipped();
+    test_aging_texts();
+    test_aging_two_deaths();
+    test_aging_keys_out();
+    test_aging_battle();
 }
 
 /* The death on the battlefield (dqk 5837:0d55, cok_arena_kill under Dark Queen's descriptor): a
@@ -19525,6 +19861,14 @@ static void test_raise_restoration_cases(void)
 }
 #undef RAISE_IS
 
+/* The battle's ground (set 1: no palette cycle, so no draw), for the report's window, with the missiles' icons, and the
+ * test's own icon. */
+static void battle_ground(void)
+{
+    CHECK(cok_adventure_drawing(&game)->arena_tiles(&game, false, 1));
+    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+}
+
 int main(void)
 {
     struct stat st;
@@ -19535,13 +19879,15 @@ int main(void)
     cok_keyboard keys = {no_key, NULL, NULL, NULL};
     cok_adventure_hooks hooks = {.log = log_line};
     CHECK(cok_adventure_open(&game, R, "DQKAssets", &keys, &hooks));
-    /* The battle's ground (set 1: no palette cycle, so no draw), for the report's window. */
-    CHECK(cok_adventure_drawing(&game)->arena_tiles(&game, false, 1));
-    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+    battle_ground();
     test_leadership();
     test_fled();
     test_combat_records();
     test_aging();
+    /* The aging tests' battles end, which empties the icons' slots and takes the map away: the tests from here on
+     * place their records on a map of their own (battle_clear) and need both. */
+    battle_ground();
+    game.combat.active = true;
     test_pick_listed();
     test_geometry();
     test_spell_choice();
