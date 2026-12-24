@@ -466,7 +466,7 @@ and cures once more. All it calls is ported.
 
 | Sub-part, branch | Routines and stops | Bytes | Flow's fixture |
 | --- | --- | --- | --- |
-| 47a `dqk-47a-fix`: Fix (scoped, not started) | stop `7070:2ad0`; `7070:1dd9 1e31 1f60 1f81 2103 21ba 2202 239c 259d 2638`; `78e4:44b4` (the green fire does not burn in Fix's rests, DS:b7fb) | 3.9 KB, about 250 lines | `dqk_rest`: `fix`, `fixlevels` (dead, stoned, blind, poisoned, drained members, spells a day written into the records), `fixbroken`, `fixlate` (either rest interrupted: eclplay's `--seed 3` and `16`) |
+| 47a `dqk-47a-fix`: Fix (done 2026-12-24: repo tests pass; flows `dqk_rest`'s `fix`, `fixlevels`, `fixbroken` and `fixlate` agree) | stop `7070:2ad0`; `7070:1dd9 1e31 1f60 1f81 2103 21ba 2202 239c 259d 2638`; `78e4:44b4` (the green fire does not burn in Fix's rests, DS:b7fb) | 3.9 KB, about 250 lines | `dqk_rest`: `fix`, `fixlevels` (dead, stoned, blind, poisoned, drained members, spells a day written into the records), `fixbroken`, `fixlate` (either rest interrupted: eclplay's `--seed 3` and `16`) |
 
 - **Ported as they are, the original's slips** (measured): one Restoration a day can give
   back several levels (`266a` lowers the pointer, not the count); Cure Blindness cures the

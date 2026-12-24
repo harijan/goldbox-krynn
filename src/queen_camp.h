@@ -59,7 +59,7 @@ bool queen_camp_fix_resting(void);
 
 /* 1396:0d7d: the rest itself, interactive (the camp's, with its menu and questions) or not. learn is
  * whether the members learn the spells they have marked (45b: 1396:0c2c, 0cda, 089b, 0995); Fix's rests
- * (7070:2b88, 2cc0, part 47) do not. True where the run went on; *interrupted is set where the rest was
+ * (7070:2b88, 2cc0, part 47a) do not. True where the run went on; *interrupted is set where the rest was
  * interrupted. resting (DS:af40) is set while it runs and cleared on every way out. */
 bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted, bool learn);
 
