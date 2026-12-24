@@ -231,7 +231,7 @@ static bool lightning_bolt(cok_adventure *game)
     return queen_bolt(game, 7, dice_count(game, lv, 6), true);
 }
 
-/* 7fd8:1d20 Javelin of Lightning 0x81 (an item: its Use is part 50, so the repo tests only): the damage type 0x0c and a
+/* 7fd8:1d20 Javelin of Lightning 0x81 (an item's, by Use: queen_view.c): the damage type 0x0c and a
  * bolt of 3 doing 20, no surcharge, no dice. */
 static bool javelin_of_lightning(cok_adventure *game)
 {

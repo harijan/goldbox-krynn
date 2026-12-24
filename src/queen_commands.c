@@ -1,4 +1,5 @@
 #include "queen.h"
+#include "queen_view.h"
 
 #include "ai.h"
 #include "arena.h"
@@ -317,8 +318,17 @@ static bool move(cok_adventure *game, cok_character *c, int key, bool *done)
     return true;
 }
 
+/* 0b04 (the tail of View and Use in a battle, 5045:0af8 and 09a7): the weapon's attacks (52db:0edf, cok_combat_weapon_attacks),
+ * then the turn is over when ended (done, no menu again) or the arena is drawn again (51c2:0c94, cok_arena_redraw). */
+static bool items_tail(cok_adventure *game, cok_character *c, bool ended, bool *done)
+{
+    if (!cok_combat_weapon_attacks(game, c)) return false;
+    *done = ended;
+    return ended || cok_arena_redraw(game);
+}
+
 /* The turn's command routine by its item (08cf's table at 0925's jump table). done is set
- * where the turn ends; out is set where the keys ran out in the middle of a command (Speed, View);
+ * where the turn ends; out is set where the keys ran out in the middle of a command (Speed, View, Use);
  * the stops are cited (part numbers for the ones still to port). */
 static bool command(cok_adventure *game, cok_character *c, int item, int code, bool *done,
                     bool *out)
@@ -368,7 +378,18 @@ static bool command(cok_adventure *game, cok_character *c, int item, int code, b
         cok_combat_aimed res;
         return queen_aim(game, c, 0xff, 1, 0, 1, done, &res);
     }
-    case ITEM_USE: return cok_adventure_not_yet(game, "Use", "dqk 86b8:0f41");
+    case ITEM_USE: {
+        /* 5045:09a7: 86b8:0f41(&done) (queen_view_items: the Items menu, the turn ended by a used item), then 0b04, the same tail as
+         * View's. The keys running out in the menu (vm.abort) leave the turn not ended, as View's do. */
+        bool used = false;
+        bool ok = queen_view_items(game, c, &used);
+        if (game->vm.abort) {
+            *out = true;
+            return true;
+        }
+        if (!ok) return false;
+        return items_tail(game, c, used, done);
+    }
     case ITEM_CAST: return queen_cast_command(game, c, 0, false, done); /* 08cf 09bc: 2543(0, 0, &done) */
     case ITEM_TURN: {
         /* 08cf's 0x9c7: the checks again, else the menu again (c8c); then 1117 (queen_turn_undead),
@@ -441,9 +462,7 @@ static bool command(cok_adventure *game, cok_character *c, int item, int code, b
             *out = true; /* the keys ran out in the sheet: the turn not ended, no tail */
             return true;
         }
-        if (!cok_combat_weapon_attacks(game, c)) return false;
-        *done = viewed;
-        return viewed || cok_arena_redraw(game);
+        return items_tail(game, c, viewed, done);
     }
     case ITEM_SPEED:
         /* 166c: the speed menu (queen_speed); the turn goes on (c8c). */

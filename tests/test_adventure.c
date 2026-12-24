@@ -2408,8 +2408,9 @@ static void test_dark_queen_party_opcodes(void)
  * at +0x28 (the record's, not Champions' +0x2e, which a decoy of another type
  * carries). DESTROY ITEMS' 0x80 takes the items with a bonus (+0x30) only; a
  * readied item is unreadied first (86b8:1965), a cursed one stays readied
- * ("It's Cursed!") and goes all the same, one with a power stops the run
- * (86b8:16f7). ROB's coins are integers: 265 kept 20 of 100 is 53, where Reals
+ * ("It's Cursed!") and goes all the same, one with a power has the power taken
+ * off first (86b8:16f7, part 50b: power 1 here, the mage's spells, which the
+ * item leaves at the level's count of 0). ROB's coins are integers: 265 kept 20 of 100 is 53, where Reals
  * give 52 (6c70:124f); an item of weight 0x19 (+0x2c) lowers the chance to
  * none of 50. */
 static void test_dark_queen_item_opcodes(void)
@@ -2488,15 +2489,17 @@ static void test_dark_queen_item_opcodes(void)
     CHECK(run_code(&game, &s, cursed, sizeof cursed, "") == COK_ECL_OK);
     CHECK(a->item_count == 1 && strstr(s.log, "It's Cursed!") != NULL);
 
-    /* A readied item with a power: its power's routine (86b8:16f7) is not ported (power 1; power 0 is, part 32e). */
+    /* A readied item with a power (1, the mage's fifth-level spells): unreadied, its power taken off (86b8:16f7, part 50b): the
+     * count (+0x17d) is the level's, 0 at ROLAND's level, and the item goes. */
     memset(item, 0, sizeof item);
     item[0x28] = 0x16;
     item[0x32] = 1;
     item[0x38] = 0x81;
     CHECK(cok_character_insert_item(a, 1, item));
+    a->record[0x17d] = 7;
     const uint8_t powered[] = {DQK_DESTROY_ITEMS, 0, 0x16, DQK_EXIT};
-    CHECK(run_code(&game, &s, powered, sizeof powered, "") == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "16f7") != NULL && a->item_count == 2);
+    CHECK(run_code(&game, &s, powered, sizeof powered, "") == COK_ECL_OK);
+    CHECK(game.error[0] == '\0' && a->item_count == 1 && a->record[0x17d] == 0 && vm->character == b->record);
     while (a->item_count > 0) cok_character_remove_item(a, 0);
 
     /* ROB on the selected member (all 0): money 265 kept 20 of 100 is 53 (the
@@ -2513,8 +2516,8 @@ static void test_dark_queen_item_opcodes(void)
     vm->character = a->record;
     CHECK(run_code(&game, &s, rob, sizeof rob, "") == COK_ECL_OK);
     CHECK(a->record[0x4c] == 53 && a->record[0x4d] == 0 && a->item_count == 1);
-    /* A readied item of power 1, alone: the chance 100 takes it, and its power's
-     * routine stops the run. */
+    /* A readied item of power 1, alone: the chance 100 takes it, and its power goes off (part 50b:
+     * the count 0 at the level, the item gone, no stop). */
     while (a->item_count > 0) cok_character_remove_item(a, 0);
     memset(item, 0, sizeof item);
     item[0x28] = 0x18;
@@ -2522,8 +2525,9 @@ static void test_dark_queen_item_opcodes(void)
     item[0x38] = 0x81;
     CHECK(cok_character_insert_item(a, 0, item));
     const uint8_t rob_all[] = {DQK_ROB, 0, 0, 0, 0, 0, 100, DQK_EXIT};
-    CHECK(run_code(&game, &s, rob_all, sizeof rob_all, "") == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "16f7") != NULL);
+    a->record[0x17d] = 7;
+    CHECK(run_code(&game, &s, rob_all, sizeof rob_all, "") == COK_ECL_OK);
+    CHECK(game.error[0] == '\0' && a->item_count == 0 && a->record[0x17d] == 0);
     cok_adventure_close(&game);
 }
 

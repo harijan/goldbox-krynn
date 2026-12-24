@@ -22,7 +22,7 @@ void queen_view_forget_last(void);
 cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_character *to,
                                   bool *failed);
 /* Items (86b8:0f41). done is NULL outside a battle; in one (mode 5), where a readied item of 0x8c
- * is held after a choice, it is set and the menu left (86b8:16bc). */
+ * is held after a choice (86b8:16bc) or an item was used (86b8:16db), it is set and the menu left. */
 bool queen_view_items(cok_adventure *game, cok_character *character, bool *done);
 /* 177e:1389: whether a readied item (+0x32 set) has type 0x8c (+0x37): Items' tail in a battle
  * (86b8:16bc) and Stone to Flesh (7825:0524) read it. */
@@ -37,6 +37,16 @@ bool queen_take_item(cok_adventure *game, const uint8_t *item, bool *failed);
 /* 86b8:1965's readied branch (Rdy off, DESTROY ITEMS and ROB): false where the
  * run stopped. */
 bool queen_item_unready(cok_adventure *game, uint8_t *item);
+/* part 50b, 86b8:1965's readied branch with the holder named (c, DS:ad67 in the original): a cursed item stays readied
+ * ("It's Cursed!"), else it is unreadied and one with a power takes it off (86b8:16f7). c may be NULL for an item with no
+ * power. False where the run stopped. */
+bool queen_item_put_by(cok_adventure *game, cok_character *c, uint8_t *item);
+/* part 50b: the levels (8bcc:07f1) and the order's change (7368:0fe0) with the game: the put-by of a readied item with a power
+ * runs (queen_item_put_by, the member as the holder); a stop set by it is kept, else the levels' error is the game's stop.
+ * Used by the training (queen_train.c), the drain (queen_effect.c), the band (queen_band_c.c) and the order's change. False
+ * where the run stopped. */
+bool queen_levels(cok_adventure *game, cok_character *character);
+bool queen_new_order(cok_adventure *game, cok_character *character);
 /* 86b8:1965: ready or unready the item (index) of character, who must be the one the View shows
  * (ad67's record). False where the run stopped. */
 bool queen_item_ready(cok_adventure *game, cok_character *character, size_t index);

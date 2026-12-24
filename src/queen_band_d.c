@@ -269,7 +269,7 @@ static bool power_word_kill(cok_adventure *game)
     return true;
 }
 
-/* 7fd8:4250, the item power 0x8b (the stoning gaze; an item's Use only, part 50): rolls.target is the first target's record (a NULL
+/* 7fd8:4250, the item power 0x8b (the stoning gaze; an item's Use only): rolls.target is the first target's record (a NULL
  * target is read through NULL, 4279). A holder of 0x48 reflects it: "reflects it!" on the target (row 12, no wait), the missile
  * from the target to the caster (4 frames, delay 0x2d), and the caster is the victim (rolls.target too). The victim saves (type 1,
  * bonus 0); a failed save of one holding neither 0x7e nor 0x4f is turned to stone (cok_combat_kill, status 7). The record's effect
@@ -298,7 +298,7 @@ static bool stone_gaze(cok_adventure *game)
     return cok_combat_kill(game, t, 7, "is turned to stone");
 }
 
-/* 7fd8:4369, the item power 0x8c (the user turned to stone; readied in battle by 16f7, part 50): in mode 5 "is turned to stone" on
+/* 7fd8:4369, the item power 0x8c (the user turned to stone; readied in battle by 16f7, part 50b): in mode 5 "is turned to stone" on
  * the caster (row 10, no wait). A caster of status 6-8 (dead, stoned or gone) is left as it is. Else its status word is 7 (the
  * high byte cleared), active 0, hit points 0, its battle effects are removed (cok_combat_battle_only), then, while it is
  * inactive and its status word not 10 (read again: the removals run their handlers), the arena kill (its stale byte as

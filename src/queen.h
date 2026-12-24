@@ -93,8 +93,8 @@ void queen_combat_menu_close(cok_adventure *game);
  * Exit, until Exit or Escape. False where the keys ran out. */
 bool queen_speed(cok_adventure *game);
 /* View in a battle (dqk 5045:0af8: 86b8:0b0c(&done), then the mode 5 tail): the sheet and its menu,
- * as the camp's View. done is set where Items ends the turn (a readied item of 0x8c, 86b8:16bc),
- * else false (Use, the other writer, is a stop here). False where the run stopped; true, with
+ * as the camp's View. done is set where Items ends the turn (a readied item of 0x8c, 86b8:16bc, or
+ * an item used, 86b8:16db), else false. False where the run stopped; true, with
  * vm.abort set, where the keys ran out. */
 bool queen_view_combat(cok_adventure *game, bool *done);
 /* queen_bar_menu with areas of the screen after its buttons (1bdb:1429): a
@@ -382,6 +382,12 @@ bool queen_spell_listed(cok_adventure *game, const cok_character *character, int
  * ("to Scribe", 0a4a(1, 1)). Mode 3 is "Choose Spell:" with Scribe and Exit; mode 9 "scribe these spells? " with
  * Keep and Exit. The rows are the scrolls' order, no count; a marked byte is listed with its low 7 bits and " *". */
 enum { QUEEN_LIST_SCROLLS = 3, QUEEN_LIST_TO_SCRIBE = 6, QUEEN_MODE_SCRIBE = 3, QUEEN_MODE_SCRIBE_KEEP = 9 };
+/* part 50a: the list of one scroll (kind 2, "Spells on Scroll" in mode 1: Cast and Exit), made by queen_scroll_pick for Use an
+ * item (queen_view.c's use_item, 86b8:2175); its rows are 08cb's with by scroll 0, the cleric's scrolls listed too. */
+enum { QUEEN_LIST_SCROLL = 2 };
+/* 86b8:2175 (queen_scroll_pick, queen_spells.c): the spell picked from the list of the one scroll item (of c): the spell, 0
+ * for Exit or no rows (nothing drawn, nothing said), -1 where the run stopped or the keys ran out. */
+int queen_scroll_pick(cok_adventure *game, cok_character *c, uint8_t *item);
 /* 849a:2080 for kind 0 in mode 1 (Cast): queen_spell_list with a fresh index; the spell, 0 for Exit,
  * Escape or no spell listed, -1 where the keys ran out. */
 int queen_spell_pick(cok_adventure *game, cok_character *character, int mode);

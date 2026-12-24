@@ -77,6 +77,17 @@ The flows (--flows, one or more of them):
             with a fighter level), Resurrection on ROARK; then the Magic menu and the camp's menu, Escape to the adventure.
   restore   Restoration's other cases (RESTORE_CHANGES): a knight below the top level, two pairs of classes that need the same
             experience, a constitution of 3, a human who changed class, and nothing lost.
+  use       (part 50a) a fixture (use_fixture): ROLAND, TIMASALIN and CINDER with their potions, Wands and bundles of charges
+            (USE_ITEMS: ITEM.DAT's entries, readied, the counts and charges of the scoping's), and the hit points of
+            USE_CHANGES. Items (v, i) then Use (u) down the list: Speed (movement 12 to 24), two Giant Strengths (strength 21,
+            the item gone), Extra Healing (charges 3 to 2), the Girdle not readied ("Must be readied"), TIMASALIN's Youth
+            (94 to 89), the combat-only Magic Missiles (Yes: its last charge gone), Fireball (No keeps two charges, Yes
+            leaves one), the Javelin (Yes: gone), CINDER's Invisibility and Protection from dragon breath, and the last
+            Fireball charge. Each Use is said ("uses an item") and waited for.
+  scroll    (part 50a) a fixture (scroll_fixture): TIMASALIN's scrolls and ROARK (thief 11, SCROLL_ITEMS): Use lists the
+            spells on a scroll (Cast, Exit) and the picker casts (Dispel Magic, the byte cleared); an unread mage's scroll
+            says nothing; a cleric's read scroll casts Restoration; Globe is cast with no picker; ROARK's thief lists
+            Slow, which is combat-only: d100 of 62 reads and No keeps it. The items are compared at every step.
 
 Not compared: the texts of the timed messages (gone at the step's end). Rest is compared at its end in
 `memorize` only; dqk_rest.py's flows compare the rest itself.
@@ -535,6 +546,92 @@ RESTORE_STEPS = restore_steps((
     ("CINDER (constitution 3)", "\\v"), ("BALTHIR (a class changed)", "\\v"), ("ROARK (thief 8)", "\\v"),
     ("WALKER (nothing lost)", "\\v")))
 
+# part 50a (use, scroll): the items of the two flows, as probes' mk50.py put them (the scoping's bytes). An item is
+# ITEM.DAT's entry (1-based) with +0x32 (byte 10) 1 unless the entry's changes say otherwise; the changes are at offsets
+# within the 17 bytes from +0x28 (11 is +0x33, 13 the count +0x35, 14 to 16 the charges and spells). A member's slots
+# are replaced in order (the base holds enough items: member 0 four, 1 five, 2 five, 4 three).
+USE_CHANGES = {0: {0x198: 100}, 1: {0x198: 40}, 2: {0x198: 30}}
+USE_ITEMS = {0: {0: (243, {}), 1: (247, {13: 2}), 2: (245, {}), 3: (204, {10: 0})},
+             1: {0: (248, {}), 1: (241, {14: 1}), 2: (239, {14: 2}), 3: (206, {}), 4: (244, {})},
+             2: {0: (246, {}), 1: (249, {}), 2: (239, {14: 1})}}
+SCROLL_CHANGES = {4: {0xAB: 11}}
+SCROLL_ITEMS = {1: {0: (253, {11: 0x20}), 1: (253, {11: 0x21}), 2: (250, {11: 1}), 3: (253, {11: 0x20, 14: 0, 16: 0})},
+                4: {0: (251, {11: 0x10}), 1: (251, {11: 0x10, 10: 0})}}
+
+
+def put_items(data, items):
+    """The members' item slots (items: member -> slot -> (ITEM.DAT entry, {offset: byte})) replaced by the entries."""
+    dat = (dqk_lib.ASSETS / "DISK1" / "ITEM.DAT").read_bytes()
+    d = bytearray(data)
+    for m, slots in items.items():
+        a = dqk_modify.record_at(d, m) + 0x19E
+        for k, (entry, more) in slots.items():
+            e = bytearray(dat[(entry - 1) * 17:entry * 17])
+            e[10] = 1
+            for o, v in more.items():
+                e[o] = v
+            d[a + 17 * k:a + 17 * (k + 1)] = e
+    return bytes(d)
+
+
+def use_fixture():
+    return put_items(dqk_modify.modified(changes=USE_CHANGES), USE_ITEMS)
+
+
+def scroll_fixture():
+    return put_items(dqk_modify.modified(changes=SCROLL_CHANGES), SCROLL_ITEMS)
+
+
+# part 50a, use: the Items menu of each member in turn (v, i), Use (u) on the first item and the next; a Use says its
+# text, so each step with a u, c, s or y waits for the say.
+USE_STEPS = (
+    Step("ROLAND's Items: Speed by Use, movement 12 to 24", "viu", "say", picture=False),
+    Step("Giant Strength of count 2: strength 21, one left", "u", "say", picture=False),
+    Step("Giant Strength again: the item gone", "u", "say", picture=False),
+    Step("Extra Healing: 100 to 106, charges 3 to 2", "u", "say", picture=False),
+    Step("the Girdle, not readied: Must be readied", "\\v\\v\\vu", "say", picture=False),
+    Step("TIMASALIN's Items: the Elixir of Youth, 94 to 89", "\\e\\e\\vviu", "say", picture=False),
+    Step("Magic Missiles, combat-only, Yes: its last charge gone", "uy", "say", picture=False),
+    Step("Fireball, combat-only, No keeps its two charges", "un", "say", picture=False),
+    Step("Fireball, Yes leaves one charge", "uy", "say", picture=False),
+    Step("the Javelin, Yes: gone, the hand empty", "\\vuy", "say", picture=False),
+    Step("CINDER's Items: Invisibility", "\\e\\e\\vviu", "say", picture=False),
+    Step("Protection from dragon breath", "u", "say", picture=False),
+    Step("the last Fireball charge, then the camp's menu", "uy\\e\\e", "say"),
+)
+
+# part 50a, scroll: the scrolls' list (Use, then Cast, then the picker's Select where the spell wants one).
+SCROLL_STEPS = (
+    Step("TIMASALIN's scroll: Dispel Magic on the picker, the byte cleared", "\\vviucs", "say", picture=False),
+    Step("the unread mage's scroll: nothing", "\\vu", "say", picture=False),
+    Step("the cleric's read scroll: Restoration", "\\vucs", "say", picture=False),
+    Step("Globe: cast with no picker", "\\vuc", "say", picture=False),
+    Step("ROARK, thief 11: the list, left", "\\e\\e\\v\\v\\vviu\\e", "say", picture=False),
+    Step("d100 of 62 reads Slow, combat-only: No keeps it, then the camp's menu", "ucn\\e\\e", "say"),
+)
+
+# part 50b, powers: the items put on and taken off at the camp's Items menu (v, i, r: Rdy). TIMASALIN's spells (the level-5
+# spells a day: 4 at level 12, 8 readied and 4 again), ROLAND's Girdle (strength 23), ROARK's Gauntlets (18/99 to 18/100), and
+# BALTHIR's cursed Eyes (the gaze stones the holder on readying; a second Rdy: "It's Cursed!"). The member is the party's cursor
+# (\v: the next member, \^: the one before). The RandSeed is fa80e98d at the camp's menu.
+POWER_CHANGES = {1: {0xAA: 12, 0xCE: 0x5B, 0xCF: 0x5C, 0xD0: 0xDD, 0xD1: 0x5E, 0xD2: 0x76, 0xD3: 0x77, 0xD4: 0x2E}}
+POWER_ITEMS = {0: {0: (204, {10: 0})}, 1: {0: (236, {10: 0})}, 3: {0: (219, {10: 0})}, 4: {0: (202, {10: 0})}}
+POWER_SEED = 0xFA80E98D
+
+
+def power_fixture():
+    return put_items(dqk_modify.modified(changes=POWER_CHANGES), POWER_ITEMS)
+
+
+POWER_STEPS = (
+    Step("ROLAND's Girdle: strength 23 and the weapon's bonuses, back, on again", "virrr\\e\\e", "menu"),
+    Step("TIMASALIN's ring readied: +0x17d 8 at the menu", "\\vvir\\e\\e", "menu"),
+    Step("TIMASALIN's ring off, then on again: +0x17d 8 at the menu", "\\vvirr\\e\\e", "menu"),
+    Step("ROARK's Gauntlets: 18/99 to 18/100, back", "\\v\\v\\vvirr\\e\\e", "menu"),
+    Step("BALTHIR's Eyes: stone (status 7), 0 hit points, no Use on the bar", "\\^vir", "say", picture=False),
+    Step("the cursed Eyes: It's Cursed!, still readied", "r\\e\\e", "say"),
+)
+
 FLOWS = {
     "memorize": Flow("memorize", MEMORIZE_STEPS),
     "view": Flow("view", VIEW_STEPS, fixture={0: {MEMO_BYTES: 0x81},
@@ -553,6 +650,11 @@ FLOWS = {
     "display": Flow("display", DISPLAY_STEPS, make=display_fixture),
     "raise": Flow("raise", RAISE_STEPS, fixture=RAISE_CHANGES, rewrites=RAISE_REWRITES, seed=3),
     "restore": Flow("restore", RESTORE_STEPS, fixture=RESTORE_CHANGES),
+    # part 50a (dqk-50a-use): Use an item and a scroll's list; the items are compared at each step
+    "use": Flow("use", USE_STEPS, make=use_fixture, items=True),
+    "scroll": Flow("scroll", SCROLL_STEPS, make=scroll_fixture, items=True),
+    # part 50b (dqk-50b-powers): the items' powers on and off; the items are compared at each step
+    "powers": Flow("powers", POWER_STEPS, make=power_fixture, items=True, seed=POWER_SEED),
 }
 
 

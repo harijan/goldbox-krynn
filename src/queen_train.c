@@ -3,6 +3,7 @@
 #include "data.h"
 #include "queen.h"
 #include "queen_levels.h"
+#include "queen_view.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -178,10 +179,7 @@ bool queen_train(cok_adventure *game, cok_character *character, bool silent, boo
         ++count;
         if ((ds(game, 0x63fa + (long)k) & train) != 0) ++c[0xa5 + k];
     }
-    if (!cok_queen_levels(character, rules, &game->item_types, error, sizeof error)) {
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", error);
-        return false;
-    }
+    if (!queen_levels(game, character)) return false;
     if (!silent) {
         if (c[0xaa] > old_mage || (c[0xa9] > 8 && c[0xa9] > old_ranger)) {
             cok_adventure_not_yet(game, "a new spell of the training's", "dqk 849a:2080");
@@ -241,7 +239,7 @@ bool queen_knight_order(cok_adventure *game, cok_character *character)
 {
     const cok_rules *rules = cok_game_rules(game);
     uint8_t *c = character->record;
-    char error[300], name[17];
+    char name[17];
     static const uint16_t crown[6] = {12, 9, 13, 9, 10, 3};  /* DS:7d98 */
     static const uint16_t sword[6] = {15, 10, 13, 12, 15, 3}; /* DS:7da4 */
     queen_full_window(game);
@@ -289,9 +287,6 @@ bool queen_knight_order(cok_adventure *game, cok_character *character)
     int choice = queen_bar_menu(game, "", items, 2, false);
     if (choice < 0) return false;
     if (choice != 0) return true;
-    if (!cok_queen_new_order(character, rules, &game->item_types, error, sizeof error)) {
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", error);
-        return false;
-    }
+    if (!queen_new_order(game, character)) return false;
     return true;
 }

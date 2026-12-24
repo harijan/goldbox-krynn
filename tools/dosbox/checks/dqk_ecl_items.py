@@ -29,7 +29,7 @@ Two blocks:
   in what order.
 
 WALKERKE's readied item of type 0x43 has a power (+0x38 0x80), whose routine
-(86b8:16f7) is not ported: no block takes it, so neither side meets it.
+(86b8:16f7, part 50b) is not met here: no block takes it.
 
     python3 tools/dosbox/checks/dqk_ecl_items.py [--workdir DIR] [--verbose]
 

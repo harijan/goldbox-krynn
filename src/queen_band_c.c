@@ -1,4 +1,6 @@
 #include "queen.h"
+#include "queen_levels.h"
+#include "queen_view.h"
 
 #include "arena.h"
 #include "attack.h"
@@ -1119,11 +1121,7 @@ static bool raise_restoration(cok_adventure *game)
             cok_field_set8(L, r, COK_FIELD_MAX_HIT_POINTS, (uint8_t)(most + gain));
         }
         cok_field_add8_at(L, r, COK_FIELD_CLASS_LEVEL, b, 1);
-        char error[300];
-        if (!cok_queen_levels(t, R, &game->item_types, error, sizeof error)) {
-            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s (dqk 7fd8:2e57, 8bcc:07f1)", error);
-            return false;
-        }
+        if (!queen_levels(game, t)) return false;
         int32_t experience = (int32_t)cok_field_u32(L, r, COK_FIELD_EXPERIENCE);
         int32_t undrained_experience = (int32_t)cok_field_u32(L, r, COK_FIELD_UNDRAINED_EXPERIENCE);
         bool back = lost == 1 && experience < undrained_experience;
@@ -1137,6 +1135,73 @@ static bool raise_restoration(cok_adventure *game)
     }
     cok_field_set8(L, r, COK_FIELD_MAY_TRAIN, may);
     return true;
+}
+
+/* part 50a, the items' spells (Use an item, 86b8:2175; the handlers 7fd8:1bf9, 1c9a, 1d57, 1d97, 1e05 and 2c6e): the potions
+ * Speed (0x7f), Giant Strength (0x80), Healing (0x83), Youth (0x84), the Wand of Magic Missiles (0x86) and Extra Healing (0x89).
+ * queen_view.c maps an item's spell 0x39 to 0x63 onto these ids. Dice are cok_dice unless said. */
+
+/* 7fd8:1bf9, Speed (0x7f): the first target's effect 0x2a is cured ("is Cured"); with none, the spell's apply "is Speedy". */
+static bool use_speed(cok_adventure *game)
+{
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    bool cured = false;
+    if (!queen_cure(game, t, 0x2a, &cured)) return false;
+    if (cured) return true;
+    return queen_spell_apply(game, 0x7f, 0, false, 0, 0, "is Speedy");
+}
+
+/* 7fd8:1c9a, Giant Strength (0x80): the first target's strength raised to 21 (enlarges with 0x15, base below it): "is
+ * stronger" (row 10, waited), then effect 0x71 for 1d4 * 10 + 40 minutes with the value 121 (queen_add_raw, on remove) and
+ * the strength recomputed. Not raised: undefined, the value an unset local (7fd8:1cdd). */
+static bool use_giant_strength(cok_adventure *game)
+{
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    uint8_t value = 0;
+    if (!enlarges(game, t, 0x15, 0, &value))
+        return undefined(game, "dqk 7fd8:1cdd (a strength not raised: the value is an unset local)");
+    if (!cok_arena_say(game, t, "is stronger", 10, true)) return false;
+    uint16_t minutes = (uint16_t)(cok_dice(&game->vm.seed, 1, 4) * 10 + 40);
+    if (!queen_add_raw(game, t, 0x71, minutes, value, true)) return false;
+    return cok_effects_ability(&game->effects, t, 0) || cok_adventure_effect_failed(game);
+}
+
+/* 7fd8:1d57 and 2c6e, Healing (0x83) and Extra Healing (0x89): 2d4 + 2 hit points to the first target (cok_effects_heal,
+ * not only the hurt); "is Healed" (cok_arena_flash) where the heal reports one, which is also at full hit points (148f:25f7). */
+static bool use_heal(cok_adventure *game)
+{
+    cok_character *t = queen_first_target(game);
+    if (t == NULL) return false;
+    uint8_t amount = (uint8_t)(cok_dice(&game->vm.seed, 2, 4) + 2);
+    bool healed = false;
+    if (!cok_effects_heal(&game->effects, t, amount, false, &healed)) return cok_adventure_effect_failed(game);
+    return !healed || cok_arena_flash(game, t, 1, "is Healed");
+}
+
+/* 7fd8:1d97, Elixir of Youth (0x84): the SELECTED member's age (+0x52 word) less 1d4 + 1 (the target picked is not the one
+ * made younger). Below 18 (unsigned) it is 18, "is now 18 years old"; else "becomes younger" (row 10, waited). */
+static bool use_youth(cok_adventure *game)
+{
+    cok_character *c = caster_member(game);
+    if (c == NULL) return undefined(game, "the selected member is read through NULL (DS:ad67, 1d97)");
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    uint8_t *r = c->record;
+    uint16_t age = (uint16_t)(cok_field_u16(L, r, COK_FIELD_AGE) - (cok_dice(&game->vm.seed, 1, 4) + 1));
+    if (age < 18) {
+        cok_field_set16(L, r, COK_FIELD_AGE, 18);
+        return cok_arena_say(game, c, "is now 18 years old", 10, true);
+    }
+    cok_field_set16(L, r, COK_FIELD_AGE, age);
+    return cok_arena_say(game, c, "becomes younger", 10, true);
+}
+
+/* 7fd8:1e05, the Wand of Magic Missiles (0x86): the apply with no text, 2d4 + 2 of type 8 (the dice kept in rolls.dice). */
+static bool use_wand(cok_adventure *game)
+{
+    uint8_t amount = (uint8_t)(cok_dice_count(&game->vm.seed, 2, 4, &game->effects.rolls.dice) + 2);
+    return queen_spell_apply(game, 0x86, 0, false, amount, 8, "");
 }
 
 queen_spell_fn *queen_band_c_handler(uint8_t id)
@@ -1196,6 +1261,15 @@ queen_spell_fn *queen_band_c_handler(uint8_t id)
     case 0x4b: return raise_dead;
     case 0x69: return raise_resurrection;
     case 0x66: return raise_restoration;
+
+    /* part 50a: the items' spells (Use an item): Speed 0x7f, Giant Strength 0x80, Healing 0x83, Youth 0x84, the Wand 0x86,
+     * Extra Healing 0x89 */
+    case 0x7f: return use_speed;
+    case 0x80: return use_giant_strength;
+    case 0x83:
+    case 0x89: return use_heal;
+    case 0x84: return use_youth;
+    case 0x86: return use_wand;
 
     default: return NULL;
     }

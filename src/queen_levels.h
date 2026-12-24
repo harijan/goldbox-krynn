@@ -43,10 +43,15 @@ void cok_queen_saving_throws(const cok_character *character, const cok_rules *ru
  * items usable, a readied item unusable now put by), as the original
  * runs it when a character joins the party from the roster (604b:2021),
  * trains or changes its order: not at a file's read nor a saved game's
- * load. A readied item of a power put by stops (86b8:16f7, the
- * items'). */
+ * load. A readied item of a power put by stops (86b8:16f7, the items'):
+ * this one has no game to run it with, queen_levels (queen_view.c, part 50b)
+ * runs the item's power off instead. */
 bool cok_queen_levels(cok_character *character, const cok_rules *rules,
                       const cok_item_types *types, char *error, size_t error_size);
+
+/* part 50b, 86b8:16f7's power 1: the spells a day of a mage's fifth level (the level-5 row of the table DS:0847 gives for the
+ * mage's level c[0xaa], 1 to 29; the table is 5 for a White mage (c[0x19d] 1), 6 for another). */
+uint8_t queen_mage_fifth_spells(const cok_rules *rules, const uint8_t *c);
 
 /* 86b8:380e: the hit points a class or classes gain: those of classes (a
  * mask of DS:63fa's bits) of the character's levels, each level's the best
@@ -62,5 +67,15 @@ void cok_queen_hit_points(cok_character *character, const cok_rules *rules, uint
  * recomputed. */
 bool cok_queen_new_order(cok_character *character, const cok_rules *rules,
                          const cok_item_types *types, char *error, size_t error_size);
+
+/* part 50b: the put-by of a readied item of a power at the levels (86b8:1965 with the holder c): put_by(context, c, item), false
+ * where the run stopped. The levels and the order with it (cok_queen_levels_by, cok_queen_new_order_by) run it on each readied
+ * item the class mask puts by; cok_queen_levels and cok_queen_new_order (NULL) stop with error set at such an item instead.
+ * queen_view.c's queen_levels and queen_new_order call these with queen_item_put_by. */
+typedef bool (*cok_queen_put_by)(void *context, cok_character *c, uint8_t *item);
+bool cok_queen_levels_by(cok_character *character, const cok_rules *rules, const cok_item_types *types,
+                         cok_queen_put_by put_by, void *context, char *error, size_t error_size);
+bool cok_queen_new_order_by(cok_character *character, const cok_rules *rules, const cok_item_types *types,
+                            cok_queen_put_by put_by, void *context, char *error, size_t error_size);
 
 #endif

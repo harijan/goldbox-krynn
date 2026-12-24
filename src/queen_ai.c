@@ -226,7 +226,7 @@ static bool stats(cok_adventure *game, cok_character *c)
  * or no enemy is a square away (the side list, 51c2:0980, of range 1, its count 0). Then the slot 0
  * swap, the stats and attacks (52db:0edf, cok_combat_weapon_attacks, checked equal), slot 1's
  * hands, and the readying, as the original's branches; the panel when changed. A readied item's
- * power (86b8:16f7) is View's stop. */
+ * power (86b8:16f7) goes on by queen_item_ready (part 50b). */
 bool queen_choose_weapon(cok_adventure *game, cok_character *c, const uint8_t *target)
 {
     const cok_rules *rules = cok_game_rules(game);

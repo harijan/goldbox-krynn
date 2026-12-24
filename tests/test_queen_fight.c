@@ -2794,13 +2794,14 @@ static void test_plain_apply(void)
         bool d5 = id == 0x78 || id == 0x79; /* queen_band_d.c's d5 */
         bool d6 = id == 0x7e || id == 0x71; /* queen_band_d.c's d6 */
         bool cl = id == 0x22 || id == 0x5b || id == 0x65; /* part 39d: queen_cloud.c's lay (queen_area.c's switch) */
+        bool u = id == 0x7f || id == 0x80 || id == 0x83 || id == 0x84 || id == 0x86 || id == 0x89; /* part 50a: queen_band_c.c's use_* (Use an item) */
         bool raise = id == 0x0e || id == 0x1a || id == 0x23 || id == 0x43 || id == 0x6b || id == 0x4b || id == 0x66 ||
                      id == 0x69; /* queen_band_c.c's raise block (part 46d: the camp's seven, Neutralize twice) */
         CHECK((queen_spell_handler((uint8_t)id) != NULL) ==
               (plain || a2 || id == 0x03 || id == 0x0f || a3 || b2 || b3 || id == 0x5c || id == 0x7c || c1 || c2 || c3 ||
-               c4 || c5 || c6 || c7 || d1 || d2 || d3 || d4 || d5 || d6 || cl || raise)); /* 0x5c: band b4, 0x7c: b5 */
+               c4 || c5 || c6 || c7 || d1 || d2 || d3 || d4 || d5 || d6 || cl || raise || u)); /* 0x5c: band b4, 0x7c: b5 */
     }
-    CHECK(queen_spell_handler(0x7f) == NULL); /* Potion of Speed: 7fd8:1bf9, part 50's (the stand-in for a spell with no handler) */
+    CHECK(queen_spell_handler(0x5f) == NULL); /* no routine in the original (DS:af45 + 0x17c): the stand-in for a spell with no handler */
     cok_character *a, *t;
     duel(&a, &t);
     game.vm.character = a->record;
@@ -8000,19 +8001,22 @@ static void test_band_c5_remove(void)
     battle_clear();
 }
 
-/* 86b8:16f7's power 0 through the readying (the hammer, the permanent 0x17) and the unready (removed); powers 1 and 0x8c with
- * power 0 stop cited. */
+/* 86b8:16f7's power 0 through the readying (the hammer, the permanent 0x17) and the unready (removed); power 1 (the mage's
+ * fifth-level spells, part 50b) readied and unreadied, and the cursed Eyes' 0x8c (power 0, part 50b: its gaze cast on
+ * readying, rolls.item 0 after it, the status OK) with no target. */
 static void test_band_c5_power(void)
 {
     cok_character *a = c5_caster();
     c5_item(a, 0x14, 0, 0, 0x17, 0x81);
-    CHECK(!queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "16f7") != NULL);
-    a->items[0][0x32] = 0;
-    a->items[0][0x38] = 0x80;
-    a->items[0][0x37] = 0x8c;
-    game.vm.status = COK_ECL_OK;
-    game.error[0] = '\0';
-    CHECK(!queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "16f7") != NULL);
+    CHECK(queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_OK && a->items[0][0x32] == 1);
+    CHECK(queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_OK && a->items[0][0x32] == 0);
+    battle_clear();
+
+    a = c5_caster();
+    c5_item(a, 0x14, 0, 0, 0x8c, 0x80);
+    CHECK(queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_OK && a->items[0][0x32] == 1);
+    CHECK(game.effects.rolls.item == 0 && game.vm.character == a->record);
+    CHECK(queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_OK && a->items[0][0x32] == 0);
     battle_clear();
 
     a = c5_caster();
@@ -9533,7 +9537,7 @@ static void test_band_d3_pw_slot(void)
     battle_clear();
 }
 
-/* d3: the item power 0x8b (stone_gaze, 7fd8:4250). Repo tests only (an item's Use is part 50). A d20 of 10 (seed) against a throw
+/* d3: the item power 0x8b (stone_gaze, 7fd8:4250). Repo tests only. A d20 of 10 (seed) against a throw
  * of 10 saves (total equal), 11 is turned; a natural 1 is not used here. Type 4 at 21 is the wrong save: a type 4 mutant fails. */
 static void test_band_d3_gaze(void)
 {
@@ -9614,7 +9618,7 @@ static void test_band_d3_gaze(void)
     battle_clear();
 }
 
-/* d3: the item power 0x8c (stone_self, 7fd8:4369). Repo tests only (16f7 readies it, part 50). In mode 5 the caster is turned to
+/* d3: the item power 0x8c (stone_self, 7fd8:4369). Repo tests only (16f7 readies it, part 50b). In mode 5 the caster is turned to
  * stone: "is turned to stone" (row 10), status word 7, inactive, no hit points, the stone tile (the kill's arena). A caster of
  * status 6-8 keeps its status and its active flag: the text only. Mutant: no 6-8 guard (status 6 would become 7, and active 0). */
 static void test_band_d3_stone_self(void)

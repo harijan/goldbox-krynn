@@ -69,7 +69,7 @@ bool queen_rest(cok_adventure *game, bool interactive, bool *interrupted, bool l
  * camp's text cleared). Callers: "has memorized" and "has scribed" (45b), "casts" (46c). */
 void queen_camp_spell_text(cok_adventure *game, const uint8_t *c, const char *text, unsigned spell);
 
-/* 442e (45b; Use an item will need it, 86b8:2492): a scroll's spell used up. The item is index in c's items:
+/* 442e (45b; Scribe's and Use an item's, 86b8:2492): a scroll's spell used up. The item is index in c's items:
  * its last spell byte (+0x36 to +0x38) with the spell becomes 0, and its count goes down; below 0x64 the
  * item is removed (*removed set). A bundle is a cited stop. True where the run went on. */
 bool queen_scroll_use_up(cok_adventure *game, cok_character *c, size_t index, unsigned spell,

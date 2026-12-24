@@ -4,6 +4,7 @@
 #include "party.h"
 #include "queen.h"
 #include "queen_levels.h"
+#include "queen_view.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -495,20 +496,16 @@ bool queen_modify(cok_adventure *game, cok_character *character, bool creating)
         queen_message(game, text, 0, 0x0b, 8);
         return true;
     }
-    /* Each readied item is unreadied (86b8:1965 through 1d99:1107). */
+    /* Each readied item is unreadied (86b8:1965 through 1d99:1107): with the member as the holder of its power (part 50b). */
     for (size_t i = 0; i < character->item_count; ++i) {
         uint8_t *item = character->items[i];
         const cok_rules_item_record *I = &cok_game_rules(game)->item_record;
         if (item[I->readied] == 0) continue;
-        if (item[0x34] != 0) {
-            queen_bar_message(game, "It's Cursed!");
-            continue;
-        }
-        if ((item[0x38] & 0x80) != 0) {
-            cok_adventure_not_yet(game, "Modify's readied item with a power", "dqk 86b8:16f7");
-            return false;
-        }
-        item[I->readied] = 0;
+        size_t count = character->item_count;
+        if (!queen_item_put_by(game, character, item)) return false;
+        /* The Spiritual Hammer is freed by its own power's removal (0x17, 78e4:03fb): 177e:13d2 has cleared its next pointer,
+         * which 4d5b reads after, so the walk ends there and the items after it stay readied. */
+        if (character->item_count < count) break;
     }
     if (!queen_sheet(game, character)) return false;
     for (unsigned k = 0; k < SCORES; ++k) {

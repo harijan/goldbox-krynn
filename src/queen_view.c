@@ -1,6 +1,11 @@
 #include "queen_view.h"
 
+#include "arena.h"
+#include "ecl.h"
+#include "queen_camp.h"
 #include "queen_items.h"
+#include "queen_levels.h"
+#include "round.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -197,14 +202,7 @@ cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_c
     }
 }
 
-/* 86b8:16f7's power 0 (+0x38 0x80): put on and taken off through queen_item_power. Powers 1 to 9 and the others stay
- * cited (part 50), and so does the 0x8c cast on ready (its power 0, +0x37 0x8c). */
-static bool power_zero(const uint8_t *item)
-{
-    return (item[0x38] & 0x7f) == 0;
-}
-
-/* The selected member (vm.character, DS:ad67: 16f7's caster), NULL where none is (undefined). */
+/* The selected member (vm.character, DS:ad67: 16f7's holder), NULL where none is (undefined). */
 static cok_character *selected(cok_adventure *game)
 {
     size_t i = game->vm.character == NULL ? game->party.count : cok_party_index(&game->party, game->vm.character);
@@ -226,22 +224,147 @@ bool queen_item_power(cok_adventure *game, cok_character *c, uint8_t *item, bool
     return queen_add_raw(game, c, id, 0, 0xff, id != 0x96);
 }
 
-/* 86b8:1965's readied branch: an item readied is unreadied, unless it is
- * cursed ("It's Cursed!"); one with a power takes it off (16f7's power 0 through the selected member). */
-bool queen_item_unready(cok_adventure *game, uint8_t *item)
+/* The item's index in c's list (the cast may move the list, so the item is held by it), or c's count where it is not one of them. */
+static size_t power_index(const cok_character *c, const uint8_t *item)
+{
+    for (size_t i = 0; i < c->item_count; ++i)
+        if (c->items[i] == item) return i;
+    return c->item_count;
+}
+
+/* The row of spell id in the spell table (DS:27e9, 0x16 bytes each): its kind (a word at +0) and its level (+2). */
+static void power_spell(const cok_rules *rules, unsigned id, unsigned *kind, unsigned *level)
+{
+    long at = 0x27e9 + (long)id * 0x16;
+    *kind = (unsigned)cok_data_held(rules->data, at) | (unsigned)cok_data_held(rules->data, at + 1) << 8;
+    *level = cok_data_held(rules->data, at + 2);
+}
+
+/* part 50b, 86b8:16f7's power 0 for the cursed Eyes (+0x37 0x8c), put on: in a battle the item's name ("Item:" and the
+ * name on row 23, the holder's stone) is drawn with its pause and cleared, and in the camp the pause alone (one draw); then
+ * the gaze's cast (queen_cast, 0x8c, capped by +0x18c) with rolls.item 1 and the holder as the caster (DS:ad67, put back
+ * after). A computer's (+0x18c 1) gets no redraw first, a player's does (mode 5). The item is held by its index while the
+ * cast runs, as Use does, since the cast may take items away. DS:bd91 (the original sets it to 1 here) is not ported
+ * (DARK-QUEEN.md's decision 1). */
+static bool power_gaze(cok_adventure *game, cok_character *c, uint8_t *item)
+{
+    cok_ecl *vm = &game->vm;
+    uint8_t *r = c->record;
+    if (vm->mode == 5 && r[0x18c] == 0 && !cok_arena_redraw(game)) return false;
+    if (vm->mode == 5) {
+        char name[96];
+        queen_item_name(&game->party, item, false, name, sizeof name);
+        if (!cok_arena_text(game, 0, 0x17, "Item:", 7, 0)) return false;
+        if (!cok_arena_text(game, 5, 0x17, name, 7, 0)) return false;
+    }
+    cok_arena_pause(game);
+    if (vm->mode == 5) cok_arena_clear_text(game);
+    game->effects.rolls.item = 1;
+    uint8_t *holder = vm->character;
+    vm->character = r;
+    size_t at = power_index(c, item);
+    c->held = at < c->item_count ? at + 1 : 0;
+    bool unused;
+    bool ok = queen_cast(game, 0x8c, r[0x18c] != 0, false, &unused);
+    c->held = 0;
+    vm->character = holder;
+    game->effects.rolls.item = 0;
+    return ok;
+}
+
+/* part 50b, 86b8:16f7: an item's power put on (on) or off, after its readied byte (+0x32) is written. The holder is c (DS:ad67
+ * in the original, the same member here). Power 0 (+0x38 0x80's low bits): the cursed Eyes' gaze on (power_gaze), else
+ * queen_item_power. Power 1 (the mage's fifth-level spells): +0x17d is n on the mage's level (c[0xaa], 1 to 29; the table of
+ * queen_mage_fifth_spells) and twice n on; off, n, and the memorised spells (+0xce, 0x89 bytes) of the level-5 kind 2 above it
+ * are taken away, in order, from the one past n. A marked spell (bit 7) is not read: the spell rows past 0x7f are not kind 2
+ * level 5 (checked on the table), so the original counts and clears none of them. Powers 3 and 5 recompute the strength
+ * (cok_effects_ability, the stat 0); power 9 off takes effect 0x17 off. Every other power does nothing. */
+static bool power_change(cok_adventure *game, cok_character *c, uint8_t *item, bool on)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    uint8_t *r = c->record;
+    switch (item[0x38] & 0x7f) {
+    case 0:
+        if (on && item[0x37] == 0x8c) return power_gaze(game, c, item);
+        return queen_item_power(game, c, item, !on);
+    case 1: {
+        uint8_t n = queen_mage_fifth_spells(rules, r);
+        if (on) {
+            r[0x17d] = (uint8_t)(2 * n);
+            return true;
+        }
+        r[0x17d] = n;
+        unsigned count = 0;
+        for (unsigned i = 0; i <= 0x88; ++i) {
+            uint8_t id = r[0xce + i];
+            if (id == 0 || (id & 0x80) != 0) continue;
+            unsigned kind, level;
+            power_spell(rules, id, &kind, &level);
+            if (kind != 2 || level != 5) continue;
+            if (++count > n) r[0xce + i] = 0;
+        }
+        return true;
+    }
+    case 3:
+    case 5: return cok_effects_ability(&game->effects, c, 0) || cok_adventure_effect_failed(game);
+    case 9:
+        if (on) return true;
+        return cok_effects_remove(&game->effects, c, NULL, 0x17) || cok_adventure_effect_failed(game);
+    default: return true;
+    }
+}
+
+/* 86b8:1965's readied branch with the holder named (c, DS:ad67 in the original; the levels' put-by and the others use it):
+ * a cursed item ("It's Cursed!") stays readied; else it is unreadied, and one with a power (+0x38 0x80) takes it off through
+ * power_change. c is needed only for an item with a power (NULL otherwise). */
+bool queen_item_put_by(cok_adventure *game, cok_character *c, uint8_t *item)
 {
     if (item[ITEM_FLAG] != 0) {
         queen_bar_message(game, "It's Cursed!");
         return true;
     }
     item[ITEM_READIED] = 0;
-    if ((item[0x38] & 0x80) != 0) {
-        if (!power_zero(item))
-            return cok_adventure_not_yet(game, "an item's power taken off", "dqk 86b8:16f7");
-        cok_character *c = selected(game);
-        return c != NULL && queen_item_power(game, c, item, true);
-    }
+    if ((item[0x38] & 0x80) != 0) return power_change(game, c, item, false);
     return true;
+}
+
+/* 8bcc:0a15-0a49: the member is the selected one (DS:ad67) while its item is put by, which a removal's handler may read (0xd6, the
+ * Dragon Slayer's, 7e76:0e24), and the one before is put back. */
+static bool put_by_game(void *context, cok_character *c, uint8_t *item)
+{
+    cok_adventure *game = context;
+    uint8_t *before = game->vm.character;
+    game->vm.character = c->record;
+    bool ok = queen_item_put_by(game, c, item);
+    game->vm.character = before;
+    return ok;
+}
+
+bool queen_levels(cok_adventure *game, cok_character *character)
+{
+    char error[300] = "";
+    const cok_rules *rules = cok_game_rules(game);
+    if (cok_queen_levels_by(character, rules, &game->item_types, put_by_game, game, error, sizeof error)) return true;
+    if (game->vm.status == COK_ECL_OK) cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", error);
+    return false;
+}
+
+bool queen_new_order(cok_adventure *game, cok_character *character)
+{
+    char error[300] = "";
+    const cok_rules *rules = cok_game_rules(game);
+    if (cok_queen_new_order_by(character, rules, &game->item_types, put_by_game, game, error, sizeof error)) return true;
+    if (game->vm.status == COK_ECL_OK) cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", error);
+    return false;
+}
+
+/* 86b8:1965's readied branch (Rdy off, DESTROY ITEMS and ROB): the selected member is the holder (queen_item_put_by), and
+ * none for a cursed item or one with no power is needed. False where the run stopped. */
+bool queen_item_unready(cok_adventure *game, uint8_t *item)
+{
+    cok_character *c = NULL;
+    if (item[ITEM_FLAG] == 0 && (item[0x38] & 0x80) != 0 && (c = selected(game)) == NULL) return false;
+    return queen_item_put_by(game, c, item);
 }
 
 /* 86b8:1965: ready or unready item (View's Ready, and the computer's weapon choice, queen_ai.c). */
@@ -285,9 +408,7 @@ bool queen_item_ready(cok_adventure *game, cok_character *character, size_t inde
     switch (code) {
     case 0:
         item[ITEM_READIED] = 1;
-        if (power && (!power_zero(item) || item[0x37] == 0x8c))
-            return cok_adventure_not_yet(game, "an item's power put on", "dqk 86b8:16f7");
-        if (power) return queen_item_power(game, character, item, false);
+        if (power) return power_change(game, character, item, true);
         break;
     case 1: queen_bar_message(game, "Wrong Class"); break;
     case 2:
@@ -461,6 +582,125 @@ bool queen_readied_8c(const cok_character *character)
     return false;
 }
 
+/* part 50a: an item's spell as the handler's id (86b8:2175's map at 23a3): 0x39 is 0x7f (Speed), 0x3b 0x80, 0x3c 0x81, 0x3d
+ * 0x82, 0x3e 0x83, 0x3f 0x84, 0x40 0x85, 0x41 0x86, 0x5f 0x87, 0x61 0x88, 0x63 0x89; any other stays. A scroll's spell is not
+ * mapped. */
+static uint8_t use_mapped(uint8_t spell)
+{
+    switch (spell) {
+    case 0x39: return 0x7f;
+    case 0x3b: return 0x80;
+    case 0x3c: return 0x81;
+    case 0x3d: return 0x82;
+    case 0x3e: return 0x83;
+    case 0x3f: return 0x84;
+    case 0x40: return 0x85;
+    case 0x41: return 0x86;
+    case 0x5f: return 0x87;
+    case 0x61: return 0x88;
+    case 0x63: return 0x89;
+    default: return spell;
+    }
+}
+
+/* part 50a: the text of an item's use is cleared: the battle's (cok_arena_clear_text) in mode 5, the camp's otherwise
+ * (177e:1665 outside a battle). */
+static void use_clear_text(cok_adventure *game)
+{
+    if (game->vm.mode == 5) cok_arena_clear_text(game);
+    else queen_camp_clear_text(game);
+}
+
+/* part 50a, 86b8:2175: the use of the item (index in the items of c, the member shown) with its spell: a scroll's list
+ * (queen_scroll_pick, a scroll's spell not mapped, "oops!" for a member with no mage or cleric level, a thief above 9
+ * reads on d100 of 75 or less), or a charged item's spell (+0x37 mapped by use_mapped; "Nothing Happens" for 0x40 with
+ * variable 0x3c set, which keeps rolls.item 1). Where a spell is used: the item's name (the battle's "Item:" box, the
+ * camp's text), its pause and the text cleared; then queen_cast, and the turn ended in a battle (word 0x0f). used is
+ * set where the turn is ended or a cast was done (queen_cast's done); the item's use is then taken off: a scroll's
+ * spell by queen_scroll_use_up, a charged item's count (+0x35) first, else its charges (+0x36, 0 for ever). False where
+ * the run stopped (or the keys ran out: the item is not used up then). */
+static bool use_item(cok_adventure *game, cok_character *c, size_t index, bool *used)
+{
+    uint8_t *item = c->items[index];
+    const cok_rules *rules = cok_game_rules(game);
+    cok_ecl *vm = &game->vm;
+    *used = false;
+    int spell = 0;
+    game->effects.rolls.item = 0;
+    bool scroll = is_scroll(rules, item);
+    if (scroll) {
+        spell = queen_scroll_pick(game, c, item);
+        if (spell < 0) return false;
+    } else {
+        game->effects.rolls.item = 1;
+        spell = item[0x37];
+        if (spell == 0x40 && cok_ecl_load_var(vm, 0x3c) != 0) {
+            queen_message(game, "Nothing Happens", 0, 0x0b, 8);
+            spell = 0; /* rolls.item stays 1: a slip, kept */
+        }
+    }
+    if (spell == 0) return true;
+    if (vm->mode == 5 && c->record[0x18c] == 0 && !cok_arena_redraw(game)) return false;
+    if (game->effects.rolls.item != 0) {
+        if (!cok_arena_say(game, c, "uses an item", 10, false)) return false;
+        char name[96];
+        queen_item_name(&game->party, item, false, name, sizeof name);
+        if (vm->mode == 5) {
+            if (!cok_arena_text(game, 0, 0x17, "Item:", 7, 0)) return false;
+            if (!cok_arena_text(game, 5, 0x17, name, 7, 0)) return false;
+        } else {
+            queen_camp_text(game, 1, 0x16, name, 7);
+        }
+        cok_arena_pause(game);
+        use_clear_text(game);
+    }
+    game->effects.rolls.item = 1;
+    bool cast = true;
+    if (scroll) {
+        use_clear_text(game);
+        if (c->record[0xaa] == 0 && c->record[0xa5] == 0 &&
+            !(c->record[0xab] > 9 && cok_dice(&vm->seed, 1, 100) <= 0x4b)) {
+            if (!cok_arena_say(game, c, "oops!", (uint8_t)(vm->cursor.y + 1), true)) return false;
+            cast = false;
+        }
+    } else {
+        spell = use_mapped((uint8_t)spell);
+    }
+    if (cast) {
+        /* The cast may add items (Spiritual Hammer) or take them away (Dispel Magic ending it): the original holds the item
+         * by its pointer, the port by c->held (item is not valid after it). */
+        c->held = index + 1;
+        bool ok = queen_cast(game, (uint8_t)spell, c->record[0x18c] != 0, false, used);
+        index = c->held - 1; /* past the list where the item is gone */
+        c->held = 0;
+        if (!ok || vm->abort) return false; /* abort: the keys ran out, the item is not used up */
+    }
+    game->effects.rolls.item = 0;
+    if (vm->mode == 5 && queen_spell_word(game, (uint8_t)spell, 0x0f) != 0) {
+        cok_combat_end_turn(c);
+        *used = true;
+    }
+    if (!*used) return true;
+    if (index >= c->item_count) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the item used is gone after its spell (dqk 86b8:2492)");
+        return false;
+    }
+    uint8_t *now = c->items[index];
+    if (scroll) {
+        bool removed = false;
+        return queen_scroll_use_up(game, c, index, (unsigned)spell, &removed);
+    }
+    if (now[ITEM_SPECIAL] > 0) { /* 0: used for ever */
+        if (now[ITEM_COUNT] > 1) {
+            now[ITEM_COUNT] = (uint8_t)(now[ITEM_COUNT] - 1);
+        } else {
+            now[ITEM_SPECIAL] = (uint8_t)(now[ITEM_SPECIAL] - 1);
+            if (now[ITEM_SPECIAL] == 0) cok_character_remove_item(c, index);
+        }
+    }
+    return true;
+}
+
 bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
 {
     const cok_rules *rules = cok_game_rules(game);
@@ -468,6 +708,7 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
     cok_ecl *vm = &game->vm;
     size_t at = 0;
     bool heading = true;
+    bool ended = false; /* part 50a: Use's item ended the turn in a battle (86b8:16db) */
     int choice = 0xff;
     do {
         uint8_t *c = character->record;
@@ -539,12 +780,22 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
         bool ok = true;
         switch (choice) {
         case B_READY: ok = queen_item_ready(game, character, index); break;
-        case B_USE:
-            if (character->items[index][ITEM_READIED] == 0)
+        case B_USE: {
+            uint8_t *item = character->items[index];
+            if (item[ITEM_READIED] == 0) {
                 queen_bar_message(game, "Must be readied");
-            else
-                ok = cok_adventure_not_yet(game, "an item used", "dqk 86b8:2175");
+                break;
+            }
+            /* 86b8:12a5-12b9: not a scroll and with no spell (+0x37 0) or a power worn (+0x38 0x80 and up): nothing at all,
+             * no draw and the heading kept. */
+            if (!is_scroll(rules, item) && (item[0x37] == 0 || item[0x38] >= 0x80)) break;
+            bool used = false;
+            ok = use_item(game, character, index, &used);
+            if (vm->mode != 5) used = false;
+            if (!used) heading = true;
+            ended = used;
             break;
+        }
         case B_TRADE:
             if (may_lose(game, character, character->items[index]) > 0)
                 ok = trade_item(game, character, index, &last_target);
@@ -587,6 +838,11 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
          * with done set (86b8:16d1): the turn is over, the sheet is not drawn again. */
         if (done != NULL && vm->mode == 5 && queen_readied_8c(character)) {
             *done = true;
+            break;
+        }
+        /* 86b8:16db: an item used in a battle ends the menu (the turn is over). */
+        if (ended) {
+            if (done != NULL) *done = true;
             break;
         }
     } while (choice != B_EXIT);
