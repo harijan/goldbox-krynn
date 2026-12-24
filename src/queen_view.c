@@ -328,9 +328,16 @@ bool queen_item_put_by(cok_adventure *game, cok_character *c, uint8_t *item)
     return true;
 }
 
+/* 8bcc:0a15-0a49: the member is the selected one (DS:ad67) while its item is put by, which a removal's handler may read (0xd6, the
+ * Dragon Slayer's, 7e76:0e24), and the one before is put back. */
 static bool put_by_game(void *context, cok_character *c, uint8_t *item)
 {
-    return queen_item_put_by(context, c, item);
+    cok_adventure *game = context;
+    uint8_t *before = game->vm.character;
+    game->vm.character = c->record;
+    bool ok = queen_item_put_by(game, c, item);
+    game->vm.character = before;
+    return ok;
 }
 
 bool queen_levels(cok_adventure *game, cok_character *character)

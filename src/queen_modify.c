@@ -501,7 +501,11 @@ bool queen_modify(cok_adventure *game, cok_character *character, bool creating)
         uint8_t *item = character->items[i];
         const cok_rules_item_record *I = &cok_game_rules(game)->item_record;
         if (item[I->readied] == 0) continue;
+        size_t count = character->item_count;
         if (!queen_item_put_by(game, character, item)) return false;
+        /* The Spiritual Hammer is freed by its own power's removal (0x17, 78e4:03fb): 177e:13d2 has cleared its next pointer,
+         * which 4d5b reads after, so the walk ends there and the items after it stay readied. */
+        if (character->item_count < count) break;
     }
     if (!queen_sheet(game, character)) return false;
     for (unsigned k = 0; k < SCORES; ++k) {

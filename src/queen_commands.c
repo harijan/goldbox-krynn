@@ -318,9 +318,6 @@ static bool move(cok_adventure *game, cok_character *c, int key, bool *done)
     return true;
 }
 
-/* The turn's command routine by its item (08cf's table at 0925's jump table). done is set
- * where the turn ends; out is set where the keys ran out in the middle of a command (Speed, View);
- * the stops are cited (part numbers for the ones still to port). */
 /* 0b04 (the tail of View and Use in a battle, 5045:0af8 and 09a7): the weapon's attacks (52db:0edf, cok_combat_weapon_attacks),
  * then the turn is over when ended (done, no menu again) or the arena is drawn again (51c2:0c94, cok_arena_redraw). */
 static bool items_tail(cok_adventure *game, cok_character *c, bool ended, bool *done)
@@ -330,6 +327,9 @@ static bool items_tail(cok_adventure *game, cok_character *c, bool ended, bool *
     return ended || cok_arena_redraw(game);
 }
 
+/* The turn's command routine by its item (08cf's table at 0925's jump table). done is set
+ * where the turn ends; out is set where the keys ran out in the middle of a command (Speed, View, Use);
+ * the stops are cited (part numbers for the ones still to port). */
 static bool command(cok_adventure *game, cok_character *c, int item, int code, bool *done,
                     bool *out)
 {
