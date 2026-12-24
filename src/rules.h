@@ -1295,12 +1295,9 @@ typedef struct {
     /* Dark Queen's battle's end (5045:0001, the shared cok_combat_end): each record holding one
      * of the two effect ids (0 for none) stops at battle_end_unported (148f:017d, part 27b)
      * before its charm test; the drawing's battle_icons empties the combat icons (204c:004d).
-     * aging_unported stops in rounds() where the aging report (5045:012f) is due
-     * (effects.aging), instead of cok_train_aging. A battle over before any round also runs
-     * the battle's end. */
+     * The aging report (5045:012f) is the drawing's aging_report, run by rounds(). */
     const char *battle_end_unported;
     uint8_t battle_end_effects[2];
-    const char *aging_unported;
     /* The placement (3cb2:17f7; dkk 410b:1aa4 and 18c2): the entries whose
      * sizes it clears first, 1 to placement_clears (255, into the screen
      * positions; dkk 72); whether SETUP MONSTERS' ambush directions

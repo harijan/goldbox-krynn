@@ -783,10 +783,9 @@ const cok_rules cok_rules_dark_queen = {
             .square_unported = "dqk 148f:12ab (a cloud or a pool's terrain at the square, part 39)",
             /* The battle's end (5045:0001): the clouds (round_clouds_unported), each record's
              * effects 0xb0 and 0xd0 (148f:017d, part 27b), the icons (204c:004d). The aging
-             * report (5045:012f) is the battle's before it (rounds()). */
+             * report (5045:012f) is the drawing's aging_report, before it (rounds()). */
             .battle_end_unported = "dqk 148f:017d (an effect's end, part 27b)",
             .battle_end_effects = {0xb0, 0xd0},
-            .aging_unported = "dqk 5045:012f (the aging report, part 27e)",
             .combat_block = &dark_queen_combat_block,
         },
     .commands =

@@ -301,12 +301,15 @@ typedef struct {
      * NULL: cok_adventure_pass_time. teammate_dying: "Your Teammate is Dying" (177e:153c), NULL:
      * the camp notice. continue_battle: the Continue question, true for Yes (1bdb:0424), NULL:
      * the camp's yes or no. battle_icons: the combat icons' slots emptied at the battle's end
-     * (204c:004d). turn_tail_cycles: one step of the colour cycles after a turn (261b:05be). */
+     * (204c:004d). turn_tail_cycles: one step of the colour cycles after a turn (261b:05be).
+     * aging_report: the aging report at the battle's end (dqk 5045:012f), false where the battle
+     * fails; NULL: cok_train_aging (Champions', Death Knights'). */
     bool (*round_clock)(cok_adventure *game);
     void (*teammate_dying)(cok_adventure *game);
     bool (*continue_battle)(cok_adventure *game);
     void (*battle_icons)(cok_adventure *game);
     void (*turn_tail_cycles)(cok_adventure *game);
+    bool (*aging_report)(cok_adventure *game);
     /* Dark Queen's pending lists and clouds (part 39; queen_lists.c, queen_cloud.c). pending_lists:
      * the guard 849a:000c (the three lists, each run unless its flag is set), at each strike slot,
      * the turn's tail and the callers of cok_combat_pending_lists; it sets the damage type itself.
