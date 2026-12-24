@@ -37,6 +37,14 @@ The flows (--flows, one or more of them):
           the third (tick 57; the others at 51 and 54, "has memorized", one draw each) stays marked: a spell
           learned at the wrong tick shows. Then Rest, Rest (r, r): four hours again, the third at tick 51.
           The vector's 0x2b 16 rolls at every 16th tick, and eclplay's --seed STUDY_SEED lets none interrupt.
+  fix     (part 47a) the fixture fix: Fix (f), then Fix again (nothing to do): the first pass's rest, the cures and
+          the healing (ROLAND raised, CINDER's flesh, ROARK's mind and blindness, WALKER detoxified), the second rest.
+  fixlevels (part 47a) the fixture fixlevels: TIMASALIN selected (\\v), Fix (f): ROLAND resurrected and healed, a
+          Restoration of TIMASALIN's cleric 9 to 12 from one slot a day.
+  fixbroken (part 47a) the fixture fix and eclplay's --seed 3: Fix (f) is interrupted at the 16th tick (the rest
+          is the first's): nothing cured or healed, the green fire added again, then the 3D view.
+  fixlate (part 47a) the fixture fix and eclplay's --seed 16: Fix (f) is interrupted in the second rest: the first
+          pass's cures and healing stay, then the 3D view.
 
     python3 tools/dosbox/checks/dqk_rest.py [--workdir DIR] [--flows plain,day] [--verbose]
 
@@ -84,6 +92,24 @@ WALK_STUDY = {1: {0xCE: 0x81, 0xCF: 0x81, 0xD0: 0xBC}}
 # eclplay's --seed for `study` (None: its default, which lets none of the rolls at the vector's 0x2b 16
 # (ticks 16, 32, 48 and on) interrupt the rest; seed 3 is the interrupted one, as in `broken`).
 STUDY_SEED = None
+# part 47a (dqk-47a-fix): a member made dead for Fix's flows (ROLAND and WALKER), and the fixtures of the four
+# flows: `fix` (the first pass's cures and the second pass's) and `fixlevels` (Restoration and Resurrection).
+FIX_DEAD = {0x64: 6, 0x18b: 0, 0x198: 0}
+FIX_FIXTURES = {
+    "fix": {"changes": {0: FIX_DEAD, 1: {0x198: 30, 0x16C: 1, 0x15B: 0x5B, 0x17E: 1, 0x165: 1, 0xCE: 0x81},
+                        2: {0x64: 7, 0x18B: 0}, 5: FIX_DEAD},
+            "rewrites": {1: {0: (0xC4, 12, 0xFF, 1)}, 3: {0: (0x21, 5000, 8, 1)},
+                         4: {0: (0x44, 5000, 8, 1), 1: (0x21, 5000, 8, 1), 2: (0x24, 5000, 8, 1)},
+                         5: {0: (0x37, 0, 0xFF, 0), 1: (0x24, 5000, 8, 1)}}},
+    "fixlevels": {"changes": {0: FIX_DEAD, 1: {0x198: 30, 0x17E: 1, 0x165: 1, 0x9E: 13, 0xA3: 8, 0xBE: 90},
+                              2: {0x64: 7, 0x18B: 0}, 3: {0x16C: 1, 0x16D: 1, 0x164: 1}, 4: FIX_DEAD,
+                              5: {0x64: 7, 0x18B: 0}},
+                  "rewrites": {1: {0: (0x21, 5000, 8, 1)}, 3: {0: (0x21, 5000, 8, 1)}}},
+}
+# eclplay's --seed for fixbroken (the first roll at the 16th tick is 1: the rest is interrupted at once, as `broken`'s
+# seed 3 does) and for fixlate (the interruption in the second rest). Found in eclplay: 3 and 16.
+FIX_BROKEN_SEED = 3
+FIX_LATE_SEED = 16
 
 
 @dataclasses.dataclass(frozen=True)
@@ -175,6 +201,21 @@ FLOWS = {
         Step("the rest menu after a second", "a", "menu"),
         Step("the camp's menu after a 10-minute rest", "r", "rest"),
     ), fixture="deaths2", seed=DEATHS2_SEED),
+    # part 47a (dqk-47a-fix): the camp's Fix (f) on the fixtures above; "menu" after a Fix that has nothing to do
+    "fix": Flow("fix", (
+        Step("the camp's menu after Fix", "f", "rest"),
+        Step("the camp's menu after a second Fix (nothing to do)", "f", "menu"),
+    ), fixture="fix"),
+    "fixlevels": Flow("fixlevels", (
+        Step("the camp's menu with TIMASALIN selected", "\\v", "menu"),
+        Step("the camp's menu after Fix", "f", "rest"),
+    ), fixture="fixlevels"),
+    "fixbroken": Flow("fixbroken", (
+        Step("the 3D view after the interrupted Fix", "f", "rest"),
+    ), fixture="fix", seed=FIX_BROKEN_SEED),
+    "fixlate": Flow("fixlate", (
+        Step("the 3D view after Fix's second rest is interrupted", "f", "rest"),
+    ), fixture="fix", seed=FIX_LATE_SEED),
 }
 
 
@@ -210,6 +251,8 @@ def fixture_bytes(name):
         return dqk_modify.modified(**TIMERS_FIXTURES[name])
     if name == "study":
         return dqk_modify.modified(changes=WALK_STUDY)
+    if name in FIX_FIXTURES:
+        return dqk_modify.modified(**FIX_FIXTURES[name])
     return None
 
 

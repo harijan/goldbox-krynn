@@ -194,7 +194,9 @@ DQK_SPLIT = {
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'
-                 "timers", "timers2", "deaths", "deaths2"],
+                 "timers", "timers2", "deaths", "deaths2",
+                 # part 47a (dqk-47a-fix): the camp's Fix and its interruptions
+                 "fix", "fixlevels", "fixbroken", "fixlate"],
     # part 46a: the camp's Magic
     "dqk_magic": ["memorize", "view", "refuse",
                   # part 46c (dqk-46c-cast): its block, merged as a union with 46b's
@@ -247,6 +249,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_rest-study": 1,
         # part 45c (dqk-45c-tails): its block (minutes not yet measured in a full run: a guess of 1)
         "dqk_rest-timers": 1, "dqk_rest-timers2": 1, "dqk_rest-deaths": 1, "dqk_rest-deaths2": 1,
+        # part 47a (dqk-47a-fix): its four flows (measured: 0.5 minutes each, four at a time)
+        "dqk_rest-fix": 1, "dqk_rest-fixlevels": 1, "dqk_rest-fixbroken": 1, "dqk_rest-fixlate": 1,
         # part 46a: the camp's Magic
         "dqk_magic-memorize": 3, "dqk_magic-view": 2, "dqk_magic-refuse": 3,
         # part 46c (dqk-46c-cast): its block (measured alone: 0.9, 0.9 and 0.5 minutes)
