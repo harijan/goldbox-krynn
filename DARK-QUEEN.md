@@ -440,8 +440,9 @@ menu, Alt, Order and the commands stop today.
   spell and effect that speaks in camp follows.
 - **Spells in camp** (parts 46a to 46d). Cast in camp and from the commands goes through
   `queen_cast_menu`, and every spell a member can memorise has a handler after 46d.
-  The potions (0x7f, 0x80, 0x83, 0x84, 0x86, 0x89: part 50, an item's Use) and the
-  ids with no routine in the original (0x41, 0x5f, 0x61, 0x63) stay stops.
+  The potions (0x7f, 0x80, 0x83, 0x84, 0x86, 0x89) are ported in part 50a (an item's
+  Use, `queen_band_c.c`'s `use_*`); the ids with no routine in the original (0x41, 0x5f,
+  0x61, 0x63) stay stops.
 - **The temple's cures and Repair (open, a later part).** 46d's routines are
   ported, but the temple's own code is not: Raise Dead (`7825:02c0`) and
   Restoration (`059e`) need a question and then a dispatch of 0x4b or 0x66
@@ -452,7 +453,7 @@ menu, Alt, Order and the commands stop today.
 - **Fix** (`7070:2ad0`) is part 47's, below.
 - **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
   contents; a bundle's contents stop Scribe, the marks forgotten and the scroll lists at `7070:0e63`, `0218` and
-  `849a:0a4a`, part 46b), a combat-only item used in camp.
+  `849a:0a4a`, part 46b). A combat-only item used in camp is part 50a's, done.
 
 The full notes and the briefs are in `.claude/scope/dqk-45-46/`.
 
@@ -490,7 +491,7 @@ contents stay, as cited and unreachable.
 
 | Sub-part, branch | Routines and stops | Bytes | Flow's fixture |
 | --- | --- | --- | --- |
-| 50a `dqk-50a-use`: Use an item | stops `86b8:2175`, `849a:1509` (a combat-only item in camp); `849a:0b39`'s kind 2 (one scroll's spells); the potions and the wand 0x7f 0x80 0x83 0x84 0x86 0x89 (`7fd8:1bf9 1c9a 1d57 1d97 1e05 2c6e`) | 1.6 KB, about 300 lines | `dqk_magic`: `use` (potions, wands, a Javelin), `scroll` (six scrolls, ROARK a thief of 11) |
+| 50a `dqk-50a-use`: Use an item. **Done** (2026-12-24): `use_item` (`86b8:2175`), the Items menu's Use, `849a:2080`'s kind 2 (one scroll's spells, `queen_scroll_pick`), a combat-only item in camp (`849a:1509`), and the potions and the wand 0x7f 0x80 0x83 0x84 0x86 0x89 (`7fd8:1bf9 1c9a 1d57 1d97 1e05 2c6e`, `queen_band_c.c`) | 1.6 KB, about 300 lines | `dqk_magic`: `use` (potions, wands, a Javelin; 13 steps) and `scroll` (six scrolls, ROARK a thief of 11; 6 steps): both agree at every step, the items compared too. Repo tests `test_use_*`. The original's Healing says "is Healed" at full hit points (`148f:25f7`, flag 0), as the port does. Not seen by the flows: the heading's redraw after a use, and the cleric's by-scroll skip |
 | 50b `dqk-50b-powers`: the battle's Use, the powers put on and off | stops `86b8:0f41` (`5045:09a7`), `86b8:16f7` (0 with 0x8c, 1, 3, 5, 9), Modify's (`66e5:4d51`) and the levels' (`8bcc:0a3b`) put-by | 0.7 KB, about 170 lines | `dqk_magic`: `powers` (Girdle, Ring of Wizardry, Gauntlets, the Eyes); `dqk_fight`: `useitem`, `eyes` |
 
 50b stands on 50a: both edit `queen_view.c`.
