@@ -2671,8 +2671,9 @@ static void forget_members(cok_adventure *game)
  * loop loads it, and main takes the camp from main (start). Save saves the game (604b:3395) and asks
  * "Exit to DOS? " (DS:4776), Yes quitting. Alt is alt (7070:1ce2). Rest is queen_camp_rest,
  * and an interrupted rest ends the menu (*interrupted, for encamp's vectors). Magic is queen_magic_menu
- * (7070:1671); Fix is queen_camp_fix (7070:2ad0, part 47a), which an interrupted rest ends as Rest's does. Exit puts the mode back, clears the spells' marks
- * (02f2), the status line and rows 18-22 and the bar. */
+ * (7070:1671); Fix is queen_camp_fix (7070:2ad0, part 47a), which an interrupted rest ends as
+ * Rest's does. Exit puts the mode back, clears the spells' marks (02f2), the status line and
+ * rows 18-22 and the bar. */
 static bool encamp_menu(cok_adventure *game, bool *interrupted)
 {
     cok_ecl *vm = &game->vm;

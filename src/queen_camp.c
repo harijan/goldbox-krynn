@@ -635,8 +635,8 @@ static uint16_t fix_missing(cok_adventure *game)
     return sum;
 }
 
-/* 1f81: each able member's memorisable spells: the pool (the minutes' estimate, in the rest's unit of
- * the cures' healing) and the counts of the cures it can give. Each spell is the one it knows. */
+/* 1f81: each able member's memorisable spells: the pool (the estimate of the hit points
+ * the healing spells give) and the counts of the cures it can give. Each spell is the one it knows. */
 static void fix_memorisable(cok_adventure *game, uint16_t *w, uint16_t *pool)
 {
     const cok_rules *R = cok_game_rules(game);
@@ -671,7 +671,7 @@ static void fix_memorisable(cok_adventure *game, uint16_t *w, uint16_t *pool)
     }
 }
 
-/* 7070:2ad0's set_time (2c0c's and 239c's rest times): the minutes as the rest's hours, tens and units, with
+/* The end of 2202 (236b) and of 239c (256f): the minutes as the rest's hours, tens and units, with
  * no carry into the days (the rest's own normalising does it when the time runs). */
 static void fix_set_time(cok_adventure *game, uint16_t minutes)
 {
@@ -797,7 +797,7 @@ static void fix_second_time(cok_adventure *game, uint16_t *w)
     fix_set_time(game, time);
 }
 
-/* 1396:1dd9, the drained levels: the sum over the seven classes of the undrained level less the level,
+/* 7070:1dd9, the drained levels: the sum over the seven classes of the undrained level less the level,
  * where that is above 0; a byte. */
 static unsigned fix_drained(const cok_character_layout *L, const cok_character *m)
 {
@@ -810,8 +810,9 @@ static unsigned fix_drained(const cok_character_layout *L, const cok_character *
     return total;
 }
 
-/* The count at the walk's pointer p: the frame's word past the counts (bp-22) is the saved rest's last word,
- * which is 0 at the entry (encamp clears the rest and Rest clears it again), so the walk ends there. */
+/* The count at the walk's pointer p. The walk never leaves the counts: in the first pass FIX_RESTORE is 0 (nothing
+ * adds to it before 239c), and in the second it stops at FIX_NEED_DEAD (bp-1c), which 1e31 zeroes and nothing raises.
+ * The test of FIX_WORDS is only a guard. */
 static uint16_t fix_count(const uint16_t *w, unsigned p)
 {
     return p < FIX_WORDS ? w[p] : 0;
