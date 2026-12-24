@@ -518,7 +518,6 @@ static void test_damage(void)
 static void test_ranger(void)
 {
     game.effects.in_battle = true;
-    game.combat.active = true; /* the map is there (6346:2888 works the distance out with it) */
     battle_clear();
     cok_character *a = record('A', 0, 0), *t = record('T', 1, 0);
     place(a, 5, 5);
