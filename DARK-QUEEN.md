@@ -516,6 +516,32 @@ contents stay, as cited and unreachable.
 
 The notes and the briefs are in `.claude/scope/dqk-50/`.
 
+### Step 4's shops: parts 40 and 41
+
+The script's STOCK, the shop, and View's Sell and Id, scoped in December 2026 from the
+disassembly and 33 DOSBox-X runs of the original.
+
+| Sub-part, branch | Routines and stops | Size | Flow's fixture |
+| --- | --- | --- | --- |
+| 40a `dqk-40a-shop`: STOCK, the shop and Buy | stops `6c70:335e`, `771f:03b4` (a member with no items takes a counted item) and mode 1 of `177e:1ad1`; `771f:06f4 0490 0005 03ce` | 2.6 KB, about 370 lines, `queen_shop.c` | a new `dqk_stock`: `buy` (stock 1), `wide` (stock 9, twice the price), `scrolls` (stock 7, then the temple) |
+| 41a `dqk-41a-sell`: Appraise, Sell and Id | stops `771f:0be4`, `771f:0e61`; `74b9:097c 007a` | 3.2 KB, about 270 lines | `dqk_stock`: `appraise`, `sell`, `identify` (saves with the members' items and coins replaced) |
+
+41a stands on 40a: its flows go through the shop.
+
+- **The price's factor is variable 0x28** (1 2 4 8: a sixteenth to a half; 0x20 0x40 0x80: two
+  to eight times; any other: the value). Variable 0x14 opens the temple and hides Sell and Id.
+  The shipped scripts use every stock but 4, at half, once and twice the value.
+- **The temple loses its picture today** (measured on both sides): after View the port's is
+  black. 40a puts it right.
+- **To port as they are, the original's slips**: a piece of jewelry kept by a member with no
+  items is lost (a gem is not); Id takes its 20 steel when there is nothing new (both measured);
+  steel over 32767 shows as negative in Buy (measured).
+- **A known difference**: Sell's and Id's questions let a picture of several frames animate
+  over the sheet, and after No the original leaves part of it there. Only the debug room's shop has one (128).
+- **Not part of 40 and 41**: the vault and Deposit (43), the temple's cures and Repair.
+
+The notes and the briefs are in `.claude/scope/dqk-40-41/`.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
