@@ -493,6 +493,7 @@ contents stay, as cited and unreachable.
 | --- | --- | --- | --- |
 | 50a `dqk-50a-use`: Use an item. **Done** (2026-12-24): `use_item` (`86b8:2175`), the Items menu's Use, `849a:2080`'s kind 2 (one scroll's spells, `queen_scroll_pick`), a combat-only item in camp (`849a:1509`), and the potions and the wand 0x7f 0x80 0x83 0x84 0x86 0x89 (`7fd8:1bf9 1c9a 1d57 1d97 1e05 2c6e`, `queen_band_c.c`) | 1.6 KB, about 300 lines | `dqk_magic`: `use` (potions, wands, a Javelin; 13 steps) and `scroll` (six scrolls, ROARK a thief of 11; 6 steps): both agree at every step, the items compared too. Repo tests `test_use_*`. The original's Healing says "is Healed" at full hit points (`148f:25f7`, flag 0), as the port does. |
 | 50b `dqk-50b-powers`: the battle's Use, the powers put on and off | stops `86b8:0f41` (`5045:09a7`), `86b8:16f7` (0 with 0x8c, 1, 3, 5, 9), Modify's (`66e5:4d51`) and the levels' (`8bcc:0a0b`) put-by | 0.7 KB, about 170 lines | **Done** (2026-12-24): `dqk_magic`: `powers` (six steps: Girdle, Ring of Wizardry readied and again, Gauntlets, the Eyes stoned, the cursed Eyes); `dqk_fight`: `useitem` (five counts), `eyes` (six counts). All agree; the 17 flows of the part's list agree. Mutants caught: ring 2n as n, power 5's strength, the charges not used up. Decision 1 (DS:bd91) not ported. |
+| 50c `dqk-50c-aging`: the aging report at a battle's end | the stop `5045:012f` (`aging_unported`), a drawing hook in `rounds()` in its place | 792 bytes, about 80 lines | Scoped (2026-12-24). `dqk_fight`: `aging`, five cases of a won battle after the clock's hundredth year: nobody old, two "very old", and deaths seen by no one, one member and several. It touches `round.c`, `adventure.h` and `rules.h`, so it needs the golden gate. |
 
 50b stands on 50a: both edit `queen_view.c`.
 
@@ -537,7 +538,7 @@ The user chose on 2026-10-26:
 
 From part 50 (2026-12-24):
 
-- **The aging report (`5045:012f`, part 27e, 792 bytes) is still a stop.** A battle in which a member drank a potion of Speed (or was aged by any effect) stops at its end. The notes on what it needs are in `.claude/scope/dqk-50/50b-review/review.md`.
+- **The aging report (`5045:012f`, part 27e, 792 bytes) is still a stop.** A battle in which a member drank a potion of Speed (or was aged by any effect) stops at its end. Scoped as part 50c. **A death in it crashes the original** (measured, six runs): the witnesses' text is copied into a 42-byte buffer it never fits (`5045:035c-03db`, `10d7:2564`) and overwrites the return address, so the game hangs or stops with an error after the last key. What the port does there is the user's decision.
 - **ROB of a readied Spiritual Hammer also takes the item after it** (`monster.c`, `rob_one`). The original writes through NULL there, so it should be a stop, as in DESTROY ITEMS. Read, not measured.
 - **The adventure's Inv (`6fea:0241`), a list of the party's plot items, belongs to no part yet.**
 
