@@ -10350,7 +10350,7 @@ def eyes(v, work, opts):
 # "nobody" (no one old: the results' key wait), "veryold" (one very old, the results' key wait), "one1" and "none1" (a death from age
 # with no witness but the dead member's own texts: the report's three texts, the kill, "Sadly ..."), "stale" (a very old member, then
 # two deaths: six waits). Each key wait of the original is compared with eclplay's stop after the same keys: RandSeed, the variables,
-# the records (pointers masked), the effect chains and the screen (WON_WAIT_MASKS). The original's last wait of a case with a death
+# the records (pointers masked), the effect chains and the screen (the pointer masked). The original's last wait of a case with a death
 # is not answered (decision 1: the original crashes after its last key, so the port alone gives the rest). AGING_SEEDS is measured.
 AGING_CASES = ("nobody", "veryold", "one1", "none1", "stale")
 AGING_AGES = {                 # case: the ages at the report by member (0-based), other changes (status 1: not a witness)
@@ -10370,6 +10370,12 @@ AGING_SEEDS = {                # RandSeed at each key wait (measured in the orig
     "stale": (0xF5C73FF7, 0xF5C73FF7, 0x64E44872, 0x64E44872, 0x64E44872, 0x427245C1),
 }
 AGING_SAVE = (9, 9, 5, 23, 29, 11, 99)   # variables 5 to 11: one clock tick from the hundredth year
+# [bp-0x33], "very old", is never set before the first member over the limit reads it (5045:01a2): what lies on the stack there
+# is 0x07 in a battle over before its first round and 0x2f after a round, but an interrupt just before the call can leave
+# another value: 0 in 7 of 61,527 ends of a won round in the original (0 in none of 52,843 of a lost one, nor in the 689 interrupts
+# seen to write it before a first round). The port takes it as set, so one1, the one case that reads it unset, has it written.
+AGING_UNSET = ("one1",)
+AGING_VERY_OLD = 0x33                    # below the report's bp
 
 
 def aging_fixture(case):
@@ -10398,10 +10404,26 @@ def aging_patched():
     return hlib.replace(glb, JUMP, dqkecl.assemble(aging_block()))
 
 
+def aging_pin(box, handle):
+    """[bp-0x33] written 1 where the report reads it (5045:01a2, HANDLE's spin held), and the report let go. bp is the one whose
+    return address is 5045:077d, the report's only caller's. The value found is returned."""
+    stack = box.hook_state()["ss"] * 16
+    held = box.read(stack, 0x10000)
+    frames = [bp for bp in range(0xFE00, 0xFFF0, 2) if held[bp + 2:bp + 4] == b"\x7d\x07"]
+    if len(frames) != 1:
+        raise cokbox.BoxError(f"the aging report's frame is not found on the stack: {[hex(bp) for bp in frames]}")
+    at = frames[0] - AGING_VERY_OLD
+    box.write(stack + at, b"\x01")
+    L.untrap(box, handle)
+    return held[at]
+
+
 def aging_original(work, case, verbose):
     """The original's run of CASE: the battle's setup as won_original's (148f:0512 spun, the SHARKMEN at 6 and dead-free, DS:b7f3 0,
     given back), then each key wait after the battle starts: its state (snapshot, the chains) and its screen. The key is given back
-    at every wait but the last."""
+    at every wait but the last. The state is read once the screen has settled: the kill's says and waits poll the keyboard too,
+    so box.waiting() alone is true in the middle of them, with draws still to come (one1's last wait then reads 1756582c, a draw
+    short of 23057a5d). AGING_UNSET's cases: aging_pin at the report's first member."""
     patched = aging_patched()
     waits = []
     with cokbox.Box(workdir=work / f"box-aging-{case}", game="dark-queen", verbose=verbose, timeout=900,
@@ -10426,22 +10448,28 @@ def aging_original(work, case, verbose):
                 box.write(a + 0x64, b"\x06\x00")
                 box.write(a + 0x18B, b"\x00")
         box.ds_write(0xB7F3, b"\x00")
+        report = None
+        if case in AGING_UNSET:
+            report = L.trap(box, 0x5045, 0x01A2, seconds=10)
         L.untrap(box, hA)
+        if report is not None:
+            wait_held_at(box, report, "5045:01a2")
+            print(f"the original's [bp-0x33] at 5045:01a2 ({case}): {aging_pin(box, report):#04x}, written 1", flush=True)
         count = AGING_WAITS[case]
         for k in range(count):
             t0 = time.monotonic()
             while not box.waiting():
                 if time.monotonic() - t0 > 300:
                     raise cokbox.BoxError(f"no key wait {k} after the battle starts ({case})")
-                box.screenshot()                        # age50c's poll: the box runs while the screens are taken
-                time.sleep(0.05)
+                box.settle(0.2)
+            screen = box.settled(quiet=1.0, tolerance=64)   # longer than the says' and the kill's waits
             s = snapshot(box)                           # its chains: L.effect_chains, as battle_use's
-            s["screen"] = box.settled(tolerance=64)
+            s["screen"] = screen
             s["screen"].save_png(work / f"aging-{case}-{k}.png")
             waits.append(s)
             if k + 1 < count:
                 box.keys("\\r")
-                time.sleep(0.3)
+                box.settle(0.3)
     return waits
 
 
@@ -10483,7 +10511,7 @@ def aging_agree(v, case, k, s, p):
             f"every record agrees at {tag} (pointers masked)",
             f"{len(ported)} against {len(s['records'])}; differ: {' '.join(map(str, differ))}")
     chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
-    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), WON_WAIT_MASKS)
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), WON_SCREEN_MASK)
 
 
 def aging_stale_results(v, p):

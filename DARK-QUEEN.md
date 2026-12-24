@@ -541,6 +541,7 @@ From part 50 (2026-12-24):
 - **Known difference, decided by the user (2026-12-24): a death from age crashes the original.** The aging report (`5045:012f`, part 50c) puts a member over its race's age limit to death, and the witnesses' text is copied into a 42-byte buffer it never fits (`5045:035c-03db`, `10d7:2564`): it overwrites the return address, so in six measured runs the game hung or stopped with "Error: 17" after the last key press. The port goes on: the member stays dead (status 8) and the battle ends normally with its results and treasure. Up to the last key press the port matches the original (`dqk_fight`: `aging`).
 - **ROB of a readied Spiritual Hammer also takes the item after it** (`monster.c`, `rob_one`). The original writes through NULL there, so it should be a stop, as in DESTROY ITEMS. Read, not measured.
 - **The adventure's Inv (`6fea:0241`), a list of the party's plot items, belongs to no part yet.**
+- **No repo test covers a new game clearing `effects.aging`** (`6478:0a01`, `new_game` in `dark_queen.c`). The tests set the flag themselves; the line is right by reading.
 
 From part 46c (dqk-46c-cast, 2026-12-23):
 
