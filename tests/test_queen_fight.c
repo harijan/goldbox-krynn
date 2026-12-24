@@ -2794,13 +2794,14 @@ static void test_plain_apply(void)
         bool d5 = id == 0x78 || id == 0x79; /* queen_band_d.c's d5 */
         bool d6 = id == 0x7e || id == 0x71; /* queen_band_d.c's d6 */
         bool cl = id == 0x22 || id == 0x5b || id == 0x65; /* part 39d: queen_cloud.c's lay (queen_area.c's switch) */
+        bool u = id == 0x7f || id == 0x80 || id == 0x83 || id == 0x84 || id == 0x86 || id == 0x89; /* part 50a: queen_band_c.c's use_* (Use an item) */
         bool raise = id == 0x0e || id == 0x1a || id == 0x23 || id == 0x43 || id == 0x6b || id == 0x4b || id == 0x66 ||
                      id == 0x69; /* queen_band_c.c's raise block (part 46d: the camp's seven, Neutralize twice) */
         CHECK((queen_spell_handler((uint8_t)id) != NULL) ==
               (plain || a2 || id == 0x03 || id == 0x0f || a3 || b2 || b3 || id == 0x5c || id == 0x7c || c1 || c2 || c3 ||
-               c4 || c5 || c6 || c7 || d1 || d2 || d3 || d4 || d5 || d6 || cl || raise)); /* 0x5c: band b4, 0x7c: b5 */
+               c4 || c5 || c6 || c7 || d1 || d2 || d3 || d4 || d5 || d6 || cl || raise || u)); /* 0x5c: band b4, 0x7c: b5 */
     }
-    CHECK(queen_spell_handler(0x7f) == NULL); /* Potion of Speed: 7fd8:1bf9, part 50's (the stand-in for a spell with no handler) */
+    CHECK(queen_spell_handler(0x5f) == NULL); /* no routine in the original (DS:af45 + 0x17c): the stand-in for a spell with no handler */
     cok_character *a, *t;
     duel(&a, &t);
     game.vm.character = a->record;

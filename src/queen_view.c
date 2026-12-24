@@ -1,6 +1,10 @@
 #include "queen_view.h"
 
+#include "arena.h"
+#include "ecl.h"
+#include "queen_camp.h"
 #include "queen_items.h"
+#include "round.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -461,6 +465,122 @@ bool queen_readied_8c(const cok_character *character)
     return false;
 }
 
+/* part 50a: an item's spell as the handler's id (86b8:2175's map at 23a3): 0x39 is 0x7f (Speed), 0x3b 0x80, 0x3c 0x81, 0x3d
+ * 0x82, 0x3e 0x83, 0x3f 0x84, 0x40 0x85, 0x41 0x86, 0x5f 0x87, 0x61 0x88, 0x63 0x89; any other stays. A scroll's spell is not
+ * mapped. */
+static uint8_t use_mapped(uint8_t spell)
+{
+    switch (spell) {
+    case 0x39: return 0x7f;
+    case 0x3b: return 0x80;
+    case 0x3c: return 0x81;
+    case 0x3d: return 0x82;
+    case 0x3e: return 0x83;
+    case 0x3f: return 0x84;
+    case 0x40: return 0x85;
+    case 0x41: return 0x86;
+    case 0x5f: return 0x87;
+    case 0x61: return 0x88;
+    case 0x63: return 0x89;
+    default: return spell;
+    }
+}
+
+/* part 50a: the text of an item's use is cleared: the battle's (cok_arena_clear_text) in mode 5, the camp's otherwise
+ * (177e:1665 outside a battle). */
+static void use_clear_text(cok_adventure *game)
+{
+    if (game->vm.mode == 5) cok_arena_clear_text(game);
+    else queen_camp_clear_text(game);
+}
+
+/* part 50a, 86b8:2175: the use of item (of c, the member shown) with its spell: a scroll's list (queen_scroll_pick, a
+ * scroll's spell not mapped, "oops!" for a member with no mage or cleric level, a thief above 9 reads on d100 of 75 or
+ * less), or a charged item's spell (+0x37 mapped by use_mapped; "Nothing Happens" for 0x40 with variable 0x3c set, which
+ * keeps rolls.item 1). Where a spell is used: the item's name (the battle's "Item:" box, the camp's text), its pause and
+ * the text cleared; then queen_cast, and the turn ended in a battle (word 0x0f). used is set where the turn is ended or a
+ * cast was done (queen_cast's done); the item's use is then taken off: a scroll's spell by queen_scroll_use_up, a charged
+ * item's count (+0x35) first, else its charges (+0x36, 0 for ever). False where the run stopped (or the keys ran out:
+ * the item is not used up then). */
+static bool use_item(cok_adventure *game, cok_character *c, uint8_t *item, bool *used)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    cok_ecl *vm = &game->vm;
+    *used = false;
+    int spell = 0;
+    game->effects.rolls.item = 0;
+    bool scroll = is_scroll(rules, item);
+    if (scroll) {
+        spell = queen_scroll_pick(game, c, item);
+        if (spell < 0) return false;
+    } else {
+        game->effects.rolls.item = 1;
+        spell = item[0x37];
+        if (spell == 0x40 && cok_ecl_load_var(vm, 0x3c) != 0) {
+            queen_message(game, "Nothing Happens", 0, 0x0b, 8);
+            spell = 0; /* rolls.item stays 1: a slip, kept */
+        }
+    }
+    if (spell == 0) return true;
+    if (vm->mode == 5 && c->record[0x18c] == 0 && !cok_arena_redraw(game)) return false;
+    if (game->effects.rolls.item != 0) {
+        if (!cok_arena_say(game, c, "uses an item", 10, false)) return false;
+        char name[96];
+        queen_item_name(&game->party, item, false, name, sizeof name);
+        if (vm->mode == 5) {
+            if (!cok_arena_text(game, 0, 0x17, "Item:", 7, 0)) return false;
+            if (!cok_arena_text(game, 5, 0x17, name, 7, 0)) return false;
+        } else {
+            queen_camp_text(game, 1, 0x16, name, 7);
+        }
+        cok_arena_pause(game);
+        use_clear_text(game);
+    }
+    game->effects.rolls.item = 1;
+    bool cast = true;
+    if (scroll) {
+        use_clear_text(game);
+        if (c->record[0xaa] == 0 && c->record[0xa5] == 0 &&
+            !(c->record[0xab] > 9 && cok_dice(&vm->seed, 1, 100) <= 0x4b)) {
+            if (!cok_arena_say(game, c, "oops!", (uint8_t)(vm->cursor.y + 1), true)) return false;
+            cast = false;
+        }
+    } else {
+        spell = use_mapped((uint8_t)spell);
+    }
+    if (cast) {
+        if (!queen_cast(game, (uint8_t)spell, c->record[0x18c] != 0, false, used)) return false;
+        if (vm->abort) return false; /* the keys ran out: the item is not used up */
+    }
+    game->effects.rolls.item = 0;
+    if (vm->mode == 5 && queen_spell_word(game, (uint8_t)spell, 0x0f) != 0) {
+        cok_combat_end_turn(c);
+        *used = true;
+    }
+    if (!*used) return true;
+    size_t index = c->item_count;
+    for (size_t i = 0; i < c->item_count; ++i)
+        if (c->items[i] == item) index = i;
+    if (index >= c->item_count) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "the item used is gone after its spell (dqk 86b8:2492)");
+        return false;
+    }
+    uint8_t *now = c->items[index];
+    if (scroll) {
+        bool removed = false;
+        return queen_scroll_use_up(game, c, index, (unsigned)spell, &removed);
+    }
+    if (now[ITEM_SPECIAL] > 0) { /* 0: used for ever */
+        if (now[ITEM_COUNT] > 1) {
+            now[ITEM_COUNT] = (uint8_t)(now[ITEM_COUNT] - 1);
+        } else {
+            now[ITEM_SPECIAL] = (uint8_t)(now[ITEM_SPECIAL] - 1);
+            if (now[ITEM_SPECIAL] == 0) cok_character_remove_item(c, index);
+        }
+    }
+    return true;
+}
+
 bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
 {
     const cok_rules *rules = cok_game_rules(game);
@@ -468,6 +588,7 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
     cok_ecl *vm = &game->vm;
     size_t at = 0;
     bool heading = true;
+    bool ended = false; /* part 50a: Use's item ended the turn in a battle (86b8:16db) */
     int choice = 0xff;
     do {
         uint8_t *c = character->record;
@@ -539,12 +660,22 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
         bool ok = true;
         switch (choice) {
         case B_READY: ok = queen_item_ready(game, character, index); break;
-        case B_USE:
-            if (character->items[index][ITEM_READIED] == 0)
+        case B_USE: {
+            uint8_t *item = character->items[index];
+            if (item[ITEM_READIED] == 0) {
                 queen_bar_message(game, "Must be readied");
-            else
-                ok = cok_adventure_not_yet(game, "an item used", "dqk 86b8:2175");
+                break;
+            }
+            /* 86b8:12a5-12b9: not a scroll and with no spell (+0x37 0) or a power worn (+0x38 0x80 and up): nothing at all,
+             * no draw and the heading kept. */
+            if (!is_scroll(rules, item) && (item[0x37] == 0 || item[0x38] >= 0x80)) break;
+            bool used = false;
+            ok = use_item(game, character, item, &used);
+            if (vm->mode != 5) used = false;
+            if (!used) heading = true;
+            ended = used;
             break;
+        }
         case B_TRADE:
             if (may_lose(game, character, character->items[index]) > 0)
                 ok = trade_item(game, character, index, &last_target);
@@ -587,6 +718,11 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
          * with done set (86b8:16d1): the turn is over, the sheet is not drawn again. */
         if (done != NULL && vm->mode == 5 && queen_readied_8c(character)) {
             *done = true;
+            break;
+        }
+        /* 86b8:16db: an item used in a battle ends the menu (the turn is over). */
+        if (ended) {
+            if (done != NULL) *done = true;
             break;
         }
     } while (choice != B_EXIT);

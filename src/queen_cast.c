@@ -1481,7 +1481,8 @@ static bool campcast_targets(cok_adventure *game, cok_character *c, uint8_t spel
 
 /* 849a:145b outside a battle: one cast of spell by the selected member c, announced ("casts") unless an item. A
  * spell with no word +8 is not castable in camp: "Can't be cast here..." under its name, then "Lose it? " (Yes forgets
- * it); a combat-only item is a cited stop (part 50). False where the run stopped. */
+ * it). A combat-only item (part 50a, 849a:1509) is "That item" and "Is a combat-only item...", then "Use it? ": Yes sets
+ * done (the item's charge goes, nothing else happens), No keeps it. False where the run stopped. */
 static bool campcast_cast(cok_adventure *game, cok_character *c, uint8_t spell, bool announce, bool *done)
 {
     const cok_rules *rules = cok_game_rules(game);
@@ -1489,15 +1490,22 @@ static bool campcast_cast(cok_adventure *game, cok_character *c, uint8_t spell, 
     bool go = true;
     *done = false;
     if (queen_spell_word(game, spell, 8) == 0) {
-        if (item)
-            return cok_adventure_not_yet(game, "a combat-only item used in camp (part 50)",
-                                         "dqk 849a:1509 (a combat-only item used in camp)");
-        queen_camp_clear(game, 1, 0x12, 0x26, 0x16);
-        queen_camp_text(game, 1, 0x13, rules->spells.names[spell - 1], 7);
-        queen_camp_text(game, 1, 0x14, "Can't be cast here...", 7);
-        int answer = queen_camp_yes_no(game, "Lose it? ", game->picture_shown);
-        if (answer < 0) return false;
-        if (answer == 1) cok_combat_forget(rules, c->record, spell);
+        if (item) {
+            /* 849a:1509 (part 50a): a combat-only item in camp, no clear first: "That item" and "Is a combat-only item..." on
+             * the camp's text, then "Use it? ": Yes uses the charge up and nothing else happens (done), No keeps it. */
+            queen_camp_text(game, 1, 0x13, "That item", 7);
+            queen_camp_text(game, 1, 0x14, "Is a combat-only item...", 7);
+            int answer = queen_camp_yes_no(game, "Use it? ", game->picture_shown);
+            if (answer < 0) return false;
+            if (answer == 1) *done = true;
+        } else {
+            queen_camp_clear(game, 1, 0x12, 0x26, 0x16);
+            queen_camp_text(game, 1, 0x13, rules->spells.names[spell - 1], 7);
+            queen_camp_text(game, 1, 0x14, "Can't be cast here...", 7);
+            int answer = queen_camp_yes_no(game, "Lose it? ", game->picture_shown);
+            if (answer < 0) return false;
+            if (answer == 1) cok_combat_forget(rules, c->record, spell);
+        }
         go = false;
         announce = false;
     }
