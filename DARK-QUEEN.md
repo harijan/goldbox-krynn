@@ -479,6 +479,41 @@ and cures once more. All it calls is ported.
 
 The notes and the brief are in `.claude/scope/dqk-47/`.
 
+### Step 4's items: part 50
+
+Use, the powers of a readied item and the bundles of scrolls, scoped in December
+2026 from the disassembly and about fifty DOSBox-X runs of the original, all as
+read. **A filled bundle of scrolls cannot exist in play**: no code makes one (each
+writer of an item's contents, +0x39, starts from a bundle that has some), and
+neither Dark Queen's data nor Death Knights' holds one. The stops for a bundle's
+contents stay, as cited and unreachable.
+
+| Sub-part, branch | Routines and stops | Bytes | Flow's fixture |
+| --- | --- | --- | --- |
+| 50a `dqk-50a-use`: Use an item | stops `86b8:2175`, `849a:1509` (a combat-only item in camp); `849a:0b39`'s kind 2 (one scroll's spells); the potions and the wand 0x7f 0x80 0x83 0x84 0x86 0x89 (`7fd8:1bf9 1c9a 1d57 1d97 1e05 2c6e`) | 1.6 KB, about 300 lines | `dqk_magic`: `use` (potions, wands, a Javelin), `scroll` (six scrolls, ROARK a thief of 11) |
+| 50b `dqk-50b-powers`: the battle's Use, the powers put on and off | stops `86b8:0f41` (`5045:09a7`), `86b8:16f7` (0 with 0x8c, 1, 3, 5, 9), Modify's (`66e5:4d51`) and the levels' (`8bcc:0a3b`) put-by | 0.7 KB, about 170 lines | `dqk_magic`: `powers` (Girdle, Ring of Wizardry, Gauntlets, the Eyes); `dqk_fight`: `useitem`, `eyes` |
+
+50b stands on 50a: both edit `queen_view.c`.
+
+- **To port as they are, the original's slips** (measured): after "Nothing Happens" (the
+  Necklace of Missiles under water) DS:b7fc stays 1, so the next memorised spell cast is an
+  item's (level 6, no "casts", not forgotten); an aim left with "Abort Spell" and "oops!"
+  use up the charge or the scroll's spell in a battle; Yes to "Is a combat-only item..."
+  uses the charge for nothing; a scroll of Restoration in a battle is not refused.
+- **Powers 1 and 3 are shipped too**: the Ring of Wizardry (ITEM.DAT 236) and the Gauntlets
+  of Ogre Power (202). Only 9 is on no item.
+- **Not to be ported, if the user agrees**: DS:bd91 stays 1 after the cursed Eyes (0x8c) are
+  readied, and the next effect handler of anyone is replaced by the item power's (`78e4:4f34`),
+  which reads the effect's node as an item. It depends on the order of the original's
+  memory (measured once: the handler was skipped, nothing was added).
+- **Stays a stop**: the bundles' (above); the potion of Giant Strength on a base strength of
+  21 or more (`7fd8:1cdd`, an unset local); an item gone after its own cast; the levels'
+  put-by of a power when a character joins from the roster.
+- `6fea:0241`, the adventure's Inv, lists the party's plot items, not the members': not
+  part of 50.
+
+The notes and the briefs are in `.claude/scope/dqk-50/`.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
