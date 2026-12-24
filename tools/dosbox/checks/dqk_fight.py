@@ -10279,11 +10279,12 @@ USE_SAVE_ITEMS = {1: {0: (253, {11: 0x20}), 1: (250, {}), 2: (239, {14: 2})},
                   5: {1: (239, {14: 1}), 2: (219, {10: 0})}}
 USE_SEED = 0xCE7F005E                                    # BALTHIR's first menu (measured)
 # useitem: a wand of Magic Missiles on SHARKMAN 2 (BALTHIR, the charge 2 to 1); WALKER's wand of Fireballs, its last charge (the wand
-# gone); E, E (ROARK's menu); the potion of Speed (ROARK's Use on ROLAND: its aging stop, 5045:012f, the port's end: not compared).
+# gone); E, E (ROARK's menu); ROARK's potion of Speed (ROLAND's menu: the state is compared as the others; only eclplay's last line is
+# another: with effects.aging set, its battle ends at the cited aging report, 5045:012f, when the keys run out).
 USEITEM_FIRST = "UuNt"
 USEITEM_TYPED = {1: "U\\vuNt", 2: "E", 3: "E", 4: "U\\v\\vu"}
 USEITEM_COUNTS = (1, 2, 3, 4, 5)
-USEITEM_AGING = (5,)                                     # the potion of Speed's aging stop (part 27e): the port's last line
+USEITEM_AGING = (5,)                                     # the counts past the potion of Speed: the aging stop (part 27e) is the last line
 USEITEM_SEEDS = {1: 0xF74D124A, 2: 0x033383B9, 5: 0x4133259C}
 # eyes: BALTHIR's Eyes readied (a stone: his turn over, WALKER's menu, where DS:bd91 is written 0: the port does not port it, and
 # the seeds from there are the original's with it at 0, decision 1 of DARK-QUEEN.md); E, E, E (ROARK); the gaze's aim left by Escape
@@ -10298,7 +10299,8 @@ EYES_BD91 = 0xBD91                                       # DS:bd91: the power 0 
 def battle_use(v, work, opts, name, first, typed_at, counts, seeds=None, poke=None, aging=()):
     """dqk_fight's battle Use / power flows (part 50b): the original's stops after each count of keys, eclplay's to the same keys,
     compared as dispel_clouds' are (RandSeed, records, combat blocks, turn list, effect chains, the items at each stop). AGING:
-    the counts whose port's last line is the cited aging stop (5045:012f) instead of its menu: only that is checked there."""
+    the counts whose port's last line is the cited aging stop (5045:012f, at the battle's end) instead of "(out of keys"; the state
+    eclplay writes is the menu's all the same, and is compared."""
     import dqk_magic  # noqa: E402 (dqk_magic imports dqk_fight's neighbours: a module-level import is a cycle)
     glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
     wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
@@ -10321,11 +10323,10 @@ def battle_use(v, work, opts, name, first, typed_at, counts, seeds=None, poke=No
         keys = first + "".join(typed_at.get(j, "E") for j in range(1, k))
         p = command_port(work, wild, f"{name}-{k}", keys, entry=entry, effects=True, items=True)
         if k in aging:
-            v.check("5045:012f" in (p["last"] or ""), f"eclplay stops at the aging stop 5045:012f by {tag} (part 27e; the state "
-                    "there is not compared: the original goes on past it)", p["last"])
-            print(f"eclplay ({name}, {k} keys) ends {p['last']!r}", flush=True)
-            continue
-        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+            v.check("5045:012f" in (p["last"] or ""), f"eclplay's battle ends at the aging report 5045:012f after {tag} (part 27e)",
+                    p["last"])
+        else:
+            v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
         command_state(v, tag, s, p, prev)
         prev = s["seed"]
         chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
@@ -10337,14 +10338,14 @@ def battle_use(v, work, opts, name, first, typed_at, counts, seeds=None, poke=No
 
 
 def useitem(v, work, opts):
-    """Part 50b, useitem: the battle's Use (BALTHIR's wand of Magic Missiles, WALKER's last Fireballs, ROARK's Use on ROLAND's potion
+    """Part 50b, useitem: the battle's Use (BALTHIR's wand of Magic Missiles, WALKER's last Fireballs, ROARK's potion
     of Speed), the Items' Use with the aim and the targets as the original takes them."""
     battle_use(v, work, opts, "useitem", USEITEM_FIRST, USEITEM_TYPED, USEITEM_COUNTS, seeds=USEITEM_SEEDS, aging=USEITEM_AGING)
 
 
 def eyes(v, work, opts):
     """Part 50b, eyes: BALTHIR's cursed Eyes readied in the battle (power 0's gaze, 0x8c: the stone, the turn over, rolls.item 0 after
-    it), the Eyes' list left by Escape and "Abort Spell" Yes, and the round after."""
+    it), ROARK's other Eyes (0x8b) used, their aim left by Escape and "Abort Spell" Yes, and the round after."""
     poke = {1: lambda box: box.ds_write(EYES_BD91, b"\x00")}
     battle_use(v, work, opts, "eyes", EYES_FIRST, EYES_TYPED, EYES_COUNTS, seeds=EYES_SEEDS, poke=poke)
 

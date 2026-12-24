@@ -503,7 +503,7 @@ contents stay, as cited and unreachable.
   uses the charge for nothing; a scroll of Restoration in a battle is not refused.
 - **Powers 1 and 3 are shipped too**: the Ring of Wizardry (ITEM.DAT 236) and the Gauntlets
   of Ogre Power (202). Only 9 is on no item.
-- **Not ported** (decision 1, decided by the coordinator 2026-12-24): DS:bd91 stays 1 after the cursed Eyes (0x8c) are
+- **Not ported** (decision 1, decided by the user 2026-12-24): DS:bd91 stays 1 after the cursed Eyes (0x8c) are
   readied, and the next effect handler of anyone is replaced by the item power's (`78e4:4f34`),
   which reads the effect's node as an item. It depends on the order of the original's
   memory (measured once: the handler was skipped, nothing was added).
@@ -534,6 +534,12 @@ The user chose on 2026-10-26:
    DOSBox-X box answers or patches it.
 
 ## Open findings
+
+From part 50 (2026-12-24):
+
+- **The aging report (`5045:012f`, part 27e, 792 bytes) is still a stop.** A battle in which a member drank a potion of Speed (or was aged by any effect) stops at its end. The notes on what it needs are in `.claude/scope/dqk-50/50b-review/review.md`.
+- **ROB of a readied Spiritual Hammer also takes the item after it** (`monster.c`, `rob_one`). The original writes through NULL there, so it should be a stop, as in DESTROY ITEMS. Read, not measured.
+- **The adventure's Inv (`6fea:0241`), a list of the party's plot items, belongs to no part yet.**
 
 From part 46c (dqk-46c-cast, 2026-12-23):
 
