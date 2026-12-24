@@ -298,7 +298,7 @@ static bool stone_gaze(cok_adventure *game)
     return cok_combat_kill(game, t, 7, "is turned to stone");
 }
 
-/* 7fd8:4369, the item power 0x8c (the user turned to stone; readied in battle by 16f7, part 50): in mode 5 "is turned to stone" on
+/* 7fd8:4369, the item power 0x8c (the user turned to stone; readied in battle by 16f7, part 50b): in mode 5 "is turned to stone" on
  * the caster (row 10, no wait). A caster of status 6-8 (dead, stoned or gone) is left as it is. Else its status word is 7 (the
  * high byte cleared), active 0, hit points 0, its battle effects are removed (cok_combat_battle_only), then, while it is
  * inactive and its status word not 10 (read again: the removals run their handlers), the arena kill (its stale byte as

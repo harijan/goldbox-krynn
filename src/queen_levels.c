@@ -229,6 +229,15 @@ static void spell_entry(const cok_rules *rules, unsigned id, unsigned *kind, uns
     *level = ds(rules, at + 2);
 }
 
+uint8_t queen_mage_fifth_spells(const cok_rules *rules, const uint8_t *c)
+{
+    unsigned level = LEVEL(c, 5);
+    if (level > 0x1d) level = 0x1d;
+    if (level < 1) level = 1;
+    unsigned table = ds(rules, 0x847 + (c[0x19d] == 1 ? 7 : 8));
+    return per_day(rules, table, level, 5);
+}
+
 void cok_queen_spells(const cok_character *character, const cok_rules *rules)
 {
     uint8_t *c = (uint8_t *)character->record;
@@ -372,8 +381,8 @@ static bool changed_class(const uint8_t *c)
     return LEVEL(c, k) > c[0x92];
 }
 
-bool cok_queen_levels(cok_character *character, const cok_rules *rules,
-                      const cok_item_types *types, char *error, size_t error_size)
+static bool levels(cok_character *character, const cok_rules *rules, const cok_item_types *types,
+                   cok_queen_put_by put_by, void *context, char *error, size_t error_size)
 {
     uint8_t *c = character->record;
     const cok_rules_item_record *I = &rules->item_record;
@@ -412,6 +421,10 @@ bool cok_queen_levels(cok_character *character, const cok_rules *rules,
         if ((types->type[item[I->type]][0xd] & c[0xbf]) != 0 || item[0x34] != 0 ||
             item[I->readied] == 0)
             continue;
+        if (put_by != NULL) {
+            if (!put_by(context, character, item)) return false;
+            continue;
+        }
         if ((item[0x38] & 0x80) != 0) {
             fail(error, error_size,
                  "an item of a power the class cannot use is readied: putting it by takes "
@@ -512,8 +525,20 @@ void cok_queen_hit_points(cok_character *character, const cok_rules *rules, uint
     c[0x198] = c[0x89] >= hurt ? (uint8_t)(c[0x89] - hurt) : 0;
 }
 
-bool cok_queen_new_order(cok_character *character, const cok_rules *rules,
-                         const cok_item_types *types, char *error, size_t error_size)
+bool cok_queen_levels(cok_character *character, const cok_rules *rules,
+                      const cok_item_types *types, char *error, size_t error_size)
+{
+    return levels(character, rules, types, NULL, NULL, error, error_size);
+}
+
+bool cok_queen_levels_by(cok_character *character, const cok_rules *rules, const cok_item_types *types,
+                         cok_queen_put_by put_by, void *context, char *error, size_t error_size)
+{
+    return levels(character, rules, types, put_by, context, error, error_size);
+}
+
+static bool new_order(cok_character *character, const cok_rules *rules, const cok_item_types *types,
+                      cok_queen_put_by put_by, void *context, char *error, size_t error_size)
 {
     uint8_t *c = character->record;
     ++c[0x19a];
@@ -536,9 +561,21 @@ bool cok_queen_new_order(cok_character *character, const cok_rules *rules,
         c[0x89] = (uint8_t)(c[0x89] - (uint8_t)(hit + bonus));
         if (c[0x198] >= c[0x89]) c[0x198] = c[0x89];
     }
-    if (!cok_queen_levels(character, rules, types, error, error_size)) return false;
+    if (!levels(character, rules, types, put_by, context, error, error_size)) return false;
     bool may;
     if (!cok_queen_may_train(rules, c, &may, error, error_size)) return false;
     c[0xcd] = may;
     return true;
+}
+
+bool cok_queen_new_order(cok_character *character, const cok_rules *rules,
+                         const cok_item_types *types, char *error, size_t error_size)
+{
+    return new_order(character, rules, types, NULL, NULL, error, error_size);
+}
+
+bool cok_queen_new_order_by(cok_character *character, const cok_rules *rules, const cok_item_types *types,
+                            cok_queen_put_by put_by, void *context, char *error, size_t error_size)
+{
+    return new_order(character, rules, types, put_by, context, error, error_size);
 }

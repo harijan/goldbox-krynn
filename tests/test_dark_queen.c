@@ -21,6 +21,7 @@
 #include "queen.h"
 #include "queen_camp.h"
 #include "queen_levels.h"
+#include "queen_modify.h"
 #include "round.h"
 #include "rules.h"
 #include "rules_dark_queen_magic.h"
@@ -2255,11 +2256,20 @@ static void test_command_menu_keys(void)
     }
     menu_open();
     cok_combat_record *cr = menu_c->combat;
-    /* Use's stop (the item's routine, 86b8:0f41) with the item shown. */
+    /* Use (part 50b: the Items menu, 86b8:0f41, in the battle): one readied item with no spell (nothing happens), and the keys
+     * running out in the menu: the turn is not ended, nothing is used up. */
+    uint8_t spellless[COK_ITEM_SIZE] = {0};
+    spellless[0x28] = 0x40;
+    spellless[0x32] = 1;
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+    CHECK(cok_character_insert_item(menu_c, 0, spellless));
     cok_field_set8(R->character, menu_c->record, COK_FIELD_ITEM_COUNT, 1);
-    CHECK(!menu_run("U") && menu_game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(menu_game.error, "86b8:0f41") != NULL);
+    CHECK(menu_run("U") && menu_game.vm.status == COK_ECL_OK && menu_game.vm.abort);
+    CHECK(menu_c->item_count == 1 && menu_c->combat->initiative == 5);
+    menu_game.vm.abort = false;
     cok_field_set8(R->character, menu_c->record, COK_FIELD_ITEM_COUNT, 0);
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+    script.rows[0] = '\0'; /* the Items list's rows, drawn here, are not the next test's */
     /* Escape gives nothing: the menu shown again, then End. */
     menu_game.vm.status = COK_ECL_OK;
     CHECK(menu_run("\x1b" "E") && menu_game.vm.status == COK_ECL_OK);
@@ -9205,6 +9215,255 @@ static void test_use_slips(void)
     menu_close();
 }
 
+/* Part 50b: the items' powers put on and taken off (86b8:16f7 through 1965's ready and unready, and the levels' put-by 8bcc:0a0b).
+ * The member is CINDER (use_setup: menu_c, mode 2 camp), the items are made here with the bytes the routine reads (type, readied,
+ * power at +0x38, effect at +0x37). Each is skipped without DQKAssets/. */
+static size_t power_add(uint8_t type, uint8_t readied, uint8_t power, uint8_t effect)
+{
+    /* Free hands and every class may use it (ready's "Your hands are full!" and "Wrong Class" are not the point here). */
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_HANDS, 0);
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_USABLE_CLASSES, 0xff);
+    uint8_t item[COK_ITEM_SIZE] = {0};
+    item[0x28] = type;
+    item[0x32] = readied;
+    item[0x37] = effect;
+    item[0x38] = power;
+    size_t at = menu_c->item_count;
+    CHECK(cok_character_insert_item(menu_c, at, item));
+    return at;
+}
+
+/* Power 1 (the mage's fifth-level spells, 86b8:16f7 at 181b): a White mage (order 1, +0x19d 1, table 5) of level 0, 8, 9, 12, 15,
+ * 25, 27 and 30 has +0x17d n = 0, 0, 1, 4, 5, 5, 6, 6 for the level-5 spells a day; put on (readying) 2n, put off n. An order 2
+ * mage (table 6) of level 25 has 6. Mutants: 2n as n, the clamp (the level past 0x1d), the table's order test turned round. */
+static void test_power_mage_levels(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the mage's fifth-level power not checked");
+        return;
+    }
+    use_setup();
+    uint8_t *r = menu_c->record;
+    static const uint8_t level[8] = {0, 8, 9, 12, 15, 25, 27, 30}, n[8] = {0, 0, 1, 4, 5, 5, 6, 6};
+    size_t at = power_add(0x40, 1, 0x81, 0);
+    for (size_t i = 0; i < 8; ++i) {
+        r[0x19d] = 1;
+        r[0xaa] = level[i];
+        r[0x17d] = 0xee;
+        CHECK(queen_item_put_by(&menu_game, menu_c, menu_c->items[at]) && menu_c->items[at][0x32] == 0);
+        CHECK(r[0x17d] == n[i]);
+        menu_c->items[at][0x32] = 0;
+        r[0x17d] = 0xee;
+        CHECK(queen_item_ready(&menu_game, menu_c, at) && menu_c->items[at][0x32] == 1 && menu_game.vm.status == COK_ECL_OK);
+        CHECK(r[0x17d] == (uint8_t)(2 * n[i]));
+    }
+    r[0x19d] = 2;
+    r[0xaa] = 25;
+    CHECK(queen_item_put_by(&menu_game, menu_c, menu_c->items[at]));
+    CHECK(r[0x17d] == 6);
+    menu_c->items[at][0x32] = 0;
+    CHECK(queen_item_ready(&menu_game, menu_c, at) && r[0x17d] == 12);
+    menu_c->items[at][0x32] = 0;
+    menu_close();
+}
+
+/* Power 1 off (86b8:16f7 at 1897): a White mage of level 12 (n 4) with the spells 5b 5c dd 5e 76 77 2e memorised (+0xce, in order):
+ * the level-5 kind-2 spells 5b, 5c, 5e, 76 and 77 are counted, the fifth (77) is taken off; dd (marked, bit 7) and 2e (not a level-5
+ * spell) stay, and the bytes before the fifth stay in place. */
+static void test_power_mage_off(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the mage's fifth-level power's removal not checked");
+        return;
+    }
+    use_setup();
+    uint8_t *r = menu_c->record;
+    static const uint8_t known[7] = {0x5b, 0x5c, 0xdd, 0x5e, 0x76, 0x77, 0x2e};
+    r[0x19d] = 1;
+    r[0xaa] = 12;
+    memcpy(r + 0xce, known, sizeof known);
+    size_t at = power_add(0x40, 1, 0x81, 0);
+    CHECK(queen_item_put_by(&menu_game, menu_c, menu_c->items[at]));
+    CHECK(r[0x17d] == 4);
+    CHECK(memcmp(r + 0xce, (uint8_t[7]){0x5b, 0x5c, 0xdd, 0x5e, 0x76, 0, 0x2e}, 7) == 0);
+    /* The same with a level 15 (n 5): nothing is taken away (the fifth is kept). */
+    memcpy(r + 0xce, known, sizeof known);
+    r[0xaa] = 15;
+    menu_c->items[at][0x32] = 1;
+    CHECK(queen_item_put_by(&menu_game, menu_c, menu_c->items[at]) && r[0x17d] == 5);
+    CHECK(memcmp(r + 0xce, known, sizeof known) == 0);
+    menu_close();
+}
+
+/* Power 3 (ITEM.DAT 202: the strength of 18/100) and power 5 (204: 18 plus the item's kind, here 5: 23): readied, the strength is the
+ * item's; put off, it is the base again. The strength base is 18/99 (exceptional). Mutants: the recompute left out on the way off,
+ * power 5 read as 18/100. */
+static void test_power_strength(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the strength powers not checked");
+        return;
+    }
+    use_setup();
+    uint8_t *r = menu_c->record;
+    const cok_character_layout *L = R->character;
+    cok_field_set8_at(L, r, COK_FIELD_SCORE_BASE, COK_SCORE_STRENGTH, 18);
+    cok_field_set8(L, r, COK_FIELD_STRENGTH_EXCEPTIONAL_BASE, 99);
+    size_t gauntlets = power_add(0x40, 0, 0x83, 0), girdle = power_add(0x41, 0, 0x85, 5);
+    CHECK(queen_item_ready(&menu_game, menu_c, gauntlets) && menu_c->items[gauntlets][0x32] == 1);
+    CHECK(cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == 18 && cok_field_u8(L, r, COK_FIELD_STRENGTH_EXCEPTIONAL) == 100);
+    CHECK(queen_item_put_by(&menu_game, menu_c, menu_c->items[gauntlets]));
+    CHECK(cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == 18 && cok_field_u8(L, r, COK_FIELD_STRENGTH_EXCEPTIONAL) == 99);
+    CHECK(queen_item_ready(&menu_game, menu_c, girdle) && cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == 23);
+    CHECK(queen_item_put_by(&menu_game, menu_c, menu_c->items[girdle]));
+    CHECK(cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == 18 && cok_field_u8(L, r, COK_FIELD_STRENGTH_EXCEPTIONAL) == 99);
+    CHECK(menu_game.vm.status == COK_ECL_OK);
+    menu_close();
+}
+
+/* The powers that do nothing here (2, 4, 6, 7, 8, 10): the record and the effects are the same on and off. Power 9 is the one that is
+ * taken off only: readied, nothing; put off, effect 0x17 is removed and nothing else. */
+static void test_power_none(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the powers that do nothing not checked");
+        return;
+    }
+    static const uint8_t none[6] = {2, 4, 6, 7, 8, 10};
+    for (size_t i = 0; i < 6; ++i) {
+        use_setup();
+        forget_effects(menu_c);
+        size_t at = power_add(0x40, 0, (uint8_t)(0x80 | none[i]), 0x12);
+        uint8_t saved[0x19e];
+        memcpy(saved, menu_c->record, sizeof saved);
+        CHECK(queen_item_ready(&menu_game, menu_c, at) && menu_c->items[at][0x32] == 1);
+        CHECK(queen_item_put_by(&menu_game, menu_c, menu_c->items[at]) && menu_c->items[at][0x32] == 0);
+        CHECK(memcmp(saved, menu_c->record, sizeof saved) == 0 && menu_c->effects == NULL && menu_game.vm.status == COK_ECL_OK);
+        menu_close();
+    }
+    use_setup();
+    forget_effects(menu_c);
+    size_t at = power_add(0x40, 0, 0x89, 0x17);
+    CHECK(cok_character_add_effect(menu_c, 0x17, 0, 0xff, true) != NULL);
+    CHECK(queen_item_ready(&menu_game, menu_c, at) && menu_c->items[at][0x32] == 1);
+    CHECK(cok_character_find_effect(menu_c, 0x17) != NULL); /* readying takes nothing off */
+    CHECK(queen_item_put_by(&menu_game, menu_c, menu_c->items[at]) && cok_character_find_effect(menu_c, 0x17) == NULL);
+    menu_close();
+}
+
+/* The cursed Eyes (+0x37 0x8c, power 0 with 0x80) readied in the camp: the gaze's cast on readying (queen_cast 0x8c) stones its holder
+ * (status 7, hit points 0), with one draw and no arena text (mode 2: the stone, no "Item:"). The member is CINDER. */
+static void test_power_camp_gaze(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the cursed Eyes' gaze in the camp not checked");
+        return;
+    }
+    use_setup();
+    forget_effects(menu_c);
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_HIT_POINTS, 30);
+    size_t at = power_add(0x40, 0, 0x80, 0x8c);
+    script.rows[0] = '\0';
+    campcast_clear_said();
+    menu_game.vm.character = NULL; /* the holder is put in for the cast and put back after: the selected member is none again */
+    CHECK(queen_item_ready(&menu_game, menu_c, at) && menu_game.vm.status == COK_ECL_OK && menu_c->items[at][0x32] == 1);
+    CHECK(menu_game.vm.character == NULL);
+    menu_game.vm.character = menu_c->record;
+    CHECK(cok_field_s8(R->character, menu_c->record, COK_FIELD_STATUS) == 7 && cok_field_u8(R->character, menu_c->record, COK_FIELD_HIT_POINTS) == 0);
+    CHECK(strstr(script.prints, "Item:") == NULL && menu_game.effects.rolls.item == 0);
+    menu_close();
+}
+
+/* 86b8:1965's readied branch with the holder named: a cursed item ("It's Cursed!") stays readied; a Girdle of Giant Strength (power 5 at
+ * the strength 23) readied gives 23 and put by (Modify's loop, the battle's and the levels') gives the base strength again. Modify
+ * (queen_modify, its bar left by Exit) puts the readied Girdle by too. */
+static void test_power_put_by(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the put-by of a cursed item and Modify's readied Girdle not checked");
+        return;
+    }
+    use_setup();
+    forget_effects(menu_c);
+    uint8_t *r = menu_c->record;
+    const cok_character_layout *L = R->character;
+    cok_field_set8_at(L, r, COK_FIELD_SCORE_BASE, COK_SCORE_STRENGTH, 18);
+    cok_field_set8(L, r, COK_FIELD_STRENGTH_EXCEPTIONAL_BASE, 99);
+    size_t cursed = power_add(0x40, 1, 0x80, 0);
+    menu_c->items[cursed][0x34] = 1;
+    script.messages[0] = '\0';
+    CHECK(queen_item_put_by(&menu_game, menu_c, menu_c->items[cursed]) && menu_c->items[cursed][0x32] == 1);
+    CHECK(strstr(script.messages, "It's Cursed!") != NULL);
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+    size_t girdle = power_add(0x41, 0, 0x85, 5);
+    CHECK(queen_item_ready(&menu_game, menu_c, girdle) && cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == 23);
+    menu_game.vm.character = r;
+    script.keys = "E"; /* Exit (the bar's "Next Previous Add Sub Keep Exit") */
+    script.at = 0;
+    CHECK(queen_modify(&menu_game, menu_c, false) && menu_game.vm.status == COK_ECL_OK);
+    CHECK(menu_c->items[girdle][0x32] == 0 && cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == 18);
+    CHECK(cok_field_u8(L, r, COK_FIELD_STRENGTH_EXCEPTIONAL) == 99);
+    menu_close();
+}
+
+/* The levels' put-by (8bcc:0a0b): a readied ring of a class mask 01 (no class of the member has it: every class level 0) with power 1
+ * is put by with the member as its holder: unreadied, +0x17d 0 (the level's count), the marked and level-5 spells gone; the selected
+ * member is as it was. Through cok_queen_levels (no game) the same item stops the run with error set. */
+static void test_power_levels_put_by(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the levels' put-by of a power not checked");
+        return;
+    }
+    use_setup();
+    forget_effects(menu_c);
+    uint8_t *r = menu_c->record;
+    const cok_character_layout *L = R->character;
+    unsigned ring = 0;
+    for (unsigned t = 0; t < COK_ITEM_TYPES; ++t)
+        if (menu_game.item_types.type[t][0xd] == 0x01) {
+            ring = t;
+            break;
+        }
+    CHECK(ring != 0);
+    for (unsigned k = 0; k < 7; ++k) cok_field_set8_at(L, r, COK_FIELD_CLASS_LEVEL, k, 0);
+    r[0xaa] = 0;
+    size_t at = power_add((uint8_t)ring, 1, 0x81, 0);
+    uint8_t *ringed = menu_c->items[at];
+    uint8_t slot = menu_game.item_types.type[ring][0]; /* worn: the levels read the readied items of the slots */
+    CHECK(slot < COK_ITEM_SLOTS);
+    menu_c->slots[slot] = (uint8_t)(at + 1);
+    r[0x17d] = 9;
+    r[0xce] = 0x5b;
+    menu_game.vm.character = r;
+    CHECK(queen_levels(&menu_game, menu_c) && ringed[0x32] == 0 && r[0x17d] == 0 && r[0xce] == 0);
+    CHECK(menu_game.vm.character == r && menu_game.vm.status == COK_ECL_OK);
+    /* Through cok_queen_levels, no game: a readied item with a power that the class mask puts by is the stop. */
+    ringed[0x32] = 1;
+    char error[300] = "";
+    CHECK(!cok_queen_levels(menu_c, R, &menu_game.item_types, error, sizeof error));
+    CHECK(strstr(error, "power the class cannot use") != NULL);
+    menu_close();
+}
+
+/* Use from the battle's command bar (5045:09a7): "U" opens the Items menu; a used item ends the turn (initiative 0, the command menu not
+ * shown again); Exit from the Items menu gives the arena again (its redraw is not seen here: the flows check it) and the command menu
+ * again (three menus drawn in all). */
+static void test_use_command_bar(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the battle's command Use not checked");
+        return;
+    }
+    use_battle(0x39, 1, false);
+    CHECK(menu_run("UU") && menu_game.vm.status == COK_ECL_OK && !menu_game.vm.abort);
+    CHECK(menu_c->combat->initiative == 0 && script.menus == 2 && menu_c->item_count == 0);
+    use_battle(0x41, 2, false);
+    CHECK(menu_run("UE") && menu_game.vm.status == COK_ECL_OK && script.menus == 3);
+    CHECK(menu_c->combat->initiative == 5 && menu_c->item_count == 1);
+    menu_close();
+}
+
 int main(void)
 {
     test_wilderness();
@@ -9285,6 +9544,15 @@ int main(void)
     test_use_heading();
     test_use_scroll_spells();
     test_use_slips();
+    /* part 50b: the items' powers (86b8:16f7) */
+    test_power_mage_levels();
+    test_power_mage_off();
+    test_power_strength();
+    test_power_none();
+    test_power_camp_gaze();
+    test_power_put_by();
+    test_power_levels_put_by();
+    test_use_command_bar();
     /* part 46b: Scribe and Display */
     test_scribe_rows();
     test_scribe_scribe();

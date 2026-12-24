@@ -1,4 +1,6 @@
 #include "queen.h"
+#include "queen_levels.h"
+#include "queen_view.h"
 
 #include "arena.h"
 #include "attack.h"
@@ -1119,11 +1121,7 @@ static bool raise_restoration(cok_adventure *game)
             cok_field_set8(L, r, COK_FIELD_MAX_HIT_POINTS, (uint8_t)(most + gain));
         }
         cok_field_add8_at(L, r, COK_FIELD_CLASS_LEVEL, b, 1);
-        char error[300];
-        if (!cok_queen_levels(t, R, &game->item_types, error, sizeof error)) {
-            cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s (dqk 7fd8:2e57, 8bcc:07f1)", error);
-            return false;
-        }
+        if (!queen_levels(game, t)) return false;
         int32_t experience = (int32_t)cok_field_u32(L, r, COK_FIELD_EXPERIENCE);
         int32_t undrained_experience = (int32_t)cok_field_u32(L, r, COK_FIELD_UNDRAINED_EXPERIENCE);
         bool back = lost == 1 && experience < undrained_experience;

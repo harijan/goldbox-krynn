@@ -8001,19 +8001,22 @@ static void test_band_c5_remove(void)
     battle_clear();
 }
 
-/* 86b8:16f7's power 0 through the readying (the hammer, the permanent 0x17) and the unready (removed); powers 1 and 0x8c with
- * power 0 stop cited. */
+/* 86b8:16f7's power 0 through the readying (the hammer, the permanent 0x17) and the unready (removed); power 1 (the mage's
+ * fifth-level spells, part 50b) readied and unreadied, and the cursed Eyes' 0x8c (power 0, part 50b: its gaze cast on
+ * readying, rolls.item 0 after it, the status OK) with no target. */
 static void test_band_c5_power(void)
 {
     cok_character *a = c5_caster();
     c5_item(a, 0x14, 0, 0, 0x17, 0x81);
-    CHECK(!queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "16f7") != NULL);
-    a->items[0][0x32] = 0;
-    a->items[0][0x38] = 0x80;
-    a->items[0][0x37] = 0x8c;
-    game.vm.status = COK_ECL_OK;
-    game.error[0] = '\0';
-    CHECK(!queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "16f7") != NULL);
+    CHECK(queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_OK && a->items[0][0x32] == 1);
+    CHECK(queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_OK && a->items[0][0x32] == 0);
+    battle_clear();
+
+    a = c5_caster();
+    c5_item(a, 0x14, 0, 0, 0x8c, 0x80);
+    CHECK(queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_OK && a->items[0][0x32] == 1);
+    CHECK(game.effects.rolls.item == 0 && game.vm.character == a->record);
+    CHECK(queen_item_ready(&game, a, 0) && game.vm.status == COK_ECL_OK && a->items[0][0x32] == 0);
     battle_clear();
 
     a = c5_caster();
@@ -9615,7 +9618,7 @@ static void test_band_d3_gaze(void)
     battle_clear();
 }
 
-/* d3: the item power 0x8c (stone_self, 7fd8:4369). Repo tests only (16f7 readies it, part 50). In mode 5 the caster is turned to
+/* d3: the item power 0x8c (stone_self, 7fd8:4369). Repo tests only (16f7 readies it, part 50b). In mode 5 the caster is turned to
  * stone: "is turned to stone" (row 10), status word 7, inactive, no hit points, the stone tile (the kill's arena). A caster of
  * status 6-8 keeps its status and its active flag: the text only. Mutant: no 6-8 guard (status 6 would become 7, and active 0). */
 static void test_band_d3_stone_self(void)
