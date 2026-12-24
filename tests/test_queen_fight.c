@@ -1551,6 +1551,14 @@ static void test_aging_keys_out(void)
         CHECK(wait == 2 || field8(a, COK_FIELD_ACTIVE) == 1);
         cok_party_free(&game.party);
     }
+    /* Keys already out when the report is due: true at once, nobody is touched, the flag stays. */
+    aging_begin("\r\r\r", true);
+    cok_character *a = aged('A', 6, 6, 0, 1601);
+    game.vm.abort = true;
+    CHECK(cok_dark_queen_aging_report(&game) && game.vm.seed == 12345);
+    CHECK(game.vm.abort && game.vm.status == COK_ECL_OK && game.effects.aging);
+    CHECK(field8(a, COK_FIELD_STATUS) == 0 && log_text[0] == '\0');
+    cok_party_free(&game.party);
 }
 
 static cok_character *battle_a;
