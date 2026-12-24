@@ -1563,9 +1563,9 @@ static void test_aging_keys_out(void)
 
 static cok_character *battle_a;
 
-/* The battle's route (cok_combat_battle, won): two records, A (race 0, age 1601, over the limit) and B.
- * The keys as given; the battle's result. */
-static bool aging_battle(const char *keys)
+/* The battle's route (cok_combat_battle, won): two records, A and B (race 0, ages a and b; B a witness
+ * when it is not over the limit). The keys as given; the battle's result. */
+static bool aging_battle(const char *keys, uint16_t a_age, uint16_t b_age)
 {
     cok_party_free(&game.party);
     log_text[0] = '\0';
@@ -1581,7 +1581,8 @@ static bool aging_battle(const char *keys)
     cok_character *a = record('A', 0, 0), *b = record('B', 0, 0);
     cok_field_set8(R->character, a->record, COK_FIELD_ACTIVE, 1);
     cok_field_set8(R->character, b->record, COK_FIELD_ACTIVE, 1);
-    cok_field_set16(R->character, a->record, COK_FIELD_AGE, 1601);
+    cok_field_set16(R->character, a->record, COK_FIELD_AGE, a_age);
+    cok_field_set16(R->character, b->record, COK_FIELD_AGE, b_age);
     aging_script(keys);
     bool ok = cok_combat_battle(&game);
     battle_a = a;
@@ -1593,13 +1594,28 @@ static bool aging_battle(const char *keys)
     return ok;
 }
 
-/* The battle through: A dies, the battle ends with the flag cleared. */
+/* The battle through: nobody old (the battle ends, the flag cleared, no text); A dies, and B (not old)
+ * witnesses it; both die (the battle ends well, the flag cleared, six keys). */
 static void test_aging_battle(void)
 {
-    bool ok = aging_battle("\r\r\r\r\r\r\r\r");
+    bool ok = aging_battle("", 0, 0);
+    CHECK(ok && game.vm.status == COK_ECL_OK && !game.effects.aging);
+    CHECK(LOGGED("combat: won;") && log_text[0] != '\0' && !LOGGED("print:"));
+    CHECK(field8(battle_a, COK_FIELD_STATUS) == 0);
+    cok_party_free(&game.party);
+
+    ok = aging_battle("\r\r\r\r\r\r\r\r", 1601, 0);
     CHECK(ok && game.vm.status == COK_ECL_OK && !game.effects.aging);
     CHECK(LOGGED("combat: won;") && field8(battle_a, COK_FIELD_STATUS) == 8);
     CHECK(LOGGED("print: the strain of the last battle has worn heavily on A.\t;"));
+    CHECK(LOGGED("print: B weeps at the loss of such a venerable companion.;"));
+    cok_party_free(&game.party);
+
+    ok = aging_battle("\r\r\r\r\r\r\r\r", 1601, 1601);
+    CHECK(ok && game.vm.status == COK_ECL_OK && !game.effects.aging);
+    CHECK(LOGGED("combat: won;") && field8(battle_a, COK_FIELD_STATUS) == 8);
+    CHECK(LOGGED("print: the strain of the last battle has worn heavily on B.\t;"));
+    CHECK(LOGGED("print: Sadly, no party member witnesses the passing of the champion.;"));
     cok_party_free(&game.party);
 }
 
@@ -1608,7 +1624,7 @@ static void test_aging_battle(void)
  * this file (test_ranger, test_strike, ...) read that state with no battle of their own. */
 static void test_aging_unfinished(void)
 {
-    aging_battle("");
+    aging_battle("", 1601, 0);
     game.vm.abort = false;
     game.vm.status = COK_ECL_OK;
     game.effects.aging = false;
