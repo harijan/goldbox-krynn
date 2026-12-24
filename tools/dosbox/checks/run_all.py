@@ -187,7 +187,9 @@ DQK_SPLIT = {
                   # part 39f
                   "dispel_clouds",
                   # part 50b (dqk-50b-powers): the battle's Use and the powers in a battle
-                  "useitem", "eyes"],
+                  "useitem", "eyes",
+                  # part 50c (dqk-50c-aging): the aging report at a battle's end
+                  "aging"],
     "dqk_treasure": ["won", "fled", "lost", "pool", "bonus", "zero", "negative", "rest", "gentle",
                      "fledmix", "enemy", "enemyout", "enemyhigh", "take", "share", "gather", "overload",
                      "takeall", "items", "takeitems", "takeboth", "lost9"],
@@ -269,7 +271,9 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 50a (dqk-50a-use): not yet measured (a guess of 1 each)
         "dqk_magic-use": 1, "dqk_magic-scroll": 1,
         # part 50b (dqk-50b-powers): its flows (measured alone: 0.8, 0.5 and 0.6 minutes)
-        "dqk_magic-powers": 1, "dqk_fight-useitem": 1, "dqk_fight-eyes": 1}
+        "dqk_magic-powers": 1, "dqk_fight-useitem": 1, "dqk_fight-eyes": 1,
+        # part 50c (dqk-50c-aging): its five cases (not yet measured: a guess of 3)
+        "dqk_fight-aging": 3}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
