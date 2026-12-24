@@ -204,7 +204,9 @@ DQK_SPLIT = {
                   # part 46b: Scribe and Display (dqk-46b-scribe)
                   "scribe", "display",
                   # part 46d (dqk-46d-raise): its flows, the seven camp spells that had no handler
-                  "raise", "restore"],
+                  "raise", "restore",
+                  # part 50a (dqk-50a-use): Use an item and a scroll's list (the items compared at each step)
+                  "use", "scroll"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
@@ -259,7 +261,9 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 46b (dqk-46b-scribe): measured alone, two at a time
         "dqk_magic-scribe": 2, "dqk_magic-display": 1,
         # part 46d (dqk-46d-raise): its flows (measured alone: 1.9 and 1.2 minutes)
-        "dqk_magic-raise": 2, "dqk_magic-restore": 1}
+        "dqk_magic-raise": 2, "dqk_magic-restore": 1,
+        # part 50a (dqk-50a-use): not yet measured (a guess of 1 each)
+        "dqk_magic-use": 1, "dqk_magic-scroll": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
