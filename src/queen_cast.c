@@ -704,7 +704,7 @@ static bool queen_cure_blindness(cok_adventure *game)
  * spell's record gives. ds is the DS offset the routine pushes (the string there, checked by the tests); the
  * empty text at 879d adds the effect silently. 0x50 (Invisibility to Animals) is a touch castable in combat
  * and camp: outside combat the touch's attacker is the caster's party member (queen_touch, part 46c). 0x12, 0x16 and 0x1f are camp-only ("Camp Only Spell"
- * in a battle) and 0x82, 0x87 and 0x88 are items' (Use, part 50): the same routines, reached by those. */
+ * in a battle) and 0x82, 0x87 and 0x88 are items' (Use, queen_view.c): the same routines, reached by those. */
 typedef struct {
     uint8_t id;
     uint16_t ds;

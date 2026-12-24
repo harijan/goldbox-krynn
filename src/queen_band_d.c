@@ -269,7 +269,7 @@ static bool power_word_kill(cok_adventure *game)
     return true;
 }
 
-/* 7fd8:4250, the item power 0x8b (the stoning gaze; an item's Use only, part 50): rolls.target is the first target's record (a NULL
+/* 7fd8:4250, the item power 0x8b (the stoning gaze; an item's Use only): rolls.target is the first target's record (a NULL
  * target is read through NULL, 4279). A holder of 0x48 reflects it: "reflects it!" on the target (row 12, no wait), the missile
  * from the target to the caster (4 frames, delay 0x2d), and the caster is the victim (rolls.target too). The victim saves (type 1,
  * bonus 0); a failed save of one holding neither 0x7e nor 0x4f is turned to stone (cok_combat_kill, status 7). The record's effect

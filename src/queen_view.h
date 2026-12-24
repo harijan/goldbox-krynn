@@ -22,7 +22,7 @@ void queen_view_forget_last(void);
 cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_character *to,
                                   bool *failed);
 /* Items (86b8:0f41). done is NULL outside a battle; in one (mode 5), where a readied item of 0x8c
- * is held after a choice, it is set and the menu left (86b8:16bc). */
+ * is held after a choice (86b8:16bc) or an item was used (86b8:16db), it is set and the menu left. */
 bool queen_view_items(cok_adventure *game, cok_character *character, bool *done);
 /* 177e:1389: whether a readied item (+0x32 set) has type 0x8c (+0x37): Items' tail in a battle
  * (86b8:16bc) and Stone to Flesh (7825:0524) read it. */

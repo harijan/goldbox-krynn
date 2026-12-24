@@ -8800,6 +8800,410 @@ static void test_use_scroll_oops(void)
     menu_close();
 }
 
+/* 86b8:23a3's map, each of its eleven ids: an item with +0x37 used in a battle leaves what queen_cast leaves for the id it is mapped
+ * to, after the item's one draw (the pause), from the same seed and with the same keys: RandSeed, the user's record and effects, the
+ * foe's hit points and the sounds. No two of the ids leave the same but 0x83 and 0x89 (one routine), so a wrong id shows. */
+static uint32_t use_mix(uint32_t h, const void *bytes, size_t n)
+{
+    const uint8_t *b = bytes;
+    for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+
+static uint32_t use_outcome(uint8_t spell, bool item)
+{
+    cok_character *foe = cast_open(true);
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+    cok_ecl_store(&menu_game.vm, 0x3c, 0);
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_MAX_HIT_POINTS, 200);
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_HIT_POINTS, 150);
+    cok_field_set8(R->character, foe->record, COK_FIELD_MAX_HIT_POINTS, 200);
+    cok_field_set8(R->character, foe->record, COK_FIELD_HIT_POINTS, 200);
+    cok_field_set8_at(R->character, menu_c->record, COK_FIELD_SCORE_BASE, COK_SCORE_STRENGTH, 15);
+    use_add(item ? spell : 0x12, 0, 1, 1); /* charges 0: kept, so that the records are the same */
+    menu_game.vm.seed = 0x2468;
+    /* The foe; Escape ends the youth's picks (0x84 takes up to four). The keys no aim reads are left in the queue. */
+    bool four = spell == 0x3f || spell == 0x84;
+    cast_keys(item ? (four ? "UNT\x1b" : "UNT") : four ? "NT\x1b" : "NT");
+    script.prints[0] = '\0';
+    bool done = false;
+    if (item) {
+        CHECK(queen_view_items(&menu_game, menu_c, &done));
+    } else {
+        menu_game.effects.rolls.item = 1;
+        cok_arena_pause(&menu_game);
+        CHECK(queen_cast(&menu_game, spell, false, false, &done));
+        menu_game.effects.rolls.item = 0;
+        cok_combat_end_turn(menu_c);
+        CHECK(queen_sheet_derived(&menu_game, menu_c));
+    }
+    CHECK(done && menu_game.vm.status == COK_ECL_OK && !menu_game.vm.abort && menu_c->combat->initiative == 0);
+    uint32_t h = use_mix(2166136261u, &menu_game.vm.seed, sizeof menu_game.vm.seed);
+    h = use_mix(h, &menu_c->record[0x52], 2);
+    h = use_mix(h, &menu_c->record[0x64], 1);
+    h = use_mix(h, &menu_c->record[0x198], 2);
+    h = use_mix(h, &foe->record[0x198], 2);
+    for (const cok_effect *e = menu_c->effects; e != NULL; e = e->next) {
+        h = use_mix(h, &e->id, sizeof e->id);
+        h = use_mix(h, &e->duration, sizeof e->duration);
+    }
+    for (const cok_effect *e = foe->effects; e != NULL; e = e->next) h = use_mix(h, &e->id, sizeof e->id);
+    return use_mix(h, script.sounds, strlen(script.sounds));
+}
+
+static void test_use_map_all(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the items' whole spell map not checked");
+        return;
+    }
+    static const uint8_t map[11][2] = {{0x39, 0x7f}, {0x3b, 0x80}, {0x3c, 0x81}, {0x3d, 0x82}, {0x3e, 0x83}, {0x3f, 0x84},
+                                       {0x40, 0x85}, {0x41, 0x86}, {0x5f, 0x87}, {0x61, 0x88}, {0x63, 0x89}};
+    uint32_t want[11];
+    for (size_t i = 0; i < 11; ++i) {
+        want[i] = use_outcome(map[i][1], false);
+        for (size_t k = 0; k < i; ++k) CHECK(want[k] != want[i] || (map[k][1] == 0x83 && map[i][1] == 0x89));
+    }
+    for (size_t i = 0; i < 11; ++i) CHECK(use_outcome(map[i][0], true) == want[i]);
+    menu_close();
+}
+
+/* A battle's Use, through View (V, I, U: queen_view_combat) on CINDER's one item. */
+static void use_battle(uint8_t spell, uint8_t charges, bool scroll)
+{
+    cast_open(true);
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+    cok_ecl_store(&menu_game.vm, 0x12, 1); /* the speed: at 0 the item's pause draws nothing */
+    size_t at = use_add(spell, charges, 1, 1);
+    if (scroll) {
+        uint8_t *item = menu_c->items[at];
+        item[0x28] = 0x27;
+        item[0x29] = 0x66; /* two spells left */
+        item[0x35] = 0;
+        item[0x36] = spell;
+        item[0x37] = 0;
+        item[0x38] = 3;
+    }
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_ITEM_COUNT, 1);
+    CHECK(menu_c->combat->may_use != 0 && menu_c->combat->initiative == 5);
+}
+
+static uint32_t use_draws(uint32_t seed, unsigned n)
+{
+    while (n-- > 0) cok_tp_random(&seed, 1000);
+    return seed;
+}
+
+/* The ways out of a battle's Use (86b8:2175's tail and 0f41's 16bc and 16db). The aim left by Escape and "Abort Spell" Yes: the charge
+ * goes all the same and the turn ends (initiative 0, no menu again): one draw for the item's pause, one for "Spell Aborted". No: the
+ * aim again, and where the keys run out there or at the first aim, nothing is used up and the turn is not ended. */
+static void test_use_battle_abort(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the battle's Use left at its aim not checked");
+        return;
+    }
+    static const char *const left[] = {"VIU", "VIU\x1b", "VIU\x1bN"};
+    for (uint8_t charges = 1; charges <= 2; ++charges) {
+        use_battle(0x41, charges, false);
+        uint32_t seed = menu_game.vm.seed;
+        CHECK(menu_run("VIU\x1bY") && menu_game.vm.status == COK_ECL_OK && !menu_game.vm.abort);
+        CHECK(strstr(script.messages, "Spell Aborted") != NULL && strstr(script.prints, "uses an item") != NULL);
+        CHECK(menu_game.vm.seed == use_draws(seed, 2) && menu_c->combat->initiative == 0);
+        CHECK(menu_c->item_count == charges - 1u && (charges == 1 || menu_c->items[0][0x36] == 1));
+        CHECK(menu_game.effects.rolls.item == 0);
+    }
+    for (size_t i = 0; i < sizeof left / sizeof left[0]; ++i) {
+        use_battle(0x41, 1, false);
+        CHECK(menu_run(left[i]) && menu_game.vm.status == COK_ECL_OK && menu_game.vm.abort);
+        CHECK(menu_c->item_count == 1 && menu_c->items[0][0x36] == 1 && menu_c->combat->initiative == 5);
+    }
+    /* The scroll's list with no key: the scroll is kept. */
+    use_battle(3, 0, true);
+    CHECK(menu_run("VIU") && menu_game.vm.abort && menu_c->items[0][0x36] == 3 && menu_c->combat->initiative == 5);
+    /* The last item gone and a readied 0x8c left: the menu ends either way, with done. */
+    for (int gaze = 0; gaze < 2; ++gaze) {
+        use_battle(0x39, 1, false);
+        if (gaze) {
+            use_add(0x8c, 0, 1, 1);
+            menu_c->items[1][0x38] = 0x80;
+        }
+        cast_keys("U");
+        bool done = false;
+        CHECK(queen_view_items(&menu_game, menu_c, &done) && done && !menu_game.vm.abort);
+        CHECK(menu_c->item_count == (size_t)gaze && menu_c->combat->initiative == 0);
+    }
+    menu_close();
+}
+
+/* A scroll in a battle. "oops!" (a thief of 11, d100 of 76): the spell is used up all the same and the turn ends, two draws (the d100,
+ * the text's wait), no cast. Restoration (0x66, a camp spell: word +0xf 0) is cast, the spell used up and the menu ended, with the
+ * initiative kept (2443: 51c2:0c11 is not called). Exit from the list keeps the scroll, and the Items menu goes on. */
+static void test_use_battle_scroll(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the battle's scrolls not checked");
+        return;
+    }
+    use_battle(0x0f, 0, true); /* Magic Missile */
+    memset(menu_c->record + 0xa5, 0, 7);
+    menu_c->record[0xab] = 11;
+    menu_c->record[0x7b] = 18;
+    menu_game.vm.seed = 0x710b;
+    CHECK(menu_run("VIUC") && menu_game.vm.status == COK_ECL_OK && !menu_game.vm.abort);
+    CHECK(strstr(script.prints, "oops!") != NULL && menu_game.vm.seed == use_draws(0x710b, 2));
+    CHECK(menu_c->item_count == 1 && menu_c->items[0][0x36] == 0 && menu_c->items[0][0x38] == 3 && menu_c->items[0][0x29] == 0x65);
+    CHECK(menu_c->combat->initiative == 0 && menu_game.effects.rolls.item == 0);
+
+    use_battle(0x66, 0, true);
+    cok_field_set16(R->character, menu_c->record, COK_FIELD_AGE, 30);
+    menu_c->record[0xa5] = 14; /* a cleric who may read a seventh-level spell */
+    menu_c->record[0x7d] = 18;
+    bool done = false;
+    cast_keys("UC");
+    CHECK(queen_view_items(&menu_game, menu_c, &done) && menu_game.vm.status == COK_ECL_OK && !menu_game.vm.abort);
+    CHECK(done && menu_c->combat->initiative == 5);
+    CHECK(menu_c->items[0][0x36] == 0 && menu_c->items[0][0x38] == 3 && menu_c->items[0][0x29] == 0x65);
+
+    use_battle(3, 0, true);
+    done = false;
+    cast_keys("UEE");
+    CHECK(queen_view_items(&menu_game, menu_c, &done) && !done && script.at == 3 && menu_c->combat->initiative == 5);
+    CHECK(menu_c->items[0][0x36] == 3 && menu_c->items[0][0x29] == 0x66 && menu_game.effects.rolls.item == 0);
+    menu_close();
+}
+
+/* The item used is the one used up, whatever its own cast did to the list (the original holds it by its pointer): Spiritual Hammer
+ * (0x1c) appends a hammer, and Dispel Magic (0x2e, as ITEM.DAT's entry 253 has) ending it takes the hammer away from before the scroll. */
+static void use_scroll_item(uint8_t kind, uint8_t flags, uint8_t a, uint8_t b, uint8_t c);
+
+static void use_hammer_open(void)
+{
+    memo_open();
+    menu_c->record[0xa5] = 14;
+    menu_c->record[0x7d] = 18;
+    use_scroll_item(0x27, 0, 0x1c, 0x1c, 0);
+}
+
+static void test_use_list_changed(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; an item list changed by its own cast not checked");
+        return;
+    }
+    for (size_t i = 0; i < 12; ++i) { /* several sizes: the grown list may move in memory at any of them */
+        use_hammer_open();
+        for (size_t k = 0; k < i; ++k) use_add(0x12, 1, 2, 0);
+        cok_field_set8(R->character, menu_c->record, COK_FIELD_ITEM_COUNT, (uint8_t)(i + 1));
+        CHECK(use_run("UCE") && menu_game.vm.status == COK_ECL_OK && menu_c->item_count == i + 2);
+        CHECK(menu_c->items[i + 1][0x2b] == 0x79 && menu_c->items[0][0x29] == 0x64);
+        CHECK(menu_c->items[0][0x36] == 0x1c && menu_c->items[0][0x37] == 0 && menu_c->held == 0);
+    }
+    unsigned ended = 0;
+    for (uint32_t seed = 1; seed <= 20; ++seed) {
+        use_hammer_open();
+        CHECK(use_run("UCE") && menu_c->item_count == 2);
+        cok_character_remove_item(menu_c, 0); /* the hammer first, then two scrolls of Dispel Magic */
+        for (int k = 0; k < 2; ++k) {
+            size_t at = use_add(0x2e, 0x2e, 0, 1);
+            uint8_t *item = menu_c->items[at];
+            item[0x28] = 0x27;
+            item[0x29] = 0x65;
+        }
+        menu_c->record[0xaa] = 14; /* a mage's spell */
+        menu_c->record[0x7b] = 18;
+        menu_game.vm.seed = seed * 0x10001;
+        CHECK(use_run("~PUCSE") && menu_game.vm.status == COK_ECL_OK && !menu_game.vm.abort);
+        bool gone = menu_c->item_count == 2;
+        ended += gone;
+        const uint8_t *used = menu_c->items[gone ? 0 : 1], *next = menu_c->items[gone ? 1 : 2];
+        CHECK(used[0x37] == 0 && used[0x29] == 0x64 && next[0x37] == 0x2e && next[0x29] == 0x65);
+    }
+    CHECK(ended > 0);
+}
+
+/* The screen at the first delay (the item's pause; with the speed 0 the first is in the cast, its sparkle), and the item taken away then. */
+static uint8_t use_shot[320 * 200];
+static bool use_shot_taken, use_shot_removes;
+
+static void use_probe(void)
+{
+    if (use_shot_taken) return;
+    use_shot_taken = true;
+    memcpy(use_shot, menu_game.screen.pixels, sizeof use_shot);
+    if (use_shot_removes) cok_character_remove_item(menu_c, 0);
+}
+
+/* 224e: in a battle a member with +0x18c 0 has the arena drawn again before "uses an item"; the computer's (+0x18c 1) has not, so the
+ * item list stays under it. The item gone from the list by its own cast is the stop at 86b8:2492 (undefined). */
+static void test_use_battle_redraw(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the arena under a battle's Use not checked");
+        return;
+    }
+    for (uint8_t computer = 0; computer < 2; ++computer) {
+        use_battle(0x39, 2, false);
+        static uint8_t arena[320 * 200];
+        CHECK(cok_arena_redraw(&menu_game));
+        memcpy(arena, menu_game.screen.pixels, sizeof arena);
+        menu_c->record[0x18c] = computer;
+        cast_keys("U");
+        bool done = false;
+        use_shot_taken = use_shot_removes = false;
+        delay_probe = use_probe;
+        bool ok = queen_view_items(&menu_game, menu_c, &done);
+        delay_probe = NULL;
+        CHECK(ok && done && use_shot_taken);
+        bool same = true;
+        for (size_t y = 8; y < 176; ++y) same = same && memcmp(use_shot + y * 320 + 8, arena + y * 320 + 8, 168) == 0;
+        CHECK(same == (computer == 0));
+    }
+    use_battle(0x39, 2, false);
+    cok_ecl_store(&menu_game.vm, 0x12, 0);
+    use_add(0x12, 0, 1, 1);
+    cast_keys("U");
+    bool done = false;
+    use_shot_taken = false;
+    use_shot_removes = true;
+    delay_probe = use_probe;
+    bool ok = queen_view_items(&menu_game, menu_c, &done);
+    delay_probe = NULL;
+    use_shot_removes = false;
+    CHECK(!ok && menu_game.vm.status == COK_ECL_UNDEFINED && strstr(menu_game.error, "86b8:2492") != NULL);
+    CHECK(menu_c->item_count == 1 && menu_c->items[0][0x37] == 0x12 && menu_c->items[0][0x35] == 1);
+    menu_close();
+}
+
+/* The title row (the name, "Items") at the Items menu's first key and at its last look: 130e has the heading drawn again after a Use,
+ * so "Spells on Scroll" does not stay over the items. */
+static uint8_t use_title[2][320 * 8];
+static size_t use_title_at;
+
+static void use_look(void)
+{
+    if (script.at == 0) memcpy(use_title[0], menu_game.screen.pixels + 8 * 320, sizeof use_title[0]);
+    if (script.at == use_title_at) memcpy(use_title[1], menu_game.screen.pixels + 8 * 320, sizeof use_title[1]);
+}
+
+static void use_scroll_item(uint8_t kind, uint8_t flags, uint8_t a, uint8_t b, uint8_t c)
+{
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+    size_t at = use_add(b, a, 0, 1);
+    uint8_t *item = menu_c->items[at];
+    item[0x28] = kind;
+    item[0x29] = (uint8_t)(0x64 + (a != 0) + (b != 0) + (c != 0) - 1);
+    item[0x33] = flags;
+    item[0x38] = c;
+}
+
+static void test_use_heading(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the heading after a Use not checked");
+        return;
+    }
+    static const struct { uint8_t mode; const char *keys; } cases[] = {{2, "UEE"}, {2, "UCSE"}, {5, "UEE"}};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        memo_open();
+        if (cases[i].mode == 5) battle_map();
+        use_scroll_item(0x27, 0, 3, 3, 0);
+        use_title_at = strlen(cases[i].keys) - 1;
+        cast_keys(cases[i].keys);
+        script.look = use_look;
+        bool done = false;
+        bool ok = queen_view_items(&menu_game, menu_c, cases[i].mode == 5 ? &done : NULL);
+        script.look = NULL;
+        CHECK(ok && !done && menu_game.vm.status == COK_ECL_OK && !menu_game.vm.abort && script.keys[script.at] == '\0');
+        CHECK(memcmp(use_title[0], use_title[1], sizeof use_title[0]) == 0);
+    }
+    menu_close();
+}
+
+/* 849a:08cb by scroll 0: a cleric's scroll (0x28) is listed for one scroll, and read by a cleric (+0x33's bits 0 to 2 cleared, the others
+ * kept), not by a mage; with Read Magic (0x10) a mage's is read too. Each of the three spells is used up alone, a marked one too, and
+ * with the last the scroll goes. An unread one draws nothing and says nothing. */
+static void test_use_scroll_spells(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; one scroll's spells not checked");
+        return;
+    }
+    memo_open();
+    use_scroll_item(0x28, 0x23, 3, 0, 0);
+    CHECK(use_run("UEE") && menu_c->items[0][0x33] == 0x20 && strstr(script.rows, "Cure Light Wounds") != NULL);
+    menu_c->record[0xa5] = 0; /* no cleric now: a paladin's level 9 reads the spell, not the scroll */
+    menu_c->record[0xa8] = 9;
+    use_scroll_item(0x28, 0x23, 3, 0, 0);
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(use_run("UE") && menu_c->items[0][0x33] == 0x23 && strstr(script.rows, "Cure Light Wounds") == NULL);
+    CHECK(menu_game.vm.seed == seed && script.messages[0] == '\0' && script.prints[0] == '\0');
+    memo_open();
+    CHECK(cok_character_add_effect(menu_c, 0x10, 0, 0, false) != NULL);
+    use_scroll_item(0x27, 7, 3, 0, 0);
+    CHECK(use_run("UEE") && menu_c->items[0][0x33] == 0 && strstr(script.rows, "Cure Light Wounds") != NULL);
+
+    static const char *const picks[3] = {"UCSE", "U~PCSE", "U~P~PCSE"}; /* Down */
+    static const uint8_t spells[3] = {1, 0x83, 5}; /* Bless, Cure Light Wounds marked, Detect Magic: one level, the scroll's order */
+    for (size_t i = 0; i < 3; ++i) {
+        memo_open();
+        use_scroll_item(0x27, 0, spells[0], spells[1], spells[2]);
+        CHECK(use_run(i == 1 ? picks[i] : i == 0 ? "UCE" : "U~P~PCE") && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strstr(script.rows, "	Bless; *Cure Light Wounds;	Detect Magic;") != NULL);
+        for (size_t k = 0; k < 3; ++k) CHECK(menu_c->items[0][0x36 + k] == (k == i ? 0 : spells[k]));
+        CHECK(menu_c->items[0][0x29] == 0x65);
+    }
+    memo_open();
+    use_scroll_item(0x27, 0, 0, 3, 0);
+    menu_c->record[0xce] = 3; /* the same spell memorised: kept, and "casts" is not said (DS:b7fc 1) */
+    CHECK(use_run("UCS") && menu_game.vm.status == COK_ECL_OK && menu_c->item_count == 0);
+    CHECK(menu_c->record[0xce] == 3 && strstr(script.prints, "casts") == NULL);
+    menu_close();
+}
+
+/* What the camp's Use draws and leaves. "Nothing Happens" (one draw) leaves DS:b7fc 1, so the next memorised spell is cast as an
+ * item's: not said, and kept. A combat-only item, Yes: the text's and the pause's draws only, no effect. Youth is the selected member's, not the target's. */
+static void test_use_slips(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the Use's slips not checked");
+        return;
+    }
+    memo_open();
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+    use_add(0x40, 2, 1, 1);
+    cok_ecl_store(&menu_game.vm, 0x3c, 1);
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(use_run("UE") && menu_game.vm.seed == use_draws(seed, 1) && menu_game.effects.rolls.item == 1);
+    CHECK(strstr(script.prints, "uses an item") == NULL);
+    menu_c->record[0xce] = 3;
+    campcast_clear_said();
+    script.keys = "S";
+    bool done = false;
+    CHECK(queen_cast(&menu_game, 3, false, true, &done) && done);
+    CHECK(menu_c->record[0xce] == 3 && strstr(script.prints, "casts") == NULL);
+
+    memo_open();
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+    use_add(0x41, 2, 1, 1);
+    cok_ecl_store(&menu_game.vm, 0x12, 1); /* the speed: at 0 the item's pause draws nothing */
+    seed = menu_game.vm.seed;
+    uint8_t hp = menu_c->record[0x198];
+    CHECK(use_run("UYE") && menu_game.vm.seed == use_draws(seed, 13) && menu_c->record[0x198] == hp); /* 12 letters, the pause */
+    CHECK(menu_c->items[0][0x36] == 1);
+    menu_c->items[0][0x32] = 0;
+    CHECK(use_run("UE") && menu_game.vm.seed == use_draws(seed, 14) && strstr(script.messages, "Must be readied") != NULL);
+
+    cok_character *other = campcast_join("WALKERKE");
+    cok_field_set16(R->character, other->record, COK_FIELD_AGE, 60);
+    cok_field_set16(R->character, menu_c->record, COK_FIELD_AGE, 50);
+    menu_game.spell_targets[1] = other;
+    menu_game.spell_target_count = 1;
+    CHECK(queen_spell_handler(0x84)(&menu_game));
+    unsigned age = cok_field_u16(R->character, menu_c->record, COK_FIELD_AGE);
+    CHECK(age >= 45 && age <= 48 && cok_field_u16(R->character, other->record, COK_FIELD_AGE) == 60);
+    menu_close();
+}
 
 int main(void)
 {
@@ -8873,6 +9277,14 @@ int main(void)
     test_use_scroll();
     test_use_scroll_unread();
     test_use_scroll_oops();
+    test_use_map_all();
+    test_use_battle_abort();
+    test_use_battle_scroll();
+    test_use_list_changed();
+    test_use_battle_redraw();
+    test_use_heading();
+    test_use_scroll_spells();
+    test_use_slips();
     /* part 46b: Scribe and Display */
     test_scribe_rows();
     test_scribe_scribe();

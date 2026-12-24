@@ -494,16 +494,17 @@ static void use_clear_text(cok_adventure *game)
     else queen_camp_clear_text(game);
 }
 
-/* part 50a, 86b8:2175: the use of item (of c, the member shown) with its spell: a scroll's list (queen_scroll_pick, a
- * scroll's spell not mapped, "oops!" for a member with no mage or cleric level, a thief above 9 reads on d100 of 75 or
- * less), or a charged item's spell (+0x37 mapped by use_mapped; "Nothing Happens" for 0x40 with variable 0x3c set, which
- * keeps rolls.item 1). Where a spell is used: the item's name (the battle's "Item:" box, the camp's text), its pause and
- * the text cleared; then queen_cast, and the turn ended in a battle (word 0x0f). used is set where the turn is ended or a
- * cast was done (queen_cast's done); the item's use is then taken off: a scroll's spell by queen_scroll_use_up, a charged
- * item's count (+0x35) first, else its charges (+0x36, 0 for ever). False where the run stopped (or the keys ran out:
- * the item is not used up then). */
-static bool use_item(cok_adventure *game, cok_character *c, uint8_t *item, bool *used)
+/* part 50a, 86b8:2175: the use of the item (index in the items of c, the member shown) with its spell: a scroll's list
+ * (queen_scroll_pick, a scroll's spell not mapped, "oops!" for a member with no mage or cleric level, a thief above 9
+ * reads on d100 of 75 or less), or a charged item's spell (+0x37 mapped by use_mapped; "Nothing Happens" for 0x40 with
+ * variable 0x3c set, which keeps rolls.item 1). Where a spell is used: the item's name (the battle's "Item:" box, the
+ * camp's text), its pause and the text cleared; then queen_cast, and the turn ended in a battle (word 0x0f). used is
+ * set where the turn is ended or a cast was done (queen_cast's done); the item's use is then taken off: a scroll's
+ * spell by queen_scroll_use_up, a charged item's count (+0x35) first, else its charges (+0x36, 0 for ever). False where
+ * the run stopped (or the keys ran out: the item is not used up then). */
+static bool use_item(cok_adventure *game, cok_character *c, size_t index, bool *used)
 {
+    uint8_t *item = c->items[index];
     const cok_rules *rules = cok_game_rules(game);
     cok_ecl *vm = &game->vm;
     *used = false;
@@ -549,8 +550,13 @@ static bool use_item(cok_adventure *game, cok_character *c, uint8_t *item, bool 
         spell = use_mapped((uint8_t)spell);
     }
     if (cast) {
-        if (!queen_cast(game, (uint8_t)spell, c->record[0x18c] != 0, false, used)) return false;
-        if (vm->abort) return false; /* the keys ran out: the item is not used up */
+        /* The cast may add items (Spiritual Hammer) or take them away (Dispel Magic ending it): the original holds the item
+         * by its pointer, the port by c->held (item is not valid after it). */
+        c->held = index + 1;
+        bool ok = queen_cast(game, (uint8_t)spell, c->record[0x18c] != 0, false, used);
+        index = c->held - 1; /* past the list where the item is gone */
+        c->held = 0;
+        if (!ok || vm->abort) return false; /* abort: the keys ran out, the item is not used up */
     }
     game->effects.rolls.item = 0;
     if (vm->mode == 5 && queen_spell_word(game, (uint8_t)spell, 0x0f) != 0) {
@@ -558,9 +564,6 @@ static bool use_item(cok_adventure *game, cok_character *c, uint8_t *item, bool 
         *used = true;
     }
     if (!*used) return true;
-    size_t index = c->item_count;
-    for (size_t i = 0; i < c->item_count; ++i)
-        if (c->items[i] == item) index = i;
     if (index >= c->item_count) {
         cok_adventure_fail(game, COK_ECL_UNDEFINED, "the item used is gone after its spell (dqk 86b8:2492)");
         return false;
@@ -670,7 +673,7 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
              * no draw and the heading kept. */
             if (!is_scroll(rules, item) && (item[0x37] == 0 || item[0x38] >= 0x80)) break;
             bool used = false;
-            ok = use_item(game, character, item, &used);
+            ok = use_item(game, character, index, &used);
             if (vm->mode != 5) used = false;
             if (!used) heading = true;
             ended = used;

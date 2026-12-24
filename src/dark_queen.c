@@ -3803,9 +3803,9 @@ static bool view_character(cok_adventure *game, bool *done)
 }
 
 /* View in a battle (dqk 5045:0af8's 86b8:0b0c(&done), then 86b8:0d8b-0d97). The sheet and its menu
- * are view_character's: Items, Drop and Exit in combat (no Trade), the Use of Items a stop. done is
+ * are view_character's: Items, Drop and Exit in combat (no Trade). done is
  * set by Items where a readied item of 0x8c is held (86b8:16bc: the turn is over, no sheet, no
- * arena again); Use is the other writer in a battle, a stop here (86b8:2175). The mode 5 tail
+ * arena again) and where an item was used (86b8:16db, use_item in queen_view.c). The mode 5 tail
  * is 86b8:0d92's 5837:00e4 (19a4:0630, DS:c5d4: the combat icons' page and palette made current
  * again), not ported: combat_screen says why; then 177e:1ad1
  * (screen_as_it_was), which draws nothing in mode 5. False where the run stopped; true, with

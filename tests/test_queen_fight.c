@@ -9534,7 +9534,7 @@ static void test_band_d3_pw_slot(void)
     battle_clear();
 }
 
-/* d3: the item power 0x8b (stone_gaze, 7fd8:4250). Repo tests only (an item's Use is part 50). A d20 of 10 (seed) against a throw
+/* d3: the item power 0x8b (stone_gaze, 7fd8:4250). Repo tests only. A d20 of 10 (seed) against a throw
  * of 10 saves (total equal), 11 is turned; a natural 1 is not used here. Type 4 at 21 is the wrong save: a type 4 mutant fails. */
 static void test_band_d3_gaze(void)
 {
