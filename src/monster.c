@@ -485,10 +485,9 @@ static void battle(cok_adventure *game);
  * 5f07:081b 88a-8f0): COMBAT lowers var COK_VAR_DISTANCE (dqk 0x37) to the open
  * squares (dqk 5f07:088f-08ba: 6c70:01c3, through 1d99:1247); then 5e98:0200(4)
  * loads the overlay, the text "A battle begins..." (1a62:0046), the appends, and
- * the battle, which the port does not carry out yet for Dark Queen (battle).
+ * the battle, which the port carries out for Dark Queen too (`battle`).
  * 63ae:02b0, before the open squares, frees the small picture (DS:c2f0, not an
- * overlay load): no call here; picture_loaded false is moot until the battle is
- * ported. */
+ * overlay load): no call here, so picture_loaded stays as it was. */
 static void queen_monsters(cok_adventure *game)
 {
     const cok_rules_combat *R = &cok_game_rules(game)->combat;

@@ -5,14 +5,12 @@
 
 /* The Dark Queen of Krynn (version 1.1 of July 29, 1992; "dqk" addresses
  * are build/DQK_FULL.EXE's, Ghidra's numbering of its map segment + 0x1000,
- * its data segment DS 0x422e). Read so far (DARK-QUEEN.md's step 1)
- * and its step 2's parts: its HLIB libraries, its pictures and
- * palettes, its font, its ECL and its 3D view, its window library's
- * menus, its title, main menu, camp menu and DQK.CFG, drawn by its own
- * routines (dark_queen.c); its characters, items and monsters. What it
- * has not or the port does not reach yet is left out (its data segment,
- * spells, combat), so that a read of it stops at its accessor's
- * assertion; its saved games load from its start menu's camp. */
+ * its data segment DS 0x422e). Its HLIB libraries, pictures, palettes, font,
+ * ECL, 3D view, window menus, title, main menu, camp menu and DQK.CFG are
+ * drawn by its own routines (dark_queen.c); its characters, items, monsters,
+ * spells and combat are ported too (DARK-QUEEN.md's steps 1-4). Where the port
+ * still stops, the place is cited; a read of a missing piece stops at its
+ * accessor's assertion. Its saved games load from its start menu's camp. */
 
 /* DISK1-3 of the installed game (it reads disk1\dqk.cfg, DS:608e). */
 static const char *const dark_queen_folders[] = {"DISK1", "DISK2", "DISK3", NULL};
@@ -28,13 +26,12 @@ static char dark_queen_file_digit(unsigned file)
 /* The ECL's opcodes (the dispatch dqk 5f07:0d1e, its handlers' table
  * 5f07:0d34, each loading its operands through 5f07:0013); a failed IF
  * skips as many as the handler loads, a list opcode's whole list
- * (6c70:1385, its table 6c70:13aa). The opcodes whose handlers need what
- * is not ported (characters, monsters, combat, treasure) stop the run,
- * citing them (DARK-QUEEN.md's step 3 goes through each). */
+ * (6c70:1385, its table 6c70:13aa). Each opcode has its handler now; where
+ * one still stops the run, it cites the place (DARK-QUEEN.md's steps 3 and 4 go
+ * through them). */
 #define OP(o, m, n) [o] = {.meaning = m, .operands = n, .skip = n}
 #define SAME(m, n) OP(m, m, n)
 #define LISTED(m, h) [m] = {.meaning = m, .operands = COK_ECL_LIST, .header = h, .skip_list = true}
-#define NOT(o, m, n, why) [o] = {.meaning = m, .operands = n, .skip = n, .unported = why}
 static const cok_rules_opcode dark_queen_opcodes[COK_ECL_OPCODES] = {
     SAME(COK_ECL_EXIT, 0),
     SAME(COK_ECL_GOTO, 1),

@@ -8001,7 +8001,7 @@ def resist(v, work, opts):
 # the battle is lost and no menu follows, so the failed save is the repo tests' only. The GHAST's 0x84 and the MUMMY's 0xaa ride on BALTHIR NOMOON's node 1 (dqk_modify, as effects_1_case's
 # rewrite) while he strikes SHARKMAN 2 by Aim's Target (AIM_TARGET_KEYS, aim_target_check's keys: a hit for 7): the
 # SHARKMAN saves against 0x84 ("is Unaffected") and takes 0xd7 and 0xac from 0xaa ("is Diseased"); the next menu (WALKER's)
-# is compared. The real GHAST (0x89, 0x8d, 0x8f) and MUMMY (0xab at the setup) wait for the pair merges with 35a and 35d.
+# is compared. The real GHAST (0x89, 0x8d, 0x8f) and MUMMY (0xab at the setup) have no flow yet; 35a and 35d are merged.
 UNDEAD_B_REAL = {               # name: (MONCHA id, the counts of E typed before the menus compared)
     "wraith": (36, (24,)),
     "spectre": (25, (24,)),
@@ -8188,7 +8188,7 @@ def undead_b(v, work, opts):
 #   its Aim), T: the burst's 2d6 of 9 (fire and magic, type 9; his caster level 2) is 11 on BALTHIR, the dice count (DS:b7f4,
 #   2) added, and 9 on WALKER, who holds no 0xa8. DS:b7f4 is 0 at his first menu (Burning Hands, which rolls none, would add
 #   0). The tail: 127 draws, RandSeed c9f3f259. Turn mark 03.
-# The real MUMMY (MONCHA 38: 0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9 0xaa 0xab) waits for parts 35a and 35d: its 0xab runs at the
+# The real MUMMY (MONCHA 38: 0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9 0xaa 0xab) has no flow yet; parts 35a and 35d are merged: its 0xab runs at the
 # battle's setup and 0x62 at any damage.
 UNDEAD_C_SKEL = 24                      # MONCHA 24, SKEL WARRIOR
 UNDEAD_C_STRUCK = CAST_SHARKMAN_2       # record 7: the second monster, struck by BALTHIR's step down

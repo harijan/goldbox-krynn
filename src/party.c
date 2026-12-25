@@ -651,7 +651,7 @@ static bool dark_queen_import(cok_character *character, const cok_rules *rules, 
     memset(c + cok_field_offset(L, COK_FIELD_FORMER_LEVEL), 0,
            cok_field_size(L, COK_FIELD_FORMER_LEVEL));
     /* 86b8:354b's caps on the hit points (+0x89, +0xbe, +0xc0, +0x198) and
-     * the recompute 66e5:0001 are not ported. */
+     * the body icon (66e5:0001) are made at the end, below. */
     clear_pointers(L, c);
     /* The effects (604b:16f8): at most 0x8c bytes ("Too many effects"
      * leaves none), each id by its map, its next pointer nil. */
