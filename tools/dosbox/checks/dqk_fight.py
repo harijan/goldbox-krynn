@@ -254,7 +254,9 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  # part 50b: the battle's Use and the powers in a battle
                  "useitem", "eyes",
                  # part 50c: the aging report at a battle's end
-                 "aging")
+                 "aging",
+                 # part 53a
+                 "reversed", "spentwalk")
 
 
 def fight_block(lower=None, monster=MONSTER):
@@ -371,7 +373,7 @@ def saved_entry(work, data=None):
 
 def port(work, patched, name="fight", typed="", records=None, difficulty=None, screen=None,
          field=None, at=None, blocks=None, turns=None, combat=None, state=None, sets=(),
-         effects=None, entry=None, exe=None, items=None, mouse=False, shots=None):
+         effects=None, entry=None, exe=None, items=None, mouse=False, shots=None, rand=None):
     """eclplay's run of the block as the original's Load then Begin Adventuring
     gives it: saved game A's copy (--load) and --play, which is Begin Adventuring's
     entry (without it the block is entered in load_saved's mode 0, not the mode the
@@ -409,7 +411,7 @@ def port(work, patched, name="fight", typed="", records=None, difficulty=None, s
     if mouse:
         extra += ["--mouse"]  # the game's own cursor drawn (the box's mouse driver has it at 8, 8)
     variables, last, _ = dqk_ecl.port(work, name, patched, typed=typed, extra=extra,
-                                      block=None, exe=exe)
+                                      block=None, exe=exe, rand=rand)
     return variables, last
 
 
@@ -2145,18 +2147,18 @@ def command_original(work, patched, flow, verbose):
     return out
 
 
-def command_port(work, patched, name, typed, entry=None, effects=False, exe=None, items=False):
+def command_port(work, patched, name, typed, entry=None, effects=False, exe=None, items=False, rand=None):
     """eclplay's run to the stop of NAME (the first turn's menu, then TYPED; ENTRY the saved game as
     placement's; EXE a patched eclplay, or None): its variables, its last line, its text, and the files
     its state is read from (base: field, records, blocks, turns, bmp; effects, with EFFECTS, the chains;
-    items, with ITEMS, the records' items: eclplay's --items). """
+    items, with ITEMS, the records' items: eclplay's --items). RAND: the block's RandSeed where not SEED."""
     base = work / f"cmd-{name}"
     variables, last = port(work, patched, name=f"cmd-{name}", typed="\\r\\r" + typed,
                            field=base.with_suffix(".field"), records=base.with_suffix(".records"),
                            blocks=base.with_suffix(".blocks"), turns=base.with_suffix(".turns"),
                            screen=base.with_suffix(".bmp"), entry=entry,
                            effects=base.with_suffix(".effects") if effects else None, exe=exe,
-                           items=base.with_suffix(".items") if items else None)
+                           items=base.with_suffix(".items") if items else None, rand=rand)
     text = (work / f"port-cmd-{name}.txt").read_text().splitlines()
     return dict(base=base, vars=variables, last=last, text=text)
 
@@ -8032,20 +8034,20 @@ def undead_b_wait(box, traps, where):
 
 
 def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E", data=None, typed_at=None, extra=None,
-                      poke=None):
+                      poke=None, rand=None):
     """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
     given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen, and with ITEMS
     each record's item list (drop_list). FIRST is the keys typed at the first menu (E by default; part 37h's strike types
     AIM_TARGET_KEYS there, counted as one). DATA, if given, is the saved game (dqk_modify's, part 39c). TYPED_AT, if given,
     is {count: keys} typed instead of E at the menu after that count (part 39d: a pending cast's End and Aim keys, counted as
     one); EXTRA(box), if given, is read into each state (part 39d: the cloud list). POKE, if given, is {typed: f(box)}: f
-    writes into the original at the menu after that count of keys, before its state is read (part 50b: DS:bd91). Returns the
-    first menu and the states by count."""
+    writes into the original at the menu after that count of keys, before its state is read (part 50b: DS:bd91). RAND is the
+    RandSeed set at the block's entry where it is not SEED (part 53a). Returns the first menu and the states by count."""
     files = L.files(patched) if data is None else {**L.files(patched), "SAVE/SAVGAMA.QSV": data}
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
                     files=files) as box:
         enter(box)
-        box.set_seed(SEED)
+        box.set_seed(SEED if rand is None else rand)
         menu = to_menu(box)
         handle = menu["handle"]
         t_menu = arm(box, handle, MENU)
@@ -10004,6 +10006,101 @@ def blast(v, work, opts):
         blast_case(v, work, wild, opts, name)
 
 
+# Part 53a's flow reversed: the reversed cleric spells the computer's clerics cast (kind 255), whose level 177e:1900 leaves to
+# what the stack holds (queen_cast.c's stale levels). Two fights on the open ground, the party's saving throws all 21 (none is
+# made), E at every menu, each at a RandSeed of its own at which the cleric casts them (found with eclplay). Compared at the
+# menu after each count of E: the RandSeed, records, blocks, turn list, effect chains and screen. Cause Blindness's (0x21) and
+# Bestow Curse's (0x24) level is the low byte of the overlay manager's segment, which DOS sets when it loads the game: the port
+# takes this box's (31, STALE_LEVEL_LOADED). The box's load address is checked to give it, so a box that loads the game
+# elsewhere (HOOK.COM of another size, a hook_pad) fails there and says why.
+REVERSED_CASES = {
+    # name: (MONCHA id, how many, RandSeed, {count of E: [(id, minutes, level, flag)]})
+    "priest": (28, 3, 21, {26: [(0x22, 0, 10, 1)], 27: [(0x21, 0, 31, 0)]}),
+    "priestess": (59, 2, 8, {24: [(0x24, 2070, 31, 0)], 26: [(0x02, 5, 31, 0)]}),
+}
+REVERSED_LEVEL = 31                     # queen_cast.c's STALE_LEVEL_LOADED
+REVERSED_MANAGER = 0x2D99               # the overlay manager's segment as the listings have it, the data segment's 0x422e
+
+
+def reversed_level(box):
+    """The level 177e:1900 gives from the overlay manager's segment: its low byte as a signed one, 31 at the most."""
+    byte = (box.ds - 0x422E + REVERSED_MANAGER) & 0xFF
+    return dict(loaded=0x1F if 0x1F < byte < 0x80 else byte)
+
+
+def reversed_case(v, work, opts, glb, name):
+    monster, count, rand, want = REVERSED_CASES[name]
+    b = Block()
+    b.op("PRESS_KEY")
+    dqkecl.fight(b, [(monster, count)], sprite=SPRITE, pause=True, ground=WILD_GROUNDS[0])
+    b.op("EXIT")
+    patched = hlib.replace(glb, JUMP, dqkecl.assemble(b))
+    save = dqk_modify.modified({}, {i: {0x8B + k: 21 for k in range(5)} for i in range(PARTY)})
+    counts = tuple(want)
+    o = undead_b_original(work, patched, f"reversed-{name}", counts, opts.verbose, data=save, extra=reversed_level, rand=rand)
+    entry = saved_entry(work / f"reversed-{name}-save", save)
+    prev = o["menu"]["seed"]
+    for k in counts:
+        s = o["stops"].get(k)
+        tag = f"the {name}'s fight, the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        v.check(s["loaded"] == REVERSED_LEVEL, f"the box's load address gives level {REVERSED_LEVEL}, the port's choice, at {tag}",
+                f"{s['loaded']}")
+        for node in map(list, want[k]):
+            ident, minutes, _, flag = node
+            held = [i for i in range(PARTY) if node in s["chains"][i]]
+            v.check(held != [], f"a member holds {ident:#x} for {minutes} minutes at level {node[2]}, flag {flag}, at {tag} in "
+                    f"the original", f"{s['chains'][:PARTY]}")
+        p = command_port(work, patched, f"reversed-{name}-{k}", "E" * k, entry=entry, effects=True, rand=rand)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, prev)
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        prev = s["seed"]
+        print(f"eclplay (reversed, {name}, {k} E) ends {p['last']!r}", flush=True)
+
+
+def reversed_spells(v, work, opts):
+    """Part 53a's flow reversed: a THENOL PRIEST's Cause Disease and Cause Blindness, a SAHGN PRIESTESS's Bestow Curse and
+    Curse, to their effects' levels and minutes, against eclplay's stops after the same keys."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    for name in REVERSED_CASES:
+        reversed_case(v, work, opts, glb, name)
+
+
+# Part 53a's flow spentwalk: the timers' walk (1396:019f) past the AURAK's spent rage (0xa3, 78e4:30c2), whose removal takes
+# away the node before it (0xa2), the last the walk had kept. ROARK's nodes 0-2 are 0xa2, 0xa3 (1 minute, flag 1) and 0x05 (5
+# minutes), on the open ground with the two SHARKMEN: at round 1's end 0xa3 runs out, and the walk goes on to 0x05 (4 left)
+# and to the three the handler appended (0xa5, 0xa6 with 2 of its 3 minutes left, 0xd5).
+SPENT_NODES = {UNDEAD_C_ROARK: {0: (0xA2, 0, 0xFF, 0), 1: (0xA3, 1, 0xFF, 1), 2: (0x05, 5, 0xFF, 0)}}
+SPENT_CHAINS = {5: [[0xA2, 0, 0xFF, 0], [0xA3, 1, 0xFF, 1], [0x05, 5, 0xFF, 0]],
+                6: [[0x05, 4, 0xFF, 0], [0xA5, 0, 0xFF, 0], [0xA6, 2, 0xFF, 1], [0xD5, 0, 0xFF, 0]]}
+
+
+def spentwalk(v, work, opts):
+    """Part 53a's flow spentwalk: the menus before and after round 1's end, against eclplay's stops after the same keys."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    save = dqk_modify.modified(SPENT_NODES, {})
+    o = undead_b_original(work, wild, "spentwalk", tuple(SPENT_CHAINS), opts.verbose, data=save)
+    entry = saved_entry(work / "spentwalk-save", save)
+    for k, want in SPENT_CHAINS.items():
+        s = o["stops"].get(k)
+        tag = f"the menu after {k} E (0xa3 {'held' if k == 5 else 'run out'})"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        v.check(s["chains"][UNDEAD_C_ROARK] == want, f"ROARK's chain at {tag} in the original is {want}",
+                f"{s['chains'][UNDEAD_C_ROARK]}")
+        p = command_port(work, wild, f"spentwalk-{k}", "E" * k, entry=entry, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        command_state(v, tag, s, p, o["menu"]["seed"])
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+
+
 # Part 39d (step 4, the cloud list): the cloud spells' lay (queen_cloud.c's queen_cloud_lay, 7fd8:09c4) and the round's aging
 # (queen_clouds_age, 148f:2817 and 2766), cast by BALTHIR (his first memorised byte, +0xce) on the open ground, E at every other
 # party menu, against eclplay's stops after the same keys (counted as undead_b_original counts them: the keys at a menu are one).
@@ -10857,6 +10954,10 @@ def main():
     if "eyes" in flows:
         eyes(v, work, opts)
     # part 50c
+    if "reversed" in flows:
+        reversed_spells(v, work, opts)
+    if "spentwalk" in flows:
+        spentwalk(v, work, opts)
     if "aging" in flows:
         aging(v, work, opts)
     if "acid" in flows:

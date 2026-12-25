@@ -4,6 +4,7 @@
 #include "adventure.h"
 #include "arena.h"
 #include "attack.h"
+#include "cast.h"
 #include "data_dark_queen.h"
 #include "hlib.h"
 #include "magic.h"
@@ -4936,6 +4937,7 @@ static void remove_selected(cok_adventure *game, bool counted)
     size_t i = cok_party_index(&game->party, vm->character);
     if (i >= game->party.count) return;
     queen_remove_icons(game, vm->character); /* 177e:1e9d's flag 1 (204c:004d) */
+    cok_cast_forget(game, game->party.members[i]); /* the spell targets and the pending lists (queen_lists.c) that hold it */
     cok_party_remove(&game->party, i);
     vm->character = cok_party_record(&game->party, i > 0 ? i - 1 : 0);
     if (counted) cok_ecl_add_var(vm, COK_VAR_PARTY_SIZE, -1);
@@ -5305,13 +5307,49 @@ void queen_camp_moons(cok_adventure *game)
     moon(game, 0x1fe, 6, 0x25);
 }
 
-/* Whether node is still in c's chain (NULL, the head, always is). */
+/* Whether node is still in c's chain. */
 static bool linked(const cok_character *c, const cok_effect *node)
 {
-    if (node == NULL) return true;
     for (const cok_effect *e = c->effects; e != NULL; e = e->next)
         if (e == node) return true;
     return false;
+}
+
+/* 1396:02b2-031c, a node of c whose minutes (step or fewer) ran out: removed, and *e is the node the walk goes on to. That
+ * is the one after it as read BEFORE the removal ([bp-8]), whatever the handler removed or added. Where the handler removed
+ * that one too, the original reads it in the pool's freed slot, whose bytes stay (1df9:03c1 only clears its bit): its
+ * minutes and its own next, and so on to a node still held or to the end. Here those bytes are a copy of the chain made
+ * before the removal, so two cases stop, cited: a node made in the removal (it may have taken the freed slot, 1df9:02fc
+ * gives the first free one), and a freed node whose own minutes run out (the original removes it again, from no chain). */
+static bool timer_ends(cok_adventure *game, cok_character *c, cok_effect **e, uint16_t step)
+{
+    enum { TIMER_CHAIN = 256 };
+    struct {
+        const cok_effect *node;
+        uint16_t minutes;
+    } rest[TIMER_CHAIN];
+    size_t n = 0;
+    for (const cok_effect *f = (*e)->next; f != NULL; f = f->next) {
+        if (n == TIMER_CHAIN) return cok_adventure_not_yet(game, "more than 256 effects on a record", "dqk 1396:019f");
+        rest[n].node = f;
+        rest[n++].minutes = f->duration;
+    }
+    uint32_t made = cok_effects_made();
+    if (!cok_effects_remove(&game->effects, c, *e, (*e)->id)) return cok_adventure_effect_failed(game);
+    *e = NULL;
+    for (size_t i = 0; i < n; ++i) {
+        if (linked(c, rest[i].node)) {
+            *e = (cok_effect *)rest[i].node;
+            return true;
+        }
+        if (cok_effects_made() != made)
+            return cok_adventure_not_yet(game, "an effect's removal that removes the timers' next node and makes another, "
+                                         "which may stand in its place (1396:019f's walk)", "dqk 1396:019f");
+        if (rest[i].minutes != 0 && rest[i].minutes <= step)
+            return cok_adventure_not_yet(game, "an effect's removal that removes the timers' next node, whose own minutes "
+                                         "run out (1396:019f's walk)", "dqk 1396:019f");
+    }
+    return true;
 }
 
 static bool pass_time(cok_adventure *game, unsigned count, unsigned unit)
@@ -5371,51 +5409,30 @@ static bool pass_time(cok_adventure *game, unsigned count, unsigned unit)
             if (q->timed[i] == 0) continue;
             q->timed[i] = 0;
             cok_character *c = game->party.members[r];
-            /* The last node the walk kept (NULL: the chain's head), its safe place to go on
-             * from. */
-            cok_effect *kept = NULL;
             cok_effect *e = c->effects;
             while (e != NULL) {
                 if (e->duration == 0) {
-                    kept = e;
                     e = e->next;
                     continue;
                 }
                 if (step < e->duration) {
                     e->duration = (uint16_t)(e->duration - step);
                     q->timed[i] = 1;
-                    kept = e;
                     e = e->next;
                     continue;
                 }
                 uint8_t id = e->id;
-                /* 02b2: the next node, read before the removal; 031c goes on from it. */
-                bool last = e->next == NULL;
-                if (!cok_effects_remove(&game->effects, c, e, id))
-                    return cok_adventure_effect_failed(game);
+                /* 02b2: the next node is read before the removal, and 031c goes on from it: none where the removed node was
+                 * the last, so a node its handler appended (148f:19c2 appends: 0xc4's, 0x2b's and 0x2c's re-adds,
+                 * 78e4:00bf) waits for the next pass. Measured with 0xc4 in a battle: one burn a round where 0xc4 is the
+                 * last node, two (the re-added node reached in the same pass) where a node follows it. */
+                if (!timer_ends(game, c, &e, step)) return false;
                 /* 0xc4's call (1396:019f's 02dd-030d): outside these modes the member's row is drawn again
                  * after the burn (5e22:0065 with 0: the selected member's name in its state's colour too,
                  * measured). */
                 if (id == 0xc4 && vm->mode != 5 && vm->mode != 3 && vm->mode != 0 && vm->mode != 10)
                     party_rows(game, NULL, c->record, false);
                 q->timed[i] = 1;
-                /* The removed node was the last: the walk of this record ends (031c's next is
-                 * NULL), and a node its handler appended (148f:19c2 appends: 0xc4's, 0x2b's and
-                 * 0x2c's re-adds, 78e4:00bf) waits for the next pass. Measured with 0xc4 in a
-                 * battle: one burn a round where 0xc4 is the last node, two (the re-added node
-                 * reached in the same pass) where a node follows it. */
-                if (last) break;
-                /* The removal may have run a handler that removed other nodes, the next one
-                 * among them, and freed it (e is freed too), so the walk does not follow the
-                 * next read before the removal. It goes on from the kept node's link as it
-                 * is now, which is that next node unless the handler removed it (the original
-                 * then reads the freed node, 1df9:03c1 leaving its bytes, and goes on to its
-                 * next); a kept node the handler removed has no place to go on from, cited. */
-                if (!linked(c, kept))
-                    return cok_adventure_not_yet(game, "an effect's removal that removes the "
-                                                 "timers' kept node (1396:019f's walk)",
-                                                 "dqk 1396:019f");
-                e = kept != NULL ? kept->next : c->effects;
             }
         }
         minutes = (uint16_t)(minutes - step);

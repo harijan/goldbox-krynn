@@ -391,62 +391,84 @@ static void end_log(cok_adventure *game, const char *kind, const char *text, voi
  * the colour cycles), the round's end (5045:0f6c: the clouds, the teammate's text, the Continue
  * question) and the battle's end (5045:0001: effect 0xb0, the charm test, the icons), on the
  * first turn's one party member (CINDER). Each stop is one the port cites; the rest runs. */
-/* 1396:019f's walk past a removal (dark_queen.c's pass_time): the chain is P (0x13, 5 minutes,
- * kept), E (0x72, one minute, flag 1: the handler is death throes, COK_FX_DEATH_THROES, which on
- * its removal removes the effects its names give, then adds 0x70 and 0x71), N (0x60, 5 minutes)
- * and Z (0x05, 3 minutes). The test's names make 0x72's removal take BOLTS as N's id (case
- * "next") or as P's (case "kept"). The walk must not follow N once the removal freed it; after
- * "next" it goes on from P to Z, after "kept" it stops, cited. */
-static void timer_walk(bool kept_removed)
+/* 1396:019f's walk past a removal (dark_queen.c's timer_ends), a round's minute in a battle: the node after the removed one is
+ * read before the removal, whatever the handler does to the rest of the chain. */
+static cok_character *timer_walk(cok_adventure *game, const uint8_t (*nodes)[3], size_t count, bool *ok)
 {
-    static cok_rules rules;
-    static uint8_t ids[COK_EFFECT_NAMES];
-    static cok_rules_effect handlers[0xe6];
-    rules = *R;
-    memcpy(ids, cok_dark_queen_effect_ids, sizeof ids);
-    ids[COK_EFFECT_BOLTS] = kept_removed ? 0x13 : 0x60;
-    ids[COK_EFFECT_MAD] = 0x6e;
-    ids[COK_EFFECT_IMMOLATE] = 0x6d;
-    ids[COK_EFFECT_PLUS_TWO] = 0x6c;
-    ids[COK_EFFECT_IMMUNE] = 0x70;
-    ids[COK_EFFECT_BURST] = 0x71;
-    memcpy(handlers, R->effects.handlers, sizeof handlers);
-    handlers[0x72].handler = COK_FX_DEATH_THROES;
-    handlers[0x72].unported = NULL;
-    handlers[0x72].applied_only = false; /* part 38e: the row is the paralysing gaze's, applied_only */
-    rules.effects.ids = ids;
-    rules.effects.handlers = handlers;
-    static cok_adventure game;
     cok_keyboard keys = {no_keys, NULL, NULL, NULL};
     cok_adventure_hooks hooks = {0};
-    CHECK(cok_adventure_open(&game, &rules, "DQKAssets", &keys, &hooks));
+    /* No removal of the game's frees the next node and makes none, so Slow Poison's routine (0x16, which takes the first
+     * 0x0f away) is let run at its removal here, as the original's does not. */
+    static cok_rules rules;
+    static cok_rules_effect handlers[0xe6];
+    rules = *R;
+    memcpy(handlers, R->effects.handlers, sizeof handlers);
+    handlers[0x16].applied_only = false;
+    rules.effects.handlers = handlers;
+    CHECK(cok_adventure_open(game, &rules, "DQKAssets", &keys, &hooks));
     cok_character *c = calloc(1, sizeof *c);
-    CHECK(c != NULL && cok_party_add(&game.party, &rules, c));
-    cok_character_add_effect(c, 0x13, 5, 0, false);
-    cok_character_add_effect(c, 0x72, 1, 0, true);
-    cok_character_add_effect(c, 0x60, 5, 0, false);
-    cok_character_add_effect(c, 0x05, 3, 0, false);
-    game.vm.mode = 4;
-    bool ok = cok_dark_queen_round_clock(&game);
-    if (kept_removed) {
-        /* The kept node is gone: the walk stops, cited (1396:019f's kept next, 031c). */
-        CHECK(!ok && game.vm.status == COK_ECL_UNPORTED);
-        CHECK(strstr(game.error, "dqk 1396:019f") != NULL);
-    } else {
-        /* N is removed by the handler; the walk goes on from P to Z (3 minutes less one) and
-         * on to the 0x70 and 0x71 death throes added: 0x71 counts down too. */
-        CHECK(ok && game.vm.status == COK_ECL_OK);
-        const cok_effect *p = c->effects;
-        CHECK(p != NULL && p->id == 0x13 && p->duration == 4);
-        CHECK(p->next != NULL && p->next->id == 0x05 && p->next->duration == 2);
-        CHECK(p->next->next != NULL && p->next->next->id == 0x70 && p->next->next->duration == 0);
-        CHECK(p->next->next->next != NULL && p->next->next->next->id == 0x71 &&
-              p->next->next->next->duration == 2);
-        CHECK(p->next->next->next->next == NULL);
+    CHECK(c != NULL && cok_party_add(&game->party, R, c));
+    cok_field_set8(R->character, c->record, COK_FIELD_HIT_POINTS, 20);
+    cok_field_set8(R->character, c->record, COK_FIELD_ACTIVE, 1);
+    for (size_t i = 0; i < count; ++i)
+        CHECK(cok_character_add_effect(c, nodes[i][0], nodes[i][1], 0xff, nodes[i][2] != 0) != NULL);
+    game->vm.mode = 4;
+    *ok = cok_dark_queen_round_clock(game);
+    return c;
+}
+
+/* c's chain is the count (id, minutes) of want. */
+static bool timer_chain(const cok_character *c, const uint8_t (*want)[2], size_t count)
+{
+    const cok_effect *e = c->effects;
+    for (size_t i = 0; i < count; ++i, e = e->next)
+        if (e == NULL || e->id != want[i][0] || e->duration != want[i][1]) return false;
+    return e == NULL;
+}
+
+static void timer_close(cok_adventure *game)
+{
+    game->vm.status = COK_ECL_OK;
+    game->vm.abort = false;
+    cok_adventure_close(game);
+}
+
+#define TIMER_WALK(...) timer_walk(&game, (const uint8_t[][3])__VA_ARGS__, sizeof((const uint8_t[][3])__VA_ARGS__) / 3, &ok)
+#define TIMER_CHAIN(c, ...) timer_chain(c, (const uint8_t[][2])__VA_ARGS__, sizeof((const uint8_t[][2])__VA_ARGS__) / 2)
+
+static void test_timer_walk(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the timers' walk not checked");
+        return;
     }
-    game.vm.status = COK_ECL_OK;
-    game.vm.abort = false;
-    cok_adventure_close(&game);
+    static cok_adventure game;
+    bool ok = false;
+    /* The AURAK's spent rage (0xa3, 78e4:30c2) removes the four nodes before its own (0x97, 0xa0, 0xa1, 0xa2) and appends 0xa5,
+     * 0xa6 and 0xd5. The walk goes on to the node after 0xa3 (0x1e, two minutes: one left), then to the three new ones: 0xa6's
+     * three minutes are two after the same walk. Mutants: the walk ended there; begun again at the head (0x18's 5 minutes 3). */
+    cok_character *c = TIMER_WALK({{0x18, 5, 0}, {0x97, 0, 0}, {0xa0, 0, 0}, {0xa1, 0, 0}, {0xa2, 0, 0}, {0xa3, 1, 1}, {0x1e, 2, 0}});
+    CHECK(ok && game.vm.status == COK_ECL_OK);
+    CHECK(TIMER_CHAIN(c, {{0x18, 4}, {0x1e, 1}, {0xa5, 0}, {0xa6, 2}, {0xd5, 0}}));
+    timer_close(&game);
+    /* 0xa3 the last node: the next read is NULL, and the new ones wait for the next minute (0xa6 keeps its three). */
+    c = TIMER_WALK({{0x18, 5, 0}, {0x97, 0, 0}, {0xa0, 0, 0}, {0xa1, 0, 0}, {0xa2, 0, 0}, {0xa3, 1, 1}});
+    CHECK(ok && TIMER_CHAIN(c, {{0x18, 4}, {0xa5, 0}, {0xa6, 3}, {0xd5, 0}}));
+    timer_close(&game);
+    /* 0x16 (as let above) removes the first 0x0f, here the next node: its freed bytes are read (its 5 minutes, its own
+     * next), and the walk goes on to 0x05. */
+    c = TIMER_WALK({{0x18, 5, 0}, {0x16, 1, 1}, {0x0f, 5, 0}, {0x05, 3, 0}});
+    CHECK(ok && game.vm.status == COK_ECL_OK && TIMER_CHAIN(c, {{0x18, 4}, {0x05, 2}}));
+    timer_close(&game);
+    /* The freed next node with a minute of its own: the original would remove it a second time. Cited. */
+    (void)TIMER_WALK({{0x16, 1, 1}, {0x0f, 1, 0}, {0x05, 3, 0}});
+    CHECK(!ok && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "own minutes") != NULL);
+    timer_close(&game);
+    /* The next node freed and others made in the same removal (0xa3 with 0x97 after it): a new node may stand in the freed slot,
+     * cited. */
+    (void)TIMER_WALK({{0xa3, 1, 1}, {0x97, 0, 0}, {0x05, 3, 0}});
+    CHECK(!ok && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "in its place") != NULL);
+    timer_close(&game);
 }
 
 /* 1396:019f in camp (mode 2, the timers' flags set by queen_camp_timers_on), one minute, each member's node running out:
@@ -500,16 +522,6 @@ static void test_tails_timers_camp(void)
     e = cok_character_find_effect(c[4], 0xc4);
     CHECK(e != NULL && e->duration == 10 && cok_field_u8(L, c[4]->record, COK_FIELD_HIT_POINTS) < 9);
     cok_adventure_close(&game);
-}
-
-static void test_timer_walk(void)
-{
-    if (!have_assets()) {
-        puts("dark queen: DQKAssets not found; the timers' walk not checked");
-        return;
-    }
-    timer_walk(false);
-    timer_walk(true);
 }
 
 static void test_round_end(void)
@@ -5523,6 +5535,40 @@ static void test_cast_targets(void)
     done = true;
     CHECK(queen_cast(&menu_game, 3, false, true, &done) && done && menu_game.vm.status == COK_ECL_OK);
     CHECK(menu_game.effects.rolls.spell == 0 && menu_game.effects.rolls.images == 0);
+    menu_close();
+}
+
+/* Part 53a: a whole cast of Bestow Curse (0x2c) or Cause Disease (0x28) by a cleric on herself, seen, and with an invisibility
+ * (0x19) the cast ends (148f:1b2a): the level left on the stack is then another (queen_cast.c's stale levels). */
+static uint8_t stale_cast_level(uint8_t spell, uint8_t id, bool invisible)
+{
+    const cok_character_layout *L = R->character;
+    for (uint32_t seed = 1; seed < 400; ++seed) {
+        cast_open(false);
+        cok_field_set8_at(L, menu_c->record, COK_FIELD_CLASS_LEVEL, 0, 12);
+        for (unsigned k = 0; k < 5; ++k) cok_field_set8_at(L, menu_c->record, COK_FIELD_SAVING_THROW, k, 21);
+        if (invisible) CHECK(cok_character_add_effect(menu_c, 0x19, 9, 0, false) != NULL);
+        cast_keys("T");
+        menu_game.vm.seed = seed;
+        bool done = false;
+        CHECK(queen_cast(&menu_game, spell, false, true, &done) && done && menu_game.vm.status == COK_ECL_OK);
+        CHECK(cok_character_find_effect(menu_c, 0x19) == NULL);
+        const cok_effect *e = cok_character_find_effect(menu_c, id);
+        if (e != NULL) return e->value;
+    }
+    return 0;
+}
+
+static void test_stale_revealed(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the stale levels of a cast not checked");
+        return;
+    }
+    CHECK(stale_cast_level(0x2c, 0x24, true) == 0x87);
+    CHECK(stale_cast_level(0x2c, 0x24, false) == 31);
+    CHECK(stale_cast_level(0x28, 0x22, true) == 0x8b);
+    CHECK(stale_cast_level(0x28, 0x22, false) == 10);
     menu_close();
 }
 
@@ -12316,7 +12362,7 @@ static int list52_bar(int list, size_t first, int16_t x, int16_t y, const char *
 {
     static const char *const items[] = {"Select", "Exit"};
     menu_game.mouse.on = true;
-    menu_game.vm.character = menu_game.party.members[first]->record;
+    menu_game.vm.character = first < menu_game.party.count ? menu_game.party.members[first]->record : NULL;
     click_x = x;
     click_y = y;
     script.keys = keys;
@@ -12911,6 +12957,7 @@ int main(void)
     test_cast_command();
     test_cast_targets();
     test_command_aim_empty();
+    test_stale_revealed();
     test_cast_forget();
     test_direction_picture();
     test_burst();
