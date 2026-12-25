@@ -19,6 +19,8 @@ void queen_view_set_last(cok_character *member);
 void queen_view_forget_last(void);
 /* 86b8:3ae5: the party's list picker (Select, Exit) with prompt, starting on to (NULL for the first); the member
  * picked, NULL for none (Exit, Escape); *failed where the run stopped. Trade and Cast's "Cast Spell on whom" use it. */
+cok_character *queen_pick_member(cok_adventure *game, const char *prompt, cok_character *to,
+                                  bool exit_item, bool *failed);
 cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_character *to,
                                   bool *failed);
 /* Items (86b8:0f41). done is NULL outside a battle; in one (mode 5), where a readied item of 0x8c

@@ -170,6 +170,14 @@ static bool overloads(cok_adventure *game, cok_character *who, const uint8_t *it
 cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_character *to,
                                   bool *failed)
 {
+    return queen_pick_member(game, prompt, to, true, failed);
+}
+
+/* queen_which_member with the bar's Exit (exit_item) or without it: "Select" alone, and Escape takes the
+ * member shown (WHO's, measured). A click on a member's row makes it the current one in both. */
+cok_character *queen_pick_member(cok_adventure *game, const char *prompt, cok_character *to,
+                                  bool exit_item, bool *failed)
+{
     static const char *const items[] = {"Select", "Exit"};
     cok_party *party = &game->party;
     cok_ecl *vm = &game->vm;
@@ -179,15 +187,15 @@ cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_c
     snprintf(line, sizeof line, "%s ", prompt);
     for (;;) {
         queen_party_list(game, party->members[at]->record);
-        cok_adventure_log(game, "menu", "Select Exit");
+        cok_adventure_log(game, "menu", exit_item ? "Select Exit" : "Select");
         /* Each member's row of the list is a mouse area (1bdb:0c00, mode 7:
          * the rows from pixel 32, 8 a member): a click makes that member
          * the current one. */
         queen_rect rows[16];
         size_t n = party->count < 16 ? party->count : 16;
         for (size_t i = 0; i < n; ++i)
-            rows[i] = (queen_rect){32 + 8 * (int)i, 0, 40 + 8 * (int)i, 320};
-        int choice = queen_bar_menu_areas(game, line, items, 2, true, rows, n);
+            rows[i] = (queen_rect){32 + 8 * (int)i, vm->mode == 0 ? 8 : 136, 40 + 8 * (int)i, 320};
+        int choice = queen_bar_menu_areas(game, line, items, exit_item ? 2 : 1, true, rows, n);
         if (choice >= QUEEN_AREA && choice < QUEEN_AREA + (int)n) {
             at = (size_t)(choice - QUEEN_AREA);
             continue;
@@ -198,7 +206,8 @@ cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_c
             return NULL;
         }
         if (choice == 0) return party->members[at];
-        if (choice == 1 || choice == 0x1b) return NULL;
+        if (exit_item && (choice == 1 || choice == 0x1b)) return NULL;
+        if (choice == 0x1b) return party->members[at];
         if (choice == 0x84 || choice == 0x85) /* Down, End */
             at = at + 1 < party->count ? at + 1 : 0;
         else if (choice == 0x87 || choice == 0x88) /* Home, Up */
