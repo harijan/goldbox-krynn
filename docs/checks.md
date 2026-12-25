@@ -559,7 +559,17 @@ View's Items (no Sell or Id), Exit, then the temple's View and Heal and the pict
 whole (the mouse's pointer too), the 1 KB of variables, the party's records (pointers masked), the
 pool's coins and items, each record's items and RandSeed. The temple's variable 0x14 is not compared
 while the temple's menu waits (from `scrolls`' step 8 to its last step), as `dqk_shops.py` does: eclplay's
-run ends by the menu's return, which clears it. `dqk_shops.py` (flows `temple`, `wounded` and
+run ends by the menu's return, which clears it. Part 41a adds `appraise`, `sell` and `identify` (stock 2, factor 8,
+the saves `appr` and `sale` with the members' items and coins replaced): `appraise` values ROLAND's gem and jewels (kept and
+sold, the overload's share to the pool), TIMASALIN's jewel with "Sell" alone (sixteen items), CINDER's "No Gems or Jewelry",
+ROARK's gem sold by Escape and WALKER's jewel kept and lost (no items), Exit's question with No; `sell` sells in View's Items (the
+Long Sword for 3, 10 Arrows worthless, 10 Arrows +2 for 7500 with the pool's share, the readied sword's "Must be unreadied", the
+marked scroll's question with No and then Yes, the potion, the arrow "is worthless", CINDER's full sheet: 7500 and 125 to the pool),
+and `identify` pays 20 steel (TIMASALIN's 15: "Not Enough Money"), clears the unknown bits (a potion of Speed; again nothing new),
+refuses BALTHIR's 3 steel and pays from the pool. `appraise` and `identify` agree at every step. `sell` differs at one step, the
+sheet after CINDER's last item goes: her steel and her encumbrance read -2536 in the original (63000, a signed word) and 63000 in
+the port (`dark_queen.c`'s `sheet_coins_box` and the encumbrance line print the word unsigned); 116 pixels, the only difference of
+the flows run (the run's `--only` list fails on it). `dqk_shops.py` (flows `temple`, `wounded` and
 `stoned`, about a minute each; in `make dqk-checks`) runs the temple: a test block (`tools/dqkecl.py`) runs LOAD FILES 2 1 (the jumper's, as
 `dqk_ecl_text.py`'s start), sets var 0x14 and calls COMBAT with no monsters, from a saved game (the
 original's entry as `dqk_fight.py`'s). `temple` is saved game A: the menu, View's sheet, the menu

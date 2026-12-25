@@ -253,6 +253,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_create-fighter": 2, "dqk_create-cleric": 2, "dqk_create-dwarf": 2,
         "dqk_create-kender": 3, "dqk_create-multi": 2, "dqk_create-modify": 2, "dqk_create-knights": 4,
         "dqk_create-casters": 4, "dqk_create-exits": 3,
+        # part 41a (dqk-41a-sell): measured 0.4, 0.6 and 0.5 minutes
+        "dqk_stock-appraise": 1, "dqk_stock-sell": 1, "dqk_stock-identify": 1,
         "dqk_fight-aim": 5, "dqk_fight-keys": 4, "dqk_fight-cast": 2, "dqk_fight-melee-dying": 2,
         "dqk_fight-melee-long": 2, "dqk_fight-field": 1, "dqk_fight-move": 1, "dqk_fight-turn": 1,
         "dqk_fight-walk": 1, "dqk_fight-icons": 1, "dqk_fight-altq_missile": 1,
