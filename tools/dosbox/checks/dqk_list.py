@@ -25,6 +25,8 @@ the facing at each step, and the selected member, DS:ad67, except while WHO wait
 - temple: the temple's menu, a click on another member and on the one selected.
 - vault: the vault's menu (771f:0ac0): a click selects and the bar stays as it was: Money for a member with no coins
   comes back at once, and Items is that member's.
+- scroll: part 53e, the memorise list's scroll bar with the mouse (21e9:0a0f): TIMASALIN's Memorize list, clicks on the
+  arrows, the track above and below the thumb, the gaps and the bar's edges, then Escape.
 
     python3 tools/dosbox/checks/dqk_list.py [--flows menus,who] [--workdir DIR] [--verbose]
 
@@ -234,8 +236,18 @@ VAULT = (IN_3D, service_block(0x31), [
     S(""), M(r"\r"), M(c(200, 58)), M(c(200, 58)), M("m"), M(c(200, 34)), M(c(200, 50)), M("i"), M(r"\e"),
     M("m"), M(r"\e"),
 ], NO_COINS)
+# Part 53e: the memorise list of TIMASALIN (Magic, Down to him, Memorize), longer than its ten rows, so it has the
+# scroll bar (21e9:0a0f's mouse): the bar at column 296, the up arrow at rows 40 to 49, the track 50 to 111 (its
+# thumb 8 pixels), the down arrow 112 to 121; a page is rows - 1 = 9 rows. The clicks: each arrow's first and last
+# pixels and the pixels past them, the track above and below the thumb, the thumb, the bar's columns 303 and 304.
+SCROLL = (IN_3D, menus_block, [
+    S(""), S(r"\r"), S("e", SEED_START, mode=2), S("m"), M(r"\v"), M("m"),
+    M(c(299, 115)), M(c(299, 121)), M(c(299, 122)), M(c(299, 111)), M(c(299, 112)),
+    M(c(299, 50)), M(c(299, 49)), M(c(299, 40)), M(c(299, 39)), M(c(299, 52)), M(c(299, 66)),
+    M(c(303, 115)), M(c(304, 115)), M(c(299, 101)), M(r"\e"),
+])
 FLOWS = {"menus": MENUS, "treasure": TREASURE, "who": WHO, "who2": WHO2, "camp": CAMP, "alt": ALT, "magic": MAGIC,
-         "take": TAKE, "shop": SHOP, "temple": TEMPLE, "vault": VAULT}
+         "take": TAKE, "shop": SHOP, "temple": TEMPLE, "vault": VAULT, "scroll": SCROLL}
 
 
 def run_flow(v, work, name):
