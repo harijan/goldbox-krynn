@@ -196,7 +196,8 @@ DQK_SPLIT = {
     "dqk_create": ["fighter", "cleric", "dwarf", "kender", "multi", "modify", "knights", "casters",
                    "exits"],
     # part 40a (dqk-40a-shop): the shop's session (STOCK, Buy, Pool, Take, Share, View, Exit)
-    "dqk_stock": ["buy", "wide", "scrolls"],
+    # part 41a (dqk-41a-sell): Appraise, Sell and Id in the shop
+    "dqk_stock": ["buy", "wide", "scrolls", "appraise", "sell", "identify"],
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'

@@ -35,7 +35,17 @@ must still be frozen.
   the shop's Exit, the temple's View and Heal and the picture back after each (mode 1's picture,
   177e:1b08).
 
-    python3 tools/dosbox/checks/dqk_stock.py [--workdir DIR] [--flows buy,wide,scrolls] [--verbose]
+- `appraise` (part 41a, the "appr" save, stock 2, factor 8): the shop's Appraise: gems and jewelry
+  kept and sold (the pool's share, the pool's money left for Exit), Sell alone with 16 items, Escape
+  at the piece sells, the jewel kept and lost by WALKER (no items), No Gems or Jewelry, Exit's
+  question with No.
+- `sell` (part 41a, the "sale" save): the shop's View's Items with Sell: the price, No and Yes, the
+  readied sword's "Must be unreadied", the marked scroll's question, the potion, the arrow
+  "is worthless", the overload (7500 and 125 with the room of CINDER's weight).
+- `identify` (part 41a, the "sale" save): Id's money (15 steel: Not Enough Money), the unknown bits
+  cleared and nothing new, BALTHIR's 3 steel refused, the pool's money paying.
+
+    python3 tools/dosbox/checks/dqk_stock.py [--workdir DIR] [--flows buy,wide,scrolls,appraise,sell,identify] [--verbose]
 
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
 import argparse
@@ -63,6 +73,7 @@ JUMP = dqk_ecl.JUMP
 SEED = dqk_ecl.SEED
 VARIABLES = dqk_ecl.VARIABLES
 ROLAND, TIMASALIN, CINDER, BALTHIR = 0, 1, 2, 3  # saved game "buy"'s members (fixtures below)
+SELL_ROARK, SELL_WALKER = 4, 5  # the "appr" and "sale" saves' other two members (part 41a)
 SCROLLS_TEMPLE = 0x14   # the variable COMBAT reads for the temple (5f07:0861)
 TEMPLE = 0x14           # the same variable, 1-based as the comparison counts
 
@@ -107,6 +118,18 @@ FIXTURES = {
     "buy": ({ROLAND: [], TIMASALIN: [entry(0x0A)] * 16},
             {ROLAND: coins(1000, 2, 2), TIMASALIN: coins(1000, 1, 1), CINDER: coins(60000),
              BALTHIR: coins(5)}),
+    # part 41a, Appraise: 0 no items, 1000 steel, 2 gems and 2 jewelry; 1 sixteen items, 1 and 1;
+    # 4 (ROARK) one gem, 100 steel; 5 (WALKER) no items, one jewel
+    "appr": ({ROLAND: [], TIMASALIN: [entry(0x0A)] * 16, SELL_WALKER: []},
+             {ROLAND: coins(1000, 2, 2), TIMASALIN: coins(1000, 1, 1),
+              SELL_ROARK: coins(100, 1), SELL_WALKER: coins(100, 0, 1)}),
+    # part 41a, Sell and Id: the items of "sale" (TIMASALIN's marked scroll and one arrow, CINDER
+    # near the word's end, BALTHIR 3 steel); ROLAND's are 100 steel
+    "sale": ({ROLAND: [entry(0x1C), entry(0x3D), entry(0x01), entry(0x08), entry(0x50), entry(0xF0),
+                       entry(0x1C, x32=1)],
+              TIMASALIN: [entry(0xF3), entry(0xFB, x33=0x10, x36=0x85), entry(0x01, x35=1)],
+              CINDER: [entry(0xF0), entry(0xF3)], BALTHIR: [entry(0xF3), entry(0x1C)]},
+             {ROLAND: coins(100), TIMASALIN: coins(15), CINDER: coins(63000), BALTHIR: coins(3)}),
 }
 
 
@@ -199,9 +222,67 @@ SCROLLS_STEPS = [
     ("Heal left: the picture", "\\e"),
     ("the temple's Exit", "e"),
 ]
+# Part 41a (dqk-41a-sell): the shop's Appraise (the "appr" save; stock 2, factor 8). Each key group
+# is a step; the members are ROLAND (0), TIMASALIN (1), CINDER (2), BALTHIR (3), ROARK (4),
+# WALKER (5), Down picks the next (\v).
+SELL_APPRAISE_STEPS = [
+    ("the shop's menu", ""),
+    ("ROLAND: Appraise, gem 25 kept", "agk"),
+    ("ROLAND: jewelry 2433 sold: 1996 fit, 437 to the pool", "js"),
+    ("ROLAND: jewelry 151 kept, the gem still there", "jk"),
+    ("ROLAND: gem 50 sold, 1 fits", "gs"),
+    ("TIMASALIN: jewelry sold, 'Sell' alone: 4767, the pool 3915", "\\vajs"),
+    ("TIMASALIN: Appraise's Exit", "\\e"),
+    ("CINDER: No Gems or Jewelry", "\\va"),
+    ("ROARK: gem 250, Escape sells", "\\v\\vag\\e"),
+    ("WALKER: jewel 688 kept and lost", "\\vajk"),
+    ("Exit's question", "e"),
+    ("No: the shop leaves", "n"),
+]
+# Part 41a: Sell in the shop's Items (the "sale" save; stock 2, factor 8).
+SELL_SALE_STEPS = [
+    ("the shop's menu", ""),
+    ("ROLAND: View's Items: Sell the Long Sword, No", "visn"),
+    ("ROLAND: Sell, Yes: the Long Sword for 3", "sy"),
+    ("ROLAND: 10 Arrows, worthless", "\\vsy"),
+    ("ROLAND: 10 Arrows +2, unknown, 7500: 2716 and 4783 to the pool", "\\vsy"),
+    ("ROLAND: the readied sword: Must be unreadied", "\\vs\\e\\e"),
+    ("TIMASALIN: the marked scroll, No", "\\vvi\\vsn"),
+    ("TIMASALIN: Yes and Yes: 1250", "syy"),
+    ("TIMASALIN: the potion for 125", "\\vsy"),
+    ("TIMASALIN: the one arrow, worthless, No", "sn\\e\\e"),
+    ("CINDER: no room: 7500 to the pool", "\\vvisy"),
+    ("CINDER: 125 to the pool, the last item gone, the sheet", "sy"),
+    ("the sheet left", "\\e"),
+    ("Exit's question", "e"),
+    ("No: the shop leaves", "n"),
+]
+# Part 41a: Id in the shop's Items (the "sale" save; stock 2, factor 8).
+SELL_IDENTIFY_STEPS = [
+    ("the shop's menu", ""),
+    ("TIMASALIN, 15 steel: Id, No", "\\vvi" + "in"),
+    ("TIMASALIN: Id, Yes: Not Enough Money", "iy"),
+    ("the sheet left: the shop's menu", "\\e\\e"),
+    ("CINDER: a potion of Speed, identified", "\\vvi\\viy"),
+    ("CINDER: again, nothing new, 20 more", "iy"),
+    ("the sheet left: the shop's menu", "\\e\\e"),
+    ("BALTHIR: Id, Yes: refused", "\\vvi" + "iy"),
+    ("the sheet left: the shop's menu", "\\e\\e"),
+    ("Pool, then View's Items: Id, Yes: from the pool", "pviiy"),
+    ("again: Yes", "iy"),
+    ("the next item: Id, Yes", "\\viy"),
+    ("the sheet left: the shop's menu", "\\e\\e"),
+    ("Exit's question", "e"),
+    ("No: the shop leaves", "n"),
+]
 FLOWS = {
     "buy": dict(opts=dict(stock=1, price=16, viewed=True), qsv=lambda: fixture("buy"),
                 steps=BUY_STEPS),
+    "appraise": dict(opts=dict(stock=2, price=8), qsv=lambda: fixture("appr"),
+                     steps=SELL_APPRAISE_STEPS),
+    "sell": dict(opts=dict(stock=2, price=8), qsv=lambda: fixture("sale"), steps=SELL_SALE_STEPS),
+    "identify": dict(opts=dict(stock=2, price=8), qsv=lambda: fixture("sale"),
+                     steps=SELL_IDENTIFY_STEPS),
     "wide": dict(opts=dict(stock=9, price=32, treasure=True), qsv=lambda: None, steps=WIDE_STEPS),
     "scrolls": dict(opts=dict(stock=7, price=16, temple=True, combat=True), qsv=lambda: None,
                     steps=SCROLLS_STEPS, temple_from=8),
@@ -287,8 +368,8 @@ def run_flow(v, work, patched, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
-    parser.add_argument("--flows", default="buy,wide,scrolls",
-                        help="which flows: buy, wide, scrolls (comma-separated)")
+    parser.add_argument("--flows", default="buy,wide,scrolls,appraise,sell,identify",
+                        help="which flows: buy, wide, scrolls, appraise, sell, identify (comma-separated)")
     parser.add_argument("--verbose", "-v", action="store_true")
     opts = parser.parse_args()
     dqk_lib.need_assets()
