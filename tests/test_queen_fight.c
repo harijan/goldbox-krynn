@@ -8867,6 +8867,129 @@ static void test_band_c6_cause_disease_fails(void)
     battle_clear();
 }
 
+/* Part 53a: the reversed cleric spells (a kind above 4) of a caster with a cleric's level 12, whose level 177e:1900 leaves to
+ * what the stack holds (queen_cast.c's stale levels). */
+static cok_character *stale_caster(void)
+{
+    cok_character *a = holds_caster();
+    no_classes(a);
+    set_class(a, 0, 12);
+    return a;
+}
+
+/* The range and the duration of every one of the thirteen: the table's bytes alone where the level is multiplied by 0,
+ * 207 levels of ten minutes for Bestow Curse (0x2c) in a battle, 6 levels from an item; 0x07 (3 minutes a level, never
+ * cast) and 0x2c outside a battle keep the stop. Mutants: 207 read as 31; the stop for a dropped level. */
+static void test_stale_range_duration(void)
+{
+    static const struct {
+        uint8_t spell, range;
+        uint16_t minutes;
+    } rows[] = {{0x02, 6, 6}, {0x04, 1, 0}, {0x26, 1, 0}, {0x28, 1, 0}, {0x2c, 1, 2070}, {0x44, 1, 0}, {0x4c, 3, 0}};
+    static const uint8_t all[] = {2, 4, 7, 0x26, 0x28, 0x2c, 0x38, 0x42, 0x44, 0x48, 0x4c, 0x67, 0x68};
+    stale_caster();
+    uint8_t range = 0;
+    uint16_t minutes = 0;
+    for (size_t i = 0; i < sizeof all; ++i) {
+        CHECK(queen_spell_word(&game, all[i], 0) == 0xff);
+        CHECK(queen_spell_range(&game, all[i], &range));
+        CHECK(queen_spell_duration(&game, all[i], &minutes) == (all[i] != 7));
+        c6_reset();
+    }
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
+        CHECK(queen_spell_range(&game, rows[i].spell, &range) && range == rows[i].range);
+        CHECK(queen_spell_duration(&game, rows[i].spell, &minutes) && minutes == rows[i].minutes);
+    }
+    game.effects.rolls.item = 1;
+    CHECK(queen_spell_duration(&game, 0x2c, &minutes) && minutes == 60);
+    game.effects.rolls.item = 0;
+    game.vm.mode = 2;
+    CHECK(!queen_spell_duration(&game, 0x2c, &minutes) && game.vm.status == COK_ECL_UNDEFINED);
+    c6_reset();
+    game.vm.mode = 5;
+    battle_clear();
+}
+
+/* One of them cast at a target whose saves all fail and whose touch hits: its effect id, NULL where none came. */
+static cok_effect *stale_cast(cok_character *a, uint8_t spell, uint8_t id)
+{
+    cok_character *t = c6_target('T', 6, 5, 1);
+    for (unsigned k = 0; k < 5; ++k) cok_field_set8_at(R->character, t->record, COK_FIELD_SAVING_THROW, k, 21);
+    cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 200);
+    cok_field_set8(R->character, t->record, COK_FIELD_MAX_HIT_POINTS, 200);
+    set_targets(a, spell, (cok_character *[]){t}, 1);
+    game.vm.seed = seed_from(2, (const unsigned[]){20, 2, 19, 20, 20, 20});
+    CHECK(c1_run(spell));
+    return cok_character_find_effect(t, id);
+}
+
+/* The level each effect takes: Curse's 31, Cause Disease's 10, and for Cause Blindness and Bestow Curse the byte of the load
+ * address (QUEEN_STALE_LEVEL, 2070 minutes for 0x2c); a caster off the screen poses for no flight: 31 there, and the disease's
+ * is not known. The spells with no effect of their own run to their end. Mutants: the disease's 10 as 31; the screen's test
+ * left out; the stop where the effect is 0. */
+static void test_stale_apply(void)
+{
+    cok_character *a = stale_caster();
+    cok_effect *e = stale_cast(a, 0x02, 2);
+    CHECK(e != NULL && e->value == 31 && e->duration == 6);
+    battle_clear();
+    a = stale_caster();
+    e = stale_cast(a, 0x28, 0x22);
+    CHECK(e != NULL && e->value == 10 && e->on_remove && e->duration == 0);
+    battle_clear();
+    a = stale_caster();
+    e = stale_cast(a, 0x26, 0x21);
+    CHECK(e != NULL && e->value == QUEEN_STALE_LEVEL && e->duration == 0);
+    battle_clear();
+    a = stale_caster();
+    e = stale_cast(a, 0x2c, 0x24);
+    CHECK(e != NULL && e->value == QUEEN_STALE_LEVEL && e->duration == 2070);
+    battle_clear();
+    static const uint8_t none[] = {0x04, 0x42, 0x44, 0x48, 0x4c, 0x38};
+    for (size_t i = 0; i < sizeof none; ++i) {
+        a = stale_caster();
+        cok_character *t = c6_target('T', 6, 5, 1);
+        cok_field_set8(R->character, t->record, COK_FIELD_HIT_POINTS, 200);
+        a->combat->target = t->record;
+        set_targets(a, none[i], (cok_character *[]){t}, 1);
+        game.vm.seed = 5;
+        CHECK(c1_run(none[i]) && game.vm.status == COK_ECL_OK);
+        battle_clear();
+    }
+    /* Off the screen: the view moved away (the level is taken before the target is shown). */
+    static const struct {
+        uint8_t spell, id, value;
+    } unseen[] = {{0x26, 0x21, 31}, {0x2c, 0x24, 31}, {0x28, 0x22, QUEEN_STALE_LEVEL}, {0x02, 2, 31}};
+    for (size_t i = 0; i < sizeof unseen / sizeof unseen[0]; ++i) {
+        a = stale_caster();
+        game.combat.view_x = 40;
+        e = stale_cast(a, unseen[i].spell, unseen[i].id);
+        CHECK(e != NULL && e->value == unseen[i].value);
+        battle_clear();
+    }
+}
+
+/* Dispel Magic reads the level of a node (value & 0x1f): one the port has no level for stops, cited, before its d100; the same
+ * value on another effect does not. */
+static void test_stale_dispel(void)
+{
+    static const uint8_t ids[] = {0x21, 0x22, 0x24, 0x0d};
+    for (size_t i = 0; i < sizeof ids; ++i) {
+        cok_character *a = holds_caster();
+        c4_level(a, 10);
+        cok_character *t = c4_target('T', 6, 6, 0);
+        CHECK(cok_character_add_effect(t, ids[i], 0, QUEEN_STALE_LEVEL, false) != NULL);
+        set_targets(a, 0x2e, (cok_character *[]){t}, 1);
+        game.spell_x = game.spell_y = 20;
+        game.vm.seed = 9;
+        bool ran = c4_run(0x2e);
+        if (ids[i] == 0x0d) CHECK(ran && game.vm.seed != 9);
+        else CHECK(!ran && game.vm.status == COK_ECL_UNDEFINED && game.vm.seed == 9 && strstr(game.error, "7fd8:114e") != NULL);
+        c6_reset();
+        battle_clear();
+    }
+}
+
 /* The keys the bar's menus read in the next tests: the string's bytes in order, then -1 (the keys ran out). */
 static const char *c7_keys = "";
 static size_t c7_at;
@@ -20141,6 +20264,9 @@ int main(void)
     test_spiders_gaze();
     test_band_c6_heal_all();
     test_band_c6_cause_disease_fails();
+    test_stale_range_duration();
+    test_stale_apply();
+    test_stale_dispel();
     test_band_c7_dispel_chance();
     test_band_c7_dispel_targets();
     test_band_c7_dispel_removal();
