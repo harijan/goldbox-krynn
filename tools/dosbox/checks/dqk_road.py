@@ -164,7 +164,10 @@ FLOWS = {"walk": WALK, "ev": EV, "mouse": MOUSE, "treas": TREAS, "event": EVENT}
 
 def typed_keys(keys, last):
     """The keys one step types into eclplay: a mouse step is its click, or its hover (the last one ends
-    the wait with a key: dqk_view_mouse.hover), else nothing."""
+    the wait with a key: dqk_view_mouse.hover), a wait step ("~SECONDS": the original is left that long,
+    eclplay has nothing to type) nothing, else the keys."""
+    if keys.startswith("~"):
+        return ""
     if not keys.startswith("\\m"):
         return keys
     x, y, *button = keys[2:].rstrip(".").split(",")
@@ -253,10 +256,13 @@ def port_run(work, name, typed, qsv, glb, seed, start_menu=False):
 
 
 def original_step(box, keys):
-    """One step typed in the original: a mouse step's pointer (and its click), else the keys."""
+    """One step typed in the original: a wait step's seconds, a mouse step's pointer (and its click), else
+    the keys."""
     if not keys:
         return
-    if keys.startswith("\\m"):
+    if keys.startswith("~"):
+        box.settle(float(keys[1:]))
+    elif keys.startswith("\\m"):
         x, y, *button = keys[2:].rstrip(".").split(",")
         box.point(int(x), int(y))
         box.settle(0.5)

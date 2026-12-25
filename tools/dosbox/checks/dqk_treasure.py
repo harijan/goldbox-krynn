@@ -23,8 +23,8 @@ to COMBAT's ending (monster.c). Where the pool has money or items the treasure m
 its waits are read one at a time (POOL_STEPS and the others: the screen, the variables, the records,
 the pool's coins, and the selected record by name), and its last keys lead to COMBAT's return
 (5f07:0987), the end. Detect's cast (part 28) is not typed: a cited stop. Take, Pool and Share are typed in the flows
-below. A lost party runs on to COMBAT's return (5f07:0987), and the adventure's menu after it (5f07:11f3, no
-b7a7 test) is the stop.
+below. A lost party runs on to COMBAT's return (5f07:0987), and the adventure's menu after it (5f07:11f3, once,
+with the members still in the list: part 52b) waits there as the original's does; the run is not taken on from it.
 
 The menu's animation is frozen in the original only (freeze_frame: 1bdb:1168's incb DS:b20e is four
 nops), so the menu's screens are compared exactly, the treasure picture included (eclplay never
@@ -559,9 +559,10 @@ def original(work, name, changes, patched, verbose, end, steps=None, frame_check
         state["waiting"] = waiting
         state["steps"] = found
         state["frame"] = frame
-        if end == "end":  # 5f07:0987 is before the adventure loop draws its bar: its next wait
-            L.untrap(box, hold)
-            box.wait_input()
+        # 5f07:0987 is before the adventure loop draws its bar (and the lost party's menu, 5f07:11f3): both
+        # ends go on to the next wait, so that the end's screen is taken there.
+        L.untrap(box, hold)
+        box.wait_input()
         end_shot = box.settled()
         return state, qsv, wait_shot, end_shot
 
@@ -757,13 +758,8 @@ def run_flow(v, work, patched, name, verbose):
     # The end keeps MASKS: there the original shows no cursor at the corner (after CLEAR EXIT).
     variables, ported, lines, transcript, end_screen = port(work, name, patched, qsv,
                                                            typed=typed_end, mouse=mouse)
-    stop = {"lost": "dqk 5f07:11f3", "end": None}[end]
-    if stop is not None:
-        v.check(stop in transcript and "error:" in transcript,
-                f"eclplay stops at {stop}, cited ({name})", transcript.strip()[-200:])
-    else:
-        v.check("error:" not in transcript, f"eclplay runs the block to its end ({name})",
-                transcript.strip()[-200:])
+    v.check("error:" not in transcript, f"eclplay runs the block to its end ({name})",
+            transcript.strip()[-200:])
     v.check(len(variables) == VARIABLES, f"eclplay runs the block to the stop ({name})")
     differing = [a for a in range(1, VARIABLES + 1) if orig["vars"][a - 1] != variables[a - 1]]
     v.check(not differing, f"the 1 KB of variables agree, var 0x2e included ({name})",

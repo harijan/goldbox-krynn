@@ -35,7 +35,8 @@ of the save folder (the same names, the same bytes); the frame advance must stil
 - `load` (vault some, one visit, the camp): money and a marked scroll in, out, Save B. Then each side
   starts a second run from the saved game B it wrote itself, its VAULTB.DAT beside it, with saved game A
   and a VAULTA.DAT of 49 items there too (B_FILES): the vault holds what B's does, and Exit writes
-  VAULTT.DAT. The camp's own Load is not run: eclplay stops at a load asked (dqk 5f07:11f3).
+  VAULTT.DAT. The camp's own Load loads here (part 52b: the menu's Encamp, then the camp from main
+  takes the load), but B is still loaded by a second run of each side, as the flow has always done.
 - the shop's Drop (dqk_stock.py's `drop`) is the shop's, not here.
 
     python3 tools/dosbox/checks/dqk_vault.py [--workdir DIR] [--flows coins,signed,items,full,take,save,load] [--verbose]
@@ -191,8 +192,8 @@ SAVE_STEPS = [
     ("1012", "m\\r7\\r\\e"),
     ("Exit: VAULTT.DAT new, VAULTB.DAT as the save left it", "e"),
 ]
-# eclplay's run of the camp's Load stops with "a load asked" (the adventure's menu, dqk 5f07:11f3,
-# not ported to the block runs), so B is loaded by a second run of each side (AGAIN_STEPS).
+# The camp's Load loads B in eclplay now (part 52b: a load asked, then main takes the camp from main), but
+# each side still loads B by a second run (AGAIN_STEPS) from its own saved game, as the flow did before.
 LOAD_STEPS = [
     ("the vault's menu", ""),
     ("1005", "m\\r5\\r\\e"),
