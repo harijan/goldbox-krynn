@@ -512,7 +512,7 @@ contents stay, as cited and unreachable.
   21 or more (`7fd8:1cdd`, an unset local); an item gone after its own cast; the levels'
   put-by of a power when a character joins from the roster.
 - `6fea:0241`, the adventure's Inv, lists the party's plot items, not the members': not
-  part of 50.
+  part of 50; part 52b (dqk-52b-menu) ports it.
 
 The notes and the briefs are in `.claude/scope/dqk-50/`.
 
@@ -568,8 +568,8 @@ of the original.
 - **A known difference** (decision 1, left as it is): Items' Trade in the vault when nobody has been
   viewed since the program started lights the first member; the original lights no name.
 - **Stays a stop**: a marked bundle of scrolls and a filled one in the file (not in play). The
-  camp's Load asked in PROGRAM 0 (`5f07:11f3`, DS:b7a7 set after the entry's run) also stays a cited
-  stop, for part 52 (PROGRAM's tails); `load` compares Load B by a second run instead.
+  camp's Load asked in PROGRAM 0 (`5f07:11f3`, DS:b7a7 set after the entry's run) was a cited
+  stop until part 52b, which takes it on (the load, then main's camp); `load` still compares Load B by a second run.
 
 The notes and the brief are in `.claude/scope/dqk-43/`.
 
@@ -615,7 +615,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; 
 | Part | What | State |
 | --- | --- | --- |
 | 52a `dqk-52a-overland` | The overland: its commands and mouse (`6fea:0605`), when its picture is drawn (`5e22:0000`), Encamp there (`5f07:01ae`), the mark after a fight (`7065:0011`). Golden gate | to do |
-| 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | to do |
+| 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | done (2026-12-25, branch `dqk-52b-menu`): tests `test_menu52_area`, `test_menu52_inv`, `test_menu52_print`, `test_menu52_lost` (partly), `dqk_area` `area`, `area2`, `hall`; `test_menu52_loaded` not written |
 | 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | to do |
 | 52d `dqk-52d-fallen` | A battle with a fallen member (`59c7:1c0d`), magic resistance before the first spell (`177e:1900`), the armour a BLACK PUDDING dissolves (`78e4:3f30`). Golden gate | to do |
 | 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | to do |
@@ -644,11 +644,11 @@ The user chose on 2026-10-26:
 
 From part 48a (dqk-48a-levels, 2026-12-25):
 
-- **The 3D view is black after a test block's EXIT** where the block runs LOAD FILES and no CALL 1 (measured with PRESS KEY, LOAD FILES 2 1, EXIT: 7178 pixels, (24, 24)-(111, 111)); the original draws the view. Older than 48a. The cause was not looked for, nor whether a script of the game gets there; for part 52.
+- **The 3D view is black after a test block's EXIT** (closed for a loaded game's entry in part 52b, `5f07:11bb`; not re-measured for a test block) where the block runs LOAD FILES and no CALL 1 (measured with PRESS KEY, LOAD FILES 2 1, EXIT: 7178 pixels, (24, 24)-(111, 111)); the original draws the view. Older than 48a. The cause was not looked for, nor whether a script of the game gets there; for part 52.
 
 From part 41a (dqk-41a-sell, 2026-12-25):
 
-- **PRINT and PRINTCLEAR of a number are signed in the original** (`6c70:1d18` calls `2093:01c3`, which is "%d" of a word, as the sheet's coins are); the port prints a number from 32768 up unsigned (`dark_queen.c`, `COK_ECL_PRINT`). From the code; whether a script of the game prints such a number was not looked for.
+- **PRINT and PRINTCLEAR of a number are signed in the original** (`6c70:1d18` calls `2093:01c3`, which is "%d" of a word, as the sheet's coins are); the port prints a number from 32768 up unsigned (`dark_queen.c`, `COK_ECL_PRINT`). Closed in part 52b: the port prints it signed (`test_menu52_print`). From the code; whether a script of the game prints such a number was not looked for.
 - **The picture over the sheet** (measured with a picture of 128, the only one of more than one frame: the debug room's shop): after Sell's and Id's questions the original draws it over the sheet; the port does not. No flow checks it.
 - **Id of a scroll bundle (0x49)**: "Fool! You must remove them from the bundle first!" stays on rows 21 and 22 in the original, which then draws only the cursor's row; the port draws the whole list, rows 5 to 21, and clears the text's first line. From the code. No other text of Sell or Id is left there, so nothing else shows.
 
@@ -660,7 +660,7 @@ From part 50 (2026-12-24):
 
 - **Known difference, decided by the user (2026-12-24): a death from age crashes the original.** The aging report (`5045:012f`, part 50c) puts a member over its race's age limit to death, and the witnesses' text is copied into a 42-byte buffer it never fits (`5045:035c-03db`, `10d7:2564`): it overwrites the return address, so in six measured runs the game hung or stopped with "Error: 17" after the last key press. The port goes on: the member stays dead (status 8) and the battle ends normally with its results and treasure. Up to the last key press the port matches the original (`dqk_fight`: `aging`).
 - **ROB of a readied Spiritual Hammer also takes the item after it** (`monster.c`, `rob_one`). The original writes through NULL there, so it should be a stop, as in DESTROY ITEMS. Read, not measured.
-- **The adventure's Inv (`6fea:0241`), a list of the party's plot items, belongs to no part yet.**
+- **The adventure's Inv (`6fea:0241`), a list of the party's plot items, belongs to no part yet.** Closed in part 52b (`dqk_area`'s `area` and `area2` agree).
 - **No repo test covers a new game clearing `effects.aging`** (`6478:0a01`, `new_game` in `dark_queen.c`). The tests set the flag themselves; the line is right by reading.
 
 From part 46c (dqk-46c-cast, 2026-12-23):

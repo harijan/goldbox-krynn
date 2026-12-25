@@ -298,7 +298,7 @@ minutes, in real time).
 
 The Dark Queen of Krynn (see [The Dark Queen](games.md#the-dark-queen)) is
 checked by `tools/dosbox/checks/dqk_views.py`, `dqk_boot.py`,
-`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_levels.py`, `dqk_spoils.py`, `dqk_road.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
+`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_levels.py`, `dqk_spoils.py`, `dqk_road.py`, `dqk_area.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
 (`run_all.py --set dqk`; about a minute each), in RGB
 (the original in VGA, `RGBScreen`; the title's scenes taken as the
 original waits in each, by its loop's scene number, `dqk_lib.title_scene`,
@@ -588,6 +588,8 @@ measured in the original when the part was scoped.
 in mode 6 (the treasure) and 1 (the temple), the port's state reads 3 after the keys run out. Nothing else differs there, and the flow is not
 changed to agree; the cause is not settled (`dqk_road`'s output names each difference).
 
+`dqk_area.py` (flows `area`, `area2` and `hall`; in `make dqk-checks`, rows `dqk_area-<flow>`) is part 52b's check, the adventure's menu (`6fea:0427` Area, `6fea:0241` Inv, the view in the menu, `5ebd:039b`'s main after a load). It uses `dqk_road.py`'s `road_run`, with its wait steps (`~SECONDS`: the original is left that long, eclplay types nothing) for the messages of Empty! and not here. `area` plays Area on, off and on, the list of five items, Escape, Encamp, View and the list again, from saved game A with variable 0x1a 0; `area2` plays Area with variable 0x1a set and no Helm ("not here") and Inv with no item ("Empty!") with the wait after each message. `hall` runs from the start menu (its Load and Begin): PROGRAM 0's camp, Load (l, Yes, Tdqk, A), which loads A and takes the camp from main (its menu comes back, as the original's does). The screens, variables, records, RandSeed, mode and facing are compared at each step as in `dqk_road.py`.
+
 `dqk_vault.py` (flows `coins`, `signed`, `items`, `full`, `take`, `save` and `load`; in `make dqk-checks`) runs
 the bank's vault (part 43a) from a saved game: the members' items and coins replaced (`bank_save`, as
 `dqk_stock`'s), with the vault's file `VAULTA.DAT` empty, with some items, or with 49 or 50. Each flow
@@ -656,7 +658,7 @@ the game's own cursor at 8, 8 is the sword (2aa6:15e3), which reaches past the c
 255 80 (the random scrolls drawn from RandSeed 12345): the pool's four items at the menu, the share 266,
 and eclplay's `--items` (the pool's items, then each record's, as their file bytes in hex) is compared
 with the original's lists (`pool_items`: the 0x3d-byte nodes from DS:b1e7; `member_items`: each record's
-list at +8), at each wait and at the end, with each item's 17 bytes at +0x28; `lost` and `lost9` run on to COMBAT's return (`5f07:0987`) and stop at the adventure's menu after it (`dqk 5f07:11f3`, cited).
+list at +8), at each wait and at the end, with each item's 17 bytes at +0x28; `lost` and `lost9` run on to COMBAT's return (`5f07:0987`) and to the adventure's menu after it (`5f07:11f3`, part 52b: it waits there once more, with the members in the list, as the original's does; the end's screen is taken at that wait).
 `lost` leaves the party empty (0736 removes it), and `enemy` leaves DS:c7df set (11b0 removes the
 hostile member).
 The `pool` flow's 4950 over 6 is 825; `zero` divides by 0 (LDIV@: 0xffffffff, member 0 gains -1);

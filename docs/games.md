@@ -535,7 +535,8 @@ run, citing their handlers (`unported`). It holds:
   `177e:1e31`); a load asked (its Load, `7368:0758`: DS:acc4 by `5f07:0004`, DS:b7a7 by
   `7368:0761`) loads there (`604b:2e87`, the Load Saved Game below), then main takes the camp
   from main (`5ebd:0312-033a`); without one, main makes a new game and shows its menu again
-  (`5ebd:039b`, `64b2:04ec`, not ported: the run stops there, "not yet"); 1, the ending;
+  (`5ebd:039b`, `64b2:04ec`: part 52b, below; a party emptied in the camp with no load asked still stops there,
+  "not yet", for part 51d); 1, the ending;
   2, the quit
   (`2093:002d`, as Exit ends a game); and 4-255 (`5f07:0c8c`: DS:b7f8, the view
   and status again at the next CALL 1, the port's view_changed), with the
@@ -732,8 +733,8 @@ run, citing their handlers (`unported`). It holds:
   set around each PRINT, PRINTCLEAR and JOURNAL and cleared after it (`6c70:1d02-1d84`, `32fc-3323`),
   cleared by the battle's setup (`59c7:1de2`), set by 135c (`14eb`), and every text window reads it, so
   the lines after a PRINT draw none) and waits at the continue prompt (`1460`, `1bdb:0511`, answered by
-  Return or the button); then COMBAT's return (`5f07:0987`) and the adventure's menu, which waits with the
-  party empty and DS:b7a7 kept (`5f07:11f3`, cited: `adventure()` stops there, not ported); else fled frees the pool's items, otherwise flag 0 is set
+  Return or the button); then COMBAT's return (`5f07:0987`) and the adventure's menu, which waits once more with the
+  members still in the list (`5f07:11f3`, part 52b, below); else fled frees the pool's items, otherwise flag 0 is set
   and flag 1 cleared (`1427`); the results (`091f`: "the party has fled." / "you have lost the fight." /
   "The party has won." with monsters, the share's "each character receives N experience points.", the
   treasure line and the bar's "Press button or enter to continue", whose wait ends on Return) run; with
@@ -1703,8 +1704,8 @@ the bar; Right, Down and Left turn the party and draw the view
 (`8a8b:085a`) and status again; Up checks the step (`6fea:000a`: an edge
 sets variable 0x21) and ends the command; Search turns variable 0x19's
 bit 0; Look sets its bit 1, passes ten minutes and runs the location
-vector again (searching or not as before); View the sheet; Area, Inv and a member picked by a key
-are not ported yet; Cast is part 46c, below; Encamp is below); the
+vector again (searching or not as before); View the sheet; Area and Inv are part 52b, below; a member picked by a key
+is not ported yet; Cast is part 46c, below; Encamp is below); the
 after-move vector; the last square in variables 0x17 and 0x18; the step
 (`6fea:0753`, `00c6`: where the way is open, the square ahead, wrapping at
 the map's edges, a minute passed, ten searching; on the overland, with
@@ -1728,6 +1729,20 @@ where the port stops (the encounter is ported; the battle is step 4's). The mous
 click as its arrow key, with its cursor) are ported and checked
 (`dqk_view_mouse.py`); not ported: the areas of the outside-3D commands
 (`1bdb:1beb`) and the party list's control (`1bdb:0a33`).
+
+Part 52b (`dark_queen.c`'s `area_map`, `inventory_show`, `commands`, `adventure` and `start`; `dqk_area.py`): Area
+(`6fea:0427`) turns the overhead map on and off (`game->overhead`, DS:ca07) and draws the view; with variable 0x1a
+set and no Helm it says "not here" and keeps the flag. The map (`8a8b:000d`) is the 11 by 11 squares around the
+party from TOPVIEW.TLB: each square's record is 1, plus 1 << d for a wall on side d (`cok_view_wall`, dir 2d),
+the origin kept inside the map, and the party's record 0x11 + facing / 2 at its square; it stays until Area is
+chosen again. Inv (`6fea:0241`) lists the party's 40 plot items (variables 0x6f-0x96, each not 0, in order, from
+"Crylokon" to "Item 39") in a list with Exit, or "Empty!" where none, then the screen as it was (`177e:1ad1`);
+View in the menu draws the screen as it was too. A game loaded in 3D draws its view after its entry
+(`5f07:11bb`, the view not black). After a lost party in an entry's run the menu waits once more with the members
+in the list (`5f07:11f3`); its first command that ends it (Encamp, a step, Look) goes to the run's end: a load asked
+is loaded (the camp from main takes it), else main makes a new game and the camp from main (`again`,
+`5ebd:039b`), the copy protection asked again. PRINT and PRINTCLEAR print a word signed (`6c70:1d18`: "%d":
+32768 is -32768, 65535 is -1).
 
 The stats (`148f:1dfc`) are Dark Queen's own recompute (`cok_effects_ability`, with the
 descriptor's `ability_routine`): strength from the base at +0x78 and the readied items' 18/xx
