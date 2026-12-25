@@ -784,7 +784,8 @@ instruction by instruction (the calls followed through their thunks):
   1d12; the table as Champions' (rows of 11 at `DS:05a5`).
 - The death on the battlefield (`6f03:0fbd`): a record already among the
   bodies 1-8 does nothing, found by a search, not a byte of the stack
-  (`kill_finds_body`); a body's cell keeps the one under it
+  (`kill_finds_body`; the setup clears the eight, `410b:1eb1`, so a member
+  who fell in an earlier battle falls again); a body's cell keeps the one under it
   (`6f03:152e`: under a cloud the terrain it kept); a cloud's tile is kept
   (`body_spares_pool`);
   the spell being cast stays (`kill_clears_spell`).
