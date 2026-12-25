@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Dark Queen of Krynn's new spell of a training and the level drain by a script, in the original and in
 eclplay (DARK-QUEEN.md's step 4, part 48a: dqk-48a-levels; docs/checks.md, "Checks against the original": dqk_levels).
-Six flows (--flows, default all of them; loadchar, the LOAD CHARACTER case, is held back: see DRAINS).
+Seven flows (--flows, default all of them).
 
 The learn flows (learn, grimoire, robes) play the shipped saved game A from a patched copy in both (fixtures below:
 variables and characters' bytes, nothing inserted): Train Character (the camp's t, or \\v t for the next member)
@@ -11,7 +11,7 @@ the camp in the original, and eclplay's run is started at the camp (the start me
 the same point; each is compared: the screen whole, the variables, RandSeed, the mode, the party's records (pointers
 masked) and the effect chains.
 
-The drain flows (drain, drained, moons) run a test block (tools/dqkecl.py) in place of block 1 of a copy of
+The drain flows (drain, drained, moons, loadchar) run a test block (tools/dqkecl.py) in place of block 1 of a copy of
 DISK3\\ECL.GLB, from the saved game A, with the seed set after the block's entry PRESS KEY (the entry Return is typed
 by the original, and by eclplay's --keys). The block is the shipped script's shape: WHO (the member who is bitten),
 PROGRAM 3 twice (a level drain each), the words, PRESS KEY. Each step is compared as the vault's flows are: the
@@ -184,7 +184,7 @@ LEARN = {
         ("two pages", "\\#51\\#51", None),
         ("Cone of Cold", "\\r", 0xE238EB05),
         ("BALTHIR: a training", "\\vt", None),
-        ("BALTHIR: its list", "y", 0xEE4B18BA),
+        ("BALTHIR: no list", "y", 0xEE4B18BA),
     ]),
 }
 
@@ -230,15 +230,13 @@ WHO = ("WHO", text("WHO?"))
 BITE = [WHO, ("PRINTCLEAR", text("THE MAN SINKS HIS TEETH.")), ("PRESS_KEY",), ("PROGRAM", imm(3)),
         ("PROGRAM", imm(3)), ("PRINT_RETURN",), ("PRINT_RETURN",),
         ("PRINT", text("SMOKE POURS OUT OF THE OTHER COFFINS.")), ("PRESS_KEY",)]
-# the neighbours (0x1fa, 0x201) differ from the moons read (0x1f9, 0x200), so a read one off changes the extra
-# spells kept (phases 0, 2 and 1 keep none, two and one more): the flow fails on a wrong address. The block asks WHO
-# once, so both PROGRAM 3s drain TIMASALIN (order 0); CINDER (order 7, var 0x200) is not drained here (a second WHO
-# after the PRESS KEYs diverged from the original at NEXT: not run past, see docs/checks.md)
+# The moons read are 0x1f9 (TIMASALIN, order 0) and 0x200 (CINDER, order 7); their neighbours 0x1fa and 0x201 differ, so
+# a read one off keeps another number of spells
 MOON = [("SAVE", imm(2), var(0x1F9)), ("SAVE", imm(1), var(0x200)), ("SAVE", imm(3), var(0x1FA)),
-        ("SAVE", imm(2), var(0x201)), WHO, ("PROGRAM", imm(3)), ("PRESS_KEY",),
-        ("PRESS_KEY",), ("PRESS_KEY",), ("PROGRAM", imm(3)), ("PRESS_KEY",), ("PRINT", text("NEXT")),
-        ("PRESS_KEY",)]
-LOAD = [("LOAD_CHARACTER", imm(0), imm(5)), ("PROGRAM", imm(3)), ("PRESS_KEY",), ("PROGRAM", imm(3)),
+        ("SAVE", imm(2), var(0x201))] + [WHO, ("PROGRAM", imm(3)), ("PRESS_KEY",)] * 3 + [
+        ("PROGRAM", imm(3)), ("PRESS_KEY",), ("PRINT", text("NEXT")), ("PRESS_KEY",)]
+# LOAD CHARACTER's change of the selection is undone by PROGRAM
+LOAD = [("LOAD_CHARACTER", imm(5)), ("PROGRAM", imm(3)), ("PRESS_KEY",), ("PROGRAM", imm(3)),
         ("PRESS_KEY",), ("PRINT", text("NEXT")), ("PRESS_KEY",), ("PROGRAM", imm(4)), ("PRESS_KEY",)]
 DRAIN_STEPS = [
     ("WHO", "", 0x3039), ("ROLAND bitten", "s", 0x427245C1), ("ROLAND 11 to 9", "\\r", 0xFC06B2FE),
@@ -253,15 +251,13 @@ DRAINS = {
     # the same keys to BALTHIR, the same seeds: the block of four bites
     "drained": ("thin", BITE * 4, DRAIN_STEPS[:9]),
     "moons": ("moon", MOON, [
-        ("WHO", "", 0x3039), ("one drain", "\\vs", 0x6E21BAC8),
-        ("one drain, the keys go on", "\\r\\vs", 0x6E21BAC8), ("one drain, the keys go on again", "\\r\\v\\vs", 0x6E21BAC8),
-        ("two drains", "\\r", 0xF17DDCAB), ("NEXT", "\\r", 0x28A47A57),
+        ("WHO", "", 0x3039), ("TIMASALIN, order 0, keeps five", "\\vs", 0x6E21BAC8),
+        ("CINDER, order 7, keeps four", "\\r\\vs", 0xF17DDCAB), ("ROARK dies, slowly", "\\r\\v\\vs", 0x23A11198),
+        ("ROARK, no level left", "\\r", 0x5B728D6B), ("NEXT", "\\r", 0xFC7BDF17),
     ]),
-    # LOAD CHARACTER's flow: the original's 3D view stays, the port's is blank after the LOAD CHARACTER alone (not
-    # part 48a's code: adventure.c's load_character and the view's redraw). Not in FLOWS until that is ported.
     "loadchar": ("drain", LOAD, [
-        ("ROLAND, not WALKER", "", 0x3039), ("the second PROGRAM 3", "\\r", 0x3039),
-        ("NEXT", "\\r", 0x3039), ("PROGRAM 4 redraws", "\\r", 0x3039),
+        ("ROLAND, not WALKER", "", 0x64E44872), ("the second PROGRAM 3", "\\r", 0xD2C1100D),
+        ("NEXT", "\\r", 0x48F85199), ("PROGRAM 4", "\\r", 0x48F85199),
     ]),
 }
 
@@ -322,7 +318,7 @@ def check_drain_steps(v, work, patched, name, steps, found, qsv):
         v.check(o["frozen"], f"the frame advance is still frozen at {what} ({name})")
 
 
-FLOWS = {name: name for name in ["learn", "grimoire", "robes", "drain", "drained", "moons"]}
+FLOWS = {name: name for name in ["learn", "grimoire", "robes", "drain", "drained", "moons", "loadchar"]}
 
 
 def main():

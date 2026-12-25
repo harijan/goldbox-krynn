@@ -581,7 +581,7 @@ list's machinery (46a) and the drain with its words, pause and deaths (35b, 45a,
 
 | Sub-part, branch | Routines and stops | Size | Flow's fixture |
 | --- | --- | --- | --- |
-| 48a `dqk-48a-levels`: Learn a spell after training, and PROGRAM 3 (done) | the picker `849a:2080` kind 4, mode 4 (Train, `6be8:05fb`-`06a6`) and PROGRAM 3's drain (`78e4:15bc`, `78e4:18ac`) ported; `5f07:0c58` stays a cited stop | 180 bytes of data (DS:1728, the mages' lists), about 100 lines of code in `src/` (the picker's kind and mode included) | a new `dqk_levels`: `learn` (two mages and a ranger), `grimoire` (nothing known, two trainings; all known), `robes` (intelligence 11, order 3); `drain` (the shipped script's shape on all six members), `drained`, `moons` (the order 0 member's moon, two drains of the same member; CINDER's order-7 moon is left to `test_queen_fight`). `loadchar` (LOAD CHARACTER then PROGRAM 3) is held back: the view is blank after LOAD CHARACTER alone |
+| 48a `dqk-48a-levels`: Learn a spell after training, and PROGRAM 3 (done) | the picker `849a:2080` kind 4, mode 4 (Train, `6be8:05fb`-`06a6`) and PROGRAM 3's drain (`78e4:15bc`, `78e4:18ac`) ported, with PROGRAM 3 itself (`5f07:0c58`) | 180 bytes of data (DS:1728, the mages' lists), about 100 lines of code in `src/` (the picker's kind and mode included) | a new `dqk_levels`: `learn` (two mages and a ranger), `grimoire` (nothing known, two trainings; all known), `robes` (intelligence 11, order 3); `drain` (the shipped script's shape on all six members), `drained`, `moons` (orders 0 and 7, one with no level left), `loadchar` (LOAD CHARACTER's selection undone first) |
 
 - **One spell a training, and it cannot be refused**: Escape and Exit ask again (measured). The list is
   the order's spells (order 1, or any other) of the levels with spells a day, those not known.
@@ -612,6 +612,10 @@ The user chose on 2026-10-26:
    DOSBox-X box answers or patches it.
 
 ## Open findings
+
+From part 48a (dqk-48a-levels, 2026-12-25):
+
+- **The 3D view is black after a test block's EXIT** where the block runs LOAD FILES and no CALL 1 (measured with PRESS KEY, LOAD FILES 2 1, EXIT: 7178 pixels, (24, 24)-(111, 111)); the original draws the view. Older than 48a. The cause was not looked for, nor whether a script of the game gets there; for part 52.
 
 From part 41a (dqk-41a-sell, 2026-12-25):
 

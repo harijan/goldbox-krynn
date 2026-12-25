@@ -570,16 +570,18 @@ refuses BALTHIR's 3 steel and pays from the pool. The steps stop at the offers a
 Numbers from 32768 up are signed words: BALTHIR's 40000 gems in Appraise (-25536), CINDER's 63000 steel and her encumbrance on the
 sheet and in Drop's list of coins (-2536).
 
-`dqk_levels.py` (flows `learn`, `grimoire`, `robes`, `drain`, `drained` and `moons`; in `make dqk-checks`, rows
-`dqk_levels-<flow>`) is part 48a's check: the training's spell picker from the saved game A (a mage, nothing known, a
-ranger), each step typed in the original and in eclplay and compared whole (screen, variables, records, RandSeed,
-mode, items), and PROGRAM 3's drain by a test block in place of block 1 (the shipped script's shape: WHO, PROGRAM 3
-twice, the words) over the six members and the moons (the order 0 member's moon read; a second WHO in that block
-was tried for CINDER, order 7, and the port's and the original's screens, records and RandSeed differed at NEXT: not
-run past, a possible difference in the WHO menu's keys after PRESS KEY, not investigated). Its measured RandSeed values are the original's (re-measured
-in part 48a: the earlier values did not match the original). `loadchar` (LOAD CHARACTER, then PROGRAM 3) is not a flow:
-the original's 3D view stays, the port's is blank after LOAD CHARACTER alone (`adventure.c`'s `load_character`
-and the view's redraw, not part 48a's code).
+`dqk_levels.py` (flows `learn`, `grimoire`, `robes`, `drain`, `drained`, `moons` and `loadchar`; in `make dqk-checks`, rows
+`dqk_levels-<flow>`) is part 48a's check, from saved game A with some members' bytes changed. The first three are the training's
+new spell: `learn` (two mages, and a ranger who is asked nothing; Escape and Exit ask again), `grimoire` (nothing known: 34 rows
+and the scroll bar, two trainings; a mage who knows every spell is asked nothing) and `robes` (intelligence 11, order 3, a
+ranger of 15). Each step is typed in the original and in eclplay and compared: the screen whole, the variables, RandSeed, the
+mode, the records and the effect chains. The others run a test block with PROGRAM 3 in place of block 1: `drain` (the shipped
+script's shape, WHO, the words and PROGRAM 3 twice, on each of the six members), `drained` (one dead already, orders 0 and 7, one
+drained before), `moons` (order 0 keeps two spells more and order 7 one more, by the variables 0x1f9 and 0x200; ROARK dies and is
+drained again with no level left) and `loadchar` (LOAD CHARACTER 5, then PROGRAM 3: ROLAND, selected before it, is drained). They
+compare the screen whole, the variables, the records, the pool, the items and RandSeed. RandSeed is also compared with the values
+measured in the original when the part was scoped.
+
 `dqk_vault.py` (flows `coins`, `signed`, `items`, `full`, `take`, `save` and `load`; in `make dqk-checks`) runs
 the bank's vault (part 43a) from a saved game: the members' items and coins replaced (`bank_save`, as
 `dqk_stock`'s), with the vault's file `VAULTA.DAT` empty, with some items, or with 49 or 50. Each flow

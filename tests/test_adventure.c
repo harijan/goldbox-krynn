@@ -2533,7 +2533,7 @@ static void test_dark_queen_item_opcodes(void)
 
 /* PROGRAM (dqk 5f07:0baf, 0c8c, 2093:002d): 2 quits (as the camp's Exit does,
  * without its questions); 4-255 leave the view to be redrawn at the next CALL 1
- * (DS:b7f8) and Move mode as it was; 0 and 9 stop, each with its cite; 3 is
+ * (DS:b7f8) and Move mode as it was; 0 is the camp; 3 is
  * test_dark_queen_program_drain's. */
 static void test_dark_queen_program(void)
 {
@@ -2710,6 +2710,7 @@ static void test_dark_queen_program_drain(void)
     f->record[0x198] = 40;
     const uint8_t drain[] = {DQK_PROGRAM, 0, 3, DQK_EXIT};
     uint8_t copy[sizeof f->record];
+    vm->mode = 4;
     /* Nobody selected: the tail only. */
     vm->character = NULL;
     game.moving = true;
@@ -2733,21 +2734,31 @@ static void test_dark_queen_program_drain(void)
     CHECK(f->record[0xa7] == 3 && memcmp(g_before, g->record, sizeof g_before) == 0);
     CHECK(count_text(s.log, "gets drained") == 1);
     /* A fighter of level 1 with 100 experience and 5 hit points, base 5: dies at the first drain (none left) and says so
-     * at each PROGRAM 3; the base hit points come down a point a drain (4 after the first, 3 after the second). */
-    set_queen_experience(h->record, 100);
-    h->record[0x198] = 5;
-    h->record[0xc0] = 5;
+     * at each PROGRAM 3; the base hit points come down a point a drain (4 after the first, 3 after the second). With no level
+     * left the experience is 0x40000000 (half of level 0xff's need); the level and the experience before stay. */
+    for (int i = 0; i < 2; ++i) {
+        cok_character *m = i == 0 ? g : h;
+        set_queen_experience(m->record, 100);
+        m->record[0x198] = m->record[0x89] = m->record[0xc0] = 5;
+    }
+    vm->character = g->record;
+    CHECK(run_code(&game, &s, drain, sizeof drain, "") == COK_ECL_OK);
+    CHECK(g->record[0x64] == 8 && g->record[0xa7] == 0 && queen_experience(g->record) == 0 && g->record[0xc0] == 4);
+    CHECK(g->record[0xa0] == 1 && g->record[0x48] == 100 && g->record[0xbe] == 5 && g->record[0x198] == 0);
+    CHECK(count_text(s.log, "gets drained") == 1 && count_text(s.log, "dies from draining") == 1);
     vm->character = h->record;
     const uint8_t twice[] = {DQK_PROGRAM, 0, 3, DQK_PROGRAM, 0, 3, DQK_EXIT};
     CHECK(run_code(&game, &s, twice, sizeof twice, "") == COK_ECL_OK);
     CHECK(h->record[0x64] == 8 && h->record[0xa7] == 0 && queen_experience(h->record) == 0x40000000);
-    CHECK(queen_experience(h->record) == 0x40000000 && h->record[0xc0] == 3);
-    CHECK(count_text(s.log, "dies from draining") == 2 && vm->view_changed && game.moving);
+    CHECK(h->record[0x48] == 100 && h->record[0x49] == 0 && h->record[0x4a] == 0 && h->record[0x4b] == 0);
+    CHECK(h->record[0xc0] == 3 && h->record[0xa0] == 1 && h->record[0xbe] == 5 && h->record[0x198] == 0);
+    CHECK(count_text(s.log, "gets drained") == 2 && count_text(s.log, "dies from draining") == 2);
+    CHECK(vm->view_changed && game.moving);
     /* One hit point at level 5: collapses (status 4), and the second PROGRAM 3 says so again. */
     k->record[0x198] = 1;
     vm->character = k->record;
     CHECK(run_code(&game, &s, twice, sizeof twice, "") == COK_ECL_OK);
-    CHECK(k->record[0x64] == 4 && count_text(s.log, "collapses from draining") == 2);
+    CHECK(k->record[0x64] == 4 && k->record[0xa7] == 3 && count_text(s.log, "collapses from draining") == 2);
     cok_adventure_close(&game);
 }
 

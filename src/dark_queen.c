@@ -2142,7 +2142,6 @@ static int timed_wait(cok_adventure *game, unsigned n)
     return 0x20;
 }
 
-/* The routine PROGRAM n stops at (5f07:0baf's cases; the ones not ported). */
 /* The ending's scenes (6523:03cb, PROGRAM 1), as its code runs them:
  * a scene's FINAL library (LOAD), a drawing at cell 1, 1 of its record 1
  * and over it another (DRAW n; 0 none: 6523:02db), a wait of n times 36

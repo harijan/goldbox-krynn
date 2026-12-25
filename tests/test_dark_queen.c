@@ -9874,6 +9874,22 @@ static int learn_keys(const char *keys, int *index, bool *nonempty)
     return queen_spell_list(&menu_game, menu_c, QUEEN_LIST_TO_CHOOSE, QUEEN_MODE_LEARN, index, nonempty);
 }
 
+/* Whether the bar is "Choose Spell:" with first and Exit: the menu drawn again with these words leaves the bar's rows as they are. */
+static bool learn_bar_reads(const char *first)
+{
+    enum { BAR = 184 * 320, SIZE = 16 * 320 };
+    static uint8_t bar[SIZE];
+    memcpy(bar, menu_game.screen.pixels + BAR, SIZE);
+    const char *const words[] = {first, "Exit"}, *const items[] = {"\tKnock"};
+    size_t at = 0;
+    script.keys = "";
+    script.at = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    CHECK(queen_list_menu_rows(&menu_game, "Choose Spell:", words, 2, items, NULL, 1, &at, 1, 5, 0x16, 0x26) == -1);
+    return memcmp(bar, menu_game.screen.pixels + BAR, SIZE) == 0;
+}
+
 static void test_memo_learn(void)
 {
     if (!have_assets()) {
@@ -9891,6 +9907,7 @@ static void test_memo_learn(void)
         cok_field_name(R->character, menu_c->record, name);
         CHECK(sheet_reads((int)strlen(name) + 4, 1, "Spells to Choose"));
     }
+    CHECK(learn_bar_reads("Learn") && !learn_bar_reads("Scribe"));
     /* Orders 2, 3 and 0 (list 3) the same level: six. */
     static const uint8_t others[] = {2, 3, 0};
     for (size_t i = 0; i < sizeof others; ++i) {
@@ -9948,8 +9965,12 @@ static void test_memo_learn(void)
     index = -1;
     CHECK(learn_keys("\x1b", &index, &nonempty) == 0 && index == 1 && nonempty); /* the heading skipped: row 1 */
     CHECK(learn_keys("E", &index, &nonempty) == 0 && index == 1);
+    CHECK(learn_keys("~P\x1b", &index, &nonempty) == 0 && index == 2);
+    CHECK(learn_keys("~PE", &index, &nonempty) == 0 && index == 3);
+    CHECK(learn_keys("\r", &index, &nonempty) == 0x21 && index == 3); /* Ray of Enfeeblement */
     index = 1;
-    CHECK(learn_keys("\r", &index, &nonempty) == 29);
+    CHECK(learn_keys("\r", &index, &nonempty) == 0x1d);
+    CHECK(learn_keys("L", &index, &nonempty) == 0x1d);
     /* Kind 7 and mode 6 still stop. */
     menu_game.vm.status = COK_ECL_OK;
     CHECK(queen_spell_list(&menu_game, menu_c, 7, QUEEN_MODE_LEARN, &index, &nonempty) == -1 &&

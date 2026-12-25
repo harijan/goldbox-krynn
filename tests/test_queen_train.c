@@ -188,6 +188,11 @@ static void test_learn(void)
     CHECK(tim.record[0xaa] == 9 && tim.record[0xcd] == 0 && game.vm.seed == 0x5c0869b4);
     CHECK(strstr(logged, "heading: 3rd Level") != NULL && strstr(logged, "item: \tFumble") != NULL);
     cok_character_free(&tim);
+    /* Asked again on the same row: Down, Escape, then Down and Return is Fumble too. */
+    saved(1, 400000, &tim);
+    CHECK(train_with(&tim, "y\x01P\x1b\x01P\r", 0x3039));
+    CHECK(tim.record[0x161] == 0xf3 && known_bits(&tim) == bits_before + 1 && game.vm.seed == 0x5c0869b4);
+    cok_character_free(&tim);
     saved(2, 350000, &cinder);
     CHECK(cinder.record[0x89] == 78);
     CHECK(train_with(&cinder, "y\r", 0x5c0869b4));
@@ -216,6 +221,13 @@ static void test_learn(void)
     saved(4, 1000001, &roark);
     CHECK(train_with(&roark, "y", 0x3039) && typed_at == 1 && strstr(logged, "heading:") == NULL);
     cok_character_free(&roark);
+    /* A mage whose other classes go up alone (TIMASALIN, the mage's level made 12, 800000: cleric and fighter 9 to 10) is asked nothing. */
+    cok_character other;
+    saved(1, 800000, &other);
+    other.record[0xaa] = 12;
+    CHECK(train_with(&other, "y", 0x3039) && strstr(logged, "heading:") == NULL);
+    CHECK(other.record[0xa5] == 10 && other.record[0xa7] == 10 && other.record[0xaa] == 12);
+    cok_character_free(&other);
     /* The keys run out in the list: false, no bit set, the hit points as they were. */
     saved(1, 400000, &short_keys);
     uint8_t hit_before = short_keys.record[0x89];

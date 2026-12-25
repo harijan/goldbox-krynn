@@ -201,7 +201,7 @@ DQK_SPLIT = {
     # part 43a (dqk-43a-vault): the vault's menu, its Deposit and the coins (dqk_vault.py's flows)
     "dqk_vault": ["coins", "signed", "items", "full", "take", "save", "load"],
     # part 48a (dqk-48a-levels): the training's new spell and the level drain by a script (dqk_levels.py's flows)
-    "dqk_levels": ["learn", "grimoire", "robes", "drain", "drained", "moons"],
+    "dqk_levels": ["learn", "grimoire", "robes", "drain", "drained", "moons", "loadchar"],
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'
@@ -264,7 +264,7 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_vault-take": 1, "dqk_vault-save": 1, "dqk_vault-load": 1, "dqk_stock-drop": 1,
         # part 48a (dqk-48a-levels): measured in its run, 0.2 to 0.6 minutes each
         "dqk_levels-learn": 1, "dqk_levels-grimoire": 1, "dqk_levels-robes": 1, "dqk_levels-drain": 1,
-        "dqk_levels-drained": 1, "dqk_levels-moons": 1,
+        "dqk_levels-drained": 1, "dqk_levels-moons": 1, "dqk_levels-loadchar": 1,
         "dqk_fight-aim": 5, "dqk_fight-keys": 4, "dqk_fight-cast": 2, "dqk_fight-melee-dying": 2,
         "dqk_fight-melee-long": 2, "dqk_fight-field": 1, "dqk_fight-move": 1, "dqk_fight-turn": 1,
         "dqk_fight-walk": 1, "dqk_fight-icons": 1, "dqk_fight-altq_missile": 1,
