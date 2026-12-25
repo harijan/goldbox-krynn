@@ -1778,20 +1778,8 @@ static void encounter(cok_adventure *game, uint8_t distance)
         if (!game->sprite_loaded) {
             cok_adventure_overhead_off(game); /* DS:ca07 */
             if (cok_ecl_var(vm, COK_VAR_3D) != 0) {
-                /* 53ae:0078 with mode 1: the sprite's record, its palette set. Where SPRIT.TLB opens
-                 * but has no record of the sprite (6c70:0255, 63ae:0078 finds none, 19a4:01dc's
-                 * open is the only stop), the sprite is empty: nothing drawn, no palette set, and
-                 * the close-up goes on (measured with sprite 43, block 23). */
-                const hlib_library *sprit = lib(game, LIB_SPRIT);
-                const uint8_t *record;
-                size_t size;
-                if (sprit == NULL) {
-                    cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
-                    return;
-                }
-                if (hlib_record(sprit, game->sprite_id, &record, &size) != HLIB_OK) {
-                    q->sprite = (hlib_library){0};
-                } else if (!sub_library(game, LIB_SPRIT, game->sprite_id, &q->sprite)) {
+                /* 53ae:0078 with mode 1: the sprite's record, its palette set. */
+                if (!sub_library(game, LIB_SPRIT, game->sprite_id, &q->sprite)) {
                     cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
                     return;
                 }

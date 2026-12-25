@@ -478,100 +478,6 @@ static void test_timers_past_fifty_three(void)
     cok_adventure_close(&game);
 }
 
-/* A library of one record (the bytes given) in HLIB form, into out: the file SPRIT.TLB of the test below. */
-static size_t one_record_library(uint8_t *out, const uint8_t *record, size_t size)
-{
-    size_t at = 16 + 4 * 2;
-    memset(out, 0, at);
-    memcpy(out, "HLIB", 4);
-    out[8] = 1;
-    out[12] = 'D'; out[13] = 'A'; out[14] = 'T'; out[15] = 'A';
-    out[16] = (uint8_t)at; out[17] = (uint8_t)(at >> 8);
-    memcpy(out + at, record, size);
-    at += size;
-    out[20] = (uint8_t)at; out[21] = (uint8_t)(at >> 8);
-    out[4] = (uint8_t)at; out[5] = (uint8_t)(at >> 8);
-    return at;
-}
-
-static bool copy_whole(const char *from, const char *to)
-{
-    struct stat st;
-    if (stat(from, &st) != 0) return false;
-    uint8_t *data = malloc((size_t)st.st_size);
-    if (data == NULL) return false;
-    bool ok = read_whole(from, data, (size_t)st.st_size) == (size_t)st.st_size;
-    FILE *f = ok ? fopen(to, "wb") : NULL;
-    ok = f != NULL && fwrite(data, 1, (size_t)st.st_size, f) == (size_t)st.st_size;
-    if (f != NULL) ok = fclose(f) == 0 && ok;
-    free(data);
-    return ok;
-}
-
-/* The encounter's sprite (dark_queen.c's encounter, 6c70:0255) where SPRIT.TLB opens but has no record of the sprite
- * (43 here, block 23's a3de): no stop, the sprite empty and its flags set, the close-up (picture 43 of PICA.TLB, the
- * same number) shown, and a second distance goes the loaded way. A SPRIT.TLB that cannot be read is still a stop. */
-static void test_sprite_without_record(void)
-{
-    if (!have_assets()) {
-        puts("dark queen: DQKAssets not found; the sprite without its record not checked");
-        return;
-    }
-    char dir[300];
-    CHECK(test_temp_dir(dir, sizeof dir, "cok_dqk_sprit") != NULL);
-    char path[400];
-    snprintf(path, sizeof path, "%s/PICA.TLB", dir);
-    CHECK(copy_whole("DQKAssets/DISK2/PICA.TLB", path));
-    /* One record, number 0: sprite 43 has none. */
-    static const uint8_t record[] = {1, 2, 3, 4};
-    uint8_t lib[64];
-    size_t n = one_record_library(lib, record, sizeof record);
-    snprintf(path, sizeof path, "%s/SPRIT.TLB", dir);
-    FILE *f = fopen(path, "wb");
-    CHECK(f != NULL && fwrite(lib, 1, n, f) == n);
-    fclose(f);
-    static cok_adventure game;
-    cok_keyboard keys = {no_keys, NULL, NULL, NULL};
-    cok_adventure_hooks hooks = {0};
-    CHECK(cok_adventure_open(&game, R, "DQKAssets", &keys, &hooks));
-    snprintf(game.assets, sizeof game.assets, "%s", dir);
-    cok_ecl_set_var(&game.vm, COK_VAR_3D, 1);
-    game.vm.mode = 4;
-    game.sprite_id = 43;
-    game.closeup_id = 43;
-    cok_adventure_drawing(&game)->encounter(&game, 0);
-    CHECK(game.vm.status == COK_ECL_OK);
-    CHECK(game.sprite_loaded && game.sprite_shown && game.closeup_shown && game.picture_shown);
-    /* A second distance: the sprite is loaded already, so the view is drawn again and nothing else. */
-    game.closeup_shown = false;
-    cok_adventure_drawing(&game)->encounter(&game, 1);
-    CHECK(game.vm.status == COK_ECL_OK && game.sprite_loaded);
-    cok_adventure_close(&game);
-
-    /* A SPRIT.TLB that is not a library: the stop stays. */
-    snprintf(path, sizeof path, "%s/SPRIT.TLB", dir);
-    f = fopen(path, "wb");
-    CHECK(f != NULL && fwrite("not a library", 1, 13, f) == 13);
-    fclose(f);
-    static cok_adventure bad;
-    CHECK(cok_adventure_open(&bad, R, "DQKAssets", &keys, &hooks));
-    snprintf(bad.assets, sizeof bad.assets, "%s", dir);
-    cok_ecl_set_var(&bad.vm, COK_VAR_3D, 1);
-    bad.vm.mode = 4;
-    bad.sprite_id = 43;
-    bad.closeup_id = 43;
-    cok_adventure_drawing(&bad)->encounter(&bad, 0);
-    CHECK(bad.vm.status != COK_ECL_OK);
-    bad.vm.status = COK_ECL_OK;
-    cok_adventure_close(&bad);
-
-    snprintf(path, sizeof path, "%s/SPRIT.TLB", dir);
-    remove(path);
-    snprintf(path, sizeof path, "%s/PICA.TLB", dir);
-    remove(path);
-    rmdir(dir);
-}
-
 /* 1396:019f in camp (mode 2, the timers' flags set by queen_camp_timers_on), one minute, each member's node running out:
  * 0x3e (60 minutes again, a hit point back), 0x2b (60 again, strength 10 to 9), 0x2c (10 again, a hit point off), 0x0f (0x1a for
  * 10 minutes, a point off) and 0xc4 (10 again, the burn). Each is a member of its own; the state is checked, the texts and the
@@ -12937,7 +12843,6 @@ int main(void)
     test_timer_walk();
     test_tails_timers_camp();
     test_timers_past_fifty_three();
-    test_sprite_without_record();
     test_tails_party_row();
     test_command_menu_items();
     test_command_turn();
