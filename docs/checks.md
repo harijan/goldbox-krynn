@@ -588,6 +588,8 @@ measured in the original when the part was scoped.
 
 `dqk_area.py` (flows `area`, `area2` and `hall`; in `make dqk-checks`, rows `dqk_area-<flow>`) is part 52b's check, the adventure's menu (`6fea:0427` Area, `6fea:0241` Inv, the view in the menu, `5ebd:039b`'s main after a load). It uses `dqk_road.py`'s `road_run`, with its wait steps (`~SECONDS`: the original is left that long, eclplay types nothing) for the messages of Empty! and not here. `area` plays Area on, off and on, the list of five items, Escape, Encamp, View and the list again, from saved game A with variable 0x1a 0; `area2` plays Area with variable 0x1a set and no Helm ("not here") and Inv with no item ("Empty!") with the wait after each message. `hall` runs from the start menu (its Load and Begin): PROGRAM 0's camp, Load (l, Yes, Tdqk, A), which loads A and takes the camp from main (its menu comes back, as the original's does). The screens, variables, records, RandSeed, mode and facing are compared at each step as in `dqk_road.py`.
 
+`dqk_roster.py` (flows `icon`, `npc` and `emptied`; in `make dqk-checks`, rows `dqk_roster-<flow>`) is part 51d's check, the roster: the camp's Icon (`7070:1da5`: Right, Done and Exit, the picture given up and taken again, 0 draws), an NPC removed from the camp from main (`7368:06b2`: every member an NPC, fixture npc1), and the party emptied in a hall from the start menu (six Removes, the Add of CINDER from her file, Begin, the adventure's menu, Load: the camp from main with no party). Each flow runs with a folder of real copies of the saves (a Remove or an Add writes or reads the members' files). `emptied` differs at its six measured RandSeeds (`probes/emp1.log`): the original keeps 0x3039 through the Removes in this route; the port agrees with the original at every step.
+
 `dqk_fallen.py` (flow `bodies`; in `make dqk-checks`, row `dqk_fallen-bodies`) is part 52d's check, a battle that starts with a member who is not active: a test block (`PRESS KEY`, the square's `LOAD FILES` and `PRESS KEY`, CLEARMONSTERS, a LOAD MONSTER of two BORING BEETLEs, COMBAT (which adds its ten GORGONs), `PRESS KEY`, EXIT) runs from saved game A with members 1, 4 and 5, counted from 0 (TIMASALIN, ROARK, WALKER KEYS), not active (`+0x18b` 0) with status 6, 7 and 8 and no hit points. The original types Return at the block's first PRESS KEY, has the seed set to 0x3039 at the second, and the battle starts at the second's Return; then `q` (Quick) and `q` again at the command menu. At each the original's screen, the 1 KB of variables, RandSeed, the mode, the records (pointers masked), the combat blocks, the turn list, the battlefield (cells, occupants, header and view), the combatants, the effect chains and the body table (DS:c5d3, DS:c526 + 9k) are compared with eclplay's (`--load` of the copy, `--play`, `--field` with the body table). The original's body table is checked too: two entries, members 1 and 4, each with the floor (0x17) as the cell that was there and the map 0x1f and 0x1e on them. Run it alone with `make dqk-checks ARGS="--only dqk_fallen-bodies --jobs 2"`. RandSeed at the four points is also checked against the values measured when the part was scoped (3039, d2c1100d, 738e8f8e, 5202e7e7).
 
 `dqk_vault.py` (flows `coins`, `signed`, `items`, `full`, `take`, `save` and `load`; in `make dqk-checks`) runs
@@ -656,8 +658,8 @@ included, and each wait settles at tolerance 0. `pool`'s steps: the sheet, Escap
 question, Yes, the question again, No. Its frame check (bug 3): DS:b20e is poked to 2 at the sheet,
 Escape redraws the menu, and the menu's entry (`1bdb:1073`) and first pass (`1bdb:113f`) read and draw
 frame 2, the first pass's screen settling to the same screen; the frame is then 0 again. eclplay's side
-is the repo test (`test_dark_queen_picture_frame_kept`), since it cannot be poked. Detect is not typed
-(a cited stop, part 28); `take`, `share` and `gather` type Take's coins, Share and Pool (the probe's
+is the repo test (`test_dark_queen_picture_frame_kept`), since it cannot be poked. Detect is typed
+(part 51d: `detect`, the casts of 5 and 0x0b); `take`, `share` and `gather` type Take's coins, Share and Pool (the probe's
 numbers); `takeitems` (part 21b) types Take's items with TIMASALIN selected by Down (id 80, the Red
 Mage's scroll, then id 1: her items and weight, 6, 7 and 8 items at 660, 661 and 671), and `takeboth`
 the bar's "OverLoaded" for ROLAND's steel 64000 (nothing taken), then TIMASALIN takes id 80; both run
@@ -697,7 +699,7 @@ question's No: the Alt menu, Speed (Slower, Exit), Level (Champion), Order (Sele
 Drop (Yes, Yes) with Exit, and Save to slot D (`s`, `d`, `n`, Escape), each with its screen
 and the variables; the saved game D is compared as C is, and the bytes the save pads past the
 item table (`604b:3352-3366`, from `DS:c6de`'s heap: the port writes 0) are masked. Magic, Rest,
-Fix, Icon and Load's yes are not run (they stop eclplay). All agree (2026-11-03).
+Fix and Load's yes are not run (they stop eclplay); Icon is checked by `dqk_roster.py` (part 51d). All agree (2026-11-03).
 
 `dqk_rest.py` (about half a minute a flow; in `make dqk-checks`, flows `plain`, `day`, `broken`, `stop`, `study`, and part 45c's `timers`, `timers2`, `deaths`, `deaths2`, and part 47a's `fix`, `fixlevels`, `fixbroken`, `fixlate`)
 runs the camp's Rest (part 45a) from the same walk and Encamp: saved game A, or with ROLAND and

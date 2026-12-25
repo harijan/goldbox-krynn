@@ -32,8 +32,8 @@ Tdqk, A) loads saved game A (the camp after it compared); Begin (B) takes the ga
 block (the adventure's screen compared; no copy protection question, which only the start menu's
 Begin asks). The state waits as the others (wait_key).
 
-Not compared: Magic (part 46a: dqk_magic.py), Fix and Icon (Fix and Icon stop eclplay: their routines
-are not ported). Rest is ported (part 45a: dqk_rest.py). About a minute, and the load steps add a little.
+Not compared: Magic (part 46a: dqk_magic.py), Fix (it stops eclplay: its routine is not ported) and Icon
+(part 51d: dqk_roster.py's icon flow). Rest is ported (part 45a: dqk_rest.py). About a minute, and the load steps add a little.
 
     python3 tools/dosbox/checks/dqk_camp.py [--workdir DIR] [--verbose]
 
