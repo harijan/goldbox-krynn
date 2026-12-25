@@ -1999,28 +1999,29 @@ static int record_height(cok_adventure *game, unsigned which, unsigned id)
     return record[0] | record[1] << 8;
 }
 
-/* 21e9:0a0f's mouse for a list's scroll bar (vertical: the bar at col, 8 pixels wide, its track of
- * length from row + 10, the arrows at row and row + length + 20, the thumb where scroll_bar draws it):
- * a click on the up arrow moves the top a row up, on the down arrow a row down, on the track above
- * the thumb two rows up, below it two down (the top kept to 0 to most). A click on the thumb takes
- * nothing here: the original's drag (21e9:0570) follows the held button, which the front end cannot
- * hold (see docs/checks.md). True where the click is on the bar. */
+/* 21e9:0a0f's mouse for a list's scroll bar, measured in DOSBox-X on the memorise list (rows 40 to 119 at
+ * column 296, 10 rows, a 52-pixel track; dqk_list's scroll flow): the bar 8 pixels wide at col. The up arrow
+ * takes rows row - 1 to row + 9 (a row up); the track rows row + 10 to row + length + 19 (a page up above the
+ * thumb, a page down below it, a page being rows - 1 rows; the thumb's own pixels take nothing: the original's
+ * drag, 21e9:0570, follows the held button, which the front end cannot hold); the down arrow rows row + length
+ * + 20 to row + length + 29 (a row down). Not reproduced: the original leaves the arrow drawn pressed (a grey
+ * residue below and beside it) after a press on an arrow; the port draws the arrow as it was. True where the
+ * click is on the bar. */
 static bool scroll_bar_click(cok_adventure *game, int row, int col, int length, list_state *l,
                              int x, int y)
 {
     if (x < col || x >= col + 8) return false;
     long most = (long)l->count - (long)l->rows;
-    int up = record_height(game, LIB_ALWAYS, 12), down = record_height(game, LIB_ALWAYS, 14);
+    long thumb = row + 10 + (long)l->top * length / most;
     int thumb_h = record_height(game, LIB_FRAME, 19);
     long delta = 0;
-    long thumb = row + 10 + (long)l->top * length / most;
-    if (y >= row && y < row + up) {
+    if (y >= row - 1 && y < row + 10) {
         delta = -1;
-    } else if (y >= row + length + 20 && y < row + length + 20 + down) {
+    } else if (y >= row + length + 20 && y < row + length + 30) {
         delta = 1;
-    } else if (y >= row + 10 && y < row + 10 + length) {
-        if (y < thumb) delta = -2;
-        else if (y >= thumb + thumb_h) delta = 2;
+    } else if (y >= row + 10 && y < row + length + 20) {
+        if (y < thumb) delta = -(long)(l->rows - 1);
+        else if (y >= thumb + thumb_h) delta = (long)(l->rows - 1);
         else return true;
     } else {
         return false;

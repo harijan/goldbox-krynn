@@ -5237,32 +5237,30 @@ static int bar_thumb(const uint8_t *before)
 }
 
 /* A list's scroll bar with the mouse (21e9:0a0f's zones, the vertical bar): test_list_scroll's list, 24
- * items in 17 rows, the bar at column 296: its up arrow at rows 40 to 47, the track 50 to 159, the down
- * arrow 170 to 177, the thumb 8 pixels at 50 + top * 110 / 7. A click on the up arrow is a row up, on the
- * down arrow a row down, on the track above the thumb two rows up, below it two down, all kept to 0 to 7;
- * the thumb, the gaps and the pixels beside the bar take nothing. Each click is one key read: the list's
- * top is kept only within one read (list_select shows the current row again on a new one), so the clicks
- * are one call's keys, and bar_look checks the thumb after each click, before the next key is read. */
+ * items in 17 rows, the bar at column 296: its up arrow at rows 40 to 49, the track 50 to 169 (the thumb 8
+ * pixels at 50 + top * 110 / 7), the down arrow 170 to 179. A click on an arrow is a row, on the track above
+ * the thumb a page (rows - 1) up, below it a page down, all kept to 0 to 7; the thumb, the pixels beside the
+ * bar and past its arrows take nothing. The clicks are one call's keys: the list's top is kept only within a
+ * call, so bar_look checks the thumb after each click, before the next key is read. */
 static const struct { int x, y, thumb; } bar_steps[] = {
-    {299, 172, 65}, /* the down arrow: top 1 */
-    {299, 178, 65}, /* the pixel past it takes nothing */
-    {299, 48, 65},  /* the gap above the track */
-    {299, 43, 50},  /* the up arrow: top 0 */
-    {299, 43, 50},  /* at the top it does nothing */
-    {299, 120, 81}, /* the track below the thumb: top 2 */
-    {299, 60, 50},  /* the track above it: top 0 */
-    {299, 52, 50},  /* the thumb (50 to 57) takes nothing */
-    {299, 165, 50}, /* the gap below it */
-    {299, 169, 50}, /* its last pixel */
-    {295, 172, 50}, /* beside the bar, the arrow's row */
-    {304, 172, 50},
-    {299, 120, 81}, /* top 2 */
-    {299, 120, 112}, /* top 4 */
-    {299, 120, 144}, /* top 6 */
-    {299, 156, 160}, /* top 7: the end (the thumb at 144 is passed by 156, below it) */
-    {299, 172, 160}, /* the down arrow at the end does nothing */
-    {299, 178, 160}, /* the pixel past it */
-    {299, 43, 144},  /* the up arrow from the end: top 6 */
+    {299, 172, 65},  /* the down arrow: top 1 */
+    {299, 179, 81},  /* its last pixel: top 2 */
+    {299, 180, 81},  /* past it: nothing */
+    {299, 43, 65},   /* the up arrow: top 1 */
+    {299, 39, 50},   /* the pixel above it: top 0 */
+    {299, 49, 50},   /* its last pixel at the top: nothing */
+    {299, 50, 50},   /* the track's first pixel: the thumb, nothing */
+    {299, 50, 50},   /* the thumb's first pixel at the top: nothing */
+    {299, 57, 50},   /* its last */
+    {299, 58, 160},  /* the track below the thumb: a page down, kept to 7 */
+    {299, 169, 160}, /* the track's last pixel, below the thumb: nothing more */
+    {299, 165, 160}, /* the thumb (160 to 167) takes nothing */
+    {299, 120, 50},  /* the track above the thumb: a page up, to 0 */
+    {299, 43, 50},   /* the up arrow at the top: nothing */
+    {299, 170, 65},  /* the down arrow's first pixel: top 1 */
+    {299, 52, 50},   /* the track above the thumb (65): a page up */
+    {304, 172, 50},  /* beside the bar: nothing */
+    {303, 172, 65},  /* the bar's last column: the arrow, top 1 */
 };
 static size_t bar_clicks;
 static bool bar_failed;
