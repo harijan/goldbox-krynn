@@ -195,6 +195,8 @@ DQK_SPLIT = {
                      "takeall", "items", "takeitems", "takeboth", "lost9"],
     "dqk_create": ["fighter", "cleric", "dwarf", "kender", "multi", "modify", "knights", "casters",
                    "exits"],
+    # part 40a (dqk-40a-shop): the shop's session (STOCK, Buy, Pool, Take, Share, View, Exit)
+    "dqk_stock": ["buy", "wide", "scrolls"],
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'
@@ -217,8 +219,8 @@ DQK_SPLIT = {
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
-               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_treasure",
-               "dqk_bar"]
+               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_stock",
+               "dqk_treasure", "dqk_bar"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -424,15 +426,17 @@ def self_test():
     import dqk_fight
     import dqk_magic
     import dqk_rest
+    import dqk_stock
     import dqk_treasure
     split_bad = 0
     for script, flows in (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
-                          ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS)):
+                          ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS),
+                          ("dqk_stock", dqk_stock.FLOWS)):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"
             print(f"self-test FAILS: DQK_SPLIT[{script!r}] is not the script's flows: {diff}")
-    print(f"run_all self-test of DQK_SPLIT: {4 - split_bad} of 4 cases right")
+    print(f"run_all self-test of DQK_SPLIT: {5 - split_bad} of 5 cases right")
     cases = [
         ("  agrees: x\nVERDICT: AGREES\n", 0, "AGREES", ""),
         ("DIFFERENCE: x\nVERDICT: DIFFERS new (1: x)\n", 1, "DIFFERS new (1: x)", "new"),
