@@ -396,7 +396,7 @@ From part 37f (the GAS SPORE, 2026-12-06):
 From part 36d (the draconians' grip and venom, 2026-12-06):
 
 - **The grip's loss is unmeasured in DOSBox-X.** The repo tests (`test_draconians_grip_lose`) cover it, and the flow `draconians` measures the keep (the d20 below dex - 3, TIMASALIN's weapon kept). A fixture for a real loss (ROARK's dexterity unchanged, another attacker, or the real ENCHANTED BAAZ 87 struck by BALTHIR on the open ground) was not tried.
-- **A won battle after a loss stops at `75cc:1297`** (`dark_queen.c`: "dqk 75cc:1297 (a weapon lost in combat goes back)", part 16's list). A grip that takes a weapon leaves it in `game->lost_weapons`, and the battle's end then stops; no flow reaches that end, so the stop is only seen in the repo tests (`test_monster.c`). Part 39g's disarm (0x99, `78e4:2949`, `acid_disarm` in `queen_effect.c`) is a second way in: it takes the weapon through `draconian_lose` too. Its flow `acid` measures a loss (`lost`, `checks.md`) but not the won battle's end, so the stop stays seen only in the repo tests.
+- **The lost weapons go back at `75cc:1297`** (part 51a: `dark_queen.c`'s `spoils_weapons_back`, the treasure's start, before var 0x2e). Measured by `dqk_spoils-weapons` (the ENCHANTED BAAZ's grip in a won battle: the three weapons back to their owners in order, the hoopak last and unreadied, the list empty). The disarm's loss (0x99, `78e4:2949`, `acid_disarm` in `queen_effect.c`, which takes the weapon through `draconian_lose` too) and the owner-gone and over-his-load cases are in the repo tests (`test_monster.c`) only. The flow `acid` measures a loss (`lost`, `checks.md`); the battle's end after it is in the repo tests only.
 - **The venom's failed save** (3d6 drawn and never read, then the holder's paralysis on its target) is in the repo tests only: the shipped fixtures' save is made.
 
 ### Step 4's camp: parts 45 and 46
@@ -599,7 +599,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/51`. Order: a, e, b, c, 
 
 | Part | What | State |
 | --- | --- | --- |
-| 51a `dqk-51a-spoils` | The battle's end: a computer's surrender (`148f:1a69`), effects 0xb0 and 0xd0 removed (`5045:0051`), a crash with a monster of race 7 standing at the results (`177e:1fe5`), the lost weapons back (`75cc:1297`). Golden gate | to do |
+| 51a `dqk-51a-spoils` | The battle's end: a computer's surrender (`148f:1a69`), effects 0xb0 and 0xd0 removed (`5045:0051`), a crash with a monster of race 7 standing at the results (`177e:1fe5`), the lost weapons back (`75cc:1297`). Golden gate | done (branch `dqk-51a-spoils`: 0143f5b, 1931842, 28765b1). Golden: 506 eclplay runs identical; 11 krynn runs differ, all unseeded or real-time (none seeded); `dqk_spoils` (4 flows) and the flows that reach the removed stops agree |
 | 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free | to do |
 | 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | to do |
 | 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | to do |

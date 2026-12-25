@@ -298,7 +298,7 @@ minutes, in real time).
 
 The Dark Queen of Krynn (see [The Dark Queen](games.md#the-dark-queen)) is
 checked by `tools/dosbox/checks/dqk_views.py`, `dqk_boot.py`,
-`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_levels.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
+`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_levels.py`, `dqk_spoils.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
 (`run_all.py --set dqk`; about a minute each), in RGB
 (the original in VGA, `RGBScreen`; the title's scenes taken as the
 original waits in each, by its loop's scene number, `dqk_lib.title_scene`,
@@ -581,6 +581,8 @@ drained before), `moons` (order 0 keeps two spells more and order 7 one more, by
 drained again with no level left) and `loadchar` (LOAD CHARACTER 5, then PROGRAM 3: ROLAND, selected before it, is drained). They
 compare the screen whole, the variables, the records, the pool, the items and RandSeed. RandSeed is also compared with the values
 measured in the original when the part was scoped.
+
+`dqk_spoils.py` (flows `surrender`, `squid`, `standing` and `weapons`; in `make dqk-checks`, rows `dqk_spoils-<flow>`) is part 51a's check, the battle's end: a test block fights one group (SHAMBLING MOUND x1, GIANT SQUID x1 or x2, ENCHANTED BAAZ x3) from the baaz fixture (variable 0x12 0 and every member's +0x7e and +0x7f 3, the one the measured seeds were read in). The original types Return, then Alt-Q at the command menu, and answers "Continue Battle?" with n (`surrender`: the mound loses heart and surrenders, the round 4 question; `squid`: the squid gets away at round 3) or waits at the results (`standing`: one squid still standing at round 18, then Return to the adventure's menu; `weapons`: the BAAZ's grip takes ROLAND's and TIMASALIN's long swords and WALKER's hoopak, given back at the battle's end). eclplay's run (`--combat auto`) is typed the same keys and stops at the same point: RandSeed, the mode, the variables, the records (pointers masked), every member's and the pool's items, and the screen whole (the text of the results) are compared there. The measured seeds are checked in the original. Run it alone with `make dqk-checks ARGS="--only dqk_spoils --jobs 2"` (COKBOX_DISPLAYS=170-173; about a minute for the four).
 
 `dqk_vault.py` (flows `coins`, `signed`, `items`, `full`, `take`, `save` and `load`; in `make dqk-checks`) runs
 the bank's vault (part 43a) from a saved game: the members' items and coins replaced (`bank_save`, as
