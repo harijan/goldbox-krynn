@@ -608,6 +608,20 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/51`. Order: a, e, b, c, 
 
 Closed without code: movement under water in View (46c's finding) is invisible, as View computes it again before it prints. The stops that stay, each with its reason, are listed in `scope.md`.
 
+### Step 4's last leftovers: part 52 (the script's commands, the overland, the adventure's menu)
+
+Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; d beside b or c, after 51a.
+
+| Part | What | State |
+| --- | --- | --- |
+| 52a `dqk-52a-overland` | The overland: its commands and mouse (`6fea:0605`), when its picture is drawn (`5e22:0000`), Encamp there (`5f07:01ae`), the mark after a fight (`7065:0011`). Golden gate | to do |
+| 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | to do |
+| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | to do |
+| 52d `dqk-52d-fallen` | A battle with a fallen member (`59c7:1c0d`), magic resistance before the first spell (`177e:1900`), the armour a BLACK PUDDING dissolves (`78e4:3f30`). Golden gate | to do |
+| 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | to do |
+
+Closed without code: the party's list takes no click in YES NO (`1bdb:0424`), View, Speed, Rest, the vault and on the overland, as in the original. The stops that stay are listed in `scope.md`; what part 53 runs is in `53-gate.md`.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
