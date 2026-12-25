@@ -644,6 +644,27 @@ class DarkQueenTests(unittest.TestCase):
         variables = varfile.read_bytes()
         self.assertEqual((variables[0x11], variables[0x1F], variables[0x26]), (5, 5, 5))
 
+    def test_camp_alt_icon(self):
+        # The same camp (Encamp, then Alt, 7070:1ce2): Icon (i, 7070:1da5) picks the icon of
+        # the selected member, ROLAND: Right (\>) and Done (d); Icon again, Down (\v) and Exit
+        # (e), both leaving the picker with the menu again; then Alt's Exit and the camp's Exit.
+        # No stop: "not yet" is not in stderr.
+        start = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r\^\^\^"
+        keys = start + r"Ea" + r"i\>d" + r"i\ve" + r"e" + r"\e"
+        saves = self.folder / "icon"
+        shutil.copytree(ASSETS / "SAVE", saves)
+        result = self.play("--start-menu", "--mouse", "--saves", saves, "--keys", keys, ASSETS)
+        self.assertNotIn("not yet", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        camp = "menu: View Magic Rest Alt Fix Load Save Exit"
+        alt = "menu: ~Order ~Drop ~Speed ~Icon ~Level ~Exit"
+        at = lines.index(camp)
+        # Encamp's Alt, Icon (Done), Icon (Exit), Alt's Exit (5), the camp's Exit (7). The picker's
+        # screens are not logged; its record is checked by the DOSBox flow (dqk_roster icon).
+        self.assertEqual(lines[at:at + 10], [camp, "choice: 3", alt, "choice: 3", alt,
+                                             "choice: 3", alt, "choice: 5", camp, "choice: 7"])
+
     def camp_alt_saves(self, name="alt", speed=None):
         """SAVE copied, saved game A's variable 0x12 set to speed when given."""
         saves = self.folder / name
