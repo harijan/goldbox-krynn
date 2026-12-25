@@ -30,6 +30,7 @@ Use it as a library (see `Box`) or from the command line (`cokbox.py run`,
 """
 import argparse
 import atexit
+import copy
 import os
 import pathlib
 import re
@@ -187,6 +188,38 @@ def key_word(ch):
 
 # ---------------------------------------------------------------- images
 
+def _unfilter(filt, line, prev, bpp):
+    """A PNG row's filter undone in LINE, PREV being the row above: 1 Sub, 2 Up, 3 Average, 4 Paeth (a loop each: a
+    screenshot has some 200,000 bytes, and a check takes hundreds)."""
+    stride = len(line)
+    if filt == 1:
+        for x in range(bpp, stride):
+            line[x] = (line[x] + line[x - bpp]) & 255
+    elif filt == 2:
+        line[:] = bytes([(v + b) & 255 for v, b in zip(line, prev)])
+    elif filt == 3:
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            line[x] = (line[x] + (a + prev[x]) // 2) & 255
+    elif filt == 4:
+        for x in range(bpp):  # nothing at the left: the row above's byte
+            line[x] = (line[x] + prev[x]) & 255
+        for k in range(bpp):
+            a, c = line[k], prev[k]
+            for x in range(k + bpp, stride, bpp):
+                b = prev[x]
+                if b == c:      # pa is 0: the left one
+                    pred = a
+                elif a == c:    # pb is 0 and pa is not
+                    pred = b
+                else:
+                    pa, pb, pc = b - c, a - c, a + b - 2 * c
+                    pa, pb, pc = pa if pa > 0 else -pa, pb if pb > 0 else -pb, pc if pc > 0 else -pc
+                    pred = a if pa <= pb and pa <= pc else b if pb <= pc else c
+                a = line[x] = (line[x] + pred) & 255
+                c = b
+
+
 def read_png(path):
     """Return (width, height, rows of (r, g, b) tuples) for an 8-bit PNG."""
     data = pathlib.Path(path).read_bytes()
@@ -217,23 +250,11 @@ def read_png(path):
         filt = raw[p]
         line = bytearray(raw[p + 1:p + 1 + stride])
         p += 1 + stride
-        if filt == 2 and not any(line):  # a row the same as the one above
-            line = bytearray(prev)
-            filt = 0
-        for x in range(stride if filt else 0):
-            a = line[x - bpp] if x >= bpp else 0
-            b = prev[x]
-            c = prev[x - bpp] if x >= bpp else 0
-            if filt == 1:
-                line[x] = (line[x] + a) & 255
-            elif filt == 2:
-                line[x] = (line[x] + b) & 255
-            elif filt == 3:
-                line[x] = (line[x] + (a + b) // 2) & 255
-            elif filt == 4:
-                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                pred = a if pa <= pb and pa <= pc else b if pb <= pc else c
-                line[x] = (line[x] + pred) & 255
+        if filt == 2 and rows and not any(line):  # a row the same as the one above
+            rows.append(rows[-1])
+            continue
+        if filt:
+            _unfilter(filt, line, prev, bpp)
         prev = line
         if ctype == 3:
             rows.append([palette[v] for v in line])
@@ -636,6 +657,7 @@ class Box:
         self._ds = None
         self._deadline = None
         self._shots = 0
+        self._read = None  # the last screenshot's file, its size and Screen
         self._ds_sig_at, self._ds_sig = _game_ds_signature(
             self.assets, self.profile["ds"], self.profile.get("ds_signature"))
         self._last_polls = 0
@@ -1438,7 +1460,11 @@ class Box:
         if path:
             pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(png, path)
-        screen = (RGBScreen if self.profile.get("rgb") else Screen).load(png, size)
+        # The same file as the last one's (a still screen, as settled waits for): read once.
+        data = png.read_bytes()
+        if self._read is None or self._read[:2] != (data, size):
+            self._read = data, size, (RGBScreen if self.profile.get("rgb") else Screen).load(png, size)
+        screen = copy.copy(self._read[2])
         png.unlink()  # DOSBox-X stops at start_999.png: keep the directory empty
         return screen
 

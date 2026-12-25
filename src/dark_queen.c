@@ -151,6 +151,9 @@ typedef struct {
      * the experience, when it is set); DS:c7de, a member fled; DS:c7df, monsters present (11b0
      * sets it, 135c clears it); DS:b1da, the members out. */
     bool standing, fled, monsters_present;
+    /* Variable 0x3a as last stored: a store of the same value leaves the frame's colours (6c70:07f8). */
+    uint8_t frame_style;
+    bool still_cycles; /* step_cycles does nothing: eclplay's --still */
     uint8_t out;
     /* DS:a260: the timers' flags, by the record's list index (1-based; 0x35 bytes, 1396:019f):
      * set outside camp by the memset, and in camp left by the last pass. */
@@ -392,6 +395,18 @@ static uint64_t ms_until(const queen *q, uint32_t t)
     return (at + 1193181u) / 1193182u - q->clock_ms;
 }
 
+/* 261b:05be: each colour cycle whose time has come steps once. Not where a check holds the colours as
+ * they were set (still_cycles), as it stops the original's. */
+static void step_cycles(queen *q)
+{
+    if (!q->still_cycles) cok_vga_cycle_colours(&q->palette, ticks(q));
+}
+
+void cok_dark_queen_still_cycles(cok_adventure *game)
+{
+    own(game)->still_cycles = true;
+}
+
 /* The cycles' random(8) (261b:00b1 through 2102:0234): the port's game
  * generator. */
 static unsigned cycle_random(void *context, unsigned range)
@@ -417,7 +432,7 @@ static void wait_cycles(cok_adventure *game, unsigned ms)
         if (step > 0) cok_adventure_wait(game, (unsigned)step);
         q->clock_ms += step;
         ms -= (unsigned)step;
-        cok_vga_cycle_colours(&q->palette, ticks(q));
+        step_cycles(q);
         if (ms == 0 || game->vm.abort) break;
     }
 }
@@ -1179,7 +1194,6 @@ static void frame_palette(cok_adventure *game)
 static void adventure_screen(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
-    frame_palette(game);
     full_window(game);
     draw_frame_record(game, 7, 8 * 16, 0, NULL); /* 20b2:000d(16) */
     draw_frame_record(game, 7, 8 * 12, 0, NULL);
@@ -3335,14 +3349,17 @@ static uint16_t value(cok_adventure *game, uint16_t address)
     return cok_view_backdrop_choice(&game->view, game->vm.map_x, game->vm.map_y);
 }
 
-/* A store to 0x3a sets the frame's colours from 0 to 6 (6c70:07fd:
- * 20b2:047c, where the value changes; setting them again changes
- * nothing). Area's map goes off (DS:ca07) with a store to 0x1a that is not 0, the
+/* A store to 0x3a sets the frame's colours from 0 to 6, where the value changes (6c70:07ee-0806,
+ * 20b2:047c): after a lost party the colours are still the last block's though a new game has
+ * cleared the variable (new_game), and a 0 stored then leaves them. Area's map goes off (DS:ca07) with a store to 0x1a that is not 0, the
  * view drawn at once (6c70:0740-0758, 5e22:0000), and with one that changes 0x22
  * (6c70:07be-07cd: overhead_3d is its value when Area turned the map on). */
 static void stored(cok_adventure *game, uint16_t address, uint16_t value)
 {
-    if (address == 0x3a && value < 7) frame_palette(game);
+    if (address == 0x3a) {
+        if (value != own(game)->frame_style && value < 7) frame_palette(game);
+        own(game)->frame_style = (uint8_t)value;
+    }
     if (!game->overhead) return;
     if (address == 0x1a && value != 0) {
         game->overhead = false;
@@ -3379,7 +3396,7 @@ static void animate_menu(cok_adventure *game)
     queen *q = own(game);
     q->clock_ms += q->animate_ms;
     q->animate_ms = 0;
-    cok_vga_cycle_colours(&q->palette, ticks(q));
+    step_cycles(q);
     if (q->menu_picture && q->clock_ms - q->frame_from >= 500) {
         q->frame_from = q->clock_ms;
         next_frame(q);
@@ -4202,6 +4219,7 @@ static void new_game(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
     queen_view_forget_last(); /* the last member picked (part 46c): the port's, queen_view.c */
+    own(game)->frame_style = 0; /* 64b2:0500: a plain clear, the frame's colours are left */
     for (uint16_t a = 1; a <= 0x400; ++a) cok_ecl_store(vm, a, 0);
     cok_ecl_store(vm, 0x27, 3);
     cok_ecl_store(vm, 0x22, 1);
@@ -4320,6 +4338,7 @@ static bool loaded(cok_adventure *game, uint8_t frame_was)
         own(game)->wall_loaded[0] = own(game)->wall_loaded[1] = false;
     }
     if (cok_ecl_load_var(vm, 0x3a) != frame_was) frame_palette(game);
+    own(game)->frame_style = (uint8_t)cok_ecl_load_var(vm, 0x3a);
     return true;
 }
 
@@ -7583,6 +7602,13 @@ static bool spoils_weapons_back(cok_adventure *game)
     return true;
 }
 
+/* 5045:0781, a battle's last act: DS:ae65 is set again, which the battle's setup cleared (59c7:1de2).
+ * What follows (75cc:135c) is typed: "The Dark Queen sneers" draws once a character (measured, dqk_play). */
+void cok_dark_queen_text_delay_on(cok_adventure *game)
+{
+    own(game)->text_delay = true;
+}
+
 /* 75cc:135c's treasure branch with no monsters (5f07:081b's last): the weapons lost in combat
  * come back first (spoils_weapons_back, 1297; the demonstration's too), var 0x2e is cleared
  * (136a), the flags = <> < > are cleared (2093:0015 with DS:b2f5 and 4: 136f), DS:c7df is cleared (1380),
@@ -7768,7 +7794,7 @@ bool cok_dark_queen_aging_report(cok_adventure *game)
 void cok_dark_queen_turn_tail_cycles(cok_adventure *game)
 {
     queen *q = own(game);
-    if (q != NULL) cok_vga_cycle_colours(&q->palette, ticks(q));
+    if (q != NULL) step_cycles(q);
 }
 
 cok_dark_queen_end_state cok_dark_queen_end_state_of(cok_adventure *game)

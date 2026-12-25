@@ -395,8 +395,12 @@ in the display mode `KRYNN.CFG`'s first line names or `--display ega`,
 ADDR` runs from a code address instead, `--vector N` one vector, `--at
 X,Y,DIR` places the party, `--set ADDR=VALUE` sets variables (in hex),
 `--file N` picks the ECL file (by default the first that holds the block),
-`--still` loads only the first frame of each picture, `--seed N` starts
-Turbo Pascal's `Random` from N (in decimal; by default 0), and `--trace`
+`--still` loads only the first frame of each picture (and holds Dark
+Queen's colour cycles, which its timed waits step), `--reads DIR` writes the
+state at each key read to DIR (`reads.txt` and `N.vars`, `.records`,
+`.state`, `.effects`, `.items`, in a battle `.blocks` and `.field`: the
+state the game waits in, where `--state` and the others have the one the
+run left), `--seed N` starts Turbo Pascal's `Random` from N (in decimal; by default 0), and `--trace`
 lists each instruction. `--start-menu ASSETS`, with no block, plays the
 game as `START.EXE` does, from startup: the setup if there is no
 `KRYNN.CFG` (in `--config FILE`, `--saves DIR` or ASSETS; it writes it in

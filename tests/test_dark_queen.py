@@ -622,6 +622,36 @@ class DarkQueenTests(unittest.TestCase):
         self.assertEqual(digest(shots / "007.bmp"), "d0577b581dae6c184f892c088927a6a7")
         self.assertEqual(digest(shots / "009.bmp"), "3b674649f17f2d0b8e5eaa1fe11117ca")
 
+    def test_new_party_to_a_lost_battle(self):
+        # dqk_play's newgame flow up to its battle's end, typed from the title with RandSeed set once: a new party of
+        # the six saved characters, Palanthas, Caergoth, the three dragons (block 4 at 8b54) and the party lost.
+        # --reads gives the state at each key wait. The lost party's words are typed, a draw a letter (DS:ae65, set
+        # again by the battle's end, 5045:0781), and main's camp after it keeps the block's frame colours: a new
+        # game's clear of variable 0x3a does not set them (64b2:0500). Seeds and screens are the original's.
+        saves, reads, shots = (self.folder / name for name in ("saves", "reads", "shots"))
+        saves.mkdir()
+        reads.mkdir()
+        for name in (ASSETS / "SAVE").iterdir():
+            (saves / name.name).write_bytes(name.read_bytes())
+        keys = (r"\k\ePAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rBDTTLI\rVI\v\r\eEMD\eERHHAREET\vVE\^H\v\v\rN\eEYSB"
+                r"\v\v\v\v\v\r\eVI\v\v\v\eEEH\v\vVEBP\r\r\r\r\rL\r\r\^\^\^\^\^\^\^\^\^\^\>\^\^\^\>\^\^\<\^\^\^\^\>"
+                r"\^\>\^\r\>\>\^\>\^\>\^\rV\eU\eANT\v\v\vDANE\eGANE\e\^\^\>BSFE\@q\r")
+        result = self.play("--start-menu", "--seed", 105927430, "--mouse", "--still", "--saves", saves,
+                           "--reads", reads, "--shots", shots, "--keys", keys, ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "(out of keys in the start menu)")
+        lines = [line.split() for line in (reads / "reads.txt").read_text().splitlines()]
+        self.assertEqual(len(lines), 156)
+        # number, shot, block, address, facing, x, y, round, turn: WALKER's first turn, the words, the camp
+        self.assertEqual(lines[127], ["127", "128", "4", "8c20", "0", "9", "8", "0", "1"])
+        self.assertTrue((reads / "127.field").exists() and (reads / "127.blocks").exists())
+        self.assertFalse((reads / "154.field").exists())
+        self.assertEqual((reads / "154.state").read_text().splitlines()[:2], ["mode 6", "seed 55a167d7"])
+        self.assertEqual(digest(shots / "155.bmp"), "0f48e113ead883f72fb9738624ca7d2d")
+        self.assertEqual((reads / "155.state").read_text().splitlines()[0], "mode 0")
+        self.assertEqual((reads / "155.vars").stat().st_size, 0x400)
+        self.assertEqual(digest(shots / "156.bmp"), "feef44d4177828d2233e900decf15259")
+
     # The adventure's menu (part 52b): a saved game in 3D, block 1 replaced by a test block that shows the view
     # and ends; Return is its PRESS KEY's.
     CAMP = ("menu: Create Character Delete Character Modify Character View Character Remove Character "
