@@ -622,7 +622,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; 
 
 Closed without code: the party's list takes no click in YES NO (`1bdb:0424`), View, Speed, Rest, Appraise (`74b9:0b2b`) and on the overland, as in the original. The stops that stay are listed in `scope.md`; what part 53 runs is in `53-gate.md`.
 
-Part 53c `dqk-53c-play` (2026-12-25): long plays beside the original from main's menu, compared at every key (`dqk_play`'s seven flows: a new party to its first battle, that battle won and the way on, the overland, saves exchanged, five blocks' views, the ending's battle, random walks). Five differences, mended: two after a lost battle (`DS:ae65` at `5045:0781`; the frame's colours after `64b2:0500`), the member picked in a script's menu (`6c70:0ec2`) and in WHO (`6c70:304d`), and the view's frame after a moving picture (`20b2:022c`).
+Part 53c `dqk-53c-play` (2026-12-25): long plays beside the original from main's menu, compared at every key (`dqk_play`'s seven flows: a new party to its first battle, that battle won and the way on, the overland, saves exchanged, five blocks' views, the ending's battle, random walks). Six differences, mended: two after a lost battle (`DS:ae65` at `5045:0781`; the frame's colours after `64b2:0500`), the member picked in a script's menu (`6c70:0ec2`) and in WHO (`6c70:304d`), the view's frame after a moving picture (`20b2:022c`), and the list drawn again after any key in the adventure's menu (`6fea:05f2`).
 
 ## Size
 

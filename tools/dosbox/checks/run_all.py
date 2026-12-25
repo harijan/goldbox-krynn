@@ -339,9 +339,9 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_pointer-own_away": 1, "dqk_pointer-own_foe": 1,
         # part 51f (dqk-51f-demo): measured one at a time, 0.9, 1.0, 0.6 and 0.4 minutes
         "dqk_demo-whole": 1, "dqk_demo-won": 1, "dqk_demo-escape": 1, "dqk_demo-begin": 1,
-        # part 53c (dqk-53c-play): measured in its runs, 1.1, 2.1, 1.1, 1.3, 0.8, 1.6 and 1.0 minutes
+        # part 53c (dqk-53c-play): measured in its runs, 1.1, 2.1, 1.1, 1.3, 0.8, 1.6 and 1.7 minutes
         "dqk_play-newgame": 1, "dqk_play-fight": 2, "dqk_play-overland": 1, "dqk_play-saves": 1,
-        "dqk_play-views": 1, "dqk_play-ending": 2, "dqk_play-walks": 1}
+        "dqk_play-views": 1, "dqk_play-ending": 2, "dqk_play-walks": 2}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 

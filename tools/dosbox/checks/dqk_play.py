@@ -404,8 +404,8 @@ def ending(v, work, name):
     play(v, work, name, ENDING, {**shipped(), "SAVGAMA.QSV": view_save(66, 66, 5, (27, 5, 0), healthy)})
 
 
-# Keys drawn at random from a square of a block, the members with 255 hit points: the two of 40 such walks that found
-# something. {name: (block, GEO's map, the walls, (x, y, facing), RandSeed, keys)}
+# Keys drawn at random from a square of a block, the members with 255 hit points: the three of some 60 such walks that
+# found something. {name: (block, GEO's map, the walls, (x, y, facing), RandSeed, keys)}
 WALKS = {
     # under the sea: Up in a script's menu (6c70:0ec2) and in WHO's list picks a member
     "sea": (14, 14, 3, (13, 6, 2), 12346,
@@ -414,6 +414,11 @@ WALKS = {
     "journey": (15, 14, 1, (23, 6, 0), 12348,
                 r"PLTAB\P\r\^\^\r\^\r\>\^\r\^\^TY\^\r\<\^Y\r\e\^\e\<\^Y\^EN\^\^S\<\^\rV\^S\>\>\>\rNT\r\e\e\^\^\<\^G"
                 r"\r\r\^\^A\r\r\r\<\r\r\^\^\r\^\^\r\r\<E\^N\^\^AL\^\^E"),
+    # the garden's hunger (LOAD CHARACTER, CLEAR BOX): Alt-Q in the adventure's menu draws the list again (6fea:05f2)
+    "garden": (26, 26, 1, (17, 18, 0), 12371,
+               r"PLTAB\P\rY\>\^S\<\^\^\^\<LC\^A\^\^\r\r\<\<\^\>\^\<\v\rC\^\r\>"
+               r"\^\^\^\^\<\r\^\^\r\^\^\r\r\>\^\^\^\r\r\^\r\r\^\<\^\rY\r\^\@q\r\^\^\^\^\r"
+               r"\e\^Y\^\r\^\^\^\^\^\^\r\<\^\r\^\^\^TE\^CY\r\^\rY\r\r\^YA\^\r"),
 }
 
 

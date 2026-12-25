@@ -926,6 +926,8 @@ enum { LIST_PICKED = 0x200 }; /* a bar's code for a LIST_END pick: past the keys
 
 static void party_list(cok_adventure *game);
 static void member_key(cok_adventure *game, int key);
+static bool list_key(int key);
+static void party_rows(cok_adventure *game, const uint8_t *before, const uint8_t *c, bool selected);
 static int bar_menu_list(cok_adventure *game, const char *prompt, const char *const *items,
                          size_t count, bool dirs, bool anim, uint16_t timeout, int timed_out,
                          const rect *areas, const uint8_t *area_cursors, size_t area_count,
@@ -1911,7 +1913,8 @@ static void animate(cok_adventure *game)
  * Escape and the filter's other keys ask again (its escape argument 0),
  * Up, Down, Home and End first picking a member of the party's list where
  * it is drawn: not on the overland, and variable 0x22 at 1 (0ec8-0f06,
- * 5e22:067c); the index stored, the bar drawn again. */
+ * 5e22:067c), the filter's others only drawing the selected member's row;
+ * the index stored, the bar drawn again. */
 static void horizontal(cok_adventure *game, bool ask)
 {
     cok_ecl *vm = &game->vm;
@@ -1931,8 +1934,11 @@ static void horizontal(cok_adventure *game, bool ask)
     do {
         choice = bar_menu(game, "", items, count, true, game->picture_shown, 0, 0);
         if (choice < 0) return;
-        if ((size_t)choice >= count && vm->mode != 3 && cok_ecl_load_var(vm, 0x22) == 1)
+        if ((size_t)choice >= count && choice != 0x1b && vm->mode != 3 &&
+            cok_ecl_load_var(vm, 0x22) == 1) {
             member_key(game, choice);
+            if (!list_key(choice)) party_rows(game, NULL, vm->character, true);
+        }
     } while ((size_t)choice >= count);
     log_choice(game, choice);
     cok_ecl_store_as(vm, &vm->header[0], (uint16_t)choice);
@@ -2427,7 +2433,6 @@ static void ending(cok_adventure *game)
 static bool pass_time(cok_adventure *game, unsigned count, unsigned unit);
 static cok_ecl_status camp(cok_adventure *game, bool from_main, bool *begin);
 static void party_list(cok_adventure *game);
-static void party_rows(cok_adventure *game, const uint8_t *before, const uint8_t *c, bool selected);
 static void status_line(cok_adventure *game);
 static bool view_character(cok_adventure *game, bool *done);
 static bool save_game(cok_adventure *game);
@@ -5692,7 +5697,7 @@ static bool inventory_show(cok_adventure *game)
  * Down and Left turn the party (a quarter, a half, three quarters) and
  * draw the view and status again; Up checks the step (6fea:000a), the
  * status drawn, and ends it (giving 0xff); Escape nothing; another
- * filtered key picks a member (5e22:067c, member_key). With the mouse
+ * filtered key picks a member (5e22:067c, member_key) and draws the list. With the mouse
  * on, a click on the view's areas gives the same codes as those keys
  * (view_areas; 1aef adds them to a fresh list only: 1b3b tests DS:a6b5,
  * the rebuilt flag of 1bdb:0d26, and the port's gate is mouse.on). Encamp
@@ -5731,6 +5736,7 @@ static int commands(cok_adventure *game)
                 break;
             default:
                 member_key(game, choice); /* 5e22:067c: the list's keys pick a member */
+                party_list(game); /* 05f2: 5e22:023b, after any other key too (Alt-Q) */
                 break;
             }
             continue;

@@ -814,6 +814,34 @@ class DarkQueenTests(unittest.TestCase):
             self.assertTrue(result.stdout.splitlines()[-1].startswith("(out of keys in block 1"), result.stdout)
             self.assertIn(f"selected {selected}", (folder / "state").read_text().splitlines(), name)
 
+    def test_menu52_any_key_draws_the_list_again(self):
+        # A script's LOAD CHARACTER before its CLEAR BOX leaves another member's name bright at its end (block 26's
+        # hunger). In the adventure's menu a key that does nothing there (Alt-Q) draws the list again (6fea:05f2); in
+        # a script's menu it only draws the selected member's row (6c70:0eda-0f06).
+        def loaded(b):
+            b.op("LOAD_CHARACTER", dqkecl.imm(5))
+            b.op("CLEAR_BOX")
+
+        def asked(b):
+            loaded(b)
+            b.op("LOAD_CHARACTER", dqkecl.imm(0))
+            b.op("HORIZONTAL_MENU", dqkecl.var(0x100), dqkecl.imm(2), dqkecl.text("GO"), dqkecl.text("STAY"))
+
+        def bright(bmp):
+            data = pixels(bmp)
+            rows = [data[3 * (320 * y + 136):3 * (320 * y + 256)] for y in range(32, 80)]
+            cyan = bytes((0xFF, 0xFF, 0x55))
+            return [k for k in range(6) if any(row[i:i + 3] in (cyan, cyan[::-1])
+                                               for row in rows[8 * k:8 * k + 8] for i in range(0, len(row), 3))]
+
+        for name, keys, body, expected in (
+                ("left", r"\r", loaded, [5]), ("alt-q", r"\r\@q", loaded, [0]), ("down", r"\r\v", asked, [1, 5]),
+                ("menu", r"\r", asked, [5]), ("menu-alt-q", r"\r\@q", asked, [0, 5]),
+                ("menu-escape", r"\r\e", asked, [5])):
+            result, folder = self.menu52(name, keys, body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(bright(folder / "end.bmp"), expected, name)
+
     def test_menu52_moving_picture_leaves_the_frame_whole(self):
         # A picture whose loop does not go back to its first frame (0x87) and which moves in a menu is drawn over
         # the view's frame: the next picture, or the view, draws the frame and its lamps again (20b2:022c, DS:58ca).
