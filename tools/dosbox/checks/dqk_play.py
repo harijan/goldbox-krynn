@@ -32,11 +32,14 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import checklib  # noqa: E402
+import dqk_camp  # noqa: E402
 import dqk_demo  # noqa: E402
 import dqk_ecl  # noqa: E402
 import dqk_fight  # noqa: E402
 import dqk_fight_lib as L  # noqa: E402
+import dqk_levels  # noqa: E402
 import dqk_lib  # noqa: E402
+import dqk_road  # noqa: E402
 import dqk_treasure as T  # noqa: E402
 
 cokbox = checklib.cokbox
@@ -183,12 +186,13 @@ def look(box, want, seconds=90, still=3.0):
         time.sleep(0.005)
 
 
-def play(v, work, name, keys, files, seed=SEED):
+def play(v, work, name, keys, files, seed=SEED, port_files=None):
     """One flow: KEYS typed one by one from main's menu, in the original (its own copies of FILES in SAVE), and in one
-    run of the port; the states compared at every key's wait. The first wait that differs ends the flow. Returns the
-    port's folder and the original's SAVE afterwards ({name: bytes})."""
+    run of the port; the states compared at every key's wait. The first wait that differs ends the flow. PORT_FILES
+    are the port's saved games where they are not the original's. Returns whether they agreed throughout, the port's
+    folder and the original's SAVE afterwards ({name: bytes})."""
     typed = pieces(keys)
-    folder, log, reads = port_run(work, name, keys, files, seed)
+    folder, log, reads = port_run(work, name, keys, files if port_files is None else port_files, seed)
     count = sum(1 for kind, _ in typed if kind == "key")
     last = log.strip().splitlines()[-1:] or [""]
     v.check(len(reads) == count + 1 and last[0].startswith("(out of keys"),
@@ -231,7 +235,7 @@ def play(v, work, name, keys, files, seed=SEED):
     if not diff:
         v.ok(f"{name}: everything at each of {k + 1} waits",
              f"{sum(draws(folder, reads))} draws, {time.monotonic() - t0:.0f} s")
-    return folder, saved
+    return not diff, folder, saved
 
 
 def draws(folder, reads):
@@ -291,10 +295,103 @@ FIGHT = (
     # the cave's tripline and its battle with twelve draconians, on Quick: the party is lost, and a saved game loaded
     r"\^\>\^\<\^\^\r\<\^\^\>\^\^\r\r\r\r\r" r"V\e\@q\rLTAVE\^")
 
-# {name: (keys, seed, the saved games' function)}
+OVERLAND = (
+    # the saved game on the overland; a step north, and TROLLS ATTACK: a sheet, then all on Quick with magic: won
+    r"PLTAB\P\^\rV\e\@m\@qN\r"
+    # their treasure: a sheet, 15 of the steel taken, the rest shared. Encamp: a sheet, the spells shown, eight hours' rest
+    r"VETS15\r\eSEEVEMD\eERHAAAAAAAARE"
+    # on to TRILLOMAN: the pub (a drink, a talk), the temple (Walker healed), the shop, the inn's camp and an hour's rest
+    r"\^\>\>\vY" r"PDTTL" r"T\v\v\v\v\vH\v\v\vHY\eE" r"SB\v\v\v\v\vB\e\eE" r"I\rRHHARE" "L"
+    # and on by the coast, until ETTINS ATTACK: Quick again, won, and three steps more
+    r"\^\^\^\>\<\>\>\<\^\<\r\@m\@qN\r" r"\r\>\v\v")
+
+
+def road():
+    """The saved game moved to the overland (dqk_road's fixture)."""
+    return {**shipped(), "SAVGAMA.QSV": dqk_levels.rebuild(dqk_road.FIXTURE, {})}
+
+
+def one(keys, seed, files):
+    """A flow that is one play."""
+    return lambda v, work, name: play(v, work, name, keys, files(), seed)
+
+
+# Where a game is saved as B, and how it goes on once loaded: {name: (keys, files, the keys after Load)}.
+SAVES = {
+    # Palanthas's inn (Bless and Protection From Evil memorized), Caergoth's road; both cast, saved in the camp there,
+    # and four keys more
+    "3d": (r"PLTAB\P\r\r\r\r" r"I\rM\vM\v\r\v\v\v\r\eKRREE" + PALACE + r"\^\^\^\>\^" r"EMC\r\r\r\rSESBNE\^VE\<\^",
+           shipped,
+           # a sheet, walking, the camp's Display (the spells' effects), an hour's rest, saved as D and that loaded
+           # from the camp, and on
+           r"VE\^\<\^EMD\eERHAREESDNLTDB\^VE"),
+    # on the overland: three steps, a rest and the save, two steps more
+    "road": (r"PLTAB\P\^\<\vERHHAREESBNE\^\>", road, r"\<\vEVE\v\v\e\>\>"),
+}
+
+
+def written(folder):
+    """The port's saved games after a play."""
+    return {f.name.upper(): f.read_bytes() for f in (folder / "save").iterdir()}
+
+
+def same_files(v, label, letter, theirs, ours):
+    """The two files of the game saved as LETTER, the original's and the port's."""
+    game, vault = f"SAVGAM{letter}.QSV", f"VAULT{letter}.DAT"
+    v.value(f"{label}: {game} as the original writes it ({len(theirs[game])} bytes)", {},
+            dqk_camp.saved_differences(theirs[game], ours[game]))
+    v.check(theirs[vault] == ours[vault], f"{label}: {vault} as the original writes it, byte for byte")
+
+
+def saves(v, work, name):
+    """Save in each program, in 3D and on the overland, and each one's file loaded in the other: the saved games'
+    bytes (dqk_camp.saved_differences: but the heap's addresses and the pad's) and the vaults', and play going on the
+    same from each other's."""
+    for where, (keys, files, on) in SAVES.items():
+        label = f"{name}-{where}"
+        agreed, folder, theirs = play(v, work, label, keys, files())
+        if not agreed:
+            continue
+        ours = written(folder)
+        same_files(v, label, "B", theirs, ours)
+        agreed, folder, again = play(v, work, f"{label}-swapped", r"PLTBB\P" + on, ours, port_files=theirs)
+        if agreed and "SAVGAMD.QSV" in again:
+            same_files(v, f"{label}-swapped", "D", again, written(folder))
+
+
+# The blocks whose first view is looked at, by the map and the wall set of their LOAD FILES, where the party stands
+# (x, y, facing), and the keys: a step, a turn, a step, a turn back and a step, and the map of Area.
+WALK = r"\^\>\^\<\^AA"
+VIEWS = {
+    "sea": (14, 14, 3, (4, 25, 2), WALK),       # DARGONESTI, under the sea
+    "ruins": (42, 42, 1, (1, 1, 0), WALK),      # by night, to a door
+    "jungle": (54, 54, 4, (10, 5, 0), WALK),
+    "flame": (62, 62, 6, (5, 5, 0), r"\r\>\^\r\<\^\rAA"),  # the realm of flame, its lava underfoot
+    "abyss": (66, 66, 5, (5, 5, 0), WALK),
+}
+
+
+def view_save(block, geo, walls, square):
+    """The saved game moved into a block in 3D, as the block's own save would have it."""
+    data = bytearray(dqk_levels.rebuild({0x16: block, 0x13: geo, 0xC6: geo, 0x22: 1, 0x24: 1, 0x15: block}, {}))
+    data[0x400:0x40D] = bytes([*square, 0, 0, 4, 0, 4, 0, walls, 0, walls, 0])
+    return bytes(data)
+
+
+def views(v, work, name):
+    """The first views of five blocks from saved games made for them, and a few steps from each."""
+    for where, (block, geo, walls, square, keys) in VIEWS.items():
+        play(v, work, f"{name}-{where}", r"PLTAB\P" + keys,
+             {**shipped(), "SAVGAMA.QSV": view_save(block, geo, walls, square)})
+
+
+# {name: the flow}
 FLOWS = {
-    "newgame": (NEWGAME, SEED, shipped),
-    "fight": (FIGHT, 164, shipped),
+    "newgame": one(NEWGAME, SEED, shipped),
+    "fight": one(FIGHT, 164, shipped),
+    "overland": one(OVERLAND, 121, road),
+    "saves": saves,
+    "views": views,
 }
 
 
@@ -317,8 +414,7 @@ def main():
     for name in opts.flows.split(","):
         if name not in FLOWS:
             parser.error(f"flow {name}: one of {', '.join(FLOWS)}")
-        keys, seed, files = FLOWS[name]
-        play(v, work, name, keys, files(), seed)
+        FLOWS[name](v, work, name)
     return v.finish()
 
 
