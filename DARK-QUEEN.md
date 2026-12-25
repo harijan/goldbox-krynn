@@ -538,9 +538,31 @@ disassembly and 33 DOSBox-X runs of the original.
   steel over 32767 shows as negative in Buy (measured).
 - **A known difference**: Sell's and Id's questions let a picture of several frames animate
   over the sheet, and after No the original leaves part of it there. Only the debug room's shop has one (128).
-- **Not part of 40 and 41**: the vault and Deposit (43), the temple's cures and Repair.
+- **Not part of 40 and 41**: the vault and Deposit (43, below), the temple's cures and Repair.
 
 The notes and the briefs are in `.claude/scope/dqk-40-41/`.
+
+### Step 4's vault: part 43
+
+The bank's vault and Deposit, scoped in December 2026 from the disassembly and 22 DOSBox-X runs
+of the original.
+
+| Sub-part, branch | Routines and stops | Size | Flow's fixture |
+| --- | --- | --- | --- |
+| 43a `dqk-43a-vault`: the vault's menu, its file, Deposit of coins and items, Take's count (scoped 2026-12-25) | stops `771f:09a0`, mode 10 of `177e:1ad1`, `86b8:2c32` and `86b8:1315` (Deposit), `63ee:00db` (Take's items); `604b:35bc 3600` over the reader and writer there are | 1.5 KB new, about 300 lines, a new `queen_vault.c`, `queen_view.c` | a new `dqk_vault`: `coins`, `signed`, `items` (49 items in the vault), `full` (50), `take`, `save`, `load`, the vault's files compared byte for byte; `dqk_stock`: `drop` |
+
+- **It is in play**: block 38's Imperial Bank of Kristophan (`a29d`: variable 0x31, then COMBAT).
+- **Every visit writes `VAULTT.DAT`** and makes the vault's letter 'T'; a Save turns it into the
+  saved game's. A visit never writes the letter's own file (measured).
+- **It needs the golden gate**: `cok_treasure_vault` (`treasure.c`), which COMBAT calls, hands
+  Dark Queen's over. No other shared code changes.
+- **Found on the way** (43a puts it right): coins dropped in a shop or the treasure go into the
+  pool (the shop's measured); the port loses them.
+- **To port as it is, the original's slip**: the count of the vault's items (`DS:acd4`) stays the
+  last vault's in a new game, so "Vault is full!" can come early.
+- **Stays a stop**: a marked bundle of scrolls and a filled one in the file (not in play).
+
+The notes and the brief are in `.claude/scope/dqk-43/`.
 
 ## Size
 
