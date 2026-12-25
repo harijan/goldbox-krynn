@@ -66,13 +66,16 @@ FIXTURE = {0x16: 5, 0x22: 0, 0x24: 1, 0x3E: 0xF0, 0x25: 0x0C, 0x26: 8, 0x111: 0x
 BLOCK_ONE = 1  # the block a test block replaces (dqk_ecl.JUMP)
 
 
-def S(keys="", seed=None, mode=None, skip=(), facing=None, seed_compared=True, mode_compared=True):
+def S(keys="", seed=None, mode=None, skip=(), facing=None, seed_compared=True, mode_compared=True, screen=True,
+      selected=False):
     """One step: the keys typed at it; the original's measured RandSeed, mode and facing after them (None: no
     measured value; the two are compared all the same); the variables not compared (skip); whether RandSeed is
     compared between the two (False in a treasure's menu: its picture's frames advance with the clock); and
-    whether the mode is (False where the keys run out in one of COMBAT's menus: the module's doc)."""
+    whether the mode is (False where the keys run out in one of COMBAT's menus: the module's doc); and whether the
+    screen is (False for a hover step that the port's keys end with Escape, as WHO's: the click after it compares);
+    and whether the selected member's name is (DS:ad67 against --state's place; dqk_list's steps)."""
     return dict(keys=keys, seed=seed, mode=mode, skip=tuple(skip), facing=facing, seed_compared=seed_compared,
-                mode_compared=mode_compared)
+                mode_compared=mode_compared, screen=screen, selected=selected)
 
 
 # ---- the test blocks (the overland's, from the probe's ops: PRESS KEY, the overland entered, ...) ----
@@ -217,6 +220,11 @@ def back(x, n):
     return x
 
 
+def member_name(raw):
+    """A record's name (16 bytes, NUL-ended), or "" for no member."""
+    return raw[:16].split(b"\0")[0].decode("latin-1")
+
+
 def read_port(folder, name, log, shots):
     """The port's files after a run: the screen (its last shot), variables, state and records."""
     files = sorted(shots.glob("*.bmp"), key=lambda p: int(p.stem)) if shots.is_dir() else []
@@ -233,14 +241,16 @@ def read_port(folder, name, log, shots):
         shot=cokbox.RGBScreen.load(files[-1]) if files else None)
 
 
-def port_run(work, name, typed, qsv, glb, seed, start_menu=False):
-    """eclplay's run of the port with the saved game QSV and the patched ECL.GLB, typed TYPED, its RandSeed
-    SEED at the start: the files are the variables, the state (mode, seed), the facing, the records, the
+def port_run(work, name, typed, qsv, glb, seed, start_menu=False, vault=None):
+    """eclplay's run of the port with the saved game QSV (and its VAULTA.DAT, VAULT) and the patched ECL.GLB, typed
+    TYPED, its RandSeed SEED at the start: the files are the variables, the state (mode, seed), the facing, the records, the
     screens."""
     folder = work / f"port-{name}"
     shutil.rmtree(folder, ignore_errors=True)
     (folder / "save").mkdir(parents=True)
     (folder / "save/SAVGAMA.QSV").write_bytes(qsv)
+    if vault is not None:
+        (folder / "save/VAULTA.DAT").write_bytes(vault)
     assets = folder / "assets"
     (assets / "DISK3").mkdir(parents=True)
     for entry in dqk_lib.ASSETS.iterdir():
@@ -280,21 +290,23 @@ def original_step(box, keys):
 
 
 def original_state(box):
-    """The original at a step: the screen, the variables, the records, RandSeed, the mode, the facing and whether
-    it waits for a key."""
+    """The original at a step: the screen, the variables, the records, RandSeed, the mode, the facing, the selected
+    member's name and whether it waits for a key."""
     return dict(
         vars=dqk_fight.block_vars(box), rec=[r for _, r in L.records(box)],
         seed=f"{box.ds_dword(0xCA0E):08x}", mode=box.ds_word(0xAE57), dir=box.ds_byte(0xC9F2),
-        waiting=box.waiting())
+        selected=dqk_shops.selected_name(box), waiting=box.waiting())
 
 
-def original_run(work, name, qsv, glb, first, steps, block):
+def original_run(work, name, qsv, glb, first, steps, block, vault=None):
     """The original's states at each step: booted from the saved game as dqk_treasure's and dqk_fight's
     do, the seed set after the block's entry PRESS KEY (or the start), the steps typed one by one."""
     mouse = any(s["keys"].startswith("\\m") for s in steps)
     extra = {"extra_conf": M.CONF} if mouse else {}
     states = []
     files = {**L.files(glb), "SAVE/SAVGAMA.QSV": qsv}
+    if vault is not None:
+        files["SAVE/VAULTA.DAT"] = vault
     with M.ViewBox(workdir=work / f"box-{name}", game="dark-queen", timeout=1500, files=files, **extra) as box:
         dqk_ecl.wait_screen(box)
         dqk_lib.escape_title(box)
@@ -327,10 +339,11 @@ def original_run(work, name, qsv, glb, first, steps, block):
     return states
 
 
-def road_run(v, work, name, variables, members, block, steps, start_menu=False):
+def road_run(v, work, name, variables, members, block, steps, start_menu=False, vault=None):
     """Compares the original's flow with the port's: the steps' states (see the module's doc), each checked and
     named in the verdict v. variables are added to FIXTURE (var 0x16 is 1 for a test block, which replaces block
-    1); members is dqk_levels.rebuild's; block None (the shipped ECL) or a function of a dqkecl.Block."""
+    1); members is dqk_levels.rebuild's; block None (the shipped ECL) or a function of a dqkecl.Block; vault is the
+    saved game's vault file (VAULTA.DAT's bytes, both sides' own copies), for a flow that opens the vault."""
     glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
     values = dict(FIXTURE)
     values.update(variables)
@@ -350,18 +363,20 @@ def road_run(v, work, name, variables, members, block, steps, start_menu=False):
         entry = port_run(work, f"{name}-entry", "", qsv, glb, dqk_lib.seed_before_begin(SEED), start_menu)
         back_by = draws(int(entry["st"]["seed"], 16))
     seed = back(dqk_lib.seed_before_begin(SEED), back_by)
-    states = original_run(work, name, qsv, glb, first, steps, block is not None)
+    states = original_run(work, name, qsv, glb, first, steps, block is not None, vault)
     for k, (step, o) in enumerate(zip(steps, states)):
         label = f"{name} {step['keys'] or 'the start'}"
         typed = typed_upto(first, steps, k)
-        p = port_run(work, f"{name}-{k:02d}", typed, qsv, glb, seed, start_menu)
+        p = port_run(work, f"{name}-{k:02d}", typed, qsv, glb, seed, start_menu, vault)
         v.check(o["waiting"], f"the original waits for a key at {label}")
         last = p["log"].strip().splitlines()[-1:] or [""]
         v.check(p["st"].get("seed") is not None and "error:" not in p["log"],
                 f"eclplay runs to {label} with no error", last[0])
         if o["waiting"]:
             v.check(last[0].startswith("(out of keys"), f"eclplay waits at {label} (its keys are out)", last[0])
-        if p["shot"] is not None:
+        if not step.get("screen", True):
+            pass
+        elif p["shot"] is not None:
             v.screen(f"the screen at {label}", o["shot"], p["shot"], work=work)
         else:
             v.check(False, f"eclplay saves the screen at {label}")
@@ -375,6 +390,10 @@ def road_run(v, work, name, variables, members, block, steps, start_menu=False):
         have = [dqk_shops.masked(raw) for raw in p["rec"]]
         v.check(want == have, f"the party's records at {label} agree (pointers masked)",
                 f"{len(have)} records, the original {len(want)}")
+        if step["selected"]:
+            at = int(p["st"].get("selected", -1))
+            v.value(f"the selected member at {label} agrees", member_name(o["selected"]),
+                    member_name(p["rec"][at][dqk_shops.NAME:]) if 0 <= at < len(p["rec"]) else "")
         if step["seed_compared"]:
             v.value(f"RandSeed at {label} agrees", o["seed"], p["st"].get("seed"))
         if step["seed"] is not None:

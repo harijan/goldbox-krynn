@@ -505,7 +505,7 @@ static bool shop(cok_adventure *game)
         codes[n] = SHOP_APPRAISE; labels[n++] = shop_words[SHOP_APPRAISE];
         codes[n] = SHOP_EXIT; labels[n++] = shop_words[SHOP_EXIT];
         queen_log_menu(game, labels, n);
-        int choice = queen_bar_menu(game, "", labels, n, true);
+        int choice = queen_bar_menu_list(game, "", labels, n, true);
         if (choice < 0) return false;
         int code;
         if (choice == 0x1b) {

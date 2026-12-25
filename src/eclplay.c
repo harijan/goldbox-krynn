@@ -263,8 +263,8 @@ static void save_field(const cok_adventure *game, const char *path)
 
 /* --state: the end of combat's flags the Dark Queen's checks read (DS:af3f, c7de, c7df, b1da,
  * b7a7), the experience's share (DS:ae4f), the pool's coins 4-6, the mode (DS:ae57), the flags
- * of the last COMPARE (vm->flags: =, <>, <, >, <=, >=) and
- * RandSeed. One "name value" line each. */
+ * of the last COMPARE (vm->flags: =, <>, <, >, <=, >=), RandSeed and the selected member's
+ * place (DS:ad67). One "name value" line each. */
 static void save_state(cok_adventure *game, const char *path)
 {
     FILE *f = fopen(path, "w");
@@ -280,6 +280,9 @@ static void save_state(cok_adventure *game, const char *path)
     /* The pool's steel, gems and jewelry (DS:b1db, b1df, b1e3: the coins 4-6). */
     fprintf(f, "pool %lu %lu %lu\n", (unsigned long)game->pool.coins[4],
             (unsigned long)game->pool.coins[5], (unsigned long)game->pool.coins[6]);
+    /* The selected member's place in the party (DS:ad67), -1 for none. */
+    size_t at = cok_party_index(&game->party, game->vm.character);
+    fprintf(f, "selected %d\n", at < game->party.count ? (int)at : -1);
     fclose(f);
 }
 
@@ -405,7 +408,7 @@ static void usage(const char *program)
           "                  list, its initiative) as the round's start left it\n"
           "  --state FILE    save the end of combat's flags (Dark Queen's DS:af3f, c7de, c7df,\n"
           "                  b1da, b7a7, the share DS:ae4f), the pool's coins 4-6, the mode,\n"
-          "                  the COMPARE flags and RandSeed\n"
+          "                  the COMPARE flags, RandSeed and the selected member's place\n"
           "  --facing FILE   save the party's facing\n"
           "  --items FILE    save the pool's items, then each party record's, as their file\n"
           "                  bytes in hex: a line \"pool\", then a line a record (its index,\n"

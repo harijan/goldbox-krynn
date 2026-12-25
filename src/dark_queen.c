@@ -891,16 +891,59 @@ static bool print_text(cok_adventure *game, const char *s, bool clear)
  * (DS:c5ce, c5d2), 0 for none; anim: the small picture animates as it
  * waits. Returns an item's index, a filtered key's code, -1 if the keys
  * ran out. */
+/* The party's list as an area of a bar (1bdb:0c00): what a click on a member's row does. LIST_PICK
+ * selects the member; LIST_MOVE moves the selected member down to the row (Alt's Order with a member
+ * being moved, 1bdb:21ce); LIST_END selects it and ends the bar with LIST_PICKED (the treasure's,
+ * 1bdb:0afd and 11f5), for the member selected already too. */
+typedef enum { LIST_NONE, LIST_PICK, LIST_MOVE, LIST_END } list_use;
+enum { LIST_PICKED = 0x200 }; /* a bar's code for a LIST_END pick: past the keys' codes and AREA_MENU's */
+
+static void party_list(cok_adventure *game);
+static int bar_menu_list(cok_adventure *game, const char *prompt, const char *const *items,
+                         size_t count, bool dirs, bool anim, uint16_t timeout, int timed_out,
+                         const rect *areas, const uint8_t *area_cursors, size_t area_count,
+                         int split, bool space, uint8_t scan, list_use list);
 static int bar_menu_areas(cok_adventure *game, const char *prompt, const char *const *items,
                           size_t count, bool dirs, bool anim, uint16_t timeout, int timed_out,
                           const rect *areas, const uint8_t *area_cursors, size_t area_count,
                           int split, bool space, uint8_t scan);
+
+/* A click on row of the party's list (1bdb:0a33; the rows from pixel 32, 8 a member), for a bar's list
+ * use. LIST_MOVE: the selected member moves down, wrapping, until it is at row (7070:18b6). Else the
+ * member of row becomes the selected one. Then the whole list is drawn (0b14: 5e22:023b, each row
+ * cleared first), for the member selected already too. False where the run stopped. */
+static bool list_click(cok_adventure *game, list_use list, size_t row)
+{
+    cok_ecl *vm = &game->vm;
+    if (list == LIST_MOVE) {
+        size_t i = cok_party_index(&game->party, vm->character);
+        if (i == game->party.count) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED,
+                               "moving a character not in the party (1bdb:0a7d)");
+            return false;
+        }
+        for (; i != row; i = cok_party_index(&game->party, vm->character))
+            cok_party_move(&game->party, i, true);
+    } else {
+        vm->character = cok_party_record(&game->party, row);
+    }
+    party_list(game);
+    return true;
+}
 
 static int bar_menu(cok_adventure *game, const char *prompt, const char *const *items,
                     size_t count, bool dirs, bool anim, uint16_t timeout, int timed_out)
 {
     return bar_menu_areas(game, prompt, items, count, dirs, anim, timeout, timed_out, NULL, NULL,
                           0, -1, false, 0);
+}
+
+/* bar_menu with the party's list as an area (list: LIST_PICK, or LIST_MOVE and LIST_END; see list_use). */
+static int bar_menu_party(cok_adventure *game, const char *prompt, const char *const *items,
+                          size_t count, bool dirs, bool anim, list_use list)
+{
+    return bar_menu_list(game, prompt, items, count, dirs, anim, 0, 0, NULL, NULL, 0, -1, false, 0,
+                         list);
 }
 
 /* bar_menu with areas of the screen after its buttons (1bdb:1429's: the
@@ -914,6 +957,19 @@ static int bar_menu_areas(cok_adventure *game, const char *prompt, const char *c
                           size_t count, bool dirs, bool anim, uint16_t timeout, int timed_out,
                           const rect *areas, const uint8_t *area_cursors, size_t area_count,
                           int split, bool space, uint8_t scan)
+{
+    return bar_menu_list(game, prompt, items, count, dirs, anim, timeout, timed_out, areas,
+                         area_cursors, area_count, split, space, scan, LIST_NONE);
+}
+
+/* bar_menu_areas with the party's list as well (list; see list_use). Its rectangle is the rows of the
+ * first nine members from pixel 32 (8 high), the columns 136 to 320, the last area: a button or an
+ * area takes a click first. A click on a row inside it is list_click's; outside it beeps as the other
+ * unused clicks do. With no member the list is no area at all (the party lost, 1bdb:0c00). */
+static int bar_menu_list(cok_adventure *game, const char *prompt, const char *const *items,
+                         size_t count, bool dirs, bool anim, uint16_t timeout, int timed_out,
+                         const rect *areas, const uint8_t *area_cursors, size_t area_count,
+                         int split, bool space, uint8_t scan, list_use list)
 {
     own(game)->bar_key = false; /* 1bdb:08f7: a bar as it is drawn */
     bool from_filter = false;
@@ -953,6 +1009,9 @@ static int bar_menu_areas(cok_adventure *game, const char *prompt, const char *c
     }
     for (size_t i = 0; i < area_count; ++i)
         control_add_cursor(game, areas[i], area_cursors != NULL ? area_cursors[i] : 0);
+    size_t members = game->party.count < 9 ? game->party.count : 9;
+    rect list_area = {32, 136, 32 + 8 * (int)members, 320};
+    if (list != LIST_NONE && members > 0) control_add(game, list_area);
     game->timed = timeout != 0;
     game->timeout = timeout;
     menu_wait_begin(game, anim);
@@ -982,6 +1041,17 @@ static int bar_menu_areas(cok_adventure *game, const char *prompt, const char *c
                     result = AREA_MENU + (int)i;
                     goto done;
                 }
+            if (picked < 0 && list != LIST_NONE && members > 0 && inside(&list_area, in.x, in.y)) {
+                if (!list_click(game, list, (size_t)(in.y - 32) / 8)) {
+                    result = -1;
+                    goto done;
+                }
+                if (list == LIST_END) {
+                    result = LIST_PICKED;
+                    goto done;
+                }
+                continue;
+            }
         } else {
             int k = in.key;
             if (k == KEY_ALT + 'S' || k == KEY_ALT + 'T') {
@@ -2551,7 +2621,7 @@ void queen_member_key(cok_adventure *game, int key)
 int queen_camp_bar_menu(cok_adventure *game, const char *prompt, const char *const *items,
                         size_t count)
 {
-    return bar_menu(game, prompt, items, count, true, true, 0, 0);
+    return bar_menu_party(game, prompt, items, count, true, true, LIST_PICK);
 }
 
 void queen_camp_text(cok_adventure *game, int x, int y, const char *text, unsigned fg)
@@ -2608,7 +2678,8 @@ static bool alt_order(cok_adventure *game)
     for (;;) {
         const char *items[] = {moving ? "Place" : "Select", "Exit"};
         log_menu(game, items, 2);
-        int choice = bar_menu(game, "party order ", items, 2, true, true, 0, 0);
+        int choice = bar_menu_party(game, "party order ", items, 2, true, true,
+                                    moving ? LIST_MOVE : LIST_PICK);
         if (choice < 0) return false;
         log_choice(game, choice);
         if (choice == 0x1b) {
@@ -2771,7 +2842,7 @@ static bool alt(cok_adventure *game)
     const cok_character_layout *L = cok_game_rules(game)->character;
     for (;;) {
         log_menu(game, alt_words, ALT_ITEMS);
-        int choice = bar_menu(game, "", alt_words, ALT_ITEMS, true, true, 0, 0);
+        int choice = bar_menu_party(game, "", alt_words, ALT_ITEMS, true, true, LIST_PICK);
         if (choice < 0) return false;
         if (choice == 0x1b) choice = ALT_EXIT;
         else if (choice >= 0x80) {
@@ -2870,7 +2941,7 @@ static bool encamp_menu(cok_adventure *game, bool *interrupted)
             snprintf(line + m, sizeof line - m, "%s%s", m > 0 ? " " : "", encamp_words[k]);
         }
         cok_adventure_log(game, "menu", line);
-        int choice = bar_menu(game, "", shown, n, true, true, 0, 0);
+        int choice = bar_menu_party(game, "", shown, n, true, true, LIST_PICK);
         if (choice < 0) return false;
         /* A filtered key other than Escape (Up, Down, Home, End, Alt+a letter) picks a member
          * (7070:2e68: 5e22:067c between the member's rows). */
@@ -3170,6 +3241,25 @@ static bool opcode(cok_adventure *game)
     }
     case COK_ECL_DAMAGE: queen_script_damage(game); return true;   /* 6c70:22ac, queen_script.c */
     case COK_ECL_SPELL: queen_script_spell(game); return true;     /* 6c70:260f */
+    case COK_ECL_WHO: {
+        /* WHO (6c70:2fe0): the party's list with Select alone, where Escape takes the member shown and a
+         * click on a row selects it (queen_pick_member); the run's keys out end it. */
+        bool moving = game->moving, failed = false;
+        game->moving = false;
+        vm->missing_character = false;
+        clear_cells(game, 1, 0x11, 0x26, 0x16);
+        const char *prompt = cok_rules_who_prompt(cok_game_rules(game), vm->string[0]);
+        size_t at = vm->character != NULL ? cok_party_index(&game->party, vm->character) : game->party.count;
+        cok_character *to = at < game->party.count ? game->party.members[at] : NULL;
+        cok_character *w = queen_pick_member(game, prompt, to, false, &failed);
+        game->moving = moving;
+        if (failed) return true;
+        vm->character = w != NULL ? w->record : NULL;
+        char name[16] = "";
+        if (w != NULL) cok_field_name(cok_game_rules(game)->character, w->record, name);
+        cok_adventure_log(game, "who", name);
+        return true;
+    }
     case COK_ECL_HORIZONTAL_MENU: horizontal(game, false); return true;
     case COK_ECL_ASK_MENU: horizontal(game, true); return true;
     case COK_ECL_VERTICAL_MENU: vertical(game); return true;
@@ -4964,12 +5054,16 @@ static int camp_menu(cok_adventure *game, const bool on[CAMP_ITEMS])
     cok_ecl *vm = &game->vm;
     controls_clear(game);
     rect rects[CAMP_ITEMS];
+    /* The party's list (1bdb:0c00, from pixel 32, left 8), after the first button: nine members at most. */
+    size_t members = game->party.count < 9 ? game->party.count : 9;
+    rect list_area = {32, 8, 32 + 8 * (int)members, 320};
     char line[512] = "";
     for (size_t i = 0; i < CAMP_ITEMS; ++i) {
         button(game, camp_items[i].row, camp_items[i].col, camp_items[i].text, CAMP_WIDTH,
                on[i] ? 0 : BUTTON_DISABLED);
         rects[i] = button_rect(camp_items[i].row, camp_items[i].col, CAMP_WIDTH);
         control_add(game, rects[i]);
+        if (i == 0 && members > 0) control_add(game, list_area);
         if (on[i]) {
             size_t n = strlen(line);
             snprintf(line + n, sizeof line - n, "%s%s", n > 0 ? " " : "", camp_items[i].text);
@@ -4992,6 +5086,18 @@ static int camp_menu(cok_adventure *game, const bool on[CAMP_ITEMS])
                 log_choice(game, (int)i);
                 return (int)i;
             }
+        }
+        if (in.click && members > 0 && inside(&list_area, in.x, in.y)) {
+            /* A member's row: the one selected is View Character, another is selected as Up
+             * and Down select it (CAMP_SELECTED). */
+            const uint8_t *c = cok_party_record(&game->party, (size_t)(in.y - 32) / 8);
+            controls_clear(game);
+            if (c == vm->character) {
+                log_choice(game, CAMP_VIEW);
+                return CAMP_VIEW;
+            }
+            vm->character = (uint8_t *)c;
+            return CAMP_SELECTED;
         }
         if (!in.click && (in.key == KEY_UP || in.key == KEY_DOWN) && game->party.count > 0) {
             size_t i = cok_party_index(&game->party, vm->character), n = game->party.count;
@@ -5554,8 +5660,8 @@ static int commands(cok_adventure *game)
     int result = -1;
     for (bool done = false; !done;) {
         cok_adventure_log(game, "menu", "Area Cast View Encamp Search Look Inv");
-        int choice = bar_menu_areas(game, "", items, 7, true, false, 0, 0, view_areas,
-                                    view_cursors, area_count, -1, false, 0);
+        int choice = bar_menu_list(game, "", items, 7, true, false, 0, 0, view_areas,
+                                   view_cursors, area_count, -1, false, 0, LIST_PICK);
         if (choice < 0) return -1;
         if (choice >= AREA_MENU) choice = view_codes[choice - AREA_MENU];
         if (choice >= 0x80 || choice == 0x1b) {
@@ -5694,6 +5800,21 @@ static int any_commands(cok_adventure *game)
 int cok_dark_queen_any_commands_for_test(cok_adventure *game)
 {
     return any_commands(game);
+}
+
+/* A bar of items with the party's list as an area (list: a list_use's value), for the tests. */
+int cok_dark_queen_bar_list_for_test(cok_adventure *game, const char *const *items, size_t count, int list)
+{
+    return bar_menu_party(game, "", items, count, true, false, (list_use)list);
+}
+
+/* The camp's menu with its flags (camp_flags, camp_menu), for the tests: the item picked, CAMP_SELECTED or
+ * CAMP_VIEW from the list. */
+int cok_dark_queen_camp_for_test(cok_adventure *game)
+{
+    bool on[CAMP_ITEMS];
+    camp_flags(game, on);
+    return camp_menu(game, on);
 }
 
 /* The adventure's run is left while DS:b7a7 is set (5f07:126c, 12ab, 12bc, 12da, 131d,
@@ -6043,6 +6164,12 @@ int queen_bar_menu(cok_adventure *game, const char *prompt, const char *const *i
                    size_t count, bool dirs)
 {
     return bar_menu(game, prompt, items, count, dirs, false, 0, 0);
+}
+
+int queen_bar_menu_list(cok_adventure *game, const char *prompt, const char *const *items,
+                        size_t count, bool dirs)
+{
+    return bar_menu_party(game, prompt, items, count, dirs, false, LIST_PICK);
 }
 
 int queen_yes_no(cok_adventure *game, const char *prompt)
@@ -7267,8 +7394,8 @@ static bool treasure_take(cok_adventure *game)
     for (;;) {
         /* 0d28: "Money Items Exit"; with the money gone "Items Exit" (DS:7fda), index + 1. */
         log_menu(game, money ? words : words + 1, money ? 3 : 2);
-        int choice = money ? bar_menu(game, "Take:", words, 3, true, true, 0, 0)
-                           : bar_menu(game, "Take:", words + 1, 2, true, true, 0, 0);
+        int choice = money ? bar_menu_party(game, "Take:", words, 3, true, true, LIST_PICK)
+                           : bar_menu_party(game, "Take:", words + 1, 2, true, true, LIST_PICK);
         if (choice < 0) return false;
         if (!money && choice < 2) ++choice;
         bool done = choice == 0x1b || choice == 2; /* 0e0f: Exit and Escape */
@@ -7301,8 +7428,8 @@ static const char *const treasure_words[TM_ITEMS] = {"View", "Take", "Pool", "Sh
  * 849a:145b, its done not looked at), then the menu again with no redraw.
  * Escape is Exit; Up and Down pick a member (member_key, 5e22:067c);
  * End and Home do nothing (75cc:103e); other codes do nothing. DS:c6e4 (the saved item),
- * DS:ae5a (the pool's flag: no reader found) and the party list's mouse area (1bdb:0c00,
- * 0a33, DS:1d0f) are not modelled; with the mouse on a click outside the buttons beeps. The
+ * DS:ae5a (the pool's flag: no reader found) are not modelled. A click on a row of the party's
+ * list (1bdb:0a33, DS:1d0f) selects its member and the menu comes again (LIST_END). The
  * ECL's song call (2023:0006) at the end is not played (as at PROGRAM's songs). False where
  * the run stopped; true when the pool may be freed. */
 static bool treasure_menu(cok_adventure *game)
@@ -7324,8 +7451,9 @@ static bool treasure_menu(cok_adventure *game)
         const char *labels[TM_ITEMS];
         for (size_t i = 0; i < n; ++i) labels[i] = treasure_words[shown[i]];
         log_menu(game, labels, n);
-        int choice = bar_menu(game, "", labels, n, true, true, 0, 0);
+        int choice = bar_menu_party(game, "", labels, n, true, true, LIST_END);
         if (choice < 0) return false;
+        if (choice == LIST_PICKED) continue; /* 1d0f: the bar again, for the member picked */
         int code;
         if (choice == 0x1b) {
             code = TM_EXIT;
@@ -7675,7 +7803,7 @@ void cok_dark_queen_temple(cok_adventure *game)
     memset(game->pool.coins, 0, sizeof game->pool.coins);
     for (;;) {
         log_menu(game, words, 4);
-        int choice = bar_menu(game, "", words, 4, true, false, 0, 0); /* 7825:0b43: anim 0 */
+        int choice = bar_menu_party(game, "", words, 4, true, false, LIST_PICK); /* 7825:0b43: anim 0 */
         if (choice < 0) return;
         int key = -1; /* a key that picks nothing */
         if (choice == 0x1b) {

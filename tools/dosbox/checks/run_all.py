@@ -214,6 +214,8 @@ DQK_SPLIT = {
     "dqk_script": ["all", "each", "made", "road", "spell", "lost", "lost2", "lostroad", "loststep"],
     # part 52b (dqk-52b-menu): Area, Inv, the view of a loaded game's entry, the menu after a lost party (dqk_area.py)
     "dqk_area": ["area", "area2", "hall", "loaded", "off", "battle"],
+    # part 52e (dqk-52e-list): the party's list's clicks in the bars, the camp's, and WHO's Escape and mouse (dqk_list.py)
+    "dqk_list": ["menus", "treasure", "who", "who2", "camp", "alt", "magic", "take", "shop", "temple", "vault"],
     # part 51d (dqk-51d-roster): the treasure's Detect (dqk_treasure's detect), the camp's Icon, an NPC removed and the
     # party emptied in a hall (dqk_roster.py)
     "dqk_roster": ["icon", "npc", "emptied"],
@@ -246,7 +248,7 @@ DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mous
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
-               "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_fallen", "dqk_road", "dqk_script", "dqk_area", "dqk_roster",
+               "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_fallen", "dqk_road", "dqk_script", "dqk_area", "dqk_list", "dqk_roster",
                "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
@@ -324,6 +326,10 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 52b (dqk-52b-menu): not yet measured in a full run (a guess of 1 each)
         "dqk_area-area": 1, "dqk_area-area2": 1, "dqk_area-hall": 1, "dqk_area-loaded": 1,
         "dqk_area-off": 1, "dqk_area-battle": 1,
+        # part 52e (dqk-52e-list): not yet measured in a full run (a guess of 1 each)
+        "dqk_list-menus": 1, "dqk_list-treasure": 1, "dqk_list-who": 1, "dqk_list-who2": 1, "dqk_list-camp": 1,
+        "dqk_list-alt": 1, "dqk_list-magic": 1, "dqk_list-take": 1, "dqk_list-shop": 1, "dqk_list-temple": 1,
+        "dqk_list-vault": 1,
         # part 51d (dqk-51d-roster): not yet measured in a full run (a guess of 1 each)
         "dqk_treasure-detect": 1, "dqk_roster-icon": 1, "dqk_roster-npc": 1, "dqk_roster-emptied": 1,
         # part 51e (dqk-51e-pointer): measured in its run, 0.3 to 0.4 minutes each
@@ -484,6 +490,7 @@ def self_test():
     import dqk_road
     import dqk_script
     import dqk_area
+    import dqk_list
     import dqk_roster
     import dqk_spoils
     import dqk_rest
@@ -493,19 +500,19 @@ def self_test():
     import dqk_fallen
     import dqk_demo
     split_bad = 0
-    for script, flows in (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
+    for script, flows in (split := (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
                           ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS),
                           ("dqk_stock", dqk_stock.FLOWS), ("dqk_vault", dqk_vault.FLOWS),
                           ("dqk_levels", dqk_levels.FLOWS), ("dqk_spoils", dqk_spoils.FLOWS),
                           ("dqk_road", dqk_road.FLOWS), ("dqk_script", dqk_script.FLOWS),
-                          ("dqk_area", dqk_area.FLOWS),
+                          ("dqk_area", dqk_area.FLOWS), ("dqk_list", dqk_list.FLOWS),
                           ("dqk_roster", dqk_roster.FLOWS), ("dqk_fallen", dqk_fallen.FLOWS),
-                          ("dqk_demo", dqk_demo.FLOWS)):
+                          ("dqk_demo", dqk_demo.FLOWS))):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"
             print(f"self-test FAILS: DQK_SPLIT[{script!r}] is not the script's flows: {diff}")
-    print(f"run_all self-test of DQK_SPLIT: {13 - split_bad} of 13 cases right")
+    print(f"run_all self-test of DQK_SPLIT: {len(split) - split_bad} of {len(split)} cases right")
     cases = [
         ("  agrees: x\nVERDICT: AGREES\n", 0, "AGREES", ""),
         ("DIFFERENCE: x\nVERDICT: DIFFERS new (1: x)\n", 1, "DIFFERS new (1: x)", "new"),

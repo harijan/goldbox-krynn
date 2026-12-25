@@ -90,6 +90,10 @@ bool cok_dark_queen_command_cast_for_test(cok_adventure *game);
 /* The adventure's command (6fea:0365's any_commands: the overland's menu in mode 3, 3D's in 4) and the
  * view again (5e22:0000), and the party's mark as the port keeps it (col, row; true where marked). */
 int cok_dark_queen_any_commands_for_test(cok_adventure *game);
+/* A bar of items with the party's list as an area (list: 1 LIST_PICK, 2 LIST_MOVE, 3 LIST_END), and the camp's
+ * menu with its flags (the item picked, or CAMP_SELECTED, CAMP_VIEW's code), for the tests. */
+int cok_dark_queen_bar_list_for_test(cok_adventure *game, const char *const *items, size_t count, int list);
+int cok_dark_queen_camp_for_test(cok_adventure *game);
 void cok_dark_queen_view_for_test(cok_adventure *game);
 bool cok_dark_queen_marked_for_test(cok_adventure *game, int *col, int *row);
 
