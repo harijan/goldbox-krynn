@@ -5917,8 +5917,8 @@ int queen_read_code(cok_adventure *game)
     if (in.click) return 0; /* a click is read and gives no key (timed_wait's rule) */
     if (key == 0) return 0;
     int code = result_code(key);
-    /* 2093:0078's loop (0x114): while a key waits, read it; the last one read is kept. Its
-     * demonstration Escape (DS:ae59, DS:a890) is not ported: unreachable until part 15. */
+    /* 2093:0078's loop (0x114): while a key waits, read it; the last one read is kept. In the
+     * demonstration (DS:ae59) an Escape or '`' halts the run in read_input (DS:a890, part 51f). */
     while (queen_key_waiting(game)) {
         input next;
         int k = read_input(game, &next);
