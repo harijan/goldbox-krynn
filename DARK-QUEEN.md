@@ -814,9 +814,10 @@ From part 33 (spell band d, 2026-11-24):
 
 - **Flesh to Stone never adds 0x41** (`7e76:069f`, part 38; confirmed in
   part 38's scoping: nothing in the shipped data adds 0x41, so 38f ported it
-  with repo tests only, `3043226`, and it is still unreachable); a member who
-  starts a battle as stone hits the placement's body stop `59c7:1c0d`, so a
-  Stone to Flesh flow needs a stone made during the fight.
+  with repo tests only, `3043226`, and it is still unreachable). A member who
+  starts a battle not active is a body now: the placement's stop `59c7:1c0d`
+  is ported (part 52d, `dqk_fallen`), so that stop no longer stands in a
+  Stone to Flesh flow.
 - **Monster Summoning searches around the first list record, not the
   caster**; an off-map neighbour cell hangs the original (cited stop `40aa`).
   A summoned size past the footprints (size 11) is unmeasured.
@@ -897,11 +898,11 @@ From part 35 (the undead, 2026-12-05):
 - 35c: **`0d35`'s other callers**: 0x3c (`0d8c`, need 3) and 0x7d (`210a`, need 2)
   are rows of `COK_FX_QUEEN_NEEDS_BONUS` with their value (part 37a ported them);
   0xc1 (`4223`, part 37g) calls `0d35(0xff)` and then looks up the struck item again.
-- 37g: **The dissolve's freed read** (`78e4:3f30`): after 0xba removes an
-  armour (`177e:13d2`), the original reads the next item from the freed one.
-  The port stops there as undefined. A play-through that meets it should be
-  measured in the original before the stop changes. 0xba's "Disolving" and
-  "Dissolves" texts are taken from the image, as printed.
+- 37g: **The dissolve's freed read** (`78e4:3f30`): settled in part 52d, from the
+  disassembly (read, not measured in DOSBox-X): `177e:13d2` writes 0 in the
+  freed armour's link, so the walk ends there, the damage is 0, and a readied
+  armour after it is not touched (repo tests `test_pudding_dissolve`). 0xba's
+  "Disolving" and "Dissolves" texts are taken from the image, as printed.
 - 37g: **0x61 (TASSLEHOFF, DAWNSHINE) is repo-tested only:** they join the
   party by ADD NPC, which still stops (`dqk 6c70:307b`), so no flow holds it.
 - 37g: **0xcf is not reached at the DISIRs' menu after 12 E:** the original
