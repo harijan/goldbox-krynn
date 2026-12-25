@@ -5236,6 +5236,95 @@ static int bar_thumb(const uint8_t *before)
     return 50;
 }
 
+/* A list's scroll bar with the mouse (21e9:0a0f's zones, the vertical bar): test_list_scroll's list, 24
+ * items in 17 rows, the bar at column 296: its up arrow at rows 40 to 47, the track 50 to 159, the down
+ * arrow 170 to 177, the thumb 8 pixels at 50 + top * 110 / 7. A click on the up arrow is a row up, on the
+ * down arrow a row down, on the track above the thumb two rows up, below it two down, all kept to 0 to 7;
+ * the thumb, the gaps and the pixels beside the bar take nothing. Each click is one key read: the list's
+ * top is kept only within one read (list_select shows the current row again on a new one), so the clicks
+ * are one call's keys, and bar_look checks the thumb after each click, before the next key is read. */
+static const struct { int x, y, thumb; } bar_steps[] = {
+    {299, 172, 65}, /* the down arrow: top 1 */
+    {299, 178, 65}, /* the pixel past it takes nothing */
+    {299, 48, 65},  /* the gap above the track */
+    {299, 43, 50},  /* the up arrow: top 0 */
+    {299, 43, 50},  /* at the top it does nothing */
+    {299, 120, 81}, /* the track below the thumb: top 2 */
+    {299, 60, 50},  /* the track above it: top 0 */
+    {299, 52, 50},  /* the thumb (50 to 57) takes nothing */
+    {299, 165, 50}, /* the gap below it */
+    {299, 169, 50}, /* its last pixel */
+    {295, 172, 50}, /* beside the bar, the arrow's row */
+    {304, 172, 50},
+    {299, 120, 81}, /* top 2 */
+    {299, 120, 112}, /* top 4 */
+    {299, 120, 144}, /* top 6 */
+    {299, 156, 160}, /* top 7: the end (the thumb at 144 is passed by 156, below it) */
+    {299, 172, 160}, /* the down arrow at the end does nothing */
+    {299, 178, 160}, /* the pixel past it */
+    {299, 43, 144},  /* the up arrow from the end: top 6 */
+};
+static size_t bar_clicks;
+static bool bar_failed;
+static uint8_t bar_top[320 * 200];
+
+static void bar_look(void)
+{
+    size_t n = sizeof bar_steps / sizeof bar_steps[0];
+    if (bar_clicks > 0 && bar_thumb(bar_top) != bar_steps[bar_clicks - 1].thumb) {
+        fprintf(stderr, "click %zu at %d,%d: thumb %d, not %d\n", bar_clicks, bar_steps[bar_clicks - 1].x,
+                bar_steps[bar_clicks - 1].y, bar_thumb(bar_top), bar_steps[bar_clicks - 1].thumb);
+        bar_failed = true;
+    }
+    if (bar_clicks < n && script.keys[script.at] == '\x01') {
+        click_x = (int16_t)bar_steps[bar_clicks].x;
+        click_y = (int16_t)bar_steps[bar_clicks].y;
+        ++bar_clicks;
+    }
+}
+
+static void test_list_scroll_mouse(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the lists' scroll bar with the mouse not checked");
+        return;
+    }
+    static const uint8_t bytes[] = {0x39, 0x01, 0x03, 0x05, 0x06, 0x08, 0x09, 0x0a, 0x0b, 0x0c,
+                                    0x0d, 0x0e, 0x0f, 0x10, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+                                    0x1c};
+    static const uint8_t lv[7] = {1, 0, 0, 0, 9, 0, 0};
+    static char keys[sizeof bar_steps / sizeof bar_steps[0] + 1];
+    menu_open();
+    menu_game.vm.mode = 0;
+    spell_stats(9, 9, 0, lv);
+    memset(menu_c->record + 0xce, 0, 0x89);
+    memcpy(menu_c->record + 0xce, bytes, sizeof bytes);
+    CHECK(spell_pick_keys("") == -1);
+    memcpy(bar_top, menu_game.screen.pixels, sizeof bar_top);
+    CHECK(bar_thumb(bar_top) == 50);
+    size_t n = sizeof bar_steps / sizeof bar_steps[0];
+    memset(keys, '\x01', n);
+    keys[n] = '\0';
+    bar_clicks = 0;
+    bar_failed = false;
+    script.look = bar_look;
+    CHECK(spell_pick_keys(keys) == -1);
+    script.look = NULL;
+    CHECK(bar_clicks == n);
+    CHECK(!bar_failed);
+    /* A list too short to scroll has no bar: the list's rows run to the bar's column, so a click there is a
+     * row's (the list is as wide as with a bar), and the screen gets no bar. */
+    menu_close();
+    menu_open();
+    menu_game.vm.mode = 0;
+    spell_list_set();
+    CHECK(spell_pick_keys("") == -1 && bar_ink(40, 175) == 0);
+    click_x = 299;
+    click_y = 172;
+    CHECK(spell_pick_keys("\x01") == -1 && bar_ink(40, 175) == 0);
+    menu_close();
+}
+
 /* A list longer than its rows (1bdb:1f25, 1b05:0055, 0b03, 0ca2): the scroll bar (21e9:082d) beside
  * it, the rows where the keys left them, and a list that comes back at a row kept as it was. The
  * list is test_spell_list_long's: 24 rows in 17, headings at 0, 2 and 16. */
@@ -12839,6 +12928,7 @@ int main(void)
     test_spell_list();
     test_spell_list_long();
     test_list_scroll();
+    test_list_scroll_mouse();
     test_memo_left();
     test_memo_sort();
     test_memo_table();

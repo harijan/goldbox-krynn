@@ -1958,9 +1958,15 @@ static void list_state_key(list_state *l, int key)
  * end the arrow down (ALWAYS 14); on the track the thumb (FRAME 19) at top's part of the rows that
  * can be scrolled off (21e9:0000). Its mouse zones (21e9:0a0f: the arrows a row, the track a page,
  * the thumb dragged) are not ported. */
+/* The track's length in pixels for rows rows (21e9:082d's bar; FRAME 22, 21 or 20 is the track). */
+static int scroll_length(size_t rows)
+{
+    return rows < 7 ? 32 : rows <= 12 ? 52 : 110;
+}
+
 static void scroll_bar(cok_adventure *game, int row, int col, const list_state *l)
 {
-    int length = l->rows < 7 ? 32 : l->rows <= 12 ? 52 : 110;
+    int length = scroll_length(l->rows);
     unsigned track = l->rows < 7 ? 22 : l->rows <= 12 ? 21 : 20;
     const hlib_library *always = lib(game, LIB_ALWAYS);
     draw_frame_record(game, track, row + 10, col, NULL);
@@ -1982,6 +1988,50 @@ static void scroll_bar(cok_adventure *game, int row, int col, const list_state *
  * -1 if the keys ran out. With heading (not NULL) the rows it marks are headings: drawn in
  * light red (0x8c), no one's choice (the keys skip them, a click is none),
  * and a start on one moves to the next row (Cast's spell list, 849a:019c). */
+/* The height of a record of a library (its header's first word, as cok_vga_draw_record draws it), 0
+ * where there is none. */
+static int record_height(cok_adventure *game, unsigned which, unsigned id)
+{
+    const hlib_library *l = lib(game, which);
+    const uint8_t *record;
+    size_t size;
+    if (l == NULL || hlib_record(l, id, &record, &size) != HLIB_OK || size < 2) return 0;
+    return record[0] | record[1] << 8;
+}
+
+/* 21e9:0a0f's mouse for a list's scroll bar (vertical: the bar at col, 8 pixels wide, its track of
+ * length from row + 10, the arrows at row and row + length + 20, the thumb where scroll_bar draws it):
+ * a click on the up arrow moves the top a row up, on the down arrow a row down, on the track above
+ * the thumb two rows up, below it two down (the top kept to 0 to most). A click on the thumb takes
+ * nothing here: the original's drag (21e9:0570) follows the held button, which the front end cannot
+ * hold (see docs/checks.md). True where the click is on the bar. */
+static bool scroll_bar_click(cok_adventure *game, int row, int col, int length, list_state *l,
+                             int x, int y)
+{
+    if (x < col || x >= col + 8) return false;
+    long most = (long)l->count - (long)l->rows;
+    int up = record_height(game, LIB_ALWAYS, 12), down = record_height(game, LIB_ALWAYS, 14);
+    int thumb_h = record_height(game, LIB_FRAME, 19);
+    long delta = 0;
+    long thumb = row + 10 + (long)l->top * length / most;
+    if (y >= row && y < row + up) {
+        delta = -1;
+    } else if (y >= row + length + 20 && y < row + length + 20 + down) {
+        delta = 1;
+    } else if (y >= row + 10 && y < row + 10 + length) {
+        if (y < thumb) delta = -2;
+        else if (y >= thumb + thumb_h) delta = 2;
+        else return true;
+    } else {
+        return false;
+    }
+    long to = (long)l->top + delta;
+    if (to < 0) to = 0;
+    if (to > most) to = most;
+    l->top = (size_t)to;
+    return true;
+}
+
 static int list_menu_rows(cok_adventure *game, const char *prompt, const char *const *bar,
                           size_t bar_count, const char *const *items, const bool *heading,
                           size_t count, size_t *at, int x1, int y1, int y2, int x2)
@@ -2045,6 +2095,9 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
                     result = (int)i;
                     taken = true;
                 }
+            if (!taken && scrolls &&
+                scroll_bar_click(game, 8 * y1, 8 * (x1 + cols), scroll_length(l.rows), &l, in.x, in.y))
+                taken = true;
             if (!taken && inside(&list, in.x, in.y) && count > 0) {
                 size_t item = l.top + (size_t)((in.y - 8 * y1) / 8);
                 if (item >= count) item = count - 1;
