@@ -5,6 +5,8 @@
 #include "queen.h"
 #include "queen_shop.h"
 #include "queen_vault.h"
+#include "queen_view.h"
+#include "effect.h"
 
 #include "camp.h"
 #include "shop.h"
@@ -4540,6 +4542,285 @@ static void test_dark_queen_temple_no_animation(void)
     dq_frames = NULL;
 }
 
+/* View's Lay, Cure and the former paladin (part 51c: 86b8:314e, 31af, 3200, 3319, 177e:21bd). */
+
+/* 177e:21bd: a former paladin is human (+0x58 6) with a level (the first class slot of +0xa5-+0xaa that
+ * is not 0, else +0xab) above +0x92. */
+static void test_lay_former_paladin(void)
+{
+    uint8_t c[0x100];
+    memset(c, 0, sizeof c);
+    c[0x58] = 6;
+    c[0xa5 + 2] = 5;
+    c[0x92] = 4;
+    CHECK(queen_former_paladin(c));
+    c[0x92] = 5;
+    CHECK(!queen_former_paladin(c));
+    c[0x92] = 6;
+    CHECK(!queen_former_paladin(c));
+    memset(c, 0, sizeof c);
+    c[0x58] = 6;
+    c[0xab] = 7;
+    c[0x92] = 4;
+    CHECK(queen_former_paladin(c));
+    c[0x58] = 5;
+    CHECK(!queen_former_paladin(c));
+}
+
+/* A party of one (or of the given members): a paladin of 11 with 2 cures left and 50 steel, holding a sword
+ * (Items on View's bar). The member is the one viewed. */
+static cok_character *lay_alone(cok_adventure *dqk, uint8_t status)
+{
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    while (dqk->party.count > 0) cok_party_remove(&dqk->party, 0);
+    cok_character *m = dq_member(dqk, status, 1);
+    m->record[0x5a] = 3;
+    m->record[0xa8] = 11;
+    m->record[0x88] = 2;
+    cok_field_set16_at(L, m->record, COK_FIELD_COINS, 4, 50);
+    uint8_t item[COK_ITEM_SIZE];
+    dq_item_hex(item, dq_sword_hex);
+    dq_hold(m, item);
+    dqk->vm.character = m->record;
+    return m;
+}
+
+/* The View menu's line for the member (Escape leaves it), as logged. */
+static void lay_view(cok_adventure *dqk, cok_character *m, const char *keys)
+{
+    dqk->vm.mode = 4;
+    dqk->vm.character = m->record;
+    dq_keys(keys);
+    dq_quiet.log[0] = '\0';
+}
+
+/* Lay on hands, and the cures (86b8:3200, 3319): the words on View's bar, the heals, the effects, the
+ * picker's first member and the keys running out. */
+static void test_lay_view(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's Lay and Cure not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+
+    /* The bar's words: a paladin with cures left has Lay and Cure; a former paladin (human, a level
+     * 5 over +0x92 4, +0xaf 9) has them too; status 1, an 0x8c, no cures left, mode 10 and mode 5 do not. */
+    cok_character *m = lay_alone(&dqk, 0);
+    lay_view(&dqk, m, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay Cure Exit") != NULL);
+    m->record[0x88] = 0;
+    lay_view(&dqk, m, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay Exit") != NULL);
+    m->record[0x88] = 2;
+    m->record[0x5a] = 0;
+    m->record[0x58] = 6;
+    m->record[0xa5 + 2] = 5;
+    m->record[0x92] = 4;
+    m->record[0xaf] = 9;
+    lay_view(&dqk, m, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay Cure Exit") != NULL);
+    m->record[0x58] = 0;
+    m->record[0x5a] = 3;
+    m->record[0xaf] = 0;
+    CHECK(queen_add_raw(&dqk, m, 0x8c, 1440, 0, false));
+    lay_view(&dqk, m, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay") == NULL && strstr(dq_quiet.log, "Cure Exit") != NULL);
+    cok_effects_remove(&dqk.effects, m, NULL, 0x8c);
+    cok_character *s1 = lay_alone(&dqk, 1);
+    lay_view(&dqk, s1, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay") == NULL && strstr(dq_quiet.log, "Cure") == NULL);
+    cok_character *v = lay_alone(&dqk, 0);
+    lay_view(&dqk, v, "\x1b");
+    dqk.vm.mode = 10;
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay") == NULL);
+    dqk.vm.mode = 5;
+    lay_view(&dqk, v, "\x1b");
+    dqk.vm.mode = 5;
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay") == NULL);
+    dqk.vm.mode = 4;
+
+    /* Lay at 30 of 61 with +0xa8 11: 2 times 11 more, 52, "feels better", and 0x8c (1440 minutes, value 0,
+     * flag 0) on the paladin. */
+    cok_character *p = lay_alone(&dqk, 0);
+    cok_field_set8(L, p->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, p->record, COK_FIELD_HIT_POINTS, 30);
+    lay_view(&dqk, p, "lse");
+    CHECK(queen_view_member(&dqk) && dq_quiet.at == 3);
+    CHECK(cok_field_u8(L, p->record, COK_FIELD_HIT_POINTS) == 52);
+    CHECK(strstr(dq_quiet.log, "feels better") != NULL);
+    cok_effect *e = cok_character_find_effect(p, 0x8c);
+    CHECK(e != NULL && e->duration == 1440 && e->value == 0 && !e->on_remove);
+
+    /* At the most: "feels better", nothing gained, 0x8c still added. */
+    cok_field_set8(L, p->record, COK_FIELD_HIT_POINTS, 61);
+    cok_effects_remove(&dqk.effects, p, NULL, 0x8c);
+    lay_view(&dqk, p, "lse");
+    CHECK(queen_view_member(&dqk) && cok_field_u8(L, p->record, COK_FIELD_HIT_POINTS) == 61);
+    CHECK(strstr(dq_quiet.log, "feels better") != NULL && cok_character_find_effect(p, 0x8c) != NULL);
+
+    /* The picker starts on the first member whoever is viewed: the first (30 of 61) is healed, the paladin
+     * viewed (10 of 61) is not, and gets 0x8c. */
+    cok_character *first = lay_alone(&dqk, 0);
+    cok_field_set8(L, first->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, first->record, COK_FIELD_HIT_POINTS, 30);
+    cok_character *viewed = dq_member(&dqk, 0, 1);
+    viewed->record[0x5a] = 3;
+    viewed->record[0xa8] = 11;
+    viewed->record[0x88] = 2;
+    cok_field_set8(L, viewed->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, viewed->record, COK_FIELD_HIT_POINTS, 10);
+    lay_view(&dqk, viewed, "lse");
+    CHECK(queen_view_member(&dqk));
+    CHECK(cok_field_u8(L, first->record, COK_FIELD_HIT_POINTS) == 52);
+    CHECK(cok_field_u8(L, viewed->record, COK_FIELD_HIT_POINTS) == 10);
+    CHECK(cok_character_find_effect(viewed, 0x8c) != NULL);
+    CHECK(cok_character_find_effect(first, 0x8c) == NULL);
+
+    /* A dead member (status 6, first): "is unaffected", and 0x8c still added on the paladin. With 0xb9 held
+     * (the heal guard): "feels better" and 0xb9 gone. */
+    while (dqk.party.count > 0) cok_party_remove(&dqk.party, 0);
+    cok_character *dead = dq_member(&dqk, 6, 1);
+    cok_character *paladin = dq_member(&dqk, 0, 1);
+    paladin->record[0x5a] = 3;
+    paladin->record[0x88] = 2;
+    lay_view(&dqk, paladin, "lse");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "is unaffected") != NULL);
+    CHECK(cok_character_find_effect(paladin, 0x8c) != NULL);
+    CHECK(queen_add_raw(&dqk, dead, 0xb9, 10, 255, false));
+    cok_effects_remove(&dqk.effects, paladin, NULL, 0x8c);
+    lay_view(&dqk, paladin, "lse");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "feels better") != NULL);
+    CHECK(cok_character_find_effect(dead, 0xb9) == NULL);
+
+    /* A former paladin gains 0 (its +0xa8 is 0) and "feels better". */
+    cok_character *former = lay_alone(&dqk, 0);
+    former->record[0x5a] = 0;
+    former->record[0xa8] = 0;
+    former->record[0x58] = 6;
+    former->record[0xa5 + 2] = 5;
+    former->record[0x92] = 4;
+    former->record[0xaf] = 9;
+    cok_field_set8(L, former->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, former->record, COK_FIELD_HIT_POINTS, 30);
+    lay_view(&dqk, former, "lse");
+    CHECK(queen_view_member(&dqk) && cok_field_u8(L, former->record, COK_FIELD_HIT_POINTS) == 30);
+    CHECK(strstr(dq_quiet.log, "feels better") != NULL && cok_character_find_effect(former, 0x8c) != NULL);
+
+    /* Escape at the picker: no 0x8c, no heal, and no draw (the seed kept). */
+    cok_character *esc = lay_alone(&dqk, 0);
+    cok_field_set8(L, esc->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, esc->record, COK_FIELD_HIT_POINTS, 30);
+    uint32_t seed = dqk.vm.seed;
+    lay_view(&dqk, esc, "l\x1b" "e");
+    CHECK(queen_view_member(&dqk) && dq_quiet.at == 3);
+    CHECK(cok_field_u8(L, esc->record, COK_FIELD_HIT_POINTS) == 30 && cok_character_find_effect(esc, 0x8c) == NULL);
+    CHECK(dqk.vm.seed == seed);
+
+    /* Cure: No changes nothing; Yes takes +0x88 from 2 to 1 and gives 0x6e (10080 minutes, value 0, flag 1)
+     * and the paladin's name on the bar; with 0x6e held there is still one. The keys running out at the
+     * picker or at the question end it with nothing changed. */
+    cok_character *c = lay_alone(&dqk, 0);
+    char name[17];
+    cok_field_name(L, c->record, name);
+    char said[64];
+    snprintf(said, sizeof said, "%s cures the healthy", name);
+    lay_view(&dqk, c, "csne");
+    CHECK(queen_view_member(&dqk) && c->record[0x88] == 2 && cok_character_find_effect(c, 0x6e) == NULL);
+    CHECK(strstr(dq_quiet.log, "is not diseased") != NULL && strstr(dq_quiet.log, "cures the healthy") == NULL);
+    lay_view(&dqk, c, "csye");
+    CHECK(queen_view_member(&dqk) && c->record[0x88] == 1);
+    cok_effect *cure = cok_character_find_effect(c, 0x6e);
+    CHECK(cure != NULL && cure->duration == 10080 && cure->value == 0 && cure->on_remove);
+    CHECK(strstr(dq_quiet.log, said) != NULL);
+    lay_view(&dqk, c, "csye");
+    CHECK(queen_view_member(&dqk) && c->record[0x88] == 0);
+    int held = 0;
+    for (cok_effect *f = c->effects; f != NULL; f = f->next) held += f->id == 0x6e;
+    CHECK(held == 1);
+    /* The keys run out at Lay's picker (nothing healed, no 0x8c), and at Cure's question (+0x88 kept). */
+    cok_character *k = lay_alone(&dqk, 0);
+    cok_field_set8(L, k->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, k->record, COK_FIELD_HIT_POINTS, 30);
+    lay_view(&dqk, k, "l");
+    CHECK(!queen_view_member(&dqk) && cok_field_u8(L, k->record, COK_FIELD_HIT_POINTS) == 30);
+    CHECK(cok_character_find_effect(k, 0x8c) == NULL);
+    lay_view(&dqk, k, "cs");
+    CHECK(!queen_view_member(&dqk) && k->record[0x88] == 2 && cok_character_find_effect(k, 0x6e) == NULL);
+    dqk.vm.mode = 4;
+}
+
+/* The temple's View ends on a filtered key (7825:0bb5, DS:c2f5): Escape at Items, Trade's picker, Lay's
+ * picker and Drop's coins ends View and the temple's menu is the temple's (the Repair count: its menu drawn
+ * again); a pad key at View's bar is not filtered (its bar's flags are 0), so View keeps waiting; the
+ * adventure's View (mode 4) comes back to the sheet after Items' Escape. */
+static void test_lay_temple_view(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's temple View ends not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    lay_alone(&dqk, 0);
+    /* v i Escape: Items ends with the temple's View, the temple's menu again, then Exit. */
+    dq_keys("vi\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4 && dq_count(dq_quiet.log, "Repair") == 2);
+    CHECK(dq_count(dq_quiet.log, "Lay") == 1);
+
+    /* v i e e e: Items' Exit gives View's menu again (Lay twice), then View's Exit, the temple's Exit. */
+    lay_alone(&dqk, 0);
+    dq_keys("vieee");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 5 && dq_count(dq_quiet.log, "Lay") == 2);
+    CHECK(dq_count(dq_quiet.log, "Repair") == 2);
+
+    /* v, a pad key (Down: 0 then P) at View's bar is not a filtered key: nothing happens, then Exit, the temple's Exit. */
+    lay_alone(&dqk, 0);
+    dq_keys("v\x01Pee");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 5 && dq_count(dq_quiet.log, "Repair") == 2);
+
+    /* v t Escape: Trade's picker ends View; the temple's Exit after it. */
+    lay_alone(&dqk, 0);
+    dq_keys("vt\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4 && dq_count(dq_quiet.log, "Repair") == 2);
+
+    /* v l Escape: Lay's picker ends View: no 0x8c. */
+    cok_character *l = lay_alone(&dqk, 0);
+    dq_keys("vl\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4 && dq_count(dq_quiet.log, "Repair") == 2);
+    CHECK(cok_character_find_effect(l, 0x8c) == NULL);
+
+    /* v d Escape: the coins' list's Escape ends View. */
+    lay_alone(&dqk, 0);
+    dq_keys("vd\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4 && dq_count(dq_quiet.log, "Repair") == 2);
+
+    /* The adventure's View (mode 4): Items' Escape is the sheet again, View's menu (Lay twice), then Exit. */
+    lay_alone(&dqk, 0);
+    lay_view(&dqk, dqk.party.members[0], "i\x1b" "e");
+    CHECK(queen_view_member(&dqk) && dq_quiet.at == 3 && dq_count(dq_quiet.log, "Lay") == 2);
+}
+
 #undef DQK_PICTURE
 #undef DQK_SETUP
 #undef DQK_APPROACH
@@ -5088,6 +5369,9 @@ int main(void)
     test_dark_queen_picture_frame_kept();
     test_dark_queen_temple_member_keys();
     test_dark_queen_temple_no_animation();
+    test_lay_former_paladin();
+    test_lay_view();
+    test_lay_temple_view();
     test_dark_queen_treasure_items();
     test_dark_queen_random_scroll();
     test_dark_queen_heal();
