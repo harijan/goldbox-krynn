@@ -566,10 +566,9 @@ ROARK's gem sold by Escape and WALKER's jewel kept and lost (no items), Exit's q
 Long Sword for 3, 10 Arrows worthless, 10 Arrows +2 for 7500 with the pool's share, the readied sword's "Must be unreadied", the
 marked scroll's question with No and then Yes, the potion, the arrow "is worthless", CINDER's full sheet: 7500 and 125 to the pool),
 and `identify` pays 20 steel (TIMASALIN's 15: "Not Enough Money"), clears the unknown bits (a potion of Speed; again nothing new),
-refuses BALTHIR's 3 steel and pays from the pool. `appraise` and `identify` agree at every step. `sell` differs at one step, the
-sheet after CINDER's last item goes: her steel and her encumbrance read -2536 in the original (63000, a signed word) and 63000 in
-the port (`dark_queen.c`'s `sheet_coins_box` and the encumbrance line print the word unsigned); 116 pixels, the only difference of
-the flows run (the run's `--only` list fails on it). `dqk_shops.py` (flows `temple`, `wounded` and
+refuses BALTHIR's 3 steel and pays from the pool. The steps stop at the offers and questions too, so their texts are compared.
+Numbers from 32768 up are signed words: BALTHIR's 40000 gems in Appraise (-25536), CINDER's 63000 steel and her encumbrance on the
+sheet and in Drop's list of coins (-2536). `dqk_shops.py` (flows `temple`, `wounded` and
 `stoned`, about a minute each; in `make dqk-checks`) runs the temple: a test block (`tools/dqkecl.py`) runs LOAD FILES 2 1 (the jumper's, as
 `dqk_ecl_text.py`'s start), sets var 0x14 and calls COMBAT with no monsters, from a saved game (the
 original's entry as `dqk_fight.py`'s). `temple` is saved game A: the menu, View's sheet, the menu

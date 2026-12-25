@@ -524,7 +524,7 @@ disassembly and 33 DOSBox-X runs of the original.
 | Sub-part, branch | Routines and stops | Size | Flow's fixture |
 | --- | --- | --- | --- |
 | 40a `dqk-40a-shop`: STOCK, the shop and Buy (done 2026-12-25: repo tests pass; `dqk_stock`'s `buy`, `wide` and `scrolls` agree; `dqk_shops`, `dqk_treasure`'s `takeitems`, `takeboth`, `items` and `pool`, `dqk_items`, `dqk_ecl_items` and `dqk_view_mouse` agree) | stops `6c70:335e`, `771f:03b4` (a member with no items takes a counted item) and mode 1 of `177e:1ad1`, all three ported; `771f:06f4 0490 0005 03ce` | 2.6 KB, about 370 lines, `queen_shop.c` | a new `dqk_stock`: `buy` (stock 1), `wide` (stock 9, twice the price), `scrolls` (stock 7, then the temple) |
-| 41a `dqk-41a-sell`: Appraise, Sell and Id (done 2026-12-25: repo tests pass; `dqk_stock`'s `appraise` and `identify` agree; `sell` differs at one sheet step, the sheet's signed steel, see the open findings) | stops `771f:0be4`, `771f:0e61`, `74b9:097c` (all three ported), `74b9:007a` as `sell_give` | 3.2 KB, about 300 lines, `queen_shop.c` and `queen_view.c` | `dqk_stock`: `appraise`, `sell`, `identify` (saves with the members' items and coins replaced) |
+| 41a `dqk-41a-sell`: Appraise, Sell and Id (done 2026-12-25: repo tests pass; `dqk_stock`'s `appraise`, `sell` and `identify` agree) | stops `771f:0be4`, `771f:0e61`, `74b9:097c` (all three ported), `74b9:007a` as `sell_give` | 3.2 KB, about 300 lines, `queen_shop.c` and `queen_view.c` | `dqk_stock`: `appraise`, `sell`, `identify` (saves with the members' items and coins replaced) |
 
 41a stands on 40a: its flows go through the shop.
 
@@ -564,11 +564,9 @@ The user chose on 2026-10-26:
 
 From part 41a (dqk-41a-sell, 2026-12-25):
 
-- **The sheet prints steel and encumbrance unsigned** (`dark_queen.c`: `sheet_coins_box`'s coins and the sheet's "Encumbrance" line, both `%u`). The original prints a word from 32768 up as negative: CINDER's 63000 steel and weight read -2536 on the sheet (`dqk_stock`'s `sell` step after her last item is sold, the screen compared). The port shows 63000. The fix is two formats (signed) in the sheet, a part outside 41a's files; until then `sell` differs at that step.
+- **PRINT and PRINTCLEAR of a number are signed in the original** (`6c70:1d18` calls `2093:01c3`, which is "%d" of a word, as the sheet's coins are); the port prints a number from 32768 up unsigned (`dark_queen.c`, `COK_ECL_PRINT`). From the code; whether a script of the game prints such a number was not looked for.
 - **The picture over the sheet** (measured with a picture of 128, the only one of more than one frame: the debug room's shop): after Sell's and Id's questions the original draws it over the sheet; the port does not. No flow checks it.
-- **After No in Sell's or Id's question the original redraws only the cursor's row**; the port redraws the list. Known; the flows' steps after No agree on the screen.
-- **The Items heading (`86b8:16a5`)**: the original's tail draws the heading again when the member's item count changed or Id identified an item, after any choice (Drop, Halve and Join too, by the disassembly). The port does it for Sell and Id only; the others are not checked.
-- **Test gap:** no repo test tells "I can't tell anything new" from "It looks like some sort of" (both leave the member the same; a mutant `& 7` as `& 0xf8` survives). The text is drawn and cleared before any key is read, so no flow sees it either.
+- **Id of a scroll bundle (0x49)**: "Fool! You must remove them from the bundle first!" stays on rows 21 and 22 in the original, which then draws only the cursor's row; the port draws the whole list, rows 5 to 21, and clears the text's first line. From the code. No other text of Sell or Id is left there, so nothing else shows.
 
 From part 40a (dqk-40a-shop, 2026-12-25):
 
