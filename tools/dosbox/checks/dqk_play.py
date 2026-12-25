@@ -153,7 +153,7 @@ def differing(o, p):
     return out
 
 
-def look(box, want, seconds=90, still=3.0):
+def look(box, want, seconds=600, still=3.0):
     """The original at a wait where the port has the state WANT: read until everything is as the port's, and still is
     after a spell of the game's time, so that no key is typed into what the game still draws. Where it stays another
     way, screen and all, for STILL seconds of the game's time twice (or never comes to rest), what differs. Returns
@@ -371,9 +371,10 @@ VIEWS = {
 }
 
 
-def view_save(block, geo, walls, square):
+def view_save(block, geo, walls, square, members=None):
     """The saved game moved into a block in 3D, as the block's own save would have it."""
-    data = bytearray(dqk_levels.rebuild({0x16: block, 0x13: geo, 0xC6: geo, 0x22: 1, 0x24: 1, 0x15: block}, {}))
+    data = bytearray(dqk_levels.rebuild({0x16: block, 0x13: geo, 0xC6: geo, 0x22: 1, 0x24: 1, 0x15: block},
+                                         members or {}))
     data[0x400:0x40D] = bytes([*square, 0, 0, 4, 0, 4, 0, walls, 0, walls, 0])
     return bytes(data)
 
@@ -385,6 +386,24 @@ def views(v, work, name):
              {**shipped(), "SAVGAMA.QSV": view_save(block, geo, walls, square)})
 
 
+# The story's last part from the Abyss on (blocks 66, 67 and 65): into the throne's chamber, round TAKHISIS to the
+# portal, its fog, the stone thrown at her bell (it hits), the run to the portal, no fireball, the ghouls, the jump;
+# the Tower of Flame, its tripod climbed and the egg touched.
+ENDING = (
+    r"PLTAB\P\^\r\r\r\r\r" r"CL\r\r\rCW\r\r\r\r\r\r\r" r"TS\r\r\r\r\r\rR" r"\r\r\r\r\r\r\r\r\r\r\r\r\rN"
+    r"W\r\r\r\r\r\r\r\r\r\r\rJ\r\r\r\r\r\r\r\r" r"\rY\rYS\r\rY\r\r\r\r\r\r\r\r"
+    # the five heads and their dragon: a sheet, then all on Quick with magic. The party holds for 16 rounds and is lost;
+    # a saved game loaded, begun and a sheet looked at
+    r"V\e\@m\@q\rLTAVE")
+
+
+def ending(v, work, name):
+    """ENDING, from a saved game before the chamber's door, the members with 255 hit points each so that the last
+    battle has more than two rounds."""
+    healthy = {k: {0x89: 255, 0x198: 255} for k in range(6)}
+    play(v, work, name, ENDING, {**shipped(), "SAVGAMA.QSV": view_save(66, 66, 5, (27, 5, 0), healthy)})
+
+
 # {name: the flow}
 FLOWS = {
     "newgame": one(NEWGAME, SEED, shipped),
@@ -392,6 +411,7 @@ FLOWS = {
     "overland": one(OVERLAND, 121, road),
     "saves": saves,
     "views": views,
+    "ending": ending,
 }
 
 

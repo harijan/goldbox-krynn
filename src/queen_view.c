@@ -174,7 +174,8 @@ cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_c
 }
 
 /* queen_which_member with the bar's Exit (exit_item) or without it: "Select" alone, and Escape takes the
- * member shown (WHO's, measured). A click on a member's row makes it the current one in both. */
+ * member shown (WHO's, measured). A click on a member's row makes it the current one in both. WHO gives the
+ * selected member itself as the pointer (6c70:304d: &DS:ad67), so there it moves with the list. */
 cok_character *queen_pick_member(cok_adventure *game, const char *prompt, cok_character *to,
                                   bool exit_item, bool *failed)
 {
@@ -186,6 +187,7 @@ cok_character *queen_pick_member(cok_adventure *game, const char *prompt, cok_ch
     char line[64];
     snprintf(line, sizeof line, "%s ", prompt);
     for (;;) {
+        if (!exit_item) vm->character = party->members[at]->record;
         queen_party_list(game, party->members[at]->record);
         cok_adventure_log(game, "menu", exit_item ? "Select Exit" : "Select");
         /* Each member's row of the list is a mouse area (1bdb:0c00, mode 7:
@@ -202,7 +204,6 @@ cok_character *queen_pick_member(cok_adventure *game, const char *prompt, cok_ch
         }
         if (choice < 0) {
             *failed = true;
-            (void)vm;
             return NULL;
         }
         if (choice == 0) return party->members[at];

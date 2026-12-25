@@ -622,6 +622,8 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; 
 
 Closed without code: the party's list takes no click in YES NO (`1bdb:0424`), View, Speed, Rest, Appraise (`74b9:0b2b`) and on the overland, as in the original. The stops that stay are listed in `scope.md`; what part 53 runs is in `53-gate.md`.
 
+Part 53c `dqk-53c-play` (2026-12-25): long plays beside the original from main's menu, compared at every key (`dqk_play`'s six flows: a new party to its first battle, that battle won and the way on, the overland, saves exchanged, five blocks' views, the ending's battle). Two differences after a lost battle, mended (`DS:ae65` at `5045:0781`; the frame's colours after `64b2:0500`).
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,

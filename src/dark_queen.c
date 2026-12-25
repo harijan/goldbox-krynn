@@ -914,6 +914,7 @@ typedef enum { LIST_NONE, LIST_PICK, LIST_MOVE, LIST_END } list_use;
 enum { LIST_PICKED = 0x200 }; /* a bar's code for a LIST_END pick: past the keys' codes and AREA_MENU's */
 
 static void party_list(cok_adventure *game);
+static void member_key(cok_adventure *game, int key);
 static int bar_menu_list(cok_adventure *game, const char *prompt, const char *const *items,
                          size_t count, bool dirs, bool anim, uint16_t timeout, int timed_out,
                          const rect *areas, const uint8_t *area_cursors, size_t area_count,
@@ -1877,9 +1878,10 @@ static void animate(cok_adventure *game)
 /* HORIZONTAL MENU and ASK MENU (6c70:1ff7 with 0 or 1, 6c70:0e3f): the
  * items (6c70:0d51's forms) on the bar, read with the extended keys'
  * filter, the small picture animating where one is shown (DS:ae64);
- * Escape and the filter's other keys ask again (its escape argument 0;
- * Up and Down would change the selected member: no party yet); the index
- * stored, the bar drawn again. */
+ * Escape and the filter's other keys ask again (its escape argument 0),
+ * Up, Down, Home and End first picking a member of the party's list where
+ * it is drawn: not on the overland, and variable 0x22 at 1 (0ec8-0f06,
+ * 5e22:067c); the index stored, the bar drawn again. */
 static void horizontal(cok_adventure *game, bool ask)
 {
     cok_ecl *vm = &game->vm;
@@ -1899,6 +1901,8 @@ static void horizontal(cok_adventure *game, bool ask)
     do {
         choice = bar_menu(game, "", items, count, true, game->picture_shown, 0, 0);
         if (choice < 0) return;
+        if ((size_t)choice >= count && vm->mode != 3 && cok_ecl_load_var(vm, 0x22) == 1)
+            member_key(game, choice);
     } while ((size_t)choice >= count);
     log_choice(game, choice);
     cok_ecl_store_as(vm, &vm->header[0], (uint16_t)choice);
