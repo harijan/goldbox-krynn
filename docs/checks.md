@@ -594,8 +594,8 @@ camp's own Load, `5f07:11f3`, is not run: eclplay stops at a load asked there). 
 `dqk_stock`'s steps are, and the vault's files byte for byte. `dqk_stock.py`'s `drop` (stock 2, factor 8,
 the save `buy`) is View's Drop of 300 steel into the pool, then the question and No.
 
-`dqk_shops.py` (flows `temple`, `wounded`, `stoned`, `cures`, `cures2`, `cures3` and `repair`, about a
-minute each; in `make dqk-checks`) runs the temple: a test block (`tools/dqkecl.py`) runs LOAD FILES 2 1 (the jumper's, as
+`dqk_shops.py` (flows `temple`, `wounded`, `stoned`, `cures`, `cures2`, `cures3`, `repair` and
+`repair2`, about a minute each; in `make dqk-checks`) runs the temple: a test block (`tools/dqkecl.py`) runs LOAD FILES 2 1 (the jumper's, as
 `dqk_ecl_text.py`'s start), sets var 0x14 and calls COMBAT with no monsters, from a saved game (the
 original's entry as `dqk_fight.py`'s). `temple` is saved game A: the menu, View's sheet, the menu
 after it, Heal's list (`h`), its Stone to Flesh question (Down nine times and Enter, then No), the
@@ -603,10 +603,12 @@ list after No, the menu after Heal (Escape), Down and Up at the menu (the select
 member 1, then member 0, `5e22:067c`) and Exit. `wounded` is a copy of saved game A with
 Roland at 100 of 134 hit points (`+0x198`): Heal's list, the menu after it, Exit. `stoned` is a copy
 with Roland's status `+0x64` 7: Heal, Stone to Flesh by keys (Down nine, Enter: no question; cured
-to status 0, active, 1 hit point), the list again, the menu, Exit. `cures`, `cures2`, `cures3` and
-`repair` (part 51b) are saved games of their own (`CURE_FIXTURES`: the members' hit points, status,
+to status 0, active, 1 hit point), the list again, the menu, Exit. `cures`, `cures2`, `cures3`,
+`repair` and `repair2` (part 51b) are saved games of their own (`CURE_FIXTURES`: the members' hit points, status,
 effects and drains) that type each of the ten cures, Stone to Flesh and Repair, with the question
-answered No and Yes and the Up and Down wraps; each step's RandSeed is the measured one (`CURE_STEPS`,
+answered No and Yes and the Up and Down wraps (`repair2`: Repair of the dead, the gone and the stoned
+with the poison, which its cure makes whole, an elf too, and of an animated member, who stays
+animated until Raise Dead); each step's RandSeed is the measured one (`CURE_STEPS`,
 the draws of each text's animation included). Each step is compared in RGB (the mouse's shield masked,
 the pointer's wider arrow at Exit), the 1 KB of variables (at the menu steps but var 0x14, which
 eclplay's run has returned from by then), the party's records, RandSeed (the original's against the

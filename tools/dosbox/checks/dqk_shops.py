@@ -25,8 +25,9 @@ masked), RandSeed, and the selected member's name; at the last step the effect c
 - `stoned` (saved game A with Roland stoned, status +0x64 7): Heal, Stone to Flesh by keys (Down
   9 times, Enter: no question, the member cured: status 0, active, 1 hit point), the list again,
   Escape and Exit.
-- `cures`, `cures2`, `cures3` (the temple's ten cures, part 51b: queen_temple.c) and `repair`
-  (the temple's Repair, 7825:08fa): each from its own saved game (CURE_FIXTURES: saved game A
+- `cures`, `cures2`, `cures3` (the temple's ten cures, part 51b: queen_temple.c), `repair` and
+  `repair2` (the temple's Repair, 7825:08fa; `repair2` its order: the dead, the gone and the stoned
+  with the poison, and an animated member, whom Raise Dead then raises): each from its own saved game (CURE_FIXTURES: saved game A
   with the members' hit points, status, effects and drains set, nothing inserted into a record but
   its effect chains), with the draws of each step (its RandSeed after the step, CURE_STEPS).
 
@@ -171,7 +172,7 @@ CURE_STEPS = {
         ("Heal's list for WALKER", "h", None, 5),
         ("Up, Up: Stone to Flesh, WALKER no longer stone", U + U + E, None, 5),
         ("Escape: the temple's menu", ESC, None, 5),
-        ("Repair: nothing to do", "r", None, 5),
+        ("Repair: nothing said (hit points to the most, CINDER dying no more)", "r", None, 5),
         ("Exit", "e", None, 5),
     ],
     "repair": [
@@ -180,8 +181,22 @@ CURE_STEPS = {
         ("Repair again: nothing", "r", None, 0),
         ("Exit", "e", None, 0),
     ],
+    "repair2": [
+        ("the temple's menu (the entry)", "", "00003039", 0),
+        ("Repair: ROLAND resurrected, the poisoned ones cured whole", "r", "6e21bac8", 0),
+        ("Repair again: nothing", "r", None, 0),
+        ("Down: TIMASALIN selected", D, None, 1),
+        ("Down: CINDER selected", D, None, 2),
+        ("Down: BALTHIR selected", D, None, 3),
+        ("Down: ROARK selected", D, None, 4),
+        ("Heal's list for ROARK, animated", "h", None, 4),
+        ("Raise Dead: ROARK raised", D * 7 + E, "423741e6", 4),
+        ("Escape: the temple's menu", ESC, None, 4),
+        ("Exit", "e", None, 4),
+    ],
 }
-CURE_FIXTURE = {"cures": "temple", "cures2": "temple", "cures3": "temple2", "repair": "repair"}
+CURE_FIXTURE = {"cures": "temple", "cures2": "temple", "cures3": "temple2", "repair": "repair",
+                "repair2": "repair2"}
 
 
 def temple_block():
@@ -280,6 +295,12 @@ CURE_FIXTURES = {
                {1: [(0x5f, 0, 255, 0), (0x21, 100, 255, 0), (0x44, 100, 255, 0), (0x22, 100, 255, 0),
                     (0x2c, 100, 255, 0)],
                 2: [(0x5f, 0, 255, 0)] + POISON}),
+    # 0 ROLAND dead; 1 TIMASALIN an elf dead and poisoned; 2 CINDER dead and poisoned; 3 BALTHIR gone (8) and
+    # poisoned; 4 ROARK animated (1); 5 WALKER stoned and poisoned
+    "repair2": ({0x12: 4}, {0: {0x64: 6, _HP: 0, 0x18b: 0}, 1: {0x64: 6, _HP: 0, 0x18b: 0},
+                            2: {0x64: 6, _HP: 0, 0x18b: 0}, 3: {0x64: 8, _HP: 0, 0x18b: 0},
+                            4: {0x64: 1, _HP: 0, 0x18b: 0}, 5: {0x64: 7, _HP: 0, 0x18b: 0}},
+                {i: [(0x5f, 0, 255, 0)] + POISON for i in (1, 2, 3, 5)}),
 }
 
 
@@ -461,9 +482,9 @@ def run_flow(v, work, patched, flow, spec, verbose):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
-    parser.add_argument("--flows", default="temple,wounded,stoned,cures,cures2,cures3,repair",
-                        help="which flows: temple, wounded, stoned, cures, cures2, cures3, repair "
-                             "(comma-separated)")
+    parser.add_argument("--flows", default="temple,wounded,stoned,cures,cures2,cures3,repair,repair2",
+                        help="which flows: temple, wounded, stoned, cures, cures2, cures3, repair, "
+                             "repair2 (comma-separated)")
     parser.add_argument("--verbose", "-v", action="store_true")
     opts = parser.parse_args()
     dqk_lib.need_assets()
