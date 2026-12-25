@@ -160,11 +160,12 @@ class DarkQueenTests(unittest.TestCase):
         self.assertIn("print: This is recorded as journal entry 54.", lines)
 
     def test_unported(self):
-        # Opcodes that need characters stop the run, citing the handler.
+        # ADD NPC is carried out (part 52c): block 7 goes on past it to its
+        # battle, and the keys run out there.
         result = self.play("--set", "22=1", ASSETS, 7)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, "not yet ported: The Dark Queen of Krynn's opcode 0x36, "
-                         "ADD NPC (dqk 6c70:307b)\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines()[-1], "(out of keys in block 7 at 8501)")
 
     def test_characters(self):
         # --character adds .QCH characters (dqk 604b:05fd): block 5's patrol
@@ -337,14 +338,15 @@ class DarkQueenTests(unittest.TestCase):
         self.assertIn("message: No characters to delete.", result.stdout)
 
     def test_demonstration(self):
-        # Demo (or the menu's 70 seconds with no key) runs block 7 to its
-        # ADD NPC; Escape typed in it ends it, back to the menu.
+        # Demo (or the menu's 70 seconds with no key) runs block 7 past its
+        # ADD NPC (part 52c) to the battle's turn tail, not yet ported (51f
+        # changes this stop); Escape typed in it ends it, back to the menu.
         for keys in (r"\k\eD", r"\k\e\t"):
             result = self.play("--start-menu", "--keys", keys, ASSETS)
             self.assertEqual(result.returncode, 1)
             self.assertIn("music: 36", result.stdout.splitlines())
-            self.assertEqual(result.stderr, "not yet ported: The Dark Queen of Krynn's opcode "
-                             "0x36, ADD NPC (dqk 6c70:307b)\n")
+            self.assertEqual(result.stderr, "not yet ported: The Dark Queen of Krynn's a turn's "
+                             "tail (dqk 5045:06cf-070e (the demonstration's key test))\n")
         result = self.play("--start-menu", "--keys", r"\k\eD\k\eQ", ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),

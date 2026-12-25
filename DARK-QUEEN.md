@@ -202,7 +202,7 @@ of the missing ids. 71 of those are carried by the 83 monsters a script loads.
 0x6c and 0xca are carried only by monsters that no script loads (73
 SALAMANDER, 84 BALDRIC). 0x61 is carried by 115 TASSLEHOFF and 119 DAWNSHINE,
 whom no LOAD MONSTER loads: they join the party by ADD NPC (five and one in
-ECL.GLB), which still stops in the port (`dqk 6c70:307b`). The other 56 ids are
+ECL.GLB), which the port runs since part 52c. The other 56 ids are
 added during play, by spells, attacks, items or other effects.
 
 | Part | Holders | Ids | Routines, bytes |
@@ -616,7 +616,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; 
 | --- | --- | --- |
 | 52a `dqk-52a-overland` | The overland: its commands and mouse (`6fea:0605`), when its picture is drawn (`5e22:0000`), Encamp there (`5f07:01ae`), the mark after a fight (`7065:0011`). Golden gate | done 2026-12-25: `dqk_road`'s five flows agree with the original; golden gate clean |
 | 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | done (2026-12-25, branch `dqk-52b-menu`): tests `test_menu52_*`, `dqk_area` (`area`, `area2`, `hall`, `loaded`, `off`, `battle`) |
-| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | to do |
+| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | done (2026-12-25, branch `dqk-52c-script`): tests `test_script_*`; `dqk_script`'s nine flows agree with the original, `lost` and `lost2` (after 52b's merge) too |
 | 52d `dqk-52d-fallen` | A battle with a fallen member (`59c7:1c0d`), magic resistance before the first spell (`177e:1900`), the armour a BLACK PUDDING dissolves (`78e4:3f30`). Golden gate | done 2026-12-25: `dqk_fallen`'s `bodies` agrees with the original; the body table and the spell being cast cleared at each battle's setup; golden gate clean |
 | 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | to do |
 
@@ -918,7 +918,8 @@ From part 35 (the undead, 2026-12-05):
   armour after it is not touched (repo tests `test_pudding_dissolve`). 0xba's
   "Disolving" and "Dissolves" texts are taken from the image, as printed.
 - 37g: **0x61 (TASSLEHOFF, DAWNSHINE) is repo-tested only:** they join the
-  party by ADD NPC, which still stops (`dqk 6c70:307b`), so no flow holds it.
+  party by ADD NPC (part 52c: the shared `add_npc`); `dqk_script`'s spell flow asks for 115
+  (TASSLEHOFF) with the party full, so no flow holds it.
 - 37g: **0xcf is not reached at the DISIRs' menu after 12 E:** the original
   has nobody crippled there: the DISIRs' four swings by then all miss
   BALTHIR (eclplay's log), so 0xce (events 2 and 3, on a hit) never runs and

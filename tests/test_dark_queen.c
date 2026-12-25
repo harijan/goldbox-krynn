@@ -2096,7 +2096,7 @@ typedef struct {
     char messages[256]; /* the messages logged, each ended with ';' */
     char codes[64];     /* the codes logged ("code: 0x87" lines), each ended with ';' */
     char rows[1024];    /* the list's rows logged ("item", "heading"), each ended with ';' (all nine levels: 40 rows) */
-    char prints[128];   /* the texts said (the "print" lines), each ended with ';' */
+    char prints[512];   /* the texts said (the "print" lines), each ended with ';' */
     char sounds[64];    /* the sounds (the "sound" lines), each ended with ';' */
     bool pending;       /* a key waits while keys are left (the computer's keys' test only) */
     bool once;          /* a key read clears pending: the next waits only once the test sets it */
@@ -11244,6 +11244,458 @@ static void test_overland_program9(void)
     menu_close();
 }
 
+/* Part 52c: the script's DAMAGE, SPELL and ADD NPC (queen_script.c, the shared add_npc) on the menu's party: count
+ * copies of CINDER, each active with hit points hp of 60 most, the first selected, variable 0x20 the count. The seeds
+ * are k * 0x9e3779b1 (the first die of d10 from them is small, so the draws vary): script_seed(7) gives 7 from
+ * d10, with one of CINDER's saves failed and four made. */
+static uint32_t script_seed(uint32_t k)
+{
+    return k * 0x9e3779b1u;
+}
+
+static void script_party(unsigned hp, size_t count)
+{
+    menu_open();
+    while (menu_game.party.count < count) fix_second();
+    for (size_t i = 0; i < menu_game.party.count; ++i) fix_member(menu_game.party.members[i], hp, 60);
+    menu_game.vm.character = menu_game.party.members[0]->record;
+    menu_game.vm.cursor = (cok_text_cursor){1, 0x11};
+    menu_game.vm.abort = menu_game.vm.halt = false;
+    queen_set_lost(&menu_game, false);
+    cok_ecl_store(&menu_game.vm, 0x20, (uint16_t)count);
+    script.prints[0] = '\0';
+    script.all[0] = '\0';
+}
+
+static unsigned script_hp(size_t i)
+{
+    return cok_field_u8(R->character, menu_game.party.members[i]->record, COK_FIELD_HIT_POINTS);
+}
+
+/* Hit points lost by each member of a party of six from 60. */
+static void script_lost(unsigned lost[6])
+{
+    for (size_t i = 0; i < 6; ++i) lost[i] = 60 - script_hp(i);
+}
+
+/* Enough Returns for the continue prompts of a run that hurts a party of six. */
+static const char script_returns[] = "\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r";
+
+/* Runs the ECL code of size bytes from COK_ECL_BASE with the keys given (EXIT ends it). */
+static cok_ecl_status script_run(const uint8_t *code, size_t size, const char *keys)
+{
+    cok_ecl *vm = &menu_game.vm;
+    memset(vm->code, 0, sizeof vm->code);
+    memcpy(vm->code, code, size);
+    script.keys = keys;
+    script.at = 0;
+    cok_ecl_status status = cok_ecl_run(vm, COK_ECL_BASE);
+    script.keys = "";
+    return status;
+}
+
+/* DAMAGE with its five operands as immediates (type 0, a byte each), the keys given. */
+static void script_damage_keys(const char *keys, uint8_t flags, uint8_t dice, uint8_t sides, uint8_t plus,
+                               uint8_t op5)
+{
+    const uint8_t code[] = {0x2e, 0, flags, 0, dice, 0, sides, 0, plus, 0, op5, 0x00};
+    script_run(code, sizeof code, keys);
+}
+
+static void script_damage(uint8_t flags, uint8_t dice, uint8_t sides, uint8_t plus, uint8_t op5)
+{
+    script_damage_keys(script_returns, flags, dice, sides, plus, op5);
+}
+
+/* The draw of one die of sides from seed, as the script takes it (148f:1968 with count 1). */
+static unsigned script_draw(uint32_t *seed, unsigned sides)
+{
+    return cok_tp_random(seed, (uint16_t)sides) + 1;
+}
+
+/* The save a member makes of type and bonus on the menu's game, in its state now (queen_save). */
+static bool script_made(cok_character *m, uint8_t type, uint8_t bonus)
+{
+    bool made = false;
+    CHECK(queen_save(&menu_game, m, type, bonus, &made));
+    return made;
+}
+
+static void test_script_damage_all(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's DAMAGE to all not checked");
+        return;
+    }
+    /* 0xe0: every member, no save and no target draw: one die of 10 to all six. */
+    uint32_t seed = script_seed(7), s = seed;
+    unsigned amount = script_draw(&s, 10);
+    script_party(60, 6);
+    menu_game.vm.seed = seed;
+    script_damage(0xe0, 1, 10, 0, 0);
+    unsigned lost[6];
+    script_lost(lost);
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == amount);
+    CHECK(menu_game.vm.seed == s);
+    /* 0xc0: a save each; a failed one takes half (7 gives 3), a made one nothing. Seed 7's saves: members 1 and 4
+     * fail. */
+    script_party(60, 6);
+    menu_game.vm.seed = seed;
+    script_damage(0xc0, 1, 10, 0, 0);
+    script_lost(lost);
+    static const unsigned half[6] = {0, 3, 0, 0, 3, 0};
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == half[i]);
+    /* 0xd0: the made save takes all (7), the failed one half (3). */
+    script_party(60, 6);
+    menu_game.vm.seed = seed;
+    script_damage(0xd0, 1, 10, 0, 0);
+    script_lost(lost);
+    static const unsigned all[6] = {7, 3, 7, 7, 3, 7};
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == all[i]);
+}
+
+/* A save of the selected member: the first draw is the amount, the second the member the d(6) would pick (unused where
+ * 0x80 of op5 selects the member), then the save of type op5 & 7 - 1 for op5 0x80 with type 1 and up, else the type,
+ * with bonus; the halves of the script's form (6c70:23d4-2460). */
+static void test_script_damage_selected(void)
+{
+    /* The saving throws (+0x8b) by type: type 1, op5 0x82's, is hard and its neighbours easy. */
+    static const uint8_t throws[5] = {2, 18, 2, 18, 2};
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's DAMAGE to the selected member not checked");
+        return;
+    }
+    static const struct {
+        uint8_t flags, op5;
+    } cases[] = {{0x80, 0x80}, {0x80, 0x82}, {0x90, 0x82}, {0x8f, 0x82}};
+    unsigned seen[4][2] = {{0}}; /* the failed and the made saves of each case, over the seeds */
+    for (size_t n = 0; n < 4 * 80; ++n) {
+        size_t c = n % 4;
+        const uint32_t seed = script_seed((uint32_t)(7 + n / 4));
+        uint8_t flags = cases[c].flags, op5 = cases[c].op5;
+        uint8_t bonus = flags & 15, type = op5 & 7;
+        bool always = flags & 0x10;
+        /* The expected loss from a replay on a fresh party: the draws (amount, the unused target) and then the save. */
+        script_party(60, 6);
+        cok_character *sel = menu_game.party.members[2];
+        memcpy(sel->record + 0x8b, throws, sizeof throws);
+        menu_game.vm.character = sel->record;
+        menu_game.vm.seed = seed;
+        uint32_t s = seed;
+        unsigned amount = script_draw(&s, 10);
+        (void)script_draw(&s, 6);
+        unsigned expect = 0;
+        if ((op5 & 0x80) && type == 0) {
+            expect = amount;
+        } else {
+            menu_game.vm.seed = s;
+            bool made = script_made(sel, (uint8_t)(type - 1), bonus);
+            expect = !made ? amount : always ? amount >> 1 : 0;
+            ++seen[c][made];
+        }
+        script_party(60, 6);
+        menu_game.vm.character = menu_game.party.members[2]->record;
+        memcpy(menu_game.vm.character + 0x8b, throws, sizeof throws);
+        menu_game.vm.seed = seed;
+        script_damage(flags, 1, 10, 0, op5);
+        unsigned lost[6];
+        script_lost(lost);
+        for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == (i == 2 ? expect : 0));
+        CHECK(menu_game.vm.character == menu_game.party.members[2]->record);
+    }
+    for (size_t c = 1; c < 4; ++c) CHECK(seen[c][0] != 0 && seen[c][1] != 0);
+}
+
+static void test_script_damage_random(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's DAMAGE to a random member not checked");
+        return;
+    }
+    unsigned seen[2][2] = {{0}}; /* without and with 0x10: the failed and the made saves, over the seeds */
+    for (uint32_t n = 0; n < 2 * 24; ++n) {
+        const uint32_t seed = script_seed(7 + n / 2);
+        const uint8_t flags = n % 2 != 0 ? 0x90 : 0x80;
+        uint32_t s = seed;
+        unsigned amount = script_draw(&s, 10);
+        unsigned target = script_draw(&s, 6);
+        script_party(60, 6);
+        cok_character *m = menu_game.party.members[target - 1];
+        menu_game.vm.seed = s;
+        bool made = script_made(m, 0, flags & 15);
+        unsigned expect = !made ? amount >> 1 : flags & 0x10 ? amount : 0;
+        ++seen[n % 2][made];
+        script_party(60, 6);
+        menu_game.vm.seed = seed;
+        script_damage(flags, 1, 10, 0, 0);
+        unsigned lost[6];
+        script_lost(lost);
+        for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == (i == target - 1 ? expect : 0));
+    }
+    for (size_t c = 0; c < 2; ++c) CHECK(seen[c][0] != 0 && seen[c][1] != 0);
+}
+
+static void test_script_damage_blows(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's DAMAGE blows not checked");
+        return;
+    }
+    const uint32_t seed = script_seed(7);
+    /* op1 0: no blow; the dice and the unused target are drawn, and the run goes on to the continue prompt. */
+    script_party(60, 6);
+    menu_game.vm.seed = seed;
+    uint32_t s = seed;
+    (void)script_draw(&s, 10);
+    (void)script_draw(&s, 6);
+    script_damage(0x00, 1, 10, 0, 0);
+    CHECK(menu_game.vm.seed == s);
+    unsigned lost[6];
+    script_lost(lost);
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == 0);
+    /* op1 6 with a to-hit bonus of 30: the dice, the unused target, then for each blow the target, the attack and, on
+     * a hit, the damage, the dice again after each. The hits come from a replay on a fresh party; the first seed (from
+     * 7 on) whose six blows hit twice or more is used, so that a later blow's dice count. */
+    unsigned found = 0;
+    for (uint32_t k = 7; k < 80 && found == 0; ++k) {
+        uint32_t start = script_seed(k);
+        script_party(60, 6);
+        menu_game.vm.seed = start;
+        unsigned expect[6] = {0}, hits = 0;
+        s = start;
+        unsigned amount = script_draw(&s, 10);
+        (void)script_draw(&s, 6);
+        menu_game.vm.seed = s;
+        for (unsigned blow = 0; blow < 6; ++blow) {
+            cok_character *m = menu_game.party.members[script_draw(&menu_game.vm.seed, 6) - 1];
+            bool hit = false;
+            CHECK(cok_effects_attack(&menu_game.effects, m, 30, &hit));
+            if (hit) {
+                expect[cok_party_index(&menu_game.party, m->record)] += amount;
+                ++hits;
+            }
+            amount = script_draw(&menu_game.vm.seed, 10);
+        }
+        if (hits < 2) continue;
+        s = menu_game.vm.seed; /* the dice after the last blow too */
+        found = (unsigned)k;
+        script_party(60, 6);
+        menu_game.vm.seed = start;
+        script_damage(0x06, 1, 10, 0, 30);
+        unsigned got[6];
+        script_lost(got);
+        for (size_t i = 0; i < 6; ++i) CHECK(got[i] == expect[i]);
+        CHECK(menu_game.vm.seed == s);
+    }
+    CHECK(found != 0);
+}
+
+/* How many times needle occurs in text. */
+static size_t count_of(const char *text, const char *needle)
+{
+    size_t n = 0, len = strlen(needle);
+    for (const char *p = strstr(text, needle); p != NULL; p = strstr(p + len, needle)) ++n;
+    return n;
+}
+
+static void test_script_hurt(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's hurt not checked");
+        return;
+    }
+    /* Hit points 20 and 30 damage: "is hit FOR 30"; 31: "dies." Name cut at 15 (its 16th byte is no character). */
+    script_party(20, 6);
+    cok_character *m = menu_game.party.members[0];
+    memcpy(m->record + 0x68, "ABCDEFGHIJKLMNOP", 16);
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(strstr(script.prints, "  ABCDEFGHIJKLMNO is hit FOR 30 points of Damage.;") != NULL);
+    CHECK(strstr(script.prints, "ABCDEFGHIJKLMNOP") == NULL);
+    CHECK(script_hp(0) == 0 && script_hp(1) == 0);
+    script_party(20, 6);
+    script_damage(0xe0, 0, 0, 31, 0);
+    CHECK(strstr(script.prints, "  'CINDER' dies. ") != NULL);
+    CHECK(script_hp(0) == 0);
+    /* The amount is a word, compared and printed signed ("%d", 1df9:0057), and the damage takes it unsigned: from 0x8000
+     * up the text is "is hit FOR -n", and the member dies (254 dice of 255 reach it from about half the seeds). */
+    uint32_t big = 1, after;
+    unsigned sum;
+    do {
+        after = script_seed(++big);
+        sum = 0;
+        for (unsigned i = 0; i < 254; ++i) sum += script_draw(&after, 255);
+    } while (sum < 0x8000 && big < 200);
+    CHECK(sum >= 0x8000);
+    script_party(60, 1);
+    menu_game.vm.seed = script_seed(big);
+    script_damage(0xe0, 254, 255, 0, 0);
+    char negative[64];
+    snprintf(negative, sizeof negative, "'CINDER' is hit FOR %d points of Damage.;", (int)sum - 0x10000);
+    CHECK(strstr(script.prints, negative) != NULL);
+    CHECK(script_hp(0) == 0 && queen_lost(&menu_game));
+    /* An inactive member: no text and no change; status 5 becomes 4. */
+    script_party(60, 6);
+    cok_field_set8(R->character, menu_game.party.members[1]->record, COK_FIELD_ACTIVE, 0);
+    cok_field_set8(R->character, menu_game.party.members[0]->record, COK_FIELD_STATUS, 5);
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(strstr(script.prints, "'CINDER' is hit FOR 30") != NULL);
+    CHECK(script_hp(1) == 60 && script_hp(2) == 30);
+    CHECK(cok_field_s8(R->character, menu_game.party.members[0]->record, COK_FIELD_STATUS) == 4);
+    /* The continue prompt is logged ("~Press button or enter to continue"): the tail's only at row 0x16 (the hurt's
+     * window is not cleared there), and the hurt's before its window at row 0x17 too (the window cleared from 0x11). */
+    script_party(60, 6);
+    menu_game.vm.cursor = (cok_text_cursor){1, 0x16};
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(count_of(script.all, "~Press") == 1);
+    script_party(60, 6);
+    menu_game.vm.cursor = (cok_text_cursor){1, 0x17};
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(count_of(script.all, "~Press") == 2 && strncmp(script.all, "~Press", 6) == 0);
+}
+
+static void test_script_lost(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's lost party not checked");
+        return;
+    }
+    /* All six dead: the three lines, DS:b7a7 set (queen_lost) and the run halted, the selection as it was. */
+    script_party(2, 6);
+    cok_character *sel = menu_game.party.members[3];
+    menu_game.vm.character = sel->record;
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(strstr(script.prints, "The Dark Queen sneers with pleasure;") != NULL);
+    CHECK(strstr(script.prints, "at your meaningless demise.;") != NULL);
+    CHECK(strstr(script.prints, "Nothing can stop her now... NOTHING!;") != NULL);
+    CHECK(queen_lost(&menu_game) && menu_game.vm.halt);
+    CHECK(menu_game.vm.character == sel->record);
+    /* One left standing: none of it, DS:b7a7 cleared. */
+    script_party(2, 6);
+    menu_game.vm.halt = false;
+    cok_field_set8(R->character, menu_game.party.members[3]->record, COK_FIELD_HIT_POINTS, 60);
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(strstr(script.prints, "sneers") == NULL);
+    CHECK(!queen_lost(&menu_game) && !menu_game.vm.halt);
+    /* Lost in a GOSUB: neither its SAVE after the DAMAGE nor the script's after the GOSUB is run (5f07:0fc4). */
+    script_party(2, 6);
+    const uint16_t sub = COK_ECL_BASE + 11;
+    const uint8_t code[] = {0x02, 2, (uint8_t)(sub & 0xff), (uint8_t)(sub >> 8), 0x09, 0, 9, 1, 0x00, 0x01, 0x00,
+                            0x2e, 0, 0xe0, 0, 0, 0, 0, 0, 30, 0, 0, 0x09, 0, 9, 1, 0x01, 0x01, 0x13};
+    cok_ecl_store(&menu_game.vm, 0x100, 5);
+    cok_ecl_store(&menu_game.vm, 0x101, 5);
+    CHECK(script_run(code, sizeof code, script_returns) == COK_ECL_OK && queen_lost(&menu_game));
+    CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == 5 && cok_ecl_load_var(&menu_game.vm, 0x101) == 5);
+    script_party(60, 6);
+    CHECK(script_run(code, sizeof code, script_returns) == COK_ECL_OK && !queen_lost(&menu_game));
+    CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == 9 && cok_ecl_load_var(&menu_game.vm, 0x101) == 9);
+}
+
+static void test_script_keys_out(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's keys out not checked");
+        return;
+    }
+    /* The hurt's prompt with no key: the run ends, no text, no damage. */
+    script_party(60, 6);
+    menu_game.vm.cursor = (cok_text_cursor){1, 0x17};
+    script_damage_keys("", 0xe0, 0, 0, 30, 0);
+    CHECK(menu_game.vm.abort && script.prints[0] == '\0');
+    unsigned lost[6];
+    script_lost(lost);
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == 0);
+    /* The lost party's last prompt with no key: one member, whose hurt needs no key; the three lines wait for none,
+     * and the run ends at the continue prompt, no crash. */
+    script_party(2, 1);
+    script_damage_keys("", 0xe0, 0, 0, 30, 0);
+    CHECK(menu_game.vm.abort && queen_lost(&menu_game) && script.prints[0] != '\0');
+}
+
+static void test_script_spell(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's SPELL not checked");
+        return;
+    }
+    /* SPELL with op1 the wanted byte, its index stored in var 0x100 and its position in var 0x101. */
+    static const struct {
+        unsigned wanted;
+        size_t holder, at;
+        uint8_t value;
+        unsigned index, position;
+    } cases[] = {
+        {0x21, 0, 0, 0x21, 0, 0},   /* index 0 of member 0 */
+        {0x77, 0, 0x88, 0x77, 0x88, 0}, /* index 0x88 */
+        {0x55, 0, 0x89, 0x55, 0xff, 5}, /* past 0x88 (at +0x157): not found, the last member's position */
+        {0x99, 1, 5, 0x99, 5, 1},   /* a marked byte, found by its value */
+        {0x19, 1, 5, 0x99, 0xff, 5}, /* and 0x19 is not 0x99 */
+        {0x21, 1, 2, 0x21, 2, 1},   /* the first holder is member 1 (member 0 has none) */
+        {0x30, 2, 7, 0x30, 7, 2},   /* two holders (2 and 4): the first */
+    };
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; ++c) {
+        script_party(60, 6);
+        menu_game.party.members[cases[c].holder]->record[0xce + cases[c].at] = cases[c].value;
+        if (c == 6) menu_game.party.members[4]->record[0xce + 1] = 0x30;
+        uint8_t code[] = {0x3b, 0, (uint8_t)cases[c].wanted, 1, 0x00, 0x01, 1, 0x01, 0x01, 0x00};
+        CHECK(script_run(code, sizeof code, "") == COK_ECL_OK);
+        CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == cases[c].index);
+        CHECK(cok_ecl_load_var(&menu_game.vm, 0x101) == cases[c].position);
+    }
+}
+
+static void test_script_spell_inactive(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's SPELL inactive holder not checked");
+        return;
+    }
+    /* An inactive holder is passed over, its position counted: member 0 (inactive) holds 0x21, member 1 holds it at 2. */
+    script_party(60, 6);
+    cok_field_set8(R->character, menu_game.party.members[0]->record, COK_FIELD_ACTIVE, 0);
+    menu_game.party.members[0]->record[0xce] = 0x21;
+    menu_game.party.members[1]->record[0xce + 2] = 0x21;
+    uint8_t code[] = {0x3b, 0, 0x21, 1, 0x00, 0x01, 1, 0x01, 0x01, 0x00};
+    CHECK(script_run(code, sizeof code, "") == COK_ECL_OK);
+    CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == 2 && cok_ecl_load_var(&menu_game.vm, 0x101) == 1);
+    /* Not found: 0xff and the last member's position (5). */
+    script_party(60, 6);
+    uint8_t none[] = {0x3b, 0, 0x55, 1, 0x00, 0x01, 1, 0x01, 0x01, 0x00};
+    CHECK(script_run(none, sizeof none, "") == COK_ECL_OK);
+    CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == 0xff && cok_ecl_load_var(&menu_game.vm, 0x101) == 5);
+}
+
+/* ADD NPC (the shared add_npc): 112 with 100 joins slot 6 (+0xbd 112, +0xc5 6, +0x9b 0xb2: half of it, with 0x80),
+ * 113 with 100 slot 7 (0xb2 too); with 8 in the party 114 is not added, but +0x9b is written all the same, to the
+ * selected member (6c70:30c4): 113's becomes 0xaa with 85. */
+static void test_script_add_npc(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's ADD NPC not checked");
+        return;
+    }
+    script_party(60, 6);
+    uint8_t add112[] = {0x36, 0, 112, 0, 100, 0x00};
+    CHECK(script_run(add112, sizeof add112, "") == COK_ECL_OK);
+    CHECK(menu_game.party.count == 7);
+    const uint8_t *n = menu_game.party.members[6]->record;
+    CHECK(n[0xbd] == 112 && n[0xc5] == 6 && n[0x9b] == 0xb2);
+    uint8_t add113[] = {0x36, 0, 113, 0, 100, 0x00};
+    CHECK(script_run(add113, sizeof add113, "") == COK_ECL_OK);
+    CHECK(menu_game.party.count == 8);
+    n = menu_game.party.members[7]->record;
+    CHECK(n[0xbd] == 113 && n[0xc5] == 7 && n[0x9b] == 0xb2);
+    uint8_t add114[] = {0x36, 0, 114, 0, 85, 0x00};
+    CHECK(script_run(add114, sizeof add114, "") == COK_ECL_OK);
+    CHECK(menu_game.party.count == 8 && menu_game.party.members[7]->record == n && n[0xbd] == 113 && n[0x9b] == 0xaa);
+    /* An id missing from MONCHA (140): the shared add_npc's join stops the run with the missing record (the
+     * original's NPC 140 is C as far as read: see part 52's scope), the party unchanged. */
+    script_party(60, 6);
+    uint8_t add140[] = {0x36, 0, 140, 0, 100, 0x00};
+    CHECK(script_run(add140, sizeof add140, "") != COK_ECL_OK);
+    CHECK(menu_game.party.count == 6 && menu_game.vm.abort);
+    CHECK(strstr(menu_game.error, "has no record 140") != NULL);
+}
+
 /* ---- Part 52b: the adventure's menu (Area, Inv, the view of a loaded game, the menu after a lost party),
  * and PRINT of a number. The menu is mode 4's command (any_commands). ---- */
 
@@ -11700,6 +12152,16 @@ int main(void)
     test_overland_redraw();
     test_overland_picture();
     test_overland_program9();
+    test_script_damage_all();
+    test_script_damage_selected();
+    test_script_damage_random();
+    test_script_damage_blows();
+    test_script_hurt();
+    test_script_lost();
+    test_script_keys_out();
+    test_script_spell();
+    test_script_spell_inactive();
+    test_script_add_npc();
     /* Part 52b. */
     test_menu52_area();
     test_menu52_inv();

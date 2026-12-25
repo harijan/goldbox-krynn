@@ -470,4 +470,18 @@ bool queen_clouds_age(cok_adventure *game, bool dispelled);
  * the run stopped. */
 bool queen_acid_pool(cok_adventure *game, cok_character *c, int x, int y);
 
+/* part 52c, the script's DAMAGE (6c70:22ac-260e, queen_script.c: the dice, the saves, the blows and the lost party's
+ * tail) and SPELL (6c70:260f-2718: the memorized spell's place in the party). Each returns with the run stopped where
+ * the keys ran out or an effect failed, the variables set otherwise. */
+void queen_script_damage(cok_adventure *game);
+void queen_script_spell(cok_adventure *game);
+
+/* part 52c, dark_queen.c's exports for them: the continue prompt (1bdb:0511, the bar's Return: false where the keys ran
+ * out), the party's list drawn again after a member is hurt (1a62:09a1 on the window's rows 1-10 unless mode 3, then
+ * 5e22:023b), and DS:b7a7 (6c70:2536), set while no member is left and the run is halted with it. */
+bool queen_continue(cok_adventure *game);
+void queen_party_redraw(cok_adventure *game);
+void queen_set_lost(cok_adventure *game, bool lost);
+bool queen_lost(cok_adventure *game);
+
 #endif
