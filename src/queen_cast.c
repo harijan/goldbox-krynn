@@ -168,8 +168,10 @@ static bool moon_level(cok_adventure *game, const uint8_t *r, uint8_t *level)
     return true;
 }
 
-bool queen_caster_level(cok_adventure *game, const uint8_t *r, uint8_t spell, bool capped,
-                        uint8_t *level)
+/* 177e:1900 with the stop left to the caller: *unset is set where the kind is above 4 and no item
+ * gives 6 (the switch's default, which leaves [bp-2] unset), and then *level is not set. */
+static bool caster_level(cok_adventure *game, const uint8_t *r, uint8_t spell, bool capped,
+                         uint8_t *level, bool *unset)
 {
     const cok_character_layout *L = cok_game_rules(game)->character;
     unsigned kind = queen_spell_word(game, spell, SPELL_KIND);
@@ -208,11 +210,24 @@ bool queen_caster_level(cok_adventure *game, const uint8_t *r, uint8_t spell, bo
     }
     /* With an item (rolls.item, DS:b7fc) the level is 6 unless the kind is 4. */
     if (item && kind != 4) lv = 6;
-    else if (above_four)
-        return undefined(game, "a spell kind above 4 leaves 177e:1900's level unset (dqk 177e:1900's "
-                               "[bp-2])");
+    else if (above_four) {
+        *unset = true;
+        return true;
+    }
+    *unset = false;
     if (capped && (int8_t)lv > 0x1f) lv = 0x1f;
     *level = lv;
+    return true;
+}
+
+bool queen_caster_level(cok_adventure *game, const uint8_t *r, uint8_t spell, bool capped,
+                        uint8_t *level)
+{
+    bool unset;
+    if (!caster_level(game, r, spell, capped, level, &unset)) return false;
+    if (unset)
+        return undefined(game, "a spell kind above 4 leaves 177e:1900's level unset (dqk 177e:1900's "
+                               "[bp-2])");
     return true;
 }
 
@@ -226,6 +241,20 @@ static bool level_of(cok_adventure *game, uint8_t spell, bool capped, uint8_t *l
 bool queen_spell_level(cok_adventure *game, uint8_t spell, bool capped, uint8_t *level)
 {
     return level_of(game, spell, capped, level);
+}
+
+bool queen_resist_level(cok_adventure *game, uint8_t spell, uint8_t *level)
+{
+    uint8_t *caster = caster_of(game);
+    if (caster == NULL) return false;
+    bool unset;
+    if (!caster_level(game, caster, spell, false, level, &unset)) return false;
+    /* An effect from no spell (DS:b2ea is 0 from each battle's setup, 59c7:1ef9, and after each cast,
+     * 849a:1851) has a kind above 4, whose level 177e:1900 leaves unset. The original returns a stale
+     * byte there (11 samples: 44 seven times, 176 twice, 47 and 139). 44 is the value taken (part 52's
+     * decision 1): the chance is the resistance less 165, so only one above 165 can still work. */
+    if (unset) *level = 44;
+    return true;
 }
 
 bool queen_spell_range(cok_adventure *game, uint8_t spell, uint8_t *range)

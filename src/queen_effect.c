@@ -2535,8 +2535,7 @@ static void pudding_name(cok_adventure *game, const cok_character *c, char name[
  * record, neither pointer tested in the original: a stop here). Its items are walked in order: each readied armour (an
  * item whose type's first byte is 2) sets found. An item whose bonus (signed) is above the threshold (-1 for the types
  * 0x23, 0x24 and 0x26, else 0) loses one bonus: "is Disolving" (row 10, waited). Else the item is "Dissolves" (said) and
- * removed (177e:13d2). The original then reads the next item from the freed one (+0), which is undefined: the port stops
- * there, after the say and the removal. Found with nothing removed: the damage is 0. */
+ * removed (177e:13d2), and the walk ends there: the freed item's link reads 0 (78e4:3f30). Found: the damage is 0. */
 static bool pudding_dissolve(cok_adventure *game, cok_character *c)
 {
     const cok_rules *rules = cok_game_rules(game);
@@ -2573,8 +2572,9 @@ static bool pudding_dissolve(cok_adventure *game, cok_character *c)
         snprintf(text, sizeof text, "Dissolves %s's armor!", name);
         if (!cok_arena_say(game, c, text, 10, true)) return false;
         cok_character_remove_item(t, i);
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3f30 reads the next item from the armour 177e:13d2 freed");
-        return false;
+        /* 177e:13d2 writes 0 in the freed item's link (1489-1495), so 78e4:3f30's walk reads 0 and
+         * ends here: a readied armour after it is not touched. */
+        break;
     }
     if (found) set_damage(game, 0);
     return true;

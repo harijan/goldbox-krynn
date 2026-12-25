@@ -2745,7 +2745,7 @@ static bool effect_own(cok_effects *fx, uint8_t kind, bool removing, cok_effect 
 static bool effect_spell_level(cok_effects *fx, uint8_t spell, uint8_t *level, void *context)
 {
     cok_adventure *game = context;
-    return queen_spell_level(game, spell, false, level) || effect_hook_failed(fx, game);
+    return queen_resist_level(game, spell, level) || effect_hook_failed(fx, game);
 }
 
 static void effect_pause(cok_effects *fx, void *context)

@@ -318,6 +318,10 @@ bool queen_burst(cok_adventure *game, uint8_t radius, uint8_t slot, uint8_t soun
 /* The caster level of spell for the selected character (177e:1900) and the combatants listed round the spell's
  * cell with radius (5d71:07d7, the targets 1 to the count), for queen_area.c. False where the run stopped. */
 bool queen_spell_level(cok_adventure *game, uint8_t spell, bool capped, uint8_t *level);
+/* The level magic resistance (effect.h's spell_level, 02ed) rolls at for spell, for the selected character: queen_spell_level
+ * uncapped, but 44 where that would stop for a kind above 4 with no item giving 6 (177e:1900's [bp-2] is unset then). False
+ * where the run stopped (no character selected). */
+bool queen_resist_level(cok_adventure *game, uint8_t spell, uint8_t *level);
 bool queen_area_targets(cok_adventure *game, uint16_t radius);
 /* The band b and c2 handlers (queen_area.c's switch: Fireball, Flame Strike, Ice Storm, the bolts, Cone of Cold, Meteor
  * Swarm, Sleep, Entangle, Confusion, Fear): the handler of a spell id it carries out, NULL for any other. The cast takes
