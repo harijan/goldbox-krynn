@@ -1118,6 +1118,25 @@ static int pick_icon(cok_adventure *game, cok_character *ch)
     }
 }
 
+/* The adventure's camp Icon (7070:1da5 through 2d99:13ff, part 51d): the picker (pick_icon) on
+ * the member ch with its icon colour (+0xc5) 0x0f while it runs. Exit (0) puts the record back
+ * as it was; Done keeps the picked icon. The colour is then restored, and the member's combat
+ * icon is loaded again (queen_added_icons, 604b:05d7). 1 Done, 0 Exit; false where the run
+ * stopped (the keys ran out). */
+bool queen_pick_icon(cok_adventure *game, cok_character *ch)
+{
+    uint8_t *c = ch->record;
+    uint8_t saved[0x19e]; /* the record (rules_dark_queen.c's size) */
+    memcpy(saved, c, sizeof saved);
+    uint8_t colour = c[0xc5];
+    c[0xc5] = 0x0f;
+    int result = pick_icon(game, ch);
+    if (result < 0) return false;
+    if (result == 0) memcpy(c, saved, sizeof saved);
+    c[0xc5] = colour;
+    return queen_added_icons(game, c);
+}
+
 bool queen_create(cok_adventure *game)
 {
     cok_character *ch = calloc(1, sizeof *ch);

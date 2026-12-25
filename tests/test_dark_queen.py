@@ -734,22 +734,24 @@ class DarkQueenTests(unittest.TestCase):
             camp, "choice: 7", "save: BALTHIRN.QCH",
             "menu: Create Character Delete Character Add Character Load Saved Game Exit From Game",
             "choice: 11", "(quit to DOS in block 39)"])
-        # Remove the only member (DS:b7a7 set), Add her back (the roster's list
-        # is the saves folder's as it was at the start, so the file is there
-        # first) and Begin: the ECL run halts at the camp's end (5f07:0fc4), the
-        # adventure's loop frees the party (5f07:1338) and main's new game and
-        # menu (5ebd:039b) is not ported, so it stops there.
+        # Remove the only member (DS:b7a7 set; the file is written first, "save:"),
+        # the camp's menu is then the one with no party (Add, Load and Exit lit), Add
+        # her back (the roster's list is the saves folder's as it was at the start, so
+        # the file is there first) and Begin: the ECL run halts at the camp's end
+        # (5f07:0fc4), the adventure's loop frees the party (5f07:1338) and the block
+        # ends. Under --start there is no main, so the new game and the camp from main
+        # (5ebd:039b, the adventure's again) are not run: the run ends where it did.
         saves = self.folder / "removed"
         saves.mkdir()
         (saves / "BALTHIRN.QCH").write_bytes((ASSETS / "SAVE" / "BALTHIRN.QCH").read_bytes())
         result = self.play("--character", ASSETS / "SAVE" / "BALTHIRN.QCH", "--start", "92f2",
                            "--saves", saves, "--keys", "REYATAEB", ASSETS, 39)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertEqual(result.stdout.splitlines()[-2:], [
-            "choice: 10",
-            "error: not yet ported: The Dark Queen of Krynn's the party emptied in the "
-            "adventure's camp: main's new game and menu (dqk 5ebd:039b)"])
-        self.assertNotIn("(done in block 39)", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertIn("save: BALTHIRN.QCH", lines)
+        self.assertIn("menu: Create Character Delete Character Add Character Load Saved Game "
+                      "Exit From Game", lines)
+        self.assertEqual(lines[-2:], ["choice: 10", "(done in block 39)"])
 
     def test_items(self):
         # View's Items (86b8:0f41) of Roland of Dust: the list with its

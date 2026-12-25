@@ -3960,6 +3960,51 @@ static void test_alt_x(void)
     menu_close();
 }
 
+/* Alt's Icon (queen_pick_icon, part 51d) on CINDER: Right then Done ('~' the extended key's 0 and its
+ * scan 'M', then 'd') moves the icon to 1 and keeps the rest of the record; Down ('~P') then Exit ('e')
+ * and Escape put the record back whole; the keys run out in the picker: false. The picker's Done
+ * and Exit both return true (its answer is the caller's). Skipped without DQKAssets/. */
+static bool icon_run(const char *keys)
+{
+    script.keys = keys;
+    script.at = 0;
+    script.menus = 0;
+    script.menu[0] = '\0';
+    script.all[0] = '\0';
+    script.messages[0] = '\0';
+    script.prints[0] = '\0';
+    script.codes[0] = '\0';
+    script.delays = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    return queen_pick_icon(&menu_game, menu_c);
+}
+
+static void test_roster_icon(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Alt's Icon not checked");
+        return;
+    }
+    menu_open();
+    uint8_t *r = menu_c->record;
+    uint8_t before[0x19e];
+    r[0xc4] = 0;
+    memcpy(before, r, sizeof before);
+    CHECK(icon_run("~Md") && menu_game.vm.status == COK_ECL_OK);
+    before[0xc4] = 1;
+    CHECK(r[0xc4] == 1 && memcmp(r, before, sizeof before) == 0);
+
+    memcpy(before, r, sizeof before);
+    CHECK(icon_run("~Pe") && menu_game.vm.status == COK_ECL_OK);
+    CHECK(memcmp(r, before, sizeof before) == 0 && r[0xc4] == 1);
+
+    CHECK(icon_run("\x1b") && memcmp(r, before, sizeof before) == 0);
+
+    CHECK(!icon_run("")); /* the keys ran out: false, the record's colour is left as the picker set it (0x0f) */
+    menu_close();
+}
+
 /* Yell (dqk 5045:0ae9, 148f:0005): CINDER as a kender (race 5, 0x59 0) with her menu's Yell. Each
  * hostile member of the other side (word +0x66 1) with status word 0, intelligence above 3 and not
  * helpless makes a save of kind 4 (its saving throw byte 4, 0x8f: one roll of 1d20, a roll of 1
@@ -11508,6 +11553,7 @@ int main(void)
     test_member_say();
     test_bandage();
     test_alt_x();
+    test_roster_icon();
     test_yell();
     test_racial_effects();
     test_view_combat();
