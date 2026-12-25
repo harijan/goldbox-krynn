@@ -202,6 +202,8 @@ DQK_SPLIT = {
     "dqk_vault": ["coins", "signed", "items", "full", "take", "save", "load"],
     # part 48a (dqk-48a-levels): the training's new spell and the level drain by a script (dqk_levels.py's flows)
     "dqk_levels": ["learn", "grimoire", "robes", "drain", "drained", "moons", "loadchar"],
+    # part 51a (dqk-51a-spoils): the battle's end (the surrender, the engulfing monsters, the weapons lost in combat)
+    "dqk_spoils": ["surrender", "squid", "standing", "weapons"],
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'
@@ -225,7 +227,7 @@ DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mous
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_stock",
-               "dqk_vault", "dqk_levels", "dqk_treasure", "dqk_bar"]
+               "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_treasure", "dqk_bar"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -265,6 +267,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 48a (dqk-48a-levels): measured in its run, 0.2 to 0.6 minutes each
         "dqk_levels-learn": 1, "dqk_levels-grimoire": 1, "dqk_levels-robes": 1, "dqk_levels-drain": 1,
         "dqk_levels-drained": 1, "dqk_levels-moons": 1, "dqk_levels-loadchar": 1,
+        # part 51a (dqk-51a-spoils): measured in its run, about 1 minute for the four together
+        "dqk_spoils-surrender": 1, "dqk_spoils-squid": 1, "dqk_spoils-standing": 1, "dqk_spoils-weapons": 1,
         "dqk_fight-aim": 5, "dqk_fight-keys": 4, "dqk_fight-cast": 2, "dqk_fight-melee-dying": 2,
         "dqk_fight-melee-long": 2, "dqk_fight-field": 1, "dqk_fight-move": 1, "dqk_fight-turn": 1,
         "dqk_fight-walk": 1, "dqk_fight-icons": 1, "dqk_fight-altq_missile": 1,
@@ -439,6 +443,7 @@ def self_test():
     import dqk_fight
     import dqk_levels
     import dqk_magic
+    import dqk_spoils
     import dqk_rest
     import dqk_stock
     import dqk_treasure
@@ -447,12 +452,12 @@ def self_test():
     for script, flows in (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
                           ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS),
                           ("dqk_stock", dqk_stock.FLOWS), ("dqk_vault", dqk_vault.FLOWS),
-                          ("dqk_levels", dqk_levels.FLOWS)):
+                          ("dqk_levels", dqk_levels.FLOWS), ("dqk_spoils", dqk_spoils.FLOWS)):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"
             print(f"self-test FAILS: DQK_SPLIT[{script!r}] is not the script's flows: {diff}")
-    print(f"run_all self-test of DQK_SPLIT: {7 - split_bad} of 7 cases right")
+    print(f"run_all self-test of DQK_SPLIT: {8 - split_bad} of 8 cases right")
     cases = [
         ("  agrees: x\nVERDICT: AGREES\n", 0, "AGREES", ""),
         ("DIFFERENCE: x\nVERDICT: DIFFERS new (1: x)\n", 1, "DIFFERS new (1: x)", "new"),

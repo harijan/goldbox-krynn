@@ -11,7 +11,7 @@ answered), with the seed set after the block's entry PRESS KEY:
     = <> < > <= >= become 01 00 00 00 01 01); SAVE 1 -> var 0x2e; PRESS KEY; COMBAT; EXIT
 
 COMBAT with no monsters, no vault and no temple wanted runs 75cc:135c: its treasure start walks the
-lost weapons (1297, none here), clears var 0x2e, the flags = <> < > (2093:0015), and DS:c7df, then
+lost weapons (1297: given back to their owners, none here), clears var 0x2e, the flags = <> < > (2093:0015), and DS:c7df, then
 0593 (the party's after combat) sets the party's flags and removes the effects that end with the
 battle. When a member stands, 0593 runs 01fb (the experience: the pool's coins over the party) and
 0427 (the award), then its rest from 75cc:0736: a member standing walks the party (revives, fled
