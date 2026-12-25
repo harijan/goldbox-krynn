@@ -231,10 +231,13 @@ BITE = [WHO, ("PRINTCLEAR", text("THE MAN SINKS HIS TEETH.")), ("PRESS_KEY",), (
         ("PROGRAM", imm(3)), ("PRINT_RETURN",), ("PRINT_RETURN",),
         ("PRINT", text("SMOKE POURS OUT OF THE OTHER COFFINS.")), ("PRESS_KEY",)]
 # the neighbours (0x1fa, 0x201) differ from the moons read (0x1f9, 0x200), so a read one off changes the extra
-# spells kept (phases 0, 2 and 1 keep none, two and one more): the flow fails on a wrong address
+# spells kept (phases 0, 2 and 1 keep none, two and one more): the flow fails on a wrong address. The block asks WHO
+# once, so both PROGRAM 3s drain TIMASALIN (order 0); CINDER (order 7, var 0x200) is not drained here (a second WHO
+# after the PRESS KEYs diverged from the original at NEXT: not run past, see docs/checks.md)
 MOON = [("SAVE", imm(2), var(0x1F9)), ("SAVE", imm(1), var(0x200)), ("SAVE", imm(3), var(0x1FA)),
         ("SAVE", imm(2), var(0x201)), WHO, ("PROGRAM", imm(3)), ("PRESS_KEY",),
-        ("PRESS_KEY",), ("PRESS_KEY",), ("PROGRAM", imm(3)), ("PRESS_KEY",), ("PRINT", text("NEXT")), ("PRESS_KEY",)]
+        ("PRESS_KEY",), ("PRESS_KEY",), ("PROGRAM", imm(3)), ("PRESS_KEY",), ("PRINT", text("NEXT")),
+        ("PRESS_KEY",)]
 LOAD = [("LOAD_CHARACTER", imm(0), imm(5)), ("PROGRAM", imm(3)), ("PRESS_KEY",), ("PROGRAM", imm(3)),
         ("PRESS_KEY",), ("PRINT", text("NEXT")), ("PRESS_KEY",), ("PROGRAM", imm(4)), ("PRESS_KEY",)]
 DRAIN_STEPS = [
@@ -250,9 +253,9 @@ DRAINS = {
     # the same keys to BALTHIR, the same seeds: the block of four bites
     "drained": ("thin", BITE * 4, DRAIN_STEPS[:9]),
     "moons": ("moon", MOON, [
-        ("WHO", "", 0x3039), ("order 0 keeps five", "\\vs", 0x6E21BAC8),
-        ("order 7 keeps four", "\\r\\vs", 0x6E21BAC8), ("ROARK dies, slowly", "\\r\\v\\vs", 0x6E21BAC8),
-        ("no level left", "\\r", 0xF17DDCAB), ("NEXT", "\\r", 0x28A47A57),
+        ("WHO", "", 0x3039), ("one drain", "\\vs", 0x6E21BAC8),
+        ("one drain, the keys go on", "\\r\\vs", 0x6E21BAC8), ("one drain, the keys go on again", "\\r\\v\\vs", 0x6E21BAC8),
+        ("two drains", "\\r", 0xF17DDCAB), ("NEXT", "\\r", 0x28A47A57),
     ]),
     # LOAD CHARACTER's flow: the original's 3D view stays, the port's is blank after the LOAD CHARACTER alone (not
     # part 48a's code: adventure.c's load_character and the view's redraw). Not in FLOWS until that is ported.

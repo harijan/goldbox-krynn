@@ -574,7 +574,9 @@ sheet and in Drop's list of coins (-2536).
 `dqk_levels-<flow>`) is part 48a's check: the training's spell picker from the saved game A (a mage, nothing known, a
 ranger), each step typed in the original and in eclplay and compared whole (screen, variables, records, RandSeed,
 mode, items), and PROGRAM 3's drain by a test block in place of block 1 (the shipped script's shape: WHO, PROGRAM 3
-twice, the words) over the six members and the moons. Its measured RandSeed values are the original's (re-measured
+twice, the words) over the six members and the moons (the order 0 member's moon read; a second WHO in that block
+was tried for CINDER, order 7, and the port's and the original's screens, records and RandSeed differed at NEXT: not
+run past, a possible difference in the WHO menu's keys after PRESS KEY, not investigated). Its measured RandSeed values are the original's (re-measured
 in part 48a: the earlier values did not match the original). `loadchar` (LOAD CHARACTER, then PROGRAM 3) is not a flow:
 the original's 3D view stays, the port's is blank after LOAD CHARACTER alone (`adventure.c`'s `load_character`
 and the view's redraw, not part 48a's code).
