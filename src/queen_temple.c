@@ -277,7 +277,8 @@ bool queen_temple_repair(cok_adventure *game)
             cok_field_set8(L, c, COK_FIELD_ACTIVE, 1);
         }
         /* Restoration while any level is drained; a dispatch that leaves the drain as it was never ends in the
-         * original (a stop, undefined). */
+         * original (a stop, undefined). No record gets there: 7fd8:2ccc raises a level whenever one is lost (2e4c);
+         * its own undefined cases (a knight of no order, a constitution under 3 or over 19) stop in the dispatch. */
         for (unsigned before = temple_drained(L, m); before > 0; before = temple_drained(L, m)) {
             if (!temple_dispatch(game, m, TEMPLE_RESTORATION)) return false;
             if (temple_drained(L, m) == before) {

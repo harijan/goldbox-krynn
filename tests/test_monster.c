@@ -2668,8 +2668,8 @@ static bool dq_open_keys(cok_adventure *adv)
     return true;
 }
 
-/* The temple's Heal (dqk 7825:0615): Heal picks the list's current cure, and each cure but Stone
- * to Flesh stops, cited with its routine (0045, 00b8, 0193, 0394, 02c0, 0479, 059e). Stone to Flesh
+/* The temple's Heal (dqk 7825:0615): the list for a wounded member, and Stone to Flesh from it (the other
+ * cures are test_temple_*'s). Stone to Flesh
  * (0524): a member not stoned is asked and, for No, nothing changes and the list comes back; a
  * stoned one is cured (status 0, active, 1 hit point); with a readied item of type 0x8c it stays
  * stoned. */
@@ -2786,6 +2786,7 @@ static bool temple_cure(cok_adventure *adv, cok_character *m, uint8_t id, const 
 {
     dq_keys(keys);
     dq_quiet.log[0] = '\0';
+    cok_ecl_store(&adv->vm, 0x12, 4); /* the text's speed: at 0 a letter waits for nothing and draws nothing */
     adv->vm.seed = 0x3039;
     adv->vm.abort = false;
     bool ok = queen_temple_cure(adv, m, id);
@@ -2793,11 +2794,18 @@ static bool temple_cure(cok_adventure *adv, cok_character *m, uint8_t id, const 
     return ok;
 }
 
-/* A member of the temple's tests: its status and hit points, its most, active. */
+/* The draws from 0x3039 of a question after text, whatever the answer: a letter each (1a62:0311), and one more
+ * for the wait where it is said with one. */
+static bool temple_drew(uint32_t seed, const char *text, unsigned more)
+{
+    return seed == temple_after(0x3039, (unsigned)strlen(text) + more);
+}
+
+/* A member of the temple's tests: its status and hit points, its most; active where its status is 0. */
 static cok_character *temple_member(cok_adventure *adv, uint8_t status, uint8_t hp, uint8_t most)
 {
     const cok_character_layout *L = cok_rules_dark_queen.character;
-    cok_character *m = dq_member(adv, status, 1);
+    cok_character *m = dq_member(adv, status, status == 0);
     cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, hp);
     cok_field_set8(L, m->record, COK_FIELD_MAX_HIT_POINTS, most);
     /* a cleric of 1 with constitution 10: the abilities recompute (a constitution needs a class level), and
@@ -2841,10 +2849,12 @@ static void test_temple_blindness(void)
     memcpy(before, m->record, sizeof before);
     CHECK(temple_cure(&adv, m, 0x25, "n", &seed));
     CHECK(memcmp(before, m->record, sizeof before) == 0);
-    CHECK(seed != 0x3039 && temple_logged("print: is not blind.;") && temple_logged("print: ;"));
+    CHECK(temple_drew(seed, "is not blind.", 1) && strcmp(dq_quiet.log + strlen(dq_quiet.log) - 8, "print: ;") == 0);
+    CHECK(temple_logged("print: is not blind.;"));
 
     CHECK(temple_cure(&adv, m, 0x25, "y", &seed));
     CHECK(memcmp(before, m->record, sizeof before) == 0);
+    CHECK(temple_drew(seed, "is not blind.", 1));
     CHECK(temple_logged("print: is not blind.;") && temple_logged("print: ;"));
     cok_adventure_close(&adv);
 }
@@ -2866,7 +2876,7 @@ static void test_temple_disease(void)
     memcpy(before, m->record, sizeof before);
     CHECK(temple_cure(&adv, m, 0x27, "", &seed));
     CHECK(memcmp(before, m->record, sizeof before) == 0 && !adv.effects.rolls.curing);
-    CHECK(temple_logged("print: is not Diseased;"));
+    CHECK(temple_logged("print: is not Diseased;") && temple_drew(seed, "is not Diseased", 1));
     for (size_t k = 0; k < 7; ++k) {
         temple_effect(m, ids[k]);
         temple_effect(m, 0x24);
@@ -2875,6 +2885,7 @@ static void test_temple_disease(void)
         CHECK(cok_character_find_effect(m, ids[k]) == NULL);
         CHECK(cok_character_find_effect(m, 0x24) != NULL && cok_character_find_effect(m, 0x5f) != NULL);
         CHECK(temple_logged("print: is cured;") && !adv.effects.rolls.curing);
+        CHECK(temple_drew(seed, "is cured", 1));
         CHECK(cok_effects_remove(&adv.effects, m, NULL, 0x24) && cok_effects_remove(&adv.effects, m, NULL, 0x5f));
     }
     cok_adventure_close(&adv);
@@ -2965,12 +2976,15 @@ static void test_temple_poison(void)
     memcpy(before, m->record, sizeof before);
     CHECK(temple_cure(&adv, m, 0x43, "y", &seed));
     CHECK(memcmp(before, m->record, sizeof before) == 0 && temple_logged("print: is not poisoned.;"));
+    CHECK(temple_drew(seed, "is not poisoned.", 0));
     CHECK(temple_cure(&adv, m, 0x43, "n", &seed));
+    CHECK(temple_drew(seed, "is not poisoned.", 0));
     CHECK(memcmp(before, m->record, sizeof before) == 0);
 
     cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, 0);
     cok_field_set8(L, m->record, COK_FIELD_STATUS, 4);
-    m->record[0x65] = 0;
+    m->record[0x65] = 1; /* the status word's high byte: 7825:046f writes it too */
+    cok_field_set8(L, m->record, COK_FIELD_ACTIVE, 0);
     temple_effect(m, 0x37);
     temple_effect(m, 0x16);
     temple_effect(m, 0x0f);
@@ -2980,7 +2994,7 @@ static void test_temple_poison(void)
     CHECK(cok_field_u8(L, m->record, COK_FIELD_ACTIVE) == 1);
     CHECK(cok_character_find_effect(m, 0x37) == NULL && cok_character_find_effect(m, 0x16) == NULL &&
           cok_character_find_effect(m, 0x0f) == NULL);
-    CHECK(dq_quiet.log[0] == '\0' && !adv.effects.rolls.curing);
+    CHECK(dq_quiet.log[0] == '\0' && !adv.effects.rolls.curing && seed == 0x3039);
 
     cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, 5);
     temple_effect(m, 0x37);
@@ -3010,7 +3024,10 @@ static void test_temple_raise(void)
         cok_character *m = temple_member(&adv, statuses[k], 0, 30);
         cok_combat_set_field_word(R, m->record, COK_FIELD_RACE, 2);
         CHECK(temple_cure(&adv, m, 0x4b, "", &seed));
-        CHECK(cok_combat_field_word(R, m->record, COK_FIELD_STATUS) != statuses[k]);
+        CHECK(cok_combat_field_word(R, m->record, COK_FIELD_STATUS) == 0);
+        CHECK(cok_field_u8(L, m->record, COK_FIELD_ACTIVE) == 1 && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 1);
+        CHECK(cok_field_u8_at(L, m->record, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION) == 9);
+        CHECK(temple_logged("print: is raised;") && temple_drew(seed, "is raised", 1));
     }
     cok_character *r0 = temple_member(&adv, 6, 0, 30);
     cok_combat_set_field_word(R, r0->record, COK_FIELD_RACE, 0);
@@ -3018,10 +3035,11 @@ static void test_temple_raise(void)
     memcpy(before0, r0->record, sizeof before0);
     CHECK(temple_cure(&adv, r0, 0x4b, "y", &seed));
     CHECK(memcmp(before0, r0->record, sizeof before0) == 0 && temple_logged("print: cannot be raised.;"));
+    CHECK(temple_drew(seed, "cannot be raised.", 0));
     cok_combat_set_field_word(R, r0->record, COK_FIELD_RACE, 1);
     memcpy(before0, r0->record, sizeof before0);
     CHECK(temple_cure(&adv, r0, 0x4b, "y", &seed));
-    CHECK(memcmp(before0, r0->record, sizeof before0) == 0);
+    CHECK(memcmp(before0, r0->record, sizeof before0) == 0 && temple_logged("print: cannot be raised.;"));
 
     cok_character *g = temple_member(&adv, 8, 0, 30);
     cok_combat_set_field_word(R, g->record, COK_FIELD_RACE, 2);
@@ -3029,7 +3047,7 @@ static void test_temple_raise(void)
     memcpy(beforeg, g->record, sizeof beforeg);
     CHECK(temple_cure(&adv, g, 0x4b, "y", &seed));
     CHECK(memcmp(beforeg, g->record, sizeof beforeg) == 0 && temple_logged("print: is beyond our help;"));
-    (void)L;
+    CHECK(temple_drew(seed, "is beyond our help", 0));
 
     cok_character *a = temple_member(&adv, 0, 30, 30);
     cok_combat_set_field_word(R, a->record, COK_FIELD_RACE, 2);
@@ -3037,6 +3055,7 @@ static void test_temple_raise(void)
     memcpy(beforea, a->record, sizeof beforea);
     CHECK(temple_cure(&adv, a, 0x4b, "y", &seed));
     CHECK(memcmp(beforea, a->record, sizeof beforea) == 0 && temple_logged("print: is not dead.;"));
+    CHECK(temple_drew(seed, "is not dead.", 0));
     cok_adventure_close(&adv);
 }
 
@@ -3074,8 +3093,13 @@ static void test_temple_curse(void)
     cok_character *n = temple_member(&adv, 0, 30, 30);
     uint8_t beforen[sizeof n->record];
     memcpy(beforen, n->record, sizeof beforen);
+    adv.spell_targets[1] = NULL;
     CHECK(temple_cure(&adv, n, 0x2b, "n", &seed));
+    CHECK(adv.spell_targets[1] == NULL); /* 7825:050f: the handler's target is set on Yes alone */
     CHECK(memcmp(beforen, n->record, sizeof beforen) == 0 && temple_logged("print: is not cursed.;"));
+    CHECK(temple_drew(seed, "is not cursed.", 0));
+    CHECK(temple_cure(&adv, n, 0x2b, "y", &seed));
+    CHECK(adv.spell_targets[1] == n && memcmp(beforen, n->record, sizeof beforen) == 0);
     cok_adventure_close(&adv);
 }
 
@@ -3096,10 +3120,15 @@ static void test_temple_restoration(void)
     uint8_t before[sizeof u->record];
     memcpy(before, u->record, sizeof before);
     CHECK(temple_cure(&adv, u, 0x66, "y", &seed));
-    CHECK(temple_logged("print: has no lost levels.;"));
+    CHECK(temple_logged("print: has no lost levels.;") && temple_drew(seed, "has no lost levels.", 0));
     CHECK(memcmp(before, u->record, sizeof before) == 0);
+    /* Yes runs the spell, which sets the may-train byte again whatever was lost (7fd8:2ea3); No does not. */
+    cok_field_set8(L, u->record, COK_FIELD_MAY_TRAIN, 1);
+    memcpy(before, u->record, sizeof before);
     CHECK(temple_cure(&adv, u, 0x66, "n", &seed));
     CHECK(memcmp(before, u->record, sizeof before) == 0);
+    CHECK(temple_cure(&adv, u, 0x66, "y", &seed));
+    CHECK(cok_field_u8(L, u->record, COK_FIELD_MAY_TRAIN) == 0);
 
     cok_character *d = temple_member(&adv, 0, 30, 30);
     uint8_t level = cok_field_u8_at(L, d->record, COK_FIELD_CLASS_LEVEL, 6);
@@ -3196,6 +3225,73 @@ static void test_temple_repair(void)
     CHECK(queen_temple_repair(&adv));
     CHECK(adv.vm.seed == seed);
     for (size_t i = 0; i < count && i < 8; ++i) CHECK(memcmp(snapshot[i], m[i]->record, sizeof snapshot[i]) == 0);
+    cok_adventure_close(&adv);
+}
+
+/* Repair's order, each member after what the step before left: dead and poisoned (the poison's cure leaves status 0:
+ * healed, and no Resurrection), animated (status 1: no Resurrection either, still 1, the hit points the most), gone
+ * and poisoned (the cure makes it whole, 7825:09ea). One "is resurrected" (the dead one's) and its draws are all
+ * there is. The abilities bring the most down from the 99 it was, and the hit points follow it. */
+static void test_temple_repair_order(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the order of the temple's Repair not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    const cok_rules *R = &cok_rules_dark_queen;
+    static const uint8_t statuses[4] = {6, 1, 8, 6};
+    static const uint16_t after[4] = {0, 1, 0, 0};
+    cok_character *m[4];
+    for (size_t i = 0; i < 4; ++i) {
+        m[i] = temple_member(&adv, statuses[i], 0, 99);
+        cok_combat_set_field_word(R, m[i]->record, COK_FIELD_RACE, 2);
+    }
+    temple_effect(m[0], 0x37);
+    temple_effect(m[2], 0x37);
+    dq_keys("");
+    dq_quiet.log[0] = '\0';
+    cok_ecl_store(&adv.vm, 0x12, 4);
+    adv.vm.seed = 0x3039;
+    CHECK(queen_temple_repair(&adv));
+    for (size_t i = 0; i < 4; ++i) {
+        uint8_t most = cok_field_u8(L, m[i]->record, COK_FIELD_MAX_HIT_POINTS);
+        CHECK(cok_combat_field_word(R, m[i]->record, COK_FIELD_STATUS) == after[i]);
+        CHECK(cok_field_u8(L, m[i]->record, COK_FIELD_ACTIVE) == (after[i] == 0));
+        CHECK(most != 99 && cok_field_u8(L, m[i]->record, COK_FIELD_HIT_POINTS) == most);
+    }
+    CHECK(strcmp(dq_quiet.log, "print: is resurrected;") == 0);
+    CHECK(temple_drew(adv.vm.seed, "is resurrected", 1));
+    cok_adventure_close(&adv);
+}
+
+/* Repair's stop where a Restoration leaves the lost levels as many as they were: the original's loop (7825:0a34-0a87)
+ * never ends then. No record gets there: 7fd8:2ccc raises a level whenever one is lost (2e4c), whatever the class, the
+ * experience, the race or the status. So the class levels are laid here over the undrained ones, a byte on: the level
+ * given back is itself an undrained level, and the next class is as far behind. */
+static void test_temple_repair_stuck(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Repair without an end not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    cok_character *m = temple_member(&adv, 0, 30, 30);
+    static cok_character_layout layout;
+    static cok_rules rules;
+    layout = *cok_rules_dark_queen.character;
+    layout.field[COK_FIELD_CLASS_LEVEL].offset = (uint16_t)(layout.field[COK_FIELD_UNDRAINED_LEVEL].offset + 1);
+    rules = cok_rules_dark_queen;
+    rules.character = &layout;
+    cok_field_set8_at(cok_rules_dark_queen.character, m->record, COK_FIELD_UNDRAINED_LEVEL, 0, 1);
+    adv.rules = &rules;
+    CHECK(!queen_temple_repair(&adv));
+    CHECK(adv.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(cok_adventure_why(&adv, adv.vm.status), "dqk 7825:08fa") != NULL);
+    adv.rules = &cok_rules_dark_queen;
     cok_adventure_close(&adv);
 }
 
@@ -5385,6 +5481,8 @@ int main(void)
     test_temple_restoration();
     test_temple_keys_out();
     test_temple_repair();
+    test_temple_repair_order();
+    test_temple_repair_stuck();
     test_temple_list_position();
     test_dark_queen_jump_table();
     test_dark_queen_ambush_gorgons();

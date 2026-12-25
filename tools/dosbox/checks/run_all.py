@@ -196,7 +196,7 @@ DQK_SPLIT = {
     "dqk_create": ["fighter", "cleric", "dwarf", "kender", "multi", "modify", "knights", "casters",
                    "exits"],
     # part 51b (dqk-51b-cures): the temple's cures and Repair, one flow each (dqk_shops's --flows)
-    "dqk_shops": ["temple", "wounded", "stoned", "cures", "cures2", "cures3", "repair"],
+    "dqk_shops": ["temple", "wounded", "stoned", "cures", "cures2", "cures3", "repair", "repair2"],
     # part 51c (dqk-51c-lay): View's Lay and Cure, and the temple's View ending on a key (dqk_lay.py's flows)
     "dqk_lay": ["lay", "lay2", "temple"],
     # part 40a (dqk-40a-shop): the shop's session (STOCK, Buy, Pool, Take, Share, View, Exit)
@@ -258,7 +258,7 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dkk_fight-clouds": 4, "dkk_fight-cast": 3, "dkk_fight-band": 3, "dkk_fight-auto": 3,
         "dkk_fight-mage": 3, "dkk_start": 3, "dkk_mouse": 3, "dkk_items": 3, "dkk_sound": 5,
         "dqk_boot": 1, "dqk_views": 1, "dqk_menus": 1, "dqk_party": 1, "dqk_view_mouse": 1,
-        "dqk_ecl": 1, "dqk_ecl_input": 3, "dqk_ecl_text": 1, "dqk_ecl_flow": 2, "dqk_ecl_misc": 1, "dqk_ecl_party": 1, "dqk_ecl_items": 1, "dqk_program0": 1, "dqk_camp": 1, "dqk_shops-temple": 1, "dqk_shops-wounded": 1, "dqk_shops-stoned": 1, "dqk_shops-cures": 1, "dqk_shops-cures2": 1, "dqk_shops-cures3": 1, "dqk_shops-repair": 1,
+        "dqk_ecl": 1, "dqk_ecl_input": 3, "dqk_ecl_text": 1, "dqk_ecl_flow": 2, "dqk_ecl_misc": 1, "dqk_ecl_party": 1, "dqk_ecl_items": 1, "dqk_program0": 1, "dqk_camp": 1, "dqk_shops-temple": 1, "dqk_shops-wounded": 1, "dqk_shops-stoned": 1, "dqk_shops-cures": 1, "dqk_shops-cures2": 1, "dqk_shops-cures3": 1, "dqk_shops-repair": 1, "dqk_shops-repair2": 1,
         "dqk_items": 2, "dqk_train": 2, "dqk_add": 4, "dqk_modify": 3, "dqk_stats": 1,
         "dqk_create-fighter": 2, "dqk_create-cleric": 2, "dqk_create-dwarf": 2,
         "dqk_create-kender": 3, "dqk_create-multi": 2, "dqk_create-modify": 2, "dqk_create-knights": 4,
