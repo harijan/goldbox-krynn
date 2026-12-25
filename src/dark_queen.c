@@ -3748,12 +3748,6 @@ bool queen_view_ended(cok_adventure *game)
     return own(game)->temple_view && own(game)->bar_key;
 }
 
-/* queen_amount_input's Escape or '`' is a filtered key too (1bdb:1206's), not a bar's. */
-void queen_view_set_bar_key(cok_adventure *game, bool key)
-{
-    own(game)->bar_key = key;
-}
-
 bool queen_print_window(cok_adventure *game, const char *s, int x1, int y1, int x2, int y2,
                         unsigned fg, bool clear)
 {

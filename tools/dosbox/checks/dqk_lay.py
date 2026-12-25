@@ -4,46 +4,41 @@
 in the original and in eclplay (DARK-QUEEN.md's step 4, part 51c: dqk-51c-lay; docs/checks.md, "Checks against
 the original": dqk_lay). Flows (--flows, default all of them):
 
-- `lay` (saved game LAY: ROLAND a paladin of 11 at 61 hit points, TIMASALIN at 30, CINDER at 20 with 0xb9,
-  ROARK dead, WALKER a human thief and former paladin of 9 with +0x88 1), from the camp's menu (dqk_camp's walk,
-  Encamp): View of ROLAND, Lay with the picker on CINDER (two Downs): 20 to 42, 0xb9 gone, 0x8c on ROLAND; View's
-  Exit; Up to WALKER; Lay with the picker on the first member at the most ("feels better", nothing gained); Cure
-  with TIMASALIN picked: "cure anyway" Yes: +0x88 1 to 0 and 0x6e on WALKER; Cure gone from the bar; Escape.
+- `lay` (saved game LAY: ROLAND a paladin of 11 at the most, TIMASALIN at 30 hit points, CINDER at 20 with 0xb9,
+  ROARK dead, WALKER a human thief and former paladin of 9 with +0x88 1), at the camp from main: View of ROLAND, Lay
+  with the picker on CINDER (two Downs): 20 to 42, 0xb9 gone, 0x8c on ROLAND; View's Exit; Up to WALKER; Lay on the
+  first member at the most ("feels better", nothing gained); Cure with TIMASALIN picked: "cure anyway" Yes: +0x88 1
+  to 0 and 0x6e on WALKER; Cure gone from the bar; Escape.
 - `lay2` (the same saved game): Lay with the picker on TIMASALIN (one Down): 30 to 52; View's Exit; two Downs to
   CINDER, whose sheet has no Lay and no Cure in its bar; Exit.
-- `temple` (saved game A's temple fixture, as dqk_shops's cures): the temple's View ends on a key: Items' Escape
-  (the temple's menu again), View and Items' Exit (View's menu again), View's Exit (the temple), Trade's picker
-  Escape, Lay's picker Escape, Drop's coins' Escape (each back to the temple), a readied item's Trade in Items
-  (its message; Items still), Escape, and the block's Exit (mode 4).
+- `temple` (the same saved game, TIMASALIN with two spells, dqk_shops' block): the temple's View ends on a key. Escape at Items, Trade's picker,
+  Lay's picker, Drop's coins, Cure's question, Drop's "Lose it?" in Items and Spells' list is the temple's menu again;
+  Items' Exit is View's menu; an Escape at an amount (Drop's, Trade's) is the coins again, as an amount is no bar.
 
 Each step is compared with what dqk_rest and dqk_shops compare (the screen in RGB, the block's variables, the
-party's records with pointers masked, RandSeed, the mode, the effect chains at the last step). The camp flows
-are dqk_rest's (the camp's menu first: its seed is eclplay's, set in the box before Encamp). A step's pause
-(seconds before the keys) is the message's time the original needs before its key is read (the probes' `*N`).
+party's records with pointers masked, RandSeed, the mode, the effect chains); the camp flows' RandSeeds are the
+measured ones too.
 
     python3 tools/dosbox/checks/dqk_lay.py [--workdir DIR] [--flows lay,lay2,temple] [--verbose]
 
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
 import argparse
-import dataclasses
 import pathlib
-import shutil
 import struct
 import sys
-import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # tools/: hlib, dqkecl
 import checklib  # noqa: E402
-import dqk_camp  # noqa: E402
 import dqk_fight  # noqa: E402
 import dqk_fight_lib as L  # noqa: E402
+import dqk_levels  # noqa: E402
 import dqk_lib  # noqa: E402
-import dqk_modify  # noqa: E402
 import dqk_rest  # noqa: E402
 import dqk_shops  # noqa: E402
 import dqk_ecl  # noqa: E402
 import dqk_ecl_text  # noqa: E402
+import dqk_treasure  # noqa: E402
 import dqkecl  # noqa: E402
 import hlib  # noqa: E402
 
@@ -51,13 +46,6 @@ cokbox = checklib.cokbox
 VARIABLES = dqk_ecl.VARIABLES
 HP = 0x198  # hit points (+0x198)
 PALADIN = {0x5a: 3, 0xa6: 0, 0xa8: 11, 0x88: 2, 0x9b: 0}  # class 3, +0xa8 11, two cures, not an NPC
-
-
-@dataclasses.dataclass(frozen=True)
-class Step:
-    label: str
-    keys: str        # typed after the previous step's keys (the camp's menu is E)
-    pause: float = 0  # seconds the original waits before the keys (a message's time, the probes' *N)
 
 
 # The lay saved game (probes/fixtures51.py's 'lay', as dqk_shops' cure fixtures are made): the variables, each
@@ -88,36 +76,39 @@ def saved_game(variables, members, effects):
 
 
 LAY_SAVED = saved_game(LAY_VARIABLES, LAY_MEMBERS, LAY_EFFECTS)
+# The temple's: the same, and TIMASALIN with two spells memorized (+0xce: Spells on the View's bar).
+TEMPLE_SAVED = saved_game(LAY_VARIABLES, {**LAY_MEMBERS, 1: {HP: 30, 0xce: bytes([0x03, 0x0f])}}, LAY_EFFECTS)
 
-# The camp flows' steps (the keys after the camp's menu's E). The original's pauses are the probes' *N waits.
+# The camp flows' steps: (what, the keys after the camp's menu, RandSeed measured in the original or None, whether a
+# timed message follows the keys). The seeds are the scoping's (lay1.log, lay2.log).
 LAY_STEPS = [
-    Step("View's sheet of ROLAND: Items Trade Drop Lay Cure Exit", "v"),
-    Step("Lay: the picker on ROLAND", "l", 1),
-    Step("Down: TIMASALIN", "\\v"),
-    Step("Down: CINDER", "\\v"),
-    Step("Select CINDER: 20 to 42, 0xb9 gone, 0x8c on ROLAND", "s", 7),
-    Step("View's Exit: the camp's menu", "e"),
-    Step("Up: WALKER", "\\^"),
-    Step("View of WALKER", "v"),
-    Step("Lay: the picker on ROLAND, the first member", "l"),
-    Step("Select ROLAND: feels better at the most", "s", 7),
-    Step("Cure: the picker", "c"),
-    Step("Down: TIMASALIN", "\\v"),
-    Step("Select TIMASALIN: cure anyway?", "s", 2),
-    Step("Yes: WALKER's +0x88 1 to 0, 0x6e", "y", 7),
-    Step("Cure gone from the bar", "c"),
-    Step("Escape: the camp's menu", "\\e"),
+    ("View's sheet of ROLAND: Items Trade Drop Lay Cure Exit", "v", 0x3039, False),
+    ("Lay: the picker on ROLAND", "l", 0x3039, False),
+    ("Down: TIMASALIN", "\\v", None, False),
+    ("Down: CINDER", "\\v", None, False),
+    ("Select CINDER: 20 to 42, 0xb9 gone, 0x8c on ROLAND", "s", 0x148F3D3E, True),
+    ("View's Exit: the camp's menu", "e", None, False),
+    ("Up: WALKER", "\\^", None, False),
+    ("View of WALKER", "v", None, False),
+    ("Lay: the picker on ROLAND, the first member", "l", 0x148F3D3E, False),
+    ("Select ROLAND: feels better at the most", "s", 0xF5C73FF7, True),
+    ("Cure: the picker", "c", None, False),
+    ("Cure: Down: TIMASALIN", "\\v", None, False),
+    ("Select TIMASALIN: cure anyway?", "s", 0x3D79D4AE, True),
+    ("Yes: WALKER's +0x88 1 to 0, 0x6e", "y", 0xC229D327, True),
+    ("Cure gone from the bar", "c", 0xC229D327, False),
+    ("Escape: the camp's menu", "\\e", 0xC229D327, False),
 ]
 LAY2_STEPS = [
-    Step("View's sheet of ROLAND", "v"),
-    Step("Lay: the picker on ROLAND", "l", 1),
-    Step("Down: TIMASALIN", "\\v"),
-    Step("Select TIMASALIN: 30 to 52", "s", 7),
-    Step("View's Exit: the camp's menu", "e"),
-    Step("Down: TIMASALIN", "\\v"),
-    Step("Down: CINDER", "\\v"),
-    Step("View of CINDER: no Lay, no Cure", "v"),
-    Step("View's Exit: the camp's menu", "e"),
+    ("View's sheet of ROLAND", "v", 0x3039, False),
+    ("Lay: the picker on ROLAND", "l", 0x3039, False),
+    ("Down: TIMASALIN", "\\v", None, False),
+    ("Select TIMASALIN: 30 to 52", "s", 0x148F3D3E, True),
+    ("View's Exit: the camp's menu", "e", None, False),
+    ("Down: TIMASALIN selected", "\\v", None, False),
+    ("Down: CINDER selected", "\\v", None, False),
+    ("View of CINDER: no Lay, no Cure", "v", None, False),
+    ("View's Exit: the camp's menu again", "e", 0x148F3D3E, False),
 ]
 
 # The temple's steps (dqk_shops' shape: the entry's PRESS KEY is typed by the block, then each step's keys).
@@ -138,55 +129,54 @@ TEMPLE_STEPS = [
     ("View: Items", "vi"),
     ("a readied item's Trade in Items: its message, Items still", "t"),
     ("Escape ends Items and View: the temple's menu", "\\e"),
+    # An amount (86b8:2586) is no bar: its Escape is 0 and the coins are listed again.
+    ("View: Drop's amount", "vds"),
+    ("the amount's Escape: Drop's coins again", "\\e"),
+    ("Drop's coins' Escape after it: the temple's menu", "\\e"),
+    ("View: Trade's amount to TIMASALIN", "vt\\vss"),
+    ("the amount's Escape: Trade's coins again", "\\e"),
+    ("Trade's coins' Escape: Trade's picker again", "\\e"),
+    ("Trade's picker's Escape after it: the temple's menu", "\\e"),
+    ("View: Cure's question", "vcs"),
+    ("the question's Escape: No, and the temple's menu", "\\e"),
+    ("View: Items, the first item made not ready", "vir"),
+    ("Drop: Lose it?", "d"),
+    ("the question's Escape: No, and the temple's menu again", "\\e"),
+    ("Down: TIMASALIN; View: Spells' list", "\\vvs"),
+    ("Spells' Escape: the temple's menu", "\\e"),
     ("Exit: the adventure, mode 4", "e"),
 ]
 
 
 def camp_run(v, work, flow, fixture, steps, verbose):
-    """dqk_rest.run_flow's shape with the fixture's bytes: eclplay from the start menu's Load and E (the camp's menu),
-    then each step's keys, and the original from the same saved game; each step compared as dqk_rest compares."""
-    ported = [dqk_rest.port_run(work, f"{flow}-0", dqk_camp.START + "E", fixture)]
-    typed = ""
-    for n, step in enumerate(steps, 1):
-        typed += step.keys
-        ported.append(dqk_rest.port_run(work, f"{flow}-{n}", dqk_camp.START + "E" + typed, fixture))
-    for port in ported:
-        v.check("not yet ported" not in port.log, f"{flow}: the port runs its keys (no stop)",
-                port.log.strip().splitlines()[-1] if port.log.strip() else "")
-    box_dir = work / f"box-{flow}"
-    with cokbox.Box(workdir=box_dir, game="dark-queen", verbose=verbose, timeout=900,
+    """The camp from main (the start menu's Load, the seed set at the camp's menu, dqk_levels.learn_run's shape): each
+    step's keys in the original, and eclplay's run typed to the same point; compared as dqk_rest compares, the screen
+    whole. The mouse's pointer and the small picture's frame are not masked: the frame's advance is frozen."""
+    with cokbox.Box(workdir=work / f"box-{flow}", game="dark-queen", verbose=verbose, timeout=900,
                     files={"SAVE/SAVGAMA.QSV": fixture}) as box:
-        for _ in range(600):
-            shot = box.screenshot()
-            if (shot.width, shot.height) == (320, 200) and len(shot.colours()) >= 8:
-                break
-            box.settle(0.1)
+        dqk_ecl.wait_screen(box)
         dqk_lib.escape_title(box)
-        freeze = (box.ds - 0x422E + 0x261B) * 16 + 0x05BE  # dqk_menus' freeze_cycles
-        if box.read(freeze, 1) != b"\x55":
-            raise cokbox.BoxError("261b:05be is not where it was expected")
-        box.write(freeze, b"\xcb")
+        box.write((box.ds - 0x422E + 0x261B) * 16 + 0x05BE, b"\xcb")  # dqk_menus' freeze_cycles
         dqk_lib.load_saved_game(box)
-        box.keys("b")
-        box.settled(tolerance=64)
-        _, _, answer = dqk_lib.protection(box)
-        box.keys(answer + "\\r")
-        box.settled(tolerance=64)
-        box.keys(dqk_camp.ORIGINAL_WALK)
-        box.settled(tolerance=64)
-        L.freeze_purges(box)  # the memory cache's purges draw nothing (dqk_fight_lib)
-        box.set_seed(ported[0].seed)  # eclplay's RandSeed at the camp's menu, before Encamp
-        box.keys("e")
-        shot = dqk_camp.wait_key(box)
-        dqk_rest.compare(v, flow, box, "the camp's menu", shot, ported[0], dqk_rest.masks_for(box, False),
-                         False, work)
-        for n, step in enumerate(steps, 1):
-            if step.pause:
-                time.sleep(step.pause)
-            dqk_rest.type_step(box, dqk_rest.Step(step.label, step.keys, "menu", False))
-            shot = dqk_camp.wait_key(box)
-            dqk_rest.compare(v, flow, box, step.label, shot, ported[n], dqk_rest.masks_for(box, False),
-                             False, work)
+        L.freeze_purges(box)
+        dqk_treasure.freeze_frame(box)
+        box.set_seed(dqk_ecl.SEED)
+        typed = ""
+        for n, (what, keys, seed, message) in enumerate([("the camp's menu", "", 0x3039, False)] + steps):
+            typed += keys
+            port = dqk_rest.port_run(work, f"{flow}-{n}", dqk_levels.CAMP + typed, fixture, dqk_levels.menu_seed())
+            v.check("error:" not in port.log and "not yet ported" not in port.log,
+                    f"eclplay runs to {what} with no error ({flow})", port.log.strip()[-200:])
+            if keys:
+                box.keys(keys)
+            # 177e:153c waits about a second with the picker's screen still up and polls the keyboard as it does: the
+            # sheet is drawn after that wait, so a screen taken at once is not the menu's.
+            if message:
+                dqk_rest.still_text(box)
+            shot = box.settled(quiet=1.0, tolerance=0)
+            dqk_rest.compare(v, flow, box, what, shot, port, [], False, work)
+            if seed is not None:
+                v.value(f"RandSeed at {what} ({flow}), measured", seed, port.seed)
 
 
 def temple_run(v, work, flow, qsv, verbose):
@@ -252,7 +242,7 @@ def main():
         elif flow == "lay2":
             camp_run(v, work, "lay2", LAY_SAVED, LAY2_STEPS, opts.verbose)
         elif flow == "temple":
-            temple_run(v, work, "temple", dqk_shops.cure_saved_game("temple"), opts.verbose)
+            temple_run(v, work, "temple", TEMPLE_SAVED, opts.verbose)
         else:
             parser.error(f"flow {flow}: one of {', '.join(FLOWS)}")
     return v.finish()

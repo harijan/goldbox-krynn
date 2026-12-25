@@ -34,10 +34,8 @@ bool queen_view_cure(cok_adventure *game, cok_character *character);
 /* 177e:21bd: whether a record's former paladin may lay hands and cure (View's Lay and Cure, with +0xaf above 0). */
 bool queen_former_paladin(const uint8_t *c);
 /* The temple's View ended on a filtered key (DS:c2f5 as "done", 7825:0bb5): the temple runs View and the last bar's
- * result was Escape, '`', a pad's code or Alt and a letter. Items' loop, Trade, Drop and the pickers leave on it. */
+ * result was Escape, '`', a pad's code or Alt and a letter. Items' loop and view_character read it; an amount's Escape does not set it. */
 bool queen_view_ended(cok_adventure *game);
-/* A question's filtered key that is not a bar's (queen_amount_input's Escape) sets the same flag. */
-void queen_view_set_bar_key(cok_adventure *game, bool key);
 bool queen_view_trade(cok_adventure *game, cok_character *character);
 bool queen_view_drop(cok_adventure *game, cok_character *character);
 /* The vault's Money (part 43a, 86b8:2c32 with 2bc6 in mode 10): the member's coins listed (Select, Exit) in
