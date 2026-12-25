@@ -11296,6 +11296,7 @@ static void test_overland_program9(void)
  * lines are kept in script.all (script.menus counts them). */
 static int menu52_run(const char *keys)
 {
+    script.messages[0] = '\0';
     script.keys = keys;
     script.at = 0;
     script.menus = 0;
@@ -11348,19 +11349,37 @@ static void test_menu52_area(void)
     CHECK(menu52_run("a") == -1 && !menu_game.overhead);
     CHECK(menu52_run("a") == -1 && menu_game.overhead);
     /* Variable 0x1a 1 with no Helm: "not here", one draw, the flag unchanged. */
-    menu_game.overhead = true;
     cok_ecl_store(&menu_game.vm, 0x1a, 1);
+    menu_game.overhead = true;
     uint32_t seed = menu_game.vm.seed;
     CHECK(menu52_run("a") == -1 && menu_game.overhead);
     CHECK(menu_game.vm.seed == (uint32_t)(seed * 0x6d25u + 1u));
     CHECK(script.menus == 2); /* the bar again after the message */
+    CHECK(strcmp(script.messages, "not here;") == 0);
     /* With the Helm, Area goes on. */
     menu_game.overhead = false;
     menu_game.helm = true;
     CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    CHECK(script.messages[0] == '\0');
     menu_game.helm = false;
     cok_ecl_store(&menu_game.vm, 0x1a, 0);
-    menu_game.overhead = false;
+    CHECK(menu_game.overhead); /* a store of 0 keeps the map (6c70:074a) */
+
+    /* The map goes off with a store to 0x1a that is not 0 (6c70:0758) and with one that changes 0x22
+     * (6c70:07cd); a store of 0x22's own value keeps it. */
+    cok_ecl_store(&menu_game.vm, 0x1a, 1);
+    CHECK(!menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    CHECK(menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 1);
+    CHECK(!menu_game.overhead);
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 1);
+    CHECK(menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    CHECK(!menu_game.overhead);
 
     /* The origin on a 16 by 16 map, the party's y 8: x 0, 5, 6, 10, 15 give x0 0, 0, 1, 5, 5 (y0 3). */
     menu52_map(16, 16);
@@ -11372,6 +11391,11 @@ static void test_menu52_area(void)
         unsigned party = 0;
         cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
         CHECK(x0 == origin[i].x0 && y0 == 3);
+        /* The same down the map, the party's x 8. */
+        menu_game.vm.map_x = 8;
+        menu_game.vm.map_y = (int8_t)origin[i].x;
+        cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
+        CHECK(x0 == 3 && y0 == origin[i].x0);
     }
     /* On a map 11 wide and 11 high every origin is 0. */
     menu52_map(11, 11);
@@ -11418,24 +11442,33 @@ static void test_menu52_area(void)
  * the run is not resumed (the list gives false: the menu logs once more only if it went on). */
 static void test_menu52_inv(void)
 {
+    static const char *const names[40] = {
+        "Crylokon", "Golden Key", "Rusty Key", "Ring of Deception", "Iron Dragon Scale", "Book of Amrocar",
+        "A Piece of the Oracle", "Two pieces of the Oracle", "Three pieces of the Oracle",
+        "Four pieces of the Oracle", "The Oracle of Tengur", "Circlet of Gold", "Heart Shaped Key",
+        "Clay Pass", "Keyhole Pass", "Lantern Pass", "Sword Pass", "Quill Pass", "Swamp Pass", "Baton Pass",
+        "Incense Pass", "Ziggurat Pass", "Davik Release", "Prison Keys", "Signet Ring", "Odd Contraption",
+        "Thenol Army Uniforms", "Thenol Palace Uniforms", "Big Grey Cat", "Mislaxa Talisman", "Item 30",
+        "Item 31", "Item 32", "Item 33", "Item 34", "Item 35", "Item 36", "Item 37", "Item 38", "Item 39",
+    };
     if (!have_assets()) {
         puts("dark queen: DQKAssets not found; Inv not checked");
         return;
     }
     menu52_open();
-    CHECK(menu52_run("ie") == 4);
+    CHECK(menu52_run("ie") == 4 && strcmp(script.messages, "Empty!;") == 0 && script.menus == 2);
     cok_ecl_store(&menu_game.vm, 0x6e, 1);
-    CHECK(menu52_run("ie") == 4);
+    CHECK(menu52_run("ie") == 4 && strcmp(script.messages, "Empty!;") == 0);
     cok_ecl_store(&menu_game.vm, 0x6e, 0);
     cok_ecl_store(&menu_game.vm, 0x97, 1);
-    CHECK(menu52_run("ie") == 4);
+    CHECK(menu52_run("ie") == 4 && strcmp(script.messages, "Empty!;") == 0);
     cok_ecl_store(&menu_game.vm, 0x97, 0);
     cok_ecl_store(&menu_game.vm, 0x6f, 1);
     cok_ecl_store(&menu_game.vm, 0x71, 1);
     cok_ecl_store(&menu_game.vm, 0x8d, 1);
     cok_ecl_store(&menu_game.vm, 0x96, 1);
     script.all[0] = '\0';
-    CHECK(menu52_run("i\x1b" "e") == 4);
+    CHECK(menu52_run("i\x1b" "e") == 4 && script.messages[0] == '\0');
     const char *shown[40];
     CHECK(cok_dark_queen_inventory_items_for_test(&menu_game, shown) == 4);
     CHECK(strcmp(shown[0], "Crylokon") == 0 && strcmp(shown[1], "Rusty Key") == 0);
@@ -11448,7 +11481,7 @@ static void test_menu52_inv(void)
     script.all[0] = '\0';
     CHECK(menu52_run("i\x1b" "e") == 4);
     CHECK(cok_dark_queen_inventory_items_for_test(&menu_game, shown) == 40);
-    CHECK(strcmp(shown[30], "Item 30") == 0 && strcmp(shown[39], "Item 39") == 0);
+    for (unsigned i = 0; i < 40; ++i) CHECK(strcmp(shown[i], names[i]) == 0); /* DS:78c8's */
     menu_close();
 }
 
@@ -11489,9 +11522,9 @@ static void test_menu52_print(void)
     menu_close();
 }
 
-/* The menu after a lost party (5f07:11f3): with the party lost the command is still read (any_commands), and in
- * mode 0 it reads no key (6fea:0365: the overland and 3D menus only). The adventure's run after the menu is checked
- * in test_dark_queen.py (a lost party in a block's entry), and in dqk_treasure's flows against the original. */
+/* The menu after a lost battle (5f07:11f3) has nobody selected: Cast does nothing (6fea:0490) and the menu waits on;
+ * in mode 0 no key is read (6fea:0365: the overland and 3D menus only). The adventure's run after the menu is checked
+ * in test_dark_queen.py (test_menu52_lost_battle) and, against the original, by dqk_area's battle. */
 static void test_menu52_lost(void)
 {
     if (!have_assets()) {
@@ -11499,13 +11532,14 @@ static void test_menu52_lost(void)
         return;
     }
     menu52_open();
-    menu_game.party_killed = true;
     menu_game.vm.mode = 0;
     CHECK(menu52_run("ie") == 0 && script.at == 0 && script.menus == 0);
     CHECK(!cok_dark_queen_again_for_test(&menu_game));
     menu_game.vm.mode = 4;
-    CHECK(menu52_run("ie") == 4 && script.menus == 2);
-    menu_game.party_killed = false;
+    uint8_t *selected = menu_game.vm.character;
+    menu_game.vm.character = NULL;
+    CHECK(menu52_run("ce") == 4 && script.menus == 2 && script.prints[0] == '\0' && script.messages[0] == '\0');
+    menu_game.vm.character = selected;
     menu_close();
 }
 

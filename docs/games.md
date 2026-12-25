@@ -737,7 +737,7 @@ run, citing their handlers (`unported`). It holds:
   cleared by the battle's setup (`59c7:1de2`), set by 135c (`14eb`), and every text window reads it, so
   the lines after a PRINT draw none) and waits at the continue prompt (`1460`, `1bdb:0511`, answered by
   Return or the button); then COMBAT's return (`5f07:0987`) and the adventure's menu, which waits once more with the
-  members still in the list (`5f07:11f3`, part 52b, below); else fled frees the pool's items, otherwise flag 0 is set
+  list empty (`5f07:11f3`, part 52b, below); else fled frees the pool's items, otherwise flag 0 is set
   and flag 1 cleared (`1427`); the results (`091f`: "the party has fled." / "you have lost the fight." /
   "The party has won." with monsters, the share's "each character receives N experience points.", the
   treasure line and the bar's "Press button or enter to continue", whose wait ends on Return) run; with
@@ -1708,8 +1708,8 @@ the bar; Right, Down and Left turn the party and draw the view
 (`8a8b:085a`) and status again; Up checks the step (`6fea:000a`: an edge
 sets variable 0x21) and ends the command; Search turns variable 0x19's
 bit 0; Look sets its bit 1, passes ten minutes and runs the location
-vector again (searching or not as before); View the sheet; Area and Inv are part 52b, below; a member picked by a key
-is not ported yet; Cast is part 46c, below; Encamp is below); the
+vector again (searching or not as before); View the sheet; Area and Inv are part 52b, below; the list's keys pick a member
+(`5e22:067c`); Cast is part 46c, below; Encamp is below); the
 after-move vector; the last square in variables 0x17 and 0x18; the step
 (`6fea:0753`, `00c6`: where the way is open, the square ahead, wrapping at
 the map's edges, a minute passed, ten searching; on the overland, with
@@ -1739,11 +1739,14 @@ Part 52b (`dark_queen.c`'s `area_map`, `inventory_show`, `commands`, `adventure`
 set and no Helm it says "not here" and keeps the flag. The map (`8a8b:000d`) is the 11 by 11 squares around the
 party from TOPVIEW.TLB: each square's record is 1, plus 1 << d for a wall on side d (`cok_view_wall`, dir 2d),
 the origin kept inside the map, and the party's record 0x11 + facing / 2 at its square; it stays until Area is
-chosen again. Inv (`6fea:0241`) lists the party's 40 plot items (variables 0x6f-0x96, each not 0, in order, from
+chosen again, a script stores a value not 0 in variable 0x1a (`6c70:0740`: the view is drawn at once) or changes
+0x22 (`6c70:07cd`), an encounter shows its sprite, or a game is loaded (`604b:2a10`) or a new one made
+(`64b2:05b9`). Inv (`6fea:0241`) lists the party's 40 plot items (variables 0x6f-0x96, each not 0, in order, from
 "Crylokon" to "Item 39") in a list with Exit, or "Empty!" where none, then the screen as it was (`177e:1ad1`);
 View in the menu draws the screen as it was too. A game loaded in 3D draws its view after its entry
-(`5f07:11bb`, the view not black). After a lost party in an entry's run the menu waits once more with the members
-in the list (`5f07:11f3`); its first command that ends it (Encamp, a step, Look) goes to the run's end: a load asked
+(`5f07:11bb`, the view not black). A lost battle ends the script at its COMBAT (`5f07:0fcb`). After a lost party in an
+entry's run the menu waits once more (`5f07:11f3`), the list empty after a battle (`75cc:0736`); with nobody selected
+Cast does nothing (`6fea:0490`; measured) and View, which hangs the original, nothing either; its first command that ends it (Encamp, a step, Look) goes to the run's end: a load asked
 is loaded (the camp from main takes it), else main makes a new game and the camp from main (`again`,
 `5ebd:039b`), the copy protection asked again. PRINT and PRINTCLEAR print a word signed (`6c70:1d18`: "%d":
 32768 is -32768, 65535 is -1).

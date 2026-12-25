@@ -1331,6 +1331,7 @@ static cok_ecl_status dq_run(cok_adventure *adv, const uint8_t *code, size_t siz
 {
     adv->vm.status = COK_ECL_OK;
     adv->vm.abort = false;
+    adv->vm.halt = false; /* a lost battle's (5f07:0fcb) */
     memset(adv->vm.code, 0, sizeof adv->vm.code);
     memcpy(adv->vm.code, code, size);
     adv->vm.size = size + 1;

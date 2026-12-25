@@ -24,7 +24,7 @@ its waits are read one at a time (POOL_STEPS and the others: the screen, the var
 the pool's coins, and the selected record by name), and its last keys lead to COMBAT's return
 (5f07:0987), the end. Take, Pool, Share and Detect (part 51d: the cast is typed, its effects compared) are typed in
 the flows below. A lost party runs on to COMBAT's return (5f07:0987), and the adventure's menu after it (5f07:11f3, once,
-with the members still in the list: part 52b) waits there as the original's does; the run is not taken on from it.
+the list empty: part 52b) waits there as the original's does; the run is not taken on from it.
 
 The menu's animation is frozen in the original only (freeze_frame: 1bdb:1168's incb DS:b20e is four
 nops), so the menu's screens are compared exactly, the treasure picture included (eclplay never
