@@ -492,7 +492,7 @@ static void join_items(cok_character *character, size_t chosen)
 static bool trade_item(cok_adventure *game, cok_character *character, size_t index,
                        cok_character **last)
 {
-    queen_full_window(game); /* 177e:1ad1 in the camp */
+    if (!queen_screen_as_it_was(game)) return false; /* 86b8:1c68: 177e:1ad1 */
     bool failed = false;
     cok_character *to = queen_which_member(game, "Trade with whom?", *last, &failed);
     if (failed) return false;
@@ -975,7 +975,7 @@ bool queen_view_trade(cok_adventure *game, cok_character *character)
     const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
     for (;;) {
-        queen_full_window(game);
+        if (!queen_screen_as_it_was(game)) return false; /* 86b8:287b: 177e:1ad1 */
         bool failed = false;
         cok_character *to = queen_which_member(game, "trade to?", last_target, &failed);
         if (failed) return false;

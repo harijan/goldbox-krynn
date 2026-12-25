@@ -191,7 +191,7 @@ enum { SHOP_BUY, SHOP_VIEW, SHOP_TAKE, SHOP_POOL, SHOP_SHARE, SHOP_APPRAISE, SHO
 static const char *const shop_words[SHOP_ITEMS] = {"Buy", "View", "Take", "Pool", "Share",
                                                    "Appraise", "Exit"};
 
-/* 771f:06f4, the shop: the mode is 1 (saved, put back on the way out) and the screen as it was
+/* 771f:06f4, the shop: the mode is 1 (the one before in last_mode, put back on the way out) and the screen as it was
  * drawn without the shop's frame (the script's text stays under the menu, measured), the
  * party's list and the pool's coins cleared (all seven, as the temple does). The menu is "Buy
  * View Take Pool Share Appraise Exit" with money in the pool, else without Take and Share.
@@ -203,7 +203,7 @@ static const char *const shop_words[SHOP_ITEMS] = {"Buy", "View", "Take", "Pool"
 static bool shop(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
-    uint8_t saved = vm->mode;
+    vm->last_mode = vm->mode; /* 771f:06fd: DS:ae67, which the way out reads (0996) */
     vm->mode = 1;
     game->shop_frame = false; /* 771f:06fa: DS:bee9 clear while the screen is drawn */
     bool drawn = queen_screen_as_it_was(game);
@@ -264,7 +264,7 @@ static bool shop(cok_adventure *game)
         case SHOP_EXIT: {
             queen_pool_flags(game, &money, &items);
             if (!money) {
-                vm->mode = saved;
+                vm->mode = vm->last_mode;
                 return true;
             }
             if (!queen_print_window(game, "as you leave, the shopkeeper says, 'excuse me but you "
@@ -277,7 +277,7 @@ static bool shop(cok_adventure *game)
             int yes = queen_ask(game, "", game->picture_shown);
             if (yes < 0) return false;
             if (yes == 0) {
-                vm->mode = saved;
+                vm->mode = vm->last_mode;
                 return true;
             }
             queen_clear_cells(game, 1, 0x11, 0x26, 0x16);

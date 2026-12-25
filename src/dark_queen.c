@@ -1423,6 +1423,10 @@ static void draw_view(cok_adventure *game)
     queen *q = own(game);
     cok_ecl *vm = &game->vm;
     const cok_view *v = &game->view;
+    /* 8a8b:0862, the first thing: 5e98:0200(0), the view's state, frees the small picture of
+     * PICTURE's (state 2) by 63ae:02b0. The shop's and the temple's screen draw one still loaded. */
+    q->picture_loaded = false;
+    q->picture_id = 0xff;
     if (v->geo == NULL) return;
     /* The wall sets the map names (its header's bytes 2-4) when slot 0's
      * is not loaded. */
@@ -5920,6 +5924,10 @@ static bool arena_tiles(cok_adventure *game, bool wild, unsigned set)
     if (!sub_library(game, wild ? LIB_WILDCOM : LIB_DUNGCOM, set, &q->arena)) return false;
     set_palette(game, &q->arena, 0, 0);
     q->text_delay = false; /* 59c7:1de2: the battle's setup */
+    /* 5f07:088a, before the battle: 63ae:02b0 frees the small picture (a shop or temple after the
+     * battle has none to draw). */
+    q->picture_loaded = false;
+    q->picture_id = 0xff;
     return true;
 }
 

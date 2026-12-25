@@ -3633,6 +3633,15 @@ static void test_dark_queen_shop_steel(void)
     dq_clear_pool(&dqk);
 }
 
+/* The pixels lit in the view's cells 3-13. */
+static size_t dq_view_lit(const cok_adventure *adv)
+{
+    size_t lit = 0;
+    for (int y = 24; y < 96; ++y)
+        for (int x = 24; x < 112; ++x) lit += adv->screen.pixels[y * 320 + x] != 0;
+    return lit;
+}
+
 /* The temple's and the shop's screen in mode 1 (177e:1b08, part 40a): with a small picture
  * loaded (PICTURE 130) the picture's record 1 is drawn at 3, 3 (the shop's screen after its
  * start, and the temple's after View); without one the view is not drawn. */
@@ -3664,6 +3673,56 @@ static void test_dark_queen_shop_picture(void)
     for (int y = 24; y < 96; ++y)
         for (int x = 24; x < 112; ++x) lit += dqk.screen.pixels[y * 320 + x] != 0;
     CHECK(lit > 0);
+    /* The mode the shop leaves: the one before it, kept in last_mode (771f:06fd, 0996). */
+    dqk.vm.mode = 3;
+    dqk.vm.last_mode = 0;
+    dq_keys("\x1b");
+    CHECK(queen_shop_for_test(&dqk) && dqk.vm.mode == 3 && dqk.vm.last_mode == 3);
+    dqk.vm.mode = 4;
+
+    /* Trade's picker for coins stands on the screen as it was (86b8:287b), the picture with it,
+     * not on an empty window: the keys end there. */
+    cok_field_set16_at(cok_rules_dark_queen.character, a->record, COK_FIELD_COINS, 4, 50);
+    dq_keys("vt");
+    CHECK(!queen_shop_for_test(&dqk) && dqk.vm.mode == 1 && dq_view_lit(&dqk) == lit);
+    /* Items' Trade too (86b8:1c68) */
+    uint8_t item[COK_ITEM_SIZE];
+    dq_item_hex(item, dq_sword_hex);
+    dq_hold(a, item);
+    dqk.vm.mode = 4;
+    dq_keys("vit");
+    CHECK(!queen_shop_for_test(&dqk) && dq_view_lit(&dqk) == lit);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+
+    /* The temple's View and Heal leave the screen as it was, the picture with it (86b8:0d97,
+     * 7825:08e2). */
+    dqk.vm.mode = 4;
+    dq_keys("v\x1b");
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_view_lit(&dqk) == lit);
+    dqk.vm.mode = 4;
+    dq_keys("h");
+    cok_dark_queen_temple(&dqk);
+    CHECK(dq_view_lit(&dqk) != lit); /* Heal's own screen covers it */
+    dqk.vm.mode = 4;
+    dq_keys("h\x1b");
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_view_lit(&dqk) == lit);
+
+    /* The view frees the small picture (8a8b:0862, 63ae:02b0), and so does a battle (5f07:088a):
+     * the shop after one leaves the view's cells as they are. */
+    for (int k = 0; k < 2; ++k) {
+        dqk.vm.mode = 4;
+        if (k == 0) /* PICTURE 130, then 255: the view */
+            CHECK(DQK_RUN(&dqk, 0x0e, 0x00, 130, 0x0e, 0x00, 0xff) == COK_ECL_OK);
+        else
+            CHECK(DQK_RUN(&dqk, 0x0e, 0x00, 130) == COK_ECL_OK &&
+                  cok_adventure_drawing(&dqk)->arena_tiles(&dqk, false, 4));
+        for (int y = 24; y < 96; ++y)
+            for (int x = 24; x < 112; ++x) dqk.screen.pixels[y * 320 + x] = 0;
+        dq_keys("\x1b");
+        CHECK(queen_shop_for_test(&dqk) && dq_view_lit(&dqk) == 0);
+    }
     dq_clear_pool(&dqk);
 }
 
@@ -3686,17 +3745,33 @@ static void test_dark_queen_shop_overloaded(void)
     dq_clear_pool(&dqk);
     dq_pool_put(&dqk, 0, item);
     dq_shop_setup(&dqk, a, b, c, 100, 1000);
+    dq_quiet.log[0] = '\0';
     dq_keys("pb\r\x1b" "en");
     CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
     CHECK(a->item_count == 16 && dq_steel(a) == 100 && dqk.pool.coins[4] == 1000);
+    CHECK(strstr(dq_quiet.log, "OverLoaded") != NULL);
     CHECK(dqk.pool.item_count == 1);
     while (a->item_count > 0) cok_character_remove_item(a, 0);
 
     /* steel 60000 (weight over the allowance): a sword is refused */
     dq_shop_setup(&dqk, a, b, c, 60000, 0);
+    dq_quiet.log[0] = '\0';
     dq_keys("b\r\x1b" "e");
     CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
     CHECK(a->item_count == 0 && dq_steel(a) == 60000 && dqk.pool.item_count == 1);
+    CHECK(strstr(dq_quiet.log, "OverLoaded") != NULL); /* the price is met: 60000, not -5536 */
+    CHECK(strstr(dq_quiet.log, "not enough money.") == NULL);
+
+    /* the same with 5600 gems: the weight's 16 bits wrap (65600 is 64), the sword is taken and
+     * the steel, unsigned, pays alone: the pool keeps its 1000 */
+    dq_shop_setup(&dqk, a, b, c, 60000, 1000);
+    cok_field_set16_at(cok_rules_dark_queen.character, a->record, COK_FIELD_COINS, 5, 5600);
+    char error[300];
+    CHECK(cok_character_stats(a, cok_game_rules(&dqk), &dqk.item_types, error, sizeof error));
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
+    CHECK(a->item_count == 1 && dq_steel(a) == 59985 && dqk.pool.coins[4] == 1000);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
     dq_clear_pool(&dqk);
 }
 
