@@ -573,6 +573,26 @@ of the original.
 
 The notes and the brief are in `.claude/scope/dqk-43/`.
 
+### Step 4's levels: parts 48 and 49
+
+The spell a mage chooses when training, and the level drain a script calls (PROGRAM 3), scoped in
+December 2026 from the disassembly and eleven DOSBox-X runs of the original. Most of both is there: the
+list's machinery (46a) and the drain with its words, pause and deaths (35b, 45a, 45c).
+
+| Sub-part, branch | Routines and stops | Size | Flow's fixture |
+| --- | --- | --- | --- |
+| 48a `dqk-48a-levels`: Learn a spell after training, and PROGRAM 3 (scoped) | stops `849a:2080` in Train (`6be8:05fb`-`06a6`; kind 4, `849a:0cf9`, and mode 4), `5f07:0c58`, `78e4:15bc`, and `78e4:18ac` outside a battle | 0.4 KB new, about 60 lines, 180 bytes of data (DS:1728, the mages' lists) | a new `dqk_levels`: `learn` (two mages and a ranger), `grimoire` (nothing known, two trainings; all known), `robes` (intelligence 11, order 3); `drain` (the shipped script's shape on all six members), `drained`, `moons` (orders 0 and 7, one with no level left), `loadchar` |
+
+- **One spell a training, and it cannot be refused**: Escape and Exit ask again (measured). The list is
+  the order's spells (order 1, or any other) of the levels with spells a day, those not known.
+- **A ranger is never asked**, though the original tests for one: training has just made known every
+  mage spell of the levels a ranger can cast (measured at 9 and 15, computed for 8 to 40).
+- **PROGRAM 3 is in play once**: block 61's vampires (`a1df`, `a1e2`), twice in a row on the member
+  who looks into the coffer. One of a single level dies at the first and is drained again.
+- **Stays a stop**: the drain in a battle of one with no class level, and `849a:2080`'s kind 7.
+
+The notes and the brief are in `.claude/scope/dqk-48-49/`.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
