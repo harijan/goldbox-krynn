@@ -2143,14 +2143,6 @@ static int timed_wait(cok_adventure *game, unsigned n)
 }
 
 /* The routine PROGRAM n stops at (5f07:0baf's cases; the ones not ported). */
-static const char *program_cite(unsigned n)
-{
-    switch (n) {
-    case 3: return "dqk 78e4:17dd, a level drain";
-    default: return "dqk 5f07:0baf";
-    }
-}
-
 /* The ending's scenes (6523:03cb, PROGRAM 1), as its code runs them:
  * a scene's FINAL library (LOAD), a drawing at cell 1, 1 of its record 1
  * and over it another (DRAW n; 0 none: 6523:02db), a wait of n times 36
@@ -2894,9 +2886,11 @@ static void program_encamp(cok_adventure *game)
 /* PROGRAM n (5f07:0baf): Move mode (DS:af3d) is kept and off meanwhile, the
  * selection LOAD CHARACTER changed is restored first (DS:acc5), then n: 0 the
  * camp (camp_program); 1 the ending; 2 the quit (2093:002d, as the camp's
- * Exit ends the game, without its questions); 4-255 (0c8c) sets DS:b7f8,
- * which 6c70:1685 (CALL 1) reads to redraw the view and status, the port's
- * view_changed; 9 Encamp (program_encamp); 3 stops. Move mode is put back after. */
+ * Exit ends the game, without its questions); 3 a level drain (78e4:17dd, part
+ * 48a) of the selected member (none: nothing), then the tail; 9 Encamp
+ * (program_encamp); 4-255 and the drain's tail (0c8c) set DS:b7f8, which
+ * 6c70:1685 (CALL 1) reads to redraw the view and status, the port's
+ * view_changed. Move mode is put back after. */
 static void program(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
@@ -2917,9 +2911,9 @@ static void program(cok_adventure *game)
         program_encamp(game);
         vm->view_changed = true; /* 0c8c, the tail of every case */
     } else if (n == 3) {
-        char what[32];
-        snprintf(what, sizeof what, "PROGRAM %u", n);
-        cok_adventure_not_yet(game, what, program_cite(n));
+        size_t i = cok_party_index(&game->party, vm->character);
+        cok_character *member = i < game->party.count ? game->party.members[i] : NULL;
+        if (queen_level_drain(game, member, 1)) vm->view_changed = true;
     } else {
         vm->view_changed = true;
     }

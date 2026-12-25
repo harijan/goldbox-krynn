@@ -751,8 +751,8 @@ static bool drain_experience(cok_adventure *game, const uint8_t *r, unsigned lev
  * level (+0x166 + list * 9 + level): while short, counted; else, in the first pass, cleared unless the spells a day are not
  * 0, the moon's extra is not 0 and the list is 2, when the extra goes down; in the second pass cleared. The moon is read
  * only for a mage: one without a mage level over the count of list 2 reads the unset extra (undefined; off list 2 the byte
- * is cleared whatever the extra), as a count outside the 36 words does (a list past 3, or level 0). An order of 0 or past
- * the moons' days reads past the named variables: stopped, cited. */
+ * is cleared whatever the extra), as a count outside the 36 words does (a list past 3, or level 0). An order of 0 or past 6
+ * reads the variable 0x1f9 + order past the named moons (part 48a; measured with 0 and 7). */
 static bool drain_forget(cok_adventure *game, cok_character *t)
 {
     const cok_character_layout *L = cok_game_rules(game)->character;
@@ -760,11 +760,8 @@ static bool drain_forget(cok_adventure *game, cok_character *t)
     int extra = -1; /* [bp-1], never set for one without a mage level */
     if (cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, 5) > 0) {
         uint8_t order = cok_field_u8(L, r, COK_FIELD_MAGIC_ORDER);
-        if (order == 0 || order > 6)
-            return cok_adventure_not_yet(game, "a drained mage's moon read past the named moons (var 0x1f9 + order)",
-                                         "dqk 78e4:15bc");
-        uint8_t moon = order <= 3 ? (uint8_t)cok_ecl_var_at(&game->vm, COK_VAR_MOONS, order - 1u)
-                                  : (uint8_t)cok_ecl_var_at(&game->vm, COK_VAR_MOON_DAYS, order - 4u);
+        /* var 0x1f9 + order for any order: the moons' phases (1-3), their days (4-6), and past them the variables after (78e4:15bc). */
+        uint8_t moon = (uint8_t)cok_ecl_load_var(&game->vm, (uint16_t)(0x1f9 + order));
         extra = moon == 1 ? 1 : moon == 2 ? 2 : 0;
     }
     enum { MEMORIZED_BYTES = 0x89, LIST = 0, LEVEL = 2 };
@@ -810,8 +807,9 @@ static bool drain_forget(cok_adventure *game, cok_character *t)
  * the level, above 0, goes down one; a level now at least the level changed class at (+0x92) loses its hit points
  * (86b8:380e: k's class bit, divided by the count, taken away), the levels are recomputed (8bcc:07f1) and the spells over
  * the spells a day forgotten (158d). At the end, no level left or no most hit points: "dies from draining" (148f:00d4,
- * status 8); else no hit points: "collapses from draining" (status 4). */
-static bool level_drain(cok_adventure *game, cok_character *t, uint8_t levels)
+ * status 8); else no hit points: "collapses from draining" (status 4). A drain by a script (PROGRAM 3, part 48a) runs it
+ * too. */
+bool queen_level_drain(cok_adventure *game, cok_character *t, uint8_t levels)
 {
     const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
@@ -837,9 +835,16 @@ static bool level_drain(cok_adventure *game, cok_character *t, uint8_t levels)
             }
         }
         if (k < 0) {
-            cok_adventure_fail(game, COK_ECL_UNDEFINED, "a drained record with no level drains the class of a local "
-                               "never set (dqk 78e4:18ac, [bp-0xe])");
-            return false;
+            /* No class has a level. In a battle the original's class of a local never set is a stop. Outside one, k is 0:
+             * the original's stale class (139 measured) reads and writes memorised bytes that are 0 by then, and with
+             * every level 0 no class's experience or dice are used but row 0's need of level 0, which is 0. The arithmetic
+             * below gives the original's result: best - 1 is 0xff, whose need is 0x7fffffff, so the experience is 0x40000000. */
+            if (game->vm.mode == 5) {
+                cok_adventure_fail(game, COK_ECL_UNDEFINED, "a drained record with no level drains the class of a local "
+                                   "never set (dqk 78e4:18ac, [bp-0xe])");
+                return false;
+            }
+            k = 0;
         }
         size_t ck = (size_t)k;
         uint8_t now = cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, ck);
@@ -885,7 +890,7 @@ static bool drain_hit(cok_adventure *game, cok_character *c, uint8_t levels, con
     if (cr == NULL) return false;
     cok_character *t;
     if (!hit_target(game, cr->target, routine, &t)) return false;
-    return level_drain(game, t, levels);
+    return queen_level_drain(game, t, levels);
 }
 
 /* 78e4:0000 (c, 100, 0): the paralysis of c's combat record's target (kept in DS:bce3, rolls.target): its saving throw of

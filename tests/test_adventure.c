@@ -2533,7 +2533,8 @@ static void test_dark_queen_item_opcodes(void)
 
 /* PROGRAM (dqk 5f07:0baf, 0c8c, 2093:002d): 2 quits (as the camp's Exit does,
  * without its questions); 4-255 leave the view to be redrawn at the next CALL 1
- * (DS:b7f8) and Move mode as it was; 0, 3 and 9 stop, each with its cite. */
+ * (DS:b7f8) and Move mode as it was; 0 and 9 stop, each with its cite; 3 is
+ * test_dark_queen_program_drain's. */
 static void test_dark_queen_program(void)
 {
     if (!have_dqk_assets()) {
@@ -2553,9 +2554,6 @@ static void test_dark_queen_program(void)
     CHECK(vm->view_changed && game.moving && !game.quit);
     const uint8_t high[] = {DQK_PROGRAM, 0, 255, DQK_EXIT};
     CHECK(run_code(&game, &s, high, sizeof high, "") == COK_ECL_OK && game.moving);
-    const uint8_t three[] = {DQK_PROGRAM, 0, 3, DQK_EXIT};
-    CHECK(run_code(&game, &s, three, sizeof three, "") == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "78e4:17dd") != NULL && game.moving);
     /* 0 is the camp from the adventure (dqk_program0): with no party its
      * Exit From Game asks, Yes quits. */
     const uint8_t start[] = {DQK_PROGRAM, 0, 0, DQK_EXIT};
@@ -2673,6 +2671,84 @@ static uint32_t queen_experience(const uint8_t *c)
 static void set_queen_experience(uint8_t *c, uint32_t experience)
 {
     for (int i = 0; i < 4; ++i) c[0x44 + i] = (uint8_t)(experience >> (8 * i));
+}
+
+/* How many times text appears in log (the script's log: "kind: text;" per line). */
+static unsigned count_text(const char *log, const char *text)
+{
+    unsigned n = 0;
+    for (const char *at = log; (at = strstr(at, text)) != NULL; at += strlen(text)) ++n;
+    return n;
+}
+
+/* PROGRAM 3 (dqk 5f07:0c58, 78e4:17dd, part 48a): one level drained of the selected member, then the tail (view_changed,
+ * Move mode as it was). Nobody selected does the tail alone; LOAD CHARACTER's change is undone before PROGRAM, so the
+ * member selected before it is drained, not the one LOAD CHARACTER chose; a fighter of level 1 with 100 experience and
+ * 5 hit points dies at once, base hit points down one each drain; 1 hit point at level 5 collapses each time. */
+static void test_dark_queen_program_drain(void)
+{
+    if (!have_dqk_assets()) {
+        puts("adventure: DQKAssets not found; Dark Queen's PROGRAM 3 not checked");
+        return;
+    }
+    static cok_adventure game;
+    script s = {0};
+    cok_keyboard keys = {scripted, &s, NULL, NULL};
+    cok_adventure_hooks hooks = {.log = log_line, .context = &s};
+    CHECK(cok_adventure_open(&game, &cok_rules_dark_queen, "DQKAssets", &keys, &hooks));
+    cok_ecl *vm = &game.vm;
+    const uint8_t fighter5[7] = {0, 0, 5, 0, 0, 0, 0}, fighter1[7] = {0, 0, 1, 0, 0, 0, 0};
+    cok_character *f = queen_member("Fi", 1, fighter5), *g = queen_member("Gu", 1, fighter1),
+                  *h = queen_member("Ha", 1, fighter1), *k = queen_member("Ka", 1, fighter5);
+    CHECK(cok_party_add(&game.party, &cok_rules_dark_queen, f) &&
+          cok_party_add(&game.party, &cok_rules_dark_queen, g) &&
+          cok_party_add(&game.party, &cok_rules_dark_queen, h) &&
+          cok_party_add(&game.party, &cok_rules_dark_queen, k));
+    /* Constitution 14 (+0x81, 0 a bonus) and most hit points 40 (+0x89): the drain keeps the member alive while it has some. */
+    f->record[0x81] = g->record[0x81] = h->record[0x81] = k->record[0x81] = 14;
+    f->record[0x89] = g->record[0x89] = h->record[0x89] = k->record[0x89] = 40;
+    f->record[0x198] = 40;
+    const uint8_t drain[] = {DQK_PROGRAM, 0, 3, DQK_EXIT};
+    uint8_t copy[sizeof f->record];
+    /* Nobody selected: the tail only. */
+    vm->character = NULL;
+    game.moving = true;
+    vm->view_changed = false;
+    memcpy(copy, f->record, sizeof copy);
+    CHECK(run_code(&game, &s, drain, sizeof drain, "") == COK_ECL_OK);
+    CHECK(vm->view_changed && game.moving && memcmp(copy, f->record, sizeof copy) == 0);
+    CHECK(count_text(s.log, "gets drained") == 0);
+    /* A fighter of level 5 selected: drained to 4, the level it was before in +0x9e + 2 (0xa0). */
+    vm->character = f->record;
+    game.moving = true;
+    vm->view_changed = false;
+    CHECK(run_code(&game, &s, drain, sizeof drain, "") == COK_ECL_OK);
+    CHECK(f->record[0xa7] == 4 && f->record[0xa0] == 5 && f->record[0x64] == 0);
+    CHECK(count_text(s.log, "gets drained") == 1 && vm->view_changed && game.moving);
+    /* LOAD CHARACTER 1 (g) and PROGRAM 3: the restored selection (f) is drained, not g. */
+    uint8_t g_before[sizeof g->record];
+    memcpy(g_before, g->record, sizeof g_before);
+    const uint8_t pick[] = {DQK_LOAD_CHARACTER, 0, 1, DQK_PROGRAM, 0, 3, DQK_EXIT};
+    CHECK(run_code(&game, &s, pick, sizeof pick, "") == COK_ECL_OK);
+    CHECK(f->record[0xa7] == 3 && memcmp(g_before, g->record, sizeof g_before) == 0);
+    CHECK(count_text(s.log, "gets drained") == 1);
+    /* A fighter of level 1 with 100 experience and 5 hit points, base 5: dies at the first drain (none left) and says so
+     * at each PROGRAM 3; the base hit points come down a point a drain (4 after the first, 3 after the second). */
+    set_queen_experience(h->record, 100);
+    h->record[0x198] = 5;
+    h->record[0xc0] = 5;
+    vm->character = h->record;
+    const uint8_t twice[] = {DQK_PROGRAM, 0, 3, DQK_PROGRAM, 0, 3, DQK_EXIT};
+    CHECK(run_code(&game, &s, twice, sizeof twice, "") == COK_ECL_OK);
+    CHECK(h->record[0x64] == 8 && h->record[0xa7] == 0 && queen_experience(h->record) == 0x40000000);
+    CHECK(queen_experience(h->record) == 0x40000000 && h->record[0xc0] == 3);
+    CHECK(count_text(s.log, "dies from draining") == 2 && vm->view_changed && game.moving);
+    /* One hit point at level 5: collapses (status 4), and the second PROGRAM 3 says so again. */
+    k->record[0x198] = 1;
+    vm->character = k->record;
+    CHECK(run_code(&game, &s, twice, sizeof twice, "") == COK_ECL_OK);
+    CHECK(k->record[0x64] == 4 && count_text(s.log, "collapses from draining") == 2);
+    cok_adventure_close(&game);
 }
 
 /* The milliseconds of each delay (the game's delay hook). */
@@ -2905,6 +2981,7 @@ int main(void)
     test_dark_queen_party_opcodes();
     test_dark_queen_item_opcodes();
     test_dark_queen_program();
+    test_dark_queen_program_drain();
     test_dark_queen_program_overland();
     test_play();
     test_step_sounds();
