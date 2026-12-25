@@ -7,7 +7,9 @@ Each runs a test block (tools/dqkecl.py) in place of block 1 of a copy of DISK3\
 fixture of the flow) with the seed set after the entry PRESS KEY: the entry Return gives the command menu, then the
 flow's keys, each read at the key wait it reaches (the seed, the mode, the variables, the records, the items and the
 screen). eclplay's run (--load, --play, --combat auto) is typed the keys after its entry Return and stops at the same
-point; its seed, mode, records, items and screen are compared with the original's there, and its variables too.
+point; its seed, mode, records, effect chains, items and screen are compared with the original's there, and its variables too.
+The party's six records are what is compared: the monsters' own effects (0xb0 and 0xd0 at the battle's end) are not, and the
+repo tests (test_dark_queen.c) cover their removal.
 
 All four flows start from the baaz fixture (variable 0x12 0 and every member's +0x7e and +0x7f 3): the seeds measured
 at the command menu (c7d7027b, 48f85199, 122cbf56) are read from it, saved game A gives other ones.
@@ -124,7 +126,7 @@ def snapshot(box, what):
     shot = settled_key_wait(box, what)
     return dict(what=what, shot=shot, seed=box.ds_dword(L.DS_SEED), mode=box.ds_word(L.DS_MODE),
                 vars=dqk_fight.block_vars(box), records=[raw for _, raw in L.records(box)],
-                pool_items=T.pool_items(box), member_items=T.member_items(box),
+                chains=L.effect_chains(box), pool_items=T.pool_items(box), member_items=T.member_items(box),
                 lost_empty=L.far(box, LOST_HEAD) is None, waiting=box.waiting())
 
 
@@ -147,18 +149,19 @@ def original(work, name, qsv, monster, count, steps, verbose):
 
 def port(work, name, patched_glb, qsv, typed):
     """eclplay's run from the saved game (--load, --play, --combat auto), the keys TYPED after its entry Return:
-    the state's lines, the records (raw), the items, the variables, the last output line, the transcript and the
-    screen where the keys ran out."""
+    the state's lines, the records (raw), the items, the effect chains (--effects), the variables, the last output
+    line, the transcript and the screen where the keys ran out."""
     entry = dqk_shops.entry_file(work, name, qsv)
     records = work / f"port-{name}.records"
     state = work / f"port-{name}.state"
     items = work / f"port-{name}.items"
+    effects = work / f"port-{name}.effects"
     screen = work / f"port-{name}.bmp"
-    for path in (records, state, items, screen):
+    for path in (records, state, items, effects, screen):
         if path.exists():
             path.unlink()
     extra = ["--load", str(entry), "--play", "--combat", "auto", "--records", str(records),
-             "--state", str(state), "--items", str(items), "--screen", str(screen)]
+             "--state", str(state), "--items", str(items), "--effects", str(effects), "--screen", str(screen)]
     variables, last, _ = dqk_ecl.port(work, name, patched_glb, typed=typed, extra=extra, block=None)
     data = records.read_bytes() if records.exists() else b""
     ported = [data[k:k + L.RECORD] for k in range(0, max(len(data) - 3, 0), L.RECORD)]
@@ -176,7 +179,8 @@ def port(work, name, patched_glb, qsv, typed):
                 lines.setdefault("member_items", []).append(fields[1:])
     transcript = (work / f"port-{name}.txt").read_text()
     picture = cokbox.RGBScreen.load(screen) if screen.exists() else None
-    return dict(vars=variables, last=last, records=ported, lines=lines, transcript=transcript, shot=picture)
+    return dict(vars=variables, last=last, records=ported, lines=lines, transcript=transcript, shot=picture,
+                effects=effects)
 
 
 def check_port(v, work, name, what, o, p):
@@ -202,6 +206,7 @@ def check_port(v, work, name, what, o, p):
     v.check(len(want) == len(have) and want == have, f"the party's records at {what} agree (pointers masked, {name})",
             f"{len(have)} records, the original {len(want)}")
     T.check_items(v, what, o, lines, name)
+    dqk_fight.chains_agree(v, o["chains"], p["effects"], f" ({what}, {name})")
 
 
 def run_flow(v, work, name, verbose):
