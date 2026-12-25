@@ -136,6 +136,9 @@ bool queen_write_character(cok_adventure *game, const cok_character *character);
 /* Add Character's icons for the member just joined (7368:0af4, 0ba7: 604b:05d7): CBODY into its
  * slot (+0xc5, set by the join: cok_party_add), with no NPC test. False where the run stopped. */
 bool queen_added_icons(cok_adventure *game, const uint8_t *record);
+/* The adventure's camp Icon (7070:1da5, queen_create.c, part 51d): the icon picker on ch, Exit puts
+ * its record back. True after Done or Exit; false where the run stopped. */
+bool queen_pick_icon(cok_adventure *game, cok_character *ch);
 /* A member removed (177e:1e31's flag 1, 204c:004d): its slot's icons emptied. */
 void queen_remove_icons(cok_adventure *game, const uint8_t *record);
 /* The combat icon of slot (0-0x25) and image (0 ready, 1 attacking) as the table holds it

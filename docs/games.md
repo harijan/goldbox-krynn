@@ -534,9 +534,9 @@ run, citing their handlers (`unported`). It holds:
   halts (`5f07:0fc4`), and the adventure's loop ends and frees the party (`5f07:1338-1370`,
   `177e:1e31`); a load asked (its Load, `7368:0758`: DS:acc4 by `5f07:0004`, DS:b7a7 by
   `7368:0761`) loads there (`604b:2e87`, the Load Saved Game below), then main takes the camp
-  from main (`5ebd:0312-033a`); without one, main makes a new game and shows its menu again
-  (`5ebd:039b`, `64b2:04ec`: part 52b, below; a party emptied in the camp with no load asked still stops there,
-  "not yet", for part 51d); 1, the ending;
+  from main (`5ebd:0312-033a`); without one (a party lost, part 52b below, or emptied in the camp, part 51d), main makes a new
+  game and takes the camp from main with no party (`5ebd:039b`, `64b2:04ec`), whose Begin asks the copy
+  protection again; 1, the ending;
   2, the quit
   (`2093:002d`, as Exit ends a game); and 4-255 (`5f07:0c8c`: DS:b7f8, the view
   and status again at the next CALL 1, the port's view_changed), with the
@@ -750,7 +750,7 @@ run, citing their handlers (`unported`). It holds:
   else a copy last in the member's items, joined with its kind (`86b8:1fda`, the count and +0x33) and
   the stats recomputed; a member with no items taking a counted item joins nothing (part 40a: the
   unset node at `771f:03b4` matches no item, so the item is only counted); the vault's
-  Take's items, `63ee:00db`, are ported, part 43a) and Detect's cast (`849a:145b`, part 28) are cited stops); the pool is emptied (`63ee:0002`),
+  Take's items, `63ee:00db`, are ported, part 43a) and Detect's cast (`849a:145b`, part 51d) is ported); the pool is emptied (`63ee:0002`),
   vars 0x01, 0x2f, 0x1c, 0x1e, 0x1d and 0x1f cleared, the monsters cleared (`75cc:151b`, monster.c's
   clear), and COMBAT's ending runs. TREASURE ITEMS (`6c70:2127`) adds its three header words to the pool's coins (steel, gems,
   jewelry), and then (`6c70:218f`, part 21a) each list id's item goes first in the pool: an id whose
@@ -829,7 +829,7 @@ run, citing their handlers (`unported`). It holds:
   gives the member's blocks back to their pools (memory; the port's `cok_party_remove` frees them):
   the saved game after a removal holds the original's heap past the item table (the save pads
   from `DS:c6de`, `604b:3352-3366`; the port writes 0 there), which `dqk_camp.py` masks.
-  Icon (`2d99:13ff`, the combat icon editor) stops for a member; an NPC has none. Escape and
+  Icon (`2d99:13ff`, the combat icon editor) is ported for a member (part 51d, `queen_pick_icon`); an NPC has none. Escape and
   the rest of the bar's filtered keys do what the original's do: the others nothing, Down, End, Home
   and Up pick a member (`5e22:067c`). The camp's entry zeroes the rest time (DS:b1cc, 14 bytes) and
   DS:bce1 (`2d4e-2d5c`). The port has them as `game->rest` (DS:b1cc: minutes, tens, hours, days),
@@ -1565,7 +1565,7 @@ and the vault as above, the game saved (`DS:ae5b`). Remove Character
 is there, "Update <name>?", No asking "New file name:") and removed
 (`177e:1e31`: the one before it selected, or after it where it was first),
 the game not saved (`7368:061b`);
-an NPC's removal (`7368:0ee9`) is not ported yet. Add Character
+an NPC's removal is Alt's Drop (`7368:06b2`, `0ee9`: part 51d), with no file written. Add Character
 (`7368:08dc`): "add from where? " Tdqk (the save path's `.QCH`) or Dkk
 (Death Knights' `.PC`, imported); the roster (`604b:054a`, `028a`: each
 named by its record, by name; none, "No characters to load." in the bar for
