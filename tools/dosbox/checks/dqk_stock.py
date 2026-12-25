@@ -286,6 +286,14 @@ SELL_IDENTIFY_STEPS = [
     ("Exit's question", "e"),
     ("No: the shop leaves", "n"),
 ]
+# Part 43a (dqk-43a-vault): View's Drop of coins in the shop puts them in the pool (the "buy" save;
+# stock 2, factor 8): the pool's 300 with Take and Share on the bar, the question, No.
+DROP_STEPS = [
+    ("the shop's menu", ""),
+    ("View's Drop 300: the pool 300, Take and Share on the bar", "vd\\r300\\r\\e\\e"),
+    ("Exit's question", "e"),
+    ("No: the shop leaves", "n"),
+]
 FLOWS = {
     "buy": dict(opts=dict(stock=1, price=16, viewed=True), qsv=lambda: fixture("buy"),
                 steps=BUY_STEPS),
@@ -294,6 +302,7 @@ FLOWS = {
     "sell": dict(opts=dict(stock=2, price=8), qsv=lambda: fixture("sale"), steps=SELL_SALE_STEPS),
     "identify": dict(opts=dict(stock=2, price=8), qsv=lambda: fixture("sale"),
                      steps=SELL_IDENTIFY_STEPS),
+    "drop": dict(opts=dict(stock=2, price=8), qsv=lambda: fixture("buy"), steps=DROP_STEPS),
     "wide": dict(opts=dict(stock=9, price=32, treasure=True), qsv=lambda: None, steps=WIDE_STEPS),
     "scrolls": dict(opts=dict(stock=7, price=16, temple=True, combat=True), qsv=lambda: None,
                     steps=SCROLLS_STEPS, temple_from=8),
@@ -379,8 +388,8 @@ def run_flow(v, work, patched, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--workdir")
-    parser.add_argument("--flows", default="buy,wide,scrolls,appraise,sell,identify",
-                        help="which flows: buy, wide, scrolls, appraise, sell, identify (comma-separated)")
+    parser.add_argument("--flows", default="buy,wide,scrolls,appraise,sell,identify,drop",
+                        help="which flows: buy, wide, scrolls, appraise, sell, identify, drop (comma-separated)")
     parser.add_argument("--verbose", "-v", action="store_true")
     opts = parser.parse_args()
     dqk_lib.need_assets()

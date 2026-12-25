@@ -298,7 +298,7 @@ minutes, in real time).
 
 The Dark Queen of Krynn (see [The Dark Queen](games.md#the-dark-queen)) is
 checked by `tools/dosbox/checks/dqk_views.py`, `dqk_boot.py`,
-`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
+`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
 (`run_all.py --set dqk`; about a minute each), in RGB
 (the original in VGA, `RGBScreen`; the title's scenes taken as the
 original waits in each, by its loop's scene number, `dqk_lib.title_scene`,
@@ -568,7 +568,21 @@ marked scroll's question with No and then Yes, the potion, the arrow "is worthle
 and `identify` pays 20 steel (TIMASALIN's 15: "Not Enough Money"), clears the unknown bits (a potion of Speed; again nothing new),
 refuses BALTHIR's 3 steel and pays from the pool. The steps stop at the offers and questions too, so their texts are compared.
 Numbers from 32768 up are signed words: BALTHIR's 40000 gems in Appraise (-25536), CINDER's 63000 steel and her encumbrance on the
-sheet and in Drop's list of coins (-2536). `dqk_shops.py` (flows `temple`, `wounded` and
+sheet and in Drop's list of coins (-2536).
+
+`dqk_vault.py` (flows `coins`, `signed`, `items`, `full`, `take`, `save` and `load`; in `make dqk-checks`) runs
+the bank's vault (part 43a) from a saved game: the members' items and coins replaced (`bank_save`, as
+`dqk_stock`'s), with the vault's file `VAULTA.DAT` empty, with some items, or with 49 or 50. Each flow
+has a folder of its own with real files (never a link). `coins` puts the steel, gems and jewelry in
+(Money, View's Deposit), stopping at each question; `signed` shows the coins' signed words; `items` has
+49 and puts in the 50th; `full` starts at 50, takes one and puts one in; `take` empties the vault; `save` puts
+coins and an item in, saves B (`VAULTB.DAT` is `VAULTT.DAT`) and visits again; `load` saves B, then each side
+starts a second run from its own B with its `VAULTB.DAT`, a saved game A with another vault beside it (the
+camp's own Load, `5f07:11f3`, is not run: eclplay stops at a load asked there). Each step is compared as
+`dqk_stock`'s steps are, and the vault's files byte for byte. `dqk_stock.py`'s `drop` (stock 2, factor 8,
+the save `buy`) is View's Drop of 300 steel into the pool, then the question and No.
+
+`dqk_shops.py` (flows `temple`, `wounded` and
 `stoned`, about a minute each; in `make dqk-checks`) runs the temple: a test block (`tools/dqkecl.py`) runs LOAD FILES 2 1 (the jumper's, as
 `dqk_ecl_text.py`'s start), sets var 0x14 and calls COMBAT with no monsters, from a saved game (the
 original's entry as `dqk_fight.py`'s). `temple` is saved game A: the menu, View's sheet, the menu

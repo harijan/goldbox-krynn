@@ -668,8 +668,8 @@ const cok_rules cok_rules_dark_queen = {
      * sides, 52db:0004 and the initiative, 5045:0447's order) is made, and the battle
      * stops at the first turn's side panel (177e:085f, parts 11-12; the cursor's box, 5837:00f4,
      * is drawn before it: 5045:0827, 5837:12f5) before the turn's dispatch (5045:078b). With no monsters, COMBAT's
-     * vault (5f07:084b, 771f:09a0) and treasure (75cc:135c) stop, cited; the temple (7825:0af6)
-     * runs (dark_queen.c). The encounter (SETUP MONSTERS, APPROACH, the sprite and close-up) is
+     * vault (5f07:084b, 771f:09a0, queen_vault.c) and treasure (75cc:135c) run; the temple
+     * (7825:0af6) runs (dark_queen.c). The encounter (SETUP MONSTERS, APPROACH, the sprite and close-up) is
      * ported. */
     .combat =
         {
@@ -712,10 +712,9 @@ const cok_rules cok_rules_dark_queen = {
             .dungeon_no_tables = true,
             .door_corner_nw = false,
             .door_corner_ne = true,
-            /* The vault's menu (5f07:084b, var 0x31) comes first, then the temple (var 0x14),
-             * then the treasure; there is no shop branch (its shops open from STOCK). */
+            /* The vault's menu (5f07:084b, var 0x31, queen_vault.c) comes first, then the temple
+             * (var 0x14), then the treasure; there is no shop branch (its shops open from STOCK). */
             .vault = true,
-            .vault_unported = "dqk 771f:09a0 (the vault)",
             /* 75cc:135c, the treasure branch with no monsters (dark_queen.c). */
             .no_monsters_treasure = COK_NO_MONSTERS_TREASURE_DARK_QUEEN,
             /* The mode after COMBAT (5f07:0917) and the overland's mark (5f07:0964). */

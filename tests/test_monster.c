@@ -4,6 +4,7 @@
 #include "monster.h"
 #include "queen.h"
 #include "queen_shop.h"
+#include "queen_vault.h"
 
 #include "camp.h"
 #include "shop.h"
@@ -13,7 +14,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+#include "test_temp.h"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
 
@@ -1333,7 +1337,7 @@ static cok_ecl_status dq_combat_leave(cok_adventure *adv)
 }
 
 /* COMBAT with no monsters (dqk 5f07:081b's branches, in its order): the vault (var 0x31 1)
- * stops, cited (771f:09a0); the temple (var 0x14 1) runs its menu, with no key the run goes on
+ * stops with no save folder (queen_vault.c: test_dark_queen_vault has the rest); the temple (var 0x14 1) runs its menu, with no key the run goes on
  * (the variable cleared, the mode 4 with no 3D area and variable 0x24 not 1, 3 where it is 1);
  * with none wanted the treasure's start runs (75cc:135c's 1297, var 0x2e, the flags) and 0593
  * (the party's after combat) stops at its call of the experience or its rest (test_dark_queen_
@@ -1348,9 +1352,9 @@ static void test_dark_queen_no_monsters(void)
     DQK_RUN(&dqk, DQK_CLEARMONSTERS);
     cok_ecl_set_var(&dqk.vm, COK_VAR_VAULT, 1);
     cok_ecl_set_var(&dqk.vm, COK_VAR_TEMPLE, 1);
-    dq_combat(&dqk);
-    CHECK(dqk.vm.status == COK_ECL_UNPORTED && cok_ecl_var(&dqk.vm, COK_VAR_VAULT) == 0);
-    CHECK(strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 771f:09a0") != NULL);
+    dq_combat(&dqk); /* no save folder (--saves): the vault stops at once (part 43a) */
+    CHECK(dqk.vm.status == COK_ECL_LOAD_FAILED && cok_ecl_var(&dqk.vm, COK_VAR_VAULT) == 0);
+    CHECK(strstr(cok_adventure_why(&dqk, dqk.vm.status), "no directory for the vault's files") != NULL);
     CHECK(cok_ecl_var(&dqk.vm, COK_VAR_TEMPLE) == 1);
 
     /* The temple: no key, so its menu runs out and the branch ends with status OK. */
@@ -4105,6 +4109,485 @@ static void test_dark_queen_temple_no_animation(void)
 #undef DQK_CLEARMONSTERS
 #undef DQK_COMBAT
 
+#define DQK_CLEARMONSTERS 0x1c
+#define DQK_COMBAT 0x24
+
+/* Part 43a: the vault (queen_vault.c, 771f:09a0) through COMBAT with no monsters and var 0x31 1,
+ * on a temp save folder. Each visit ends with Exit (or the keys running out) and then the rest of
+ * COMBAT, which may stop later (the party's after-combat); the checks are the menu's bar, the
+ * folder's files, the pool and the members. */
+static char vault_dir[256];
+
+/* A fresh folder, and the adventure's save folder set to it. */
+static void vault_folder(cok_adventure *adv)
+{
+    CHECK(test_temp_dir(vault_dir, sizeof vault_dir, "cok_dqk_vault") != NULL);
+    snprintf(adv->save_dir, sizeof adv->save_dir, "%s", vault_dir);
+}
+
+/* The adventure closed and its folder removed, with the vault's files in it. */
+static void vault_close(cok_adventure *adv)
+{
+    for (char letter = 'A'; letter <= 'Z'; ++letter) {
+        char path[400];
+        snprintf(path, sizeof path, "%s/VAULT%c.DAT", vault_dir, letter);
+        remove(path);
+    }
+    CHECK(rmdir(vault_dir) == 0);
+    cok_adventure_close(adv);
+}
+
+/* The bytes of a file of the folder (name), its size in *size; false where it is not there. */
+static bool vault_file(const char *name, uint8_t *data, size_t cap, size_t *size)
+{
+    char path[400];
+    snprintf(path, sizeof path, "%s/%s", vault_dir, name);
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return false;
+    *size = fread(data, 1, cap, f);
+    fclose(f);
+    return true;
+}
+
+/* A vault file of the folder (VAULT<letter>.DAT) made by the writer (cok_vault_write_game), with
+ * the given coins and items (each a 63-byte item, its 17 bytes written). */
+static void vault_fixture(char letter, uint32_t steel, uint32_t gems, uint32_t jewelry,
+                          uint8_t (*items)[COK_ITEM_SIZE], size_t count)
+{
+    cok_vault v = {0};
+    uint32_t coins[3] = {steel, gems, jewelry};
+    for (int k = 0; k < 3; ++k)
+        for (int b = 0; b < 4; ++b) v.coins[4 * k + b] = (uint8_t)(coins[k] >> (8 * b));
+    v.items = (uint8_t *)items;
+    v.item_count = count;
+    char path[400], error[300];
+    snprintf(path, sizeof path, "%s/VAULT%c.DAT", vault_dir, letter);
+    CHECK(cok_vault_write_game(path, &cok_rules_dark_queen, &v, NULL, 0, error, sizeof error));
+}
+
+/* An item of type (0x40 a weapon's kind: the Items list names it) with count 1, weight 1, value 7,
+ * for the vault's file or the member. */
+static void vault_item_bytes(uint8_t item[COK_ITEM_SIZE], uint8_t type, uint8_t count)
+{
+    memset(item, 0, COK_ITEM_SIZE);
+    item[0x28] = type;
+    item[0x2c] = 1;
+    item[0x2e] = 7;
+    item[0x35] = count;
+}
+
+/* The member's steel, gems and jewelry set (coins 4-6 as words). */
+static void vault_coins(cok_character *c, uint16_t steel, uint16_t gems, uint16_t jewelry)
+{
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    cok_field_set16_at(L, c->record, COK_FIELD_COINS, 4, steel);
+    cok_field_set16_at(L, c->record, COK_FIELD_COINS, 5, gems);
+    cok_field_set16_at(L, c->record, COK_FIELD_COINS, 6, jewelry);
+}
+
+/* One visit: the keys at the vault's menu (and after it, the continue prompt's Return), the
+ * log cleared. */
+static cok_ecl_status vault_visit(cok_adventure *adv, const char *keys)
+{
+    static char typed_keys[64];
+    snprintf(typed_keys, sizeof typed_keys, "%s", keys);
+    dq_keys(typed_keys);
+    dq_quiet.log[0] = '\0';
+    cok_ecl_set_var(&adv->vm, COK_VAR_VAULT, 1);
+    return DQK_RUN(adv, DQK_COMBAT);
+}
+
+/* The vault's pool and members' coins and items, as the test set them, by a visit of keys. */
+static void test_dark_queen_vault_bar(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1);
+    dqk.vm.character = a->record;
+    dqk.vault_letter = 'Z';
+    /* Nothing anywhere: "View Pool Exit". */
+    vault_visit(&dqk, "\x1b");
+    CHECK(strstr(dq_quiet.log, "menu: ~View ~Pool ~Exit;") != NULL);
+    /* Coins on the member: Money. */
+    vault_coins(a, 1000, 0, 0);
+    vault_visit(&dqk, "\x1b");
+    CHECK(strstr(dq_quiet.log, "menu: ~View ~Pool ~Money ~Exit;") != NULL);
+    vault_coins(a, 0, 0, 0);
+    /* An item on the member: Items. */
+    uint8_t item[COK_ITEM_SIZE];
+    vault_item_bytes(item, 0x40, 1);
+    CHECK(cok_character_insert_item(a, a->item_count, item));
+    vault_visit(&dqk, "\x1b");
+    CHECK(strstr(dq_quiet.log, "menu: ~View ~Pool ~Items ~Exit;") != NULL);
+    cok_character_remove_item(a, 0);
+    /* A vault of one steel: Take. */
+    vault_fixture('A', 1, 0, 0, NULL, 0);
+    dqk.vault_letter = 'A';
+    vault_visit(&dqk, "\x1b");
+    CHECK(strstr(dq_quiet.log, "menu: ~View ~Take ~Pool ~Exit;") != NULL);
+    /* A vault of one item: Take too. */
+    uint8_t one[COK_ITEM_SIZE];
+    vault_item_bytes(one, 0x40, 1);
+    vault_fixture('A', 0, 0, 0, (uint8_t (*)[COK_ITEM_SIZE])one, 1);
+    vault_visit(&dqk, "\x1b");
+    CHECK(strstr(dq_quiet.log, "menu: ~View ~Take ~Pool ~Exit;") != NULL);
+    /* Forty thousand gems on the member alone still give Money (the coin is a word). */
+    dqk.vault_letter = 'Z';
+    vault_coins(a, 0, 40000, 0);
+    vault_visit(&dqk, "\x1b");
+    CHECK(strstr(dq_quiet.log, "menu: ~View ~Pool ~Money ~Exit;") != NULL);
+    vault_close(&dqk);
+}
+
+/* Exit with nothing done: VAULTT.DAT is there, 866 bytes, the coins 0, ff ff, the count 0, then the
+ * item table's bytes; the letter 'T'; the pool freed. */
+static void test_dark_queen_vault_exit(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault exit not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    dq_member(&dqk, 0, 1);
+    dqk.vault_letter = 'Z';
+    vault_visit(&dqk, "\x1b");
+    CHECK(dqk.vault_letter == 'T' && dqk.pool.item_count == 0 && dqk.pool.coins[4] == 0);
+    uint8_t data[1024];
+    size_t size = 0;
+    CHECK(vault_file("VAULTT.DAT", data, sizeof data, &size));
+    CHECK(size == 866);
+    for (int i = 0; i < 12; ++i) CHECK(data[i] == 0);
+    CHECK(data[12] == 0xff && data[13] == 0xff && data[14] == 0 && data[15] == 0);
+    CHECK(memcmp(data + 16, &dqk.item_table[0][0], 850) == 0);
+    vault_close(&dqk);
+}
+
+/* Money: 400 of 1000 steel (m, Return, 400, Return, Escape, Escape): the file's steel 400, the
+ * member's 600; 9999 typed takes all 1000; the second visit's pool is the file's. */
+static void test_dark_queen_vault_money(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault money not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    cok_character *a = dq_member(&dqk, 0, 1);
+    dqk.vm.character = a->record;
+    dqk.vault_letter = 'Z';
+    vault_coins(a, 1000, 2, 3);
+    vault_visit(&dqk, "m\r400\r\x1b\x1b");
+    uint8_t data[1024];
+    size_t size = 0;
+    CHECK(vault_file("VAULTT.DAT", data, sizeof data, &size) && size == 866);
+    CHECK(data[0] == 0x90 && data[1] == 0x01 && data[2] == 0 && data[3] == 0);
+    CHECK(cok_field_u16_at(L, a->record, COK_FIELD_COINS, 4) == 600);
+    CHECK(cok_field_u16_at(L, a->record, COK_FIELD_COINS, 5) == 2);
+    /* 9999 typed: all the steel that is left, 600, is the most; the file's steel is then 1000. */
+    vault_coins(a, 1000, 0, 0);
+    vault_fixture('Q', 0, 0, 0, NULL, 0);
+    dqk.vault_letter = 'Q';
+    vault_visit(&dqk, "m\r9999\r\x1b\x1b");
+    CHECK(cok_field_u16_at(L, a->record, COK_FIELD_COINS, 4) == 0);
+    CHECK(vault_file("VAULTT.DAT", data, sizeof data, &size) && data[0] == 0xe8 && data[1] == 0x03);
+    /* The second visit: the pool is the file's steel (1000), so Take is on the bar. */
+    vault_visit(&dqk, "\x1b");
+    CHECK(strstr(dq_quiet.log, "menu: ~View ~Take ~Pool ~Exit;") != NULL);
+    vault_close(&dqk);
+}
+
+/* A steel of 0xffffff00 in the file and 1000 more to the pool: 744 (32 bits, it wraps). */
+static void test_dark_queen_vault_wrap(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault wrap not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1);
+    dqk.vm.character = a->record;
+    vault_coins(a, 1000, 0, 0);
+    vault_fixture('B', 0xffffff00u, 0, 0, NULL, 0);
+    dqk.vault_letter = 'B';
+    vault_visit(&dqk, "m\r1000\r\x1b\x1b");
+    uint8_t data[1024];
+    size_t size = 0;
+    CHECK(vault_file("VAULTT.DAT", data, sizeof data, &size) && size == 866);
+    CHECK(data[0] == 744 % 256 && data[1] == 744 / 256 && data[2] == 0 && data[3] == 0);
+    vault_close(&dqk);
+}
+
+/* The file's items in order: the first taken (Take, Return, Escape), the other one left; the count
+ * is then 1. Keys run out in the menu: no file, the letter kept, the pool kept. */
+static void test_dark_queen_vault_items(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault items not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1);
+    dqk.vm.character = a->record;
+    uint8_t two[2][COK_ITEM_SIZE];
+    vault_item_bytes(two[0], 0x40, 1);
+    vault_item_bytes(two[1], 0x41, 1);
+    vault_fixture('C', 0, 0, 0, two, 2);
+    dqk.vault_letter = 'C';
+    vault_visit(&dqk, "t\r\x1b\x1b");
+    uint8_t data[1024];
+    size_t size = 0;
+    CHECK(vault_file("VAULTT.DAT", data, sizeof data, &size) && size == 866);
+    CHECK(data[14] == 1 && data[15] == 0); /* the count: one left */
+    CHECK(data[16] == 0x41); /* the second item's type (the file's 17 bytes at 16) */
+    CHECK(a->item_count == 1 && a->items[0][0x28] == 0x40);
+    CHECK(*queen_vault_count(&dqk) == 1);
+    vault_close(&dqk);
+}
+
+/* Keys run out in the vault's menu: no file, the letter kept, the pool still full. */
+static void test_dark_queen_vault_keys_out(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault keys not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    dq_member(&dqk, 0, 1);
+    vault_fixture('D', 5, 0, 0, NULL, 0);
+    dqk.vault_letter = 'D';
+    vault_visit(&dqk, "");
+    uint8_t data[1024];
+    size_t size = 0;
+    CHECK(!vault_file("VAULTT.DAT", data, sizeof data, &size));
+    CHECK(dqk.vault_letter == 'D' && dqk.pool.coins[4] == 5);
+    vault_close(&dqk);
+}
+
+/* The visit starts with an empty pool, leaves the last mode alone, and Exit empties the pool again (75cc:151b): what was in
+ * it is the file's. */
+static void test_dark_queen_vault_pool(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault pool not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    dq_member(&dqk, 0, 1);
+    uint8_t item[COK_ITEM_SIZE];
+    vault_item_bytes(item, 0x40, 1);
+    CHECK(cok_adventure_pool_insert(&dqk, 0, item));
+    dqk.pool.coins[4] = 9;
+    dqk.vault_letter = 'Z';
+    dqk.vm.last_mode = 3;
+    vault_visit(&dqk, "\x1b");
+    CHECK(strstr(dq_quiet.log, "menu: ~View ~Pool ~Exit;") != NULL);
+    CHECK(dqk.vm.last_mode == 3 && dqk.vm.mode == 4);
+    vault_fixture('B', 5, 6, 7, (uint8_t (*)[COK_ITEM_SIZE])item, 1);
+    dqk.vault_letter = 'B';
+    vault_visit(&dqk, "\x1b");
+    CHECK(strstr(dq_quiet.log, "menu: ~View ~Take ~Pool ~Exit;") != NULL);
+    CHECK(dqk.pool.item_count == 0 && dqk.pool.coins[4] == 0 && dqk.pool.coins[5] == 0 && dqk.pool.coins[6] == 0);
+    uint8_t data[1024];
+    size_t size = 0;
+    CHECK(vault_file("VAULTT.DAT", data, sizeof data, &size) && size == 866);
+    CHECK(data[0] == 5 && data[4] == 6 && data[8] == 7 && data[14] == 1);
+    vault_close(&dqk);
+}
+
+/* Letter 'Z' is no vault, its file or not; a letter with no file is an empty vault. Neither touches the count (DS:acd4, the
+ * last vault's: measured), so with 48 in it two items go in and the third is refused. */
+static void test_dark_queen_vault_stale_count(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault count not run");
+        return;
+    }
+    static const char letters[] = "ZB";
+    for (size_t k = 0; k < 2; ++k) {
+        if (k > 0) CHECK(dq_open(&dqk));
+        vault_folder(&dqk);
+        DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+        cok_character *a = dq_member(&dqk, 0, 1);
+        dqk.vm.character = a->record;
+        uint8_t item[COK_ITEM_SIZE];
+        vault_item_bytes(item, 0x40, 1);
+        for (int i = 0; i < 3; ++i) CHECK(cok_character_insert_item(a, a->item_count, item));
+        vault_fixture('Z', 5, 0, 0, NULL, 0);
+        dqk.vault_letter = letters[k];
+        *queen_vault_count(&dqk) = 48;
+        vault_visit(&dqk, "iddd\x1b\x1b");
+        CHECK(strstr(dq_quiet.log, "menu: ~View ~Pool ~Items ~Exit;") != NULL); /* no Take: nothing was read */
+        CHECK(dqk.vm.status == COK_ECL_OK && a->item_count == 1 && *queen_vault_count(&dqk) == 50);
+        uint8_t data[1024];
+        size_t size = 0;
+        CHECK(vault_file("VAULTT.DAT", data, sizeof data, &size) && data[0] == 0 && data[14] == 2);
+        vault_close(&dqk);
+    }
+}
+
+/* A file cut short stops the run and nothing is written; a VAULTT.DAT that cannot be written stops it too. */
+static void test_dark_queen_vault_errors(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault errors not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    dq_member(&dqk, 0, 1);
+    uint8_t three[3][COK_ITEM_SIZE], data[1024];
+    size_t size = 0;
+    for (int i = 0; i < 3; ++i) vault_item_bytes(three[i], 0x40, 1);
+    vault_fixture('C', 1, 2, 3, three, 3);
+    CHECK(vault_file("VAULTC.DAT", data, sizeof data, &size) && size == 866);
+    char path[400];
+    snprintf(path, sizeof path, "%s/VAULTC.DAT", vault_dir);
+    FILE *f = fopen(path, "wb");
+    CHECK(f != NULL && fwrite(data, 1, 40, f) == 40 && fclose(f) == 0);
+    dqk.vault_letter = 'C';
+    CHECK(vault_visit(&dqk, "\x1b") == COK_ECL_LOAD_FAILED && dq_quiet.at == 0);
+    CHECK(!vault_file("VAULTT.DAT", data, sizeof data, &size) && dqk.vault_letter == 'C');
+    snprintf(path, sizeof path, "%s/VAULTT.DAT", vault_dir);
+    CHECK(mkdir(path, 0700) == 0);
+    dqk.vault_letter = 'Z';
+    CHECK(vault_visit(&dqk, "\x1b") == COK_ECL_LOAD_FAILED);
+    CHECK(rmdir(path) == 0);
+    vault_close(&dqk);
+}
+
+/* Down, End, Home and Up pick a member (771f:0b81-0b97: all four). */
+static void test_dark_queen_vault_members(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault members not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *m[3];
+    for (int i = 0; i < 3; ++i) m[i] = dq_member(&dqk, 0, 1);
+    static const struct { const char *keys; int from, to; } cases[] = {
+        {"\x01P\x1b", 0, 1}, {"\x01H\x1b", 1, 0}, {"\x01O\x1b", 1, 2}, {"\x01G\x1b", 2, 1},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        dqk.vault_letter = 'Z';
+        dqk.vm.character = m[cases[i].from]->record;
+        vault_visit(&dqk, cases[i].keys);
+        CHECK(dqk.vm.character == m[cases[i].to]->record);
+    }
+    vault_close(&dqk);
+}
+
+/* A refused item leaves the vault's count: the member has sixteen already. */
+static void test_dark_queen_vault_take_refused(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault Take not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1);
+    dqk.vm.character = a->record;
+    uint8_t two[2][COK_ITEM_SIZE];
+    vault_item_bytes(two[0], 0x40, 0); /* no count: it joins nothing */
+    vault_item_bytes(two[1], 0x41, 0);
+    for (int i = 0; i < 16; ++i) CHECK(cok_character_insert_item(a, a->item_count, two[0]));
+    cok_field_set8(cok_rules_dark_queen.character, a->record, COK_FIELD_ITEM_COUNT, 16);
+    vault_fixture('C', 0, 0, 0, two, 2);
+    dqk.vault_letter = 'C';
+    vault_visit(&dqk, "t\r\x1b\x1b");
+    CHECK(strstr(dq_quiet.log, "OverLoaded") != NULL && a->item_count == 16 && *queen_vault_count(&dqk) == 2);
+    vault_close(&dqk);
+}
+
+/* The camp's Save to another letter (PROGRAM 0, CAMP_SAVE, save_game) reads the vault of the game's
+ * own letter and sets the count from it (dark_queen.c's save_game, DS:acd4): the count was 0 here,
+ * the file VAULTA.DAT has three items. */
+static void test_dark_queen_vault_save_count(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault save count not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    dqk.vm.character = dq_member(&dqk, 0, 1)->record;
+    uint8_t three[3][COK_ITEM_SIZE];
+    for (int i = 0; i < 3; ++i) vault_item_bytes(three[i], 0x40, 1);
+    vault_fixture('A', 0, 0, 0, three, 3);
+    dqk.vault_letter = 'A';
+    *queen_vault_count(&dqk) = 0;
+    dq_keys("S" "B" "\x1b\x1b\x1b");
+    DQK_RUN(&dqk, COK_ECL_PROGRAM, 0);
+    CHECK(dqk.vault_letter == 'B' && *queen_vault_count(&dqk) == 3);
+    char path[400];
+    snprintf(path, sizeof path, "%s/SAVGAMB.QSV", vault_dir);
+    CHECK(remove(path) == 0);
+    vault_close(&dqk);
+}
+
+/* Whether the cells x1-x2 by y1-y2 of the screen at the last key are all the window's grey (colour 23), nothing on them. */
+static bool vault_blank(int x1, int y1, int x2, int y2)
+{
+    for (int y = 8 * y1; y < 8 * (y2 + 1); ++y)
+        for (int x = 8 * x1; x < 8 * (x2 + 1); ++x)
+            if (dq_shown[320 * y + x] != 23) return false;
+    return true;
+}
+
+/* The screen: mode 10 draws the adventure's (177e:1b08) over what was there; Money's list is in cells 1-38 by 17-22, and they
+ * are cleared after it (771f:0b4c). */
+static void test_dark_queen_vault_screen(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's vault screen not run");
+        return;
+    }
+    vault_folder(&dqk);
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1);
+    dqk.vm.character = a->record;
+    vault_coins(a, 1000, 0, 0);
+    dqk.vault_letter = 'Z';
+    dq_watch = &dqk;
+    memset(dqk.screen.pixels, 0xee, 320 * 200);
+    vault_visit(&dqk, "\x1b");
+    CHECK(memchr(dq_shown, 0xee, 320 * 8 * 0x17) == NULL);
+    vault_visit(&dqk, "m\x1b\x1b");
+    CHECK(vault_blank(1, 0x11, 0x26, 0x16));
+    vault_visit(&dqk, "m"); /* the keys run out in the list: the screen is the list's */
+    CHECK(!vault_blank(1, 0x11, 0x26, 0x11) && vault_blank(1, 0x12, 0x26, 0x16));
+    dq_watch = NULL;
+    vault_close(&dqk);
+}
+
+#undef DQK_CLEARMONSTERS
+#undef DQK_COMBAT
+
 int main(void)
 {
     open_game();
@@ -4136,6 +4619,19 @@ int main(void)
     test_dark_queen_experience();
     test_dark_queen_pool_and_past_party();
     test_dark_queen_treasure_menu();
+    test_dark_queen_vault_bar();
+    test_dark_queen_vault_exit();
+    test_dark_queen_vault_money();
+    test_dark_queen_vault_wrap();
+    test_dark_queen_vault_items();
+    test_dark_queen_vault_keys_out();
+    test_dark_queen_vault_pool();
+    test_dark_queen_vault_stale_count();
+    test_dark_queen_vault_errors();
+    test_dark_queen_vault_members();
+    test_dark_queen_vault_take_refused();
+    test_dark_queen_vault_save_count();
+    test_dark_queen_vault_screen();
     test_dark_queen_treasure_take();
     test_dark_queen_take_items();
     test_dark_queen_stock();

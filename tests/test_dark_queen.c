@@ -13,7 +13,9 @@
 #include "combat.h"
 #include "ecl.h"
 #include "dark_queen.h"
+#include "queen_vault.h"
 #include "queen_view.h"
+#include "treasure.h"
 #include "data_dark_queen.h"
 #include "field.h"
 #include "hlib.h"
@@ -10042,6 +10044,232 @@ static void test_power_modify_hammer(void)
     menu_close();
 }
 
+/* Part 43a: the vault's Items' Deposit and the coins of mode 10 (queen_view.c's vault_deposit and
+ * vault_coins, queen_vault.c's count). The vault is mode 10 with the member CINDER, the pool empty
+ * and the count (queen_vault_count) as the test sets it; the speed 0, so no wait draws. */
+static void vault_setup(void)
+{
+    sale_setup();
+    menu_game.vm.mode = 10;
+    cok_ecl_store(&menu_game.vm, 0x12, 0);
+    cok_pool_free_items(&menu_game.pool);
+    *queen_vault_count(&menu_game) = 0;
+}
+
+/* Deposit (d) puts the item in the pool's end, the same bytes, and takes it from the member; the
+ * count is one more. Exit (e) leaves the menu. */
+static void test_vault_deposit(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's Deposit not checked");
+        return;
+    }
+    vault_setup();
+    size_t at = sale_add(0x40, 100, 1, 0, 0);
+    uint8_t copy[COK_ITEM_SIZE];
+    memcpy(copy, menu_c->items[at], COK_ITEM_SIZE);
+    CHECK(use_run("de"));
+    CHECK(menu_c->item_count == 0 && menu_game.pool.item_count == 1);
+    CHECK(memcmp(menu_game.pool.items[0], copy, COK_ITEM_SIZE) == 0);
+    CHECK(*queen_vault_count(&menu_game) == 1);
+    /* Two items: the first goes, the second follows; the member's others keep their order. */
+    vault_setup();
+    sale_add(0x40, 100, 1, 0, 0);
+    size_t second = sale_add(0x41, 200, 1, 0, 0);
+    (void)second;
+    uint8_t other[COK_ITEM_SIZE];
+    memcpy(other, menu_c->items[1], COK_ITEM_SIZE);
+    CHECK(use_run("dde"));
+    CHECK(menu_c->item_count == 0 && menu_game.pool.item_count == 2);
+    CHECK(memcmp(menu_game.pool.items[1], other, COK_ITEM_SIZE) == 0);
+    CHECK(*queen_vault_count(&menu_game) == 2);
+    /* The text on the window while the wait runs: "Your ... will be left in the vault" (speed 4). */
+    vault_setup();
+    cok_pool_free_items(&menu_game.pool);
+    sale_add(0x40, 100, 1, 0, 0);
+    char name[96], text[160];
+    queen_item_name(&menu_game.party, menu_c->items[0], false, name, sizeof name);
+    snprintf(text, sizeof text, "Your %swill be left in the vault", name);
+    sale_speed();
+    cok_ecl_store(&menu_game.vm, 0x12, 4);
+    CHECK(sale_run("de", text, NULL, true) && sale_text_seen > 0);
+}
+
+/* A readied item is "Must be unreadied" and stays; the bar's message is the only change. */
+static void test_vault_deposit_readied(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's Deposit of a readied item not checked");
+        return;
+    }
+    vault_setup();
+    sale_add(0x40, 100, 1, 1, 0);
+    CHECK(use_run("de") && menu_c->item_count == 1 && menu_game.pool.item_count == 0);
+    CHECK(*queen_vault_count(&menu_game) == 0);
+    CHECK(strstr(script.messages, "Must be unreadied;") != NULL);
+}
+
+/* 50 in the vault: "Vault is full!" on the window, the item stays, nothing moves. 49: one goes in,
+ * the next is refused. */
+static void test_vault_deposit_full(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's full count not checked");
+        return;
+    }
+    vault_setup();
+    sale_add(0x40, 100, 1, 0, 0);
+    *queen_vault_count(&menu_game) = 50;
+    CHECK(use_run("de") && menu_c->item_count == 1 && menu_game.pool.item_count == 0);
+    CHECK(*queen_vault_count(&menu_game) == 50);
+    /* The text is on row 21 at the keys after the refusal, and stays through Down (the list is not
+     * drawn whole again). */
+    CHECK(sale_run("d~Pe", "Vault is full!", NULL, false) && sale_text_seen > 0);
+
+    vault_setup();
+    sale_add(0x40, 100, 1, 0, 0);
+    sale_add(0x40, 100, 1, 0, 0);
+    *queen_vault_count(&menu_game) = 49;
+    CHECK(use_run("dde") && menu_c->item_count == 1 && menu_game.pool.item_count == 1);
+    CHECK(*queen_vault_count(&menu_game) == 50);
+}
+
+/* "Vault is full!" on row 21 at each key read after the refusal, until the list is drawn whole again (86b8:16ad: the item count is
+ * another) or may_lose clears the rows (0f26). Down (~P) is two reads. */
+static void test_vault_full_text(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's full text not checked");
+        return;
+    }
+    static const struct { const char *keys; int seen; } cases[] = {
+        {"de", 1},          /* e */
+        {"d~Pe", 3},        /* Down keeps it */
+        {"d~Phe", 4},       /* the second item is one piece: "Can't halve that", and it stays */
+        {"dhe", 1},         /* the first's 10 halved: gone */
+        {"d~P~Pde", 5},     /* the third is readied: "Must be unreadied", and it is gone */
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        vault_setup();
+        sale_add(0x40, 100, 10, 0, 0);
+        sale_add(0x41, 100, 1, 0, 0);
+        sale_add(0x42, 100, 1, 1, 0);
+        *queen_vault_count(&menu_game) = 50;
+        CHECK(sale_run(cases[i].keys, "Vault is full!", NULL, false));
+        CHECK(sale_text_seen == cases[i].seen && menu_game.pool.item_count == 0);
+    }
+}
+
+/* A marked scroll is asked about first: No keeps it with no draw, Yes puts it in with its marks. */
+static void test_vault_deposit_marked(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's Deposit of a marked scroll not checked");
+        return;
+    }
+    vault_setup();
+    size_t at = sale_add(0x27, 100, 1, 0, 0);
+    menu_c->items[at][0x36] = 0x85;
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(use_run("dne") && menu_c->item_count == 1 && menu_game.pool.item_count == 0 && menu_game.vm.seed == seed);
+    CHECK(use_run("dy") && menu_c->item_count == 0 && menu_game.pool.item_count == 1);
+    CHECK(menu_game.pool.items[0][0x36] == 0x85 && menu_game.pool.items[0][0x28] == 0x27);
+}
+
+/* The question on the bar as the amount's input draws it (86b8:2586: white on grey). */
+static const char *vault_question;
+static int vault_question_seen;
+static void vault_draw_question(void)
+{
+    queen_prompt_box(&menu_game, 0, vault_question, 0x0f, 8);
+}
+
+static void vault_question_look(void)
+{
+    if (sale_same(vault_draw_question, 8 * (int)strlen(vault_question))) ++vault_question_seen;
+}
+
+/* The questions of the coins (86b8:2e8d-2f35): the vault's three, by Money and by View's Deposit, and Drop's. */
+static void test_vault_prompts(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's questions not checked");
+        return;
+    }
+    static const struct { uint8_t mode; int coin; const char *prompt; } cases[] = {
+        {10, 4, "How much Steel will you deposit? "}, {10, 5, "How many Gems will you deposit? "},
+        {10, 6, "How much Jewelry do you deposit? "}, {2, 5, "How much Gems will you drop? "},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i)
+        for (int money = 0; money <= (cases[i].mode == 10 ? 1 : 0); ++money) {
+            vault_setup();
+            menu_game.vm.mode = cases[i].mode;
+            for (int k = 4; k < 7; ++k)
+                cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, k, k == cases[i].coin ? 9 : 0);
+            script.keys = "\r3\r\x1b";
+            script.at = 0;
+            vault_question = cases[i].prompt;
+            vault_question_seen = 0;
+            script.look = vault_question_look;
+            CHECK(money ? queen_vault_money(&menu_game, menu_c) : queen_view_drop(&menu_game, menu_c));
+            script.look = NULL;
+            CHECK(vault_question_seen == 2); /* at the 3 and at the Return */
+            CHECK(menu_game.pool.coins[cases[i].coin] == (cases[i].mode == 10 ? 3u : 0u));
+        }
+}
+
+/* The vault's Money (queen_vault_money): Return takes the first coin, Steel; 400 of 1000 go to the
+ * pool and the member's weight goes down by as much. Escape at the amount is nothing. */
+static void test_vault_money(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's Money not checked");
+        return;
+    }
+    const cok_character_layout *L = R->character;
+    vault_setup();
+    cok_field_set16_at(L, menu_c->record, COK_FIELD_COINS, 4, 1000);
+    cok_field_set16(L, menu_c->record, COK_FIELD_WEIGHT, 2000);
+    script.keys = "\r400\r\x1b\x1b";
+    script.at = 0;
+    CHECK(queen_vault_money(&menu_game, menu_c));
+    CHECK(menu_game.pool.coins[4] == 400);
+    CHECK(cok_field_u16_at(L, menu_c->record, COK_FIELD_COINS, 4) == 600);
+    CHECK(cok_field_u16(L, menu_c->record, COK_FIELD_WEIGHT) == 1600);
+    /* Escape at the amount: nothing. */
+    vault_setup();
+    cok_field_set16_at(L, menu_c->record, COK_FIELD_COINS, 4, 1000);
+    script.keys = "\r\x1b\x1b";
+    script.at = 0;
+    CHECK(queen_vault_money(&menu_game, menu_c));
+    CHECK(menu_game.pool.coins[4] == 0 && cok_field_u16_at(L, menu_c->record, COK_FIELD_COINS, 4) == 1000);
+}
+
+/* Mode 10's Deposit of coins (View's Deposit) takes the coins into the pool like Money; mode 2's
+ * Drop does not: the camp loses them (as now). */
+static void test_vault_drop_modes(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the coins' Drop by mode not checked");
+        return;
+    }
+    const cok_character_layout *L = R->character;
+    static const uint8_t modes[] = {1, 6, 2};
+    for (size_t m = 0; m < sizeof modes / sizeof modes[0]; ++m) {
+        sale_setup();
+        menu_game.vm.mode = modes[m];
+        cok_ecl_store(&menu_game.vm, 0x12, 0);
+        cok_pool_free_items(&menu_game.pool);
+        cok_field_set16_at(L, menu_c->record, COK_FIELD_COINS, 4, 1000);
+        cok_field_set16(L, menu_c->record, COK_FIELD_WEIGHT, 2000);
+        script.keys = "\r300\r\x1b\x1b";
+        script.at = 0;
+        CHECK(queen_view_drop(&menu_game, menu_c));
+        CHECK(menu_game.pool.coins[4] == (modes[m] == 2 ? 0u : 300u));
+        CHECK(cok_field_u16_at(L, menu_c->record, COK_FIELD_COINS, 4) == 700);
+    }
+}
+
 int main(void)
 {
     test_wilderness();
@@ -10126,6 +10354,14 @@ int main(void)
     test_sell_prices();
     test_sell_overload();
     test_sell_last_and_bar();
+    test_vault_deposit();
+    test_vault_deposit_readied();
+    test_vault_deposit_full();
+    test_vault_full_text();
+    test_vault_deposit_marked();
+    test_vault_prompts();
+    test_vault_money();
+    test_vault_drop_modes();
     test_sell_marked_scroll();
     test_identify_money();
     test_sell_texts();

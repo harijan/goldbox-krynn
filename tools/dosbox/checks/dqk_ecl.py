@@ -428,9 +428,9 @@ def wait_screen(box, seconds=SCREEN_SECONDS):
         box.settle(0.1)
 
 
-def enter_block(box):
+def enter_block(box, letter="a"):
     """The original from its start to the block's PRESS KEY (the jumper set to
-    JUMP and Begin Adventuring, the copy protection answered): the box waits in
+    JUMP in saved game LETTER, and Begin Adventuring, the copy protection answered): the box waits in
     the PRESS KEY, the seed not yet set. Returns the address of the block
     variables (DS:b20f)."""
     wait_screen(box)
@@ -439,7 +439,7 @@ def enter_block(box):
     if box.read(freeze, 1) != b"\x55":
         raise cokbox.BoxError("261b:05be is not where it was expected")
     box.write(freeze, b"\xcb")
-    dqk_lib.load_saved_game(box)
+    dqk_lib.load_saved_game(box, letter)
     variables = box.far(box.ds * 16 + DS_VARS)
     box.write(variables + 0x16, bytes([JUMP]))
     box.keys("b")

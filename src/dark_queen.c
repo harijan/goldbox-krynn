@@ -15,6 +15,7 @@
 #include "queen_create.h"
 #include "queen_items.h"
 #include "queen_shop.h"
+#include "queen_vault.h"
 #include "queen_view.h"
 #include "queen_train.h"
 #include "round.h"
@@ -185,6 +186,11 @@ typedef struct {
      * it): a list that comes back at a row kept comes back scrolled as it was. */
     size_t list_top;
     uint8_t missile_under[COK_QUEEN_ARENA_SAVE * COK_QUEEN_ARENA_SAVE];
+    /* Part 43a: the vault's count of items (DS:acd4, queen_vault_count: not the pool's), and the
+     * list's rows past its last item left alone while the vault's "Vault is full!" is on them
+     * (queen_list_keep). */
+    int vault_count;
+    bool list_keep;
 } queen;
 
 static queen *own(cok_adventure *game)
@@ -1863,8 +1869,9 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
         q->list_top = l.top;
         if (scrolls) scroll_bar(game, 8 * y1, 8 * (x1 + cols), &l);
         for (int i = 0; i < rows; ++i) {
-            clear_cells(game, x1, y1 + i, x1 + cols - 1, y1 + i);
             size_t item = l.top + (size_t)i;
+            if (q->list_keep && item >= count) continue; /* part 43a: "Vault is full!" stays */
+            clear_cells(game, x1, y1 + i, x1 + cols - 1, y1 + i);
             if (item < count)
                 text(game, 8 * (y1 + i), 8 * x1, items[item],
                      item == l.at ? 0x8b : is_heading(heading, item) ? 0x8c : 0x87);
@@ -2252,9 +2259,8 @@ static void encamp_screen(cok_adventure *game)
  * (177e:1b9b): the adventure's screen, the small picture 0x81 (63ae:0078, then 000c at
  * 3, 3) and the list, no status. Mode 1 (the temple's and the shop's, part 40a) is the
  * adventure's screen where DS:bee9 is set (10b2:00e4), the loaded picture's record 1 at 3, 3
- * (63ae:000c, frame 0) if one is loaded, then the list and the status (177e:1b08). Mode 10
- * (the vault's) first draws the adventure's screen and a small picture, then the list and the
- * status: not ported, so it stops. Other modes draw nothing. False where
+ * (63ae:000c, frame 0) if one is loaded, then the list and the status (177e:1b08). Mode 10 (the
+ * vault's, part 43a) is the same, its frame set by the vault (queen_vault.c). Other modes draw nothing. False where
  * the run stopped. DS:beea (set to 0 in mode 4) is read by LOAD FILES' redraw only, not
  * ported. */
 static bool screen_as_it_was(cok_adventure *game)
@@ -2286,19 +2292,17 @@ static bool screen_as_it_was(cok_adventure *game)
         party_list(game);
         return true;
     }
-    case 1: {
+    case 1:
+    case 10: {
         /* 177e:1b08: the adventure's screen where DS:bee9 is set (the shop's frame), the
          * picture's record 1 at 3, 3 where one is loaded (63ae:000c; q->frame is not touched),
-         * the list and the status. */
+         * the list and the status. Mode 10, the vault's, is the same (part 43a). */
         if (game->shop_frame) adventure_screen(game);
         if (q->picture_loaded) draw(game, &q->picture, 1, VIEW_AT, VIEW_AT, NULL, NULL);
         party_list(game);
         status_line(game);
         return true;
     }
-    case 10:
-        return cok_adventure_not_yet(game, "the screen as it was in mode 10 (the vault's, "
-                                           "a small picture)", "dqk 177e:1ad1");
     default:
         return true;
     }
@@ -2412,6 +2416,7 @@ bool queen_screen_as_it_was(cok_adventure *game)
 static bool treasure_overloaded(cok_adventure *game, const uint8_t *c, uint32_t amount, bool *over,
                                 uint16_t *fit);
 static bool treasure_take_money(cok_adventure *game);
+static bool treasure_take(cok_adventure *game);
 static bool treasure_share(cok_adventure *game);
 static void pool_flags(cok_adventure *game, bool *money, bool *items);
 
@@ -2434,6 +2439,21 @@ bool queen_overloaded(cok_adventure *game, const uint8_t *c, uint32_t amount, bo
 bool queen_take_money(cok_adventure *game)
 {
     return treasure_take_money(game);
+}
+
+bool queen_take(cok_adventure *game)
+{
+    return treasure_take(game);
+}
+
+int *queen_vault_count(cok_adventure *game)
+{
+    return &own(game)->vault_count;
+}
+
+void queen_list_keep(cok_adventure *game, bool keep)
+{
+    own(game)->list_keep = keep;
 }
 
 bool queen_share_pool(cok_adventure *game)
@@ -3846,11 +3866,7 @@ static bool view_character(cok_adventure *game, bool *done)
             if (!queen_sheet(game, member)) return false;
             continue;
         }
-        if (k == 3) {
-            cok_adventure_not_yet(game, "coins deposited in the vault", "dqk 86b8:2c32");
-            return false;
-        }
-        if (k == 4) {
+        if (k == 3 || k == 4) { /* Deposit (the vault, part 43a) does what Drop does */
             if (!queen_view_drop(game, member)) return false;
             queen_sheet_coins(game, member);
             continue;
@@ -3915,6 +3931,14 @@ static bool find_file(const char *dir, const char *name, char *out, size_t size)
         }
     closedir(d);
     return found;
+}
+
+/* The vault's file of name in the save folder (queen_vault.c: vault_read), any case. */
+bool queen_find_save(cok_adventure *game, const char *name, char *out, size_t size)
+{
+    char dir[700];
+    save_path(game, dir, sizeof dir);
+    return find_file(dir, name, out, size);
 }
 
 /* A character's file name (5e98:0044): each of ' =+<>"[].*,?/\:;|'
@@ -4622,10 +4646,13 @@ static bool save_game(cok_adventure *game)
             snprintf(name, sizeof name, "%s%c.%s", rules->saves.vault, game->vault_letter,
                      rules->saves.vault_extension);
             char found[700];
-            if (find_file(from, name, found, sizeof found) &&
-                !cok_vault_read_game(found, rules, &vault, &missing, game->error,
-                                     sizeof game->error))
-                ok = false;
+            if (find_file(from, name, found, sizeof found)) {
+                if (!cok_vault_read_game(found, rules, &vault, &missing, game->error,
+                                         sizeof game->error))
+                    ok = false;
+                else
+                    own(game)->vault_count = (int)vault.item_count; /* 43a: DS:acd4 */
+            }
         }
         game->vault_letter = letters[letter];
         save_path(game, from, sizeof from);
@@ -6836,9 +6863,6 @@ static bool treasure_take_money(cok_adventure *game)
  * was (177e:1ad1). False where the run stopped. */
 static bool treasure_take_items(cok_adventure *game)
 {
-    if (game->vm.mode == 10) /* the vault: 63ee:00db (part 43) */
-        return cok_adventure_not_yet(game, "Take's items in the vault",
-                                     "dqk 63ee:00db (Take's items in the vault, part 43)");
     static const char *const bar[] = {"Take", "Exit"};
     full_window(game); /* 20b2:0030, once */
     size_t at = 0;
@@ -6869,6 +6893,7 @@ static bool treasure_take_items(cok_adventure *game)
         if (!queen_take_item(game, game->pool.items[which], &failed)) return false;
         if (failed) continue;
         cok_pool_remove(&game->pool, which);
+        if (game->vm.mode == 10) --*queen_vault_count(game); /* the vault's count (63ee:0c46, part 43a) */
         if (game->pool.item_count == 0) break; /* done when no items are left (0e58) */
     }
     return screen_as_it_was(game);

@@ -197,7 +197,9 @@ DQK_SPLIT = {
                    "exits"],
     # part 40a (dqk-40a-shop): the shop's session (STOCK, Buy, Pool, Take, Share, View, Exit)
     # part 41a (dqk-41a-sell): Appraise, Sell and Id in the shop
-    "dqk_stock": ["buy", "appraise", "sell", "identify", "wide", "scrolls"],
+    "dqk_stock": ["buy", "appraise", "sell", "identify", "drop", "wide", "scrolls"],
+    # part 43a (dqk-43a-vault): the vault's menu, its Deposit and the coins (dqk_vault.py's flows)
+    "dqk_vault": ["coins", "signed", "items", "full", "take", "save", "load"],
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'
@@ -221,7 +223,7 @@ DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mous
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_stock",
-               "dqk_treasure", "dqk_bar"]
+               "dqk_vault", "dqk_treasure", "dqk_bar"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -255,6 +257,9 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_create-casters": 4, "dqk_create-exits": 3,
         # part 41a (dqk-41a-sell): measured 0.4, 0.6 and 0.5 minutes
         "dqk_stock-appraise": 1, "dqk_stock-sell": 1, "dqk_stock-identify": 1,
+        # part 43a (dqk-43a-vault): measured in its final run, 0.3 to 0.6 minutes each
+        "dqk_vault-coins": 1, "dqk_vault-signed": 1, "dqk_vault-items": 1, "dqk_vault-full": 1,
+        "dqk_vault-take": 1, "dqk_vault-save": 1, "dqk_vault-load": 1, "dqk_stock-drop": 1,
         "dqk_fight-aim": 5, "dqk_fight-keys": 4, "dqk_fight-cast": 2, "dqk_fight-melee-dying": 2,
         "dqk_fight-melee-long": 2, "dqk_fight-field": 1, "dqk_fight-move": 1, "dqk_fight-turn": 1,
         "dqk_fight-walk": 1, "dqk_fight-icons": 1, "dqk_fight-altq_missile": 1,
@@ -431,15 +436,16 @@ def self_test():
     import dqk_rest
     import dqk_stock
     import dqk_treasure
+    import dqk_vault
     split_bad = 0
     for script, flows in (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
                           ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS),
-                          ("dqk_stock", dqk_stock.FLOWS)):
+                          ("dqk_stock", dqk_stock.FLOWS), ("dqk_vault", dqk_vault.FLOWS)):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"
             print(f"self-test FAILS: DQK_SPLIT[{script!r}] is not the script's flows: {diff}")
-    print(f"run_all self-test of DQK_SPLIT: {5 - split_bad} of 5 cases right")
+    print(f"run_all self-test of DQK_SPLIT: {6 - split_bad} of 6 cases right")
     cases = [
         ("  agrees: x\nVERDICT: AGREES\n", 0, "AGREES", ""),
         ("DIFFERENCE: x\nVERDICT: DIFFERS new (1: x)\n", 1, "DIFFERS new (1: x)", "new"),

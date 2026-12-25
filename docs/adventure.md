@@ -725,7 +725,7 @@ distance where there is no sprite, and has no portrait (the game has no
 (`7090:016f`). `COMBAT` (`3632:16ec`) with no monsters loaded tries the
 vault's menu first (var `0x4d00` 1, cleared: `3948:000e`), then a shop
 (`0x7f6c`: `3b89:06f3`) and the temple (`0x7ee2`: `3999:07d3`; see [Death
-Knights' shops](treasure-shops.md#death-knights-shops); the vault's `vault_unported` is none: see [Death Knights'
+Knights' shops](treasure-shops.md#death-knights-shops); the vault's `vault_unported` is none (Dark Queen's too, part 43a): see [Death Knights'
 treasure](treasure-shops.md#death-knights-treasure)), else the end of combat;
 after a battle off the 3D map it shows `PICTURE`'s overland map
 (`view.overland_picture`, `0x70`; Champions' `0x79`).

@@ -23,6 +23,9 @@ void queen_pool_flags(cok_adventure *game, bool *money, bool *items);
 bool queen_overloaded(cok_adventure *game, const uint8_t *c, uint32_t amount, bool *over,
                       uint16_t *fit);
 bool queen_take_money(cok_adventure *game);
+/* Take (75cc:0d01, part 43a: the vault's Take too): the pool's money and items to the selected member,
+ * the bar "Take:" with Money, Items and Exit (treasure_take in dark_queen.c). False where the run stopped. */
+bool queen_take(cok_adventure *game);
 bool queen_share_pool(cok_adventure *game);
 void queen_log_menu(cok_adventure *game, const char *const *items, size_t count);
 void queen_log_choice(cok_adventure *game, int choice);
