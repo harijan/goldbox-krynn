@@ -56,7 +56,7 @@ enum {
     VIEW_END = 112,
     BAR_ROW = 188,           /* the bottom bar's buttons, 0x1f9e (1bdb:0801) */
     NO_BIG = 0xff,           /* DS:ae43 with no big picture loaded */
-    CONTROLS = 48,           /* the buttons of a screen the mouse's cursor knows */
+    CONTROLS = 96,           /* the buttons of a screen the mouse's cursor knows (Manual's 77 areas and 6 buttons) */
     AREA_MENU = 0x100,       /* bar_menu_areas: a click on an area's index + this */
     BAR_ROW_TOP = 178,       /* the combat menu's two rows (1595's 0x1f99, 0x1f9f) */
     BAR_ROW_BOTTOM = 190,
@@ -194,6 +194,12 @@ typedef struct {
      * (queen_list_keep). */
     int vault_count;
     bool list_keep;
+    /* DS:c2f5: the last bar's result was a filtered key (Escape, '`', the pad's codes, Alt and a
+     * letter: 1bdb:1206), not an item, an area or the time running out. bar_menu_areas and
+     * list_menu_rows set it as they end; a bar clears it as it is drawn (1bdb:08f7). */
+    bool bar_key;
+    /* 7825:0bb5 gives View DS:c2f5 as its "done" while the temple runs it (queen_view_ended). */
+    bool temple_view;
 } queen;
 
 static queen *own(cok_adventure *game)
@@ -673,10 +679,13 @@ static void controls_clear(cok_adventure *game)
 static void control_add_cursor(cok_adventure *game, rect r, uint8_t cursor)
 {
     queen *q = own(game);
-    if (q->control_count < CONTROLS) {
-        q->control_cursor[q->control_count] = cursor;
-        q->controls[q->control_count++] = r;
+    if (q->control_count >= CONTROLS) {
+        cok_adventure_fail(game, COK_ECL_UNPORTED, "more than %d controls on a screen (CONTROLS)",
+                           (int)CONTROLS);
+        return;
     }
+    q->control_cursor[q->control_count] = cursor;
+    q->controls[q->control_count++] = r;
 }
 
 static void control_add(cok_adventure *game, rect r)
@@ -894,6 +903,8 @@ static int bar_menu_areas(cok_adventure *game, const char *prompt, const char *c
                           const rect *areas, const uint8_t *area_cursors, size_t area_count,
                           int split, bool space, uint8_t scan)
 {
+    own(game)->bar_key = false; /* 1bdb:08f7: a bar as it is drawn */
+    bool from_filter = false;
     /* 1e3d-1e5a: the prompt DS:3aee (10d7:2543: equal strings) is no menu: 1bdb:0521 draws
      * 0495's continue prompt and waits for its Return (141e(2), 1206 with no items and anim),
      * and 1e29 gives 0x0d with DS:c2f5 clear. */
@@ -971,6 +982,7 @@ static int bar_menu_areas(cok_adventure *game, const char *prompt, const char *c
                                       (k >= KEY_ALT + 'A' && k <= KEY_ALT + 'Z')));
             if (filtered) {
                 result = k == 0x60 ? 0x1b : result_code(k);
+                from_filter = true;
                 break;
             }
             for (size_t i = 0; i < count && picked < 0; ++i)
@@ -992,6 +1004,7 @@ static int bar_menu_areas(cok_adventure *game, const char *prompt, const char *c
         break;
     }
 done:
+    own(game)->bar_key = from_filter; /* 1bdb:1206 */
     menu_wait_end(game);
     game->timed = false;
     controls_clear(game);
@@ -1897,6 +1910,7 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
     if (scrolls && x2 == 0x26) --cols;
     if (!scrolls && x2 != 0x26) ++cols;
     queen *q = own(game);
+    q->bar_key = false; /* 1bdb:08f7: the list's bar as it is drawn */
     list_state l = {heading, count, (size_t)rows, q->list_top, *at};
     if (l.at < l.top) l.top = l.at;
     while (l.at < count && is_heading(heading, l.at)) ++l.at;
@@ -1981,6 +1995,7 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
         }
     }
     controls_clear(game);
+    q->bar_key = result == 0x1b; /* 1bdb:1206: Escape (or '`') is a filtered key */
     if (result != 0x1b)
         button(game, BAR_ROW, cols_at[result], bar[result], (int)strlen(bar[result]),
                BUTTON_PRESSED);
@@ -3791,6 +3806,13 @@ void queen_bar_message(cok_adventure *game, const char *s)
     bar_message(game, s);
 }
 
+/* The temple's View ends on a filtered key (7825:0bb5 gives View DS:c2f5 as its "done"): the
+ * last bar was Escape, '`', a pad's code or Alt and a letter, while the temple runs View. */
+bool queen_view_ended(cok_adventure *game)
+{
+    return own(game)->temple_view && own(game)->bar_key;
+}
+
 bool queen_print_window(cok_adventure *game, const char *s, int x1, int y1, int x2, int y2,
                         unsigned fg, bool clear)
 {
@@ -3848,13 +3870,12 @@ void queen_party_list(cok_adventure *game, const uint8_t *selected)
  * items, Spells with a spell memorized (+0xce-+0x156), Trade with coins
  * but in combat (mode 5) where an NPC that can act and is not hostile
  * may not, Deposit with coins in the vault (mode 10), Drop with coins
- * elsewhere, Lay and Cure for a paladin who may (86b8:314e, 31af: +0x5a 3,
- * not in combat, status 0, Lay without effect 0x8c, Cure with +0x88 left;
- * a former paladin's, 177e:21bd, not ported outside a battle (in one 314e and 31af give 0
- * whatever 21bd says)), Exit always); Exit or Escape leaves it; the others are not ported yet
- * (the run stops).
- * done (NULL outside a battle) is set where Items ends the turn (queen_view_items), and the
- * sheet is then not drawn again. False where the run stopped. */
+ * elsewhere, Lay and Cure for a paladin who may (86b8:314e, 31af: +0x5a 3, or a former paladin
+ * (queen_former_paladin, 177e:21bd) with +0xaf above 0; not in combat, status 0, Lay without
+ * effect 0x8c, Cure with +0x88 left; queen_view.c's queen_view_lay and queen_view_cure), Exit
+ * always); Exit or Escape leaves it. done (NULL outside a battle) is set where Items ends the turn
+ * (queen_view_items), and the sheet is then not drawn again. In the temple (temple_view) a choice that
+ * ended on a filtered key (queen_view_ended) ends View with no sheet. False where the run stopped. */
 static bool view_character(cok_adventure *game, bool *done)
 {
     cok_ecl *vm = &game->vm;
@@ -3874,12 +3895,10 @@ static bool view_character(cok_adventure *game, bool *done)
             if (rec16(c, 0x4c + 2 * k) > 0) coins = true;
         bool items = member->item_count > 0;
         bool paladin = rec16(c, 0x5a) == 3;
-        /* In a battle (mode 5) 21bd does not matter: 314e and 31af give 0 there either way. */
-        if (!paladin && c[0xaf] > 0 && vm->mode != 5) {
-            cok_adventure_not_yet(game, "a former paladin's Lay and Cure", "dqk 177e:21bd");
-            return false;
-        }
-        bool may = paladin && vm->mode != 5 && rec16(c, 0x64) == 0;
+        /* 86b8:314e, 31af: a former paladin (177e:21bd) may too. In a battle (mode 5) they give 0
+         * whatever 21bd says. */
+        bool may = vm->mode != 5 && rec16(c, 0x64) == 0 &&
+                   (paladin || (c[0xaf] > 0 && queen_former_paladin(c)));
         bool lay = may, cure = may && c[0x88] > 0;
         if (lay)
             for (const cok_effect *e = member->effects; e != NULL; e = e->next)
@@ -3909,34 +3928,39 @@ static bool view_character(cok_adventure *game, bool *done)
         if (k < 0) continue;
         log_choice(game, k);
         if (k == 7) return true;
+        /* 0d66, 0d79: a choice that ended on a filtered key (queen_view_ended: the temple's View)
+         * draws no sheet, and View ends there. */
         if (k == 1) {
             if (!queen_view_spells(game, member)) return false; /* 86b8:0d24: the list, then the sheet */
+            if (queen_view_ended(game)) return true;
             continue;
         }
         if (k == 0) {
             if (!queen_view_items(game, member, done)) return false;
             if (done != NULL && *done) return true; /* 0b0c's d66 and d79: no sheet again */
+            if (queen_view_ended(game)) return true;
             if (!queen_sheet(game, member)) return false;
             continue;
         }
         if (k == 2) {
             if (!queen_view_trade(game, member)) return false;
+            if (queen_view_ended(game)) return true;
             if (!queen_sheet(game, member)) return false;
             continue;
         }
         if (k == 3 || k == 4) { /* Deposit (the vault, part 43a) does what Drop does */
             if (!queen_view_drop(game, member)) return false;
             queen_sheet_coins(game, member);
+            if (queen_view_ended(game)) return true;
             continue;
         }
-        static const char *const routines[] = {"dqk 86b8:0f41", "dqk 849a:2080 (View's Spells, ported)",
-                                               "dqk 86b8:286a", "dqk 86b8:2c32",
-                                               "dqk 86b8:2c32", "dqk 86b8:3200",
-                                               "dqk 86b8:3319"};
-        char what[32];
-        snprintf(what, sizeof what, "View's %s", all[k]);
-        cok_adventure_not_yet(game, what, routines[k]);
-        return false;
+        /* Lay and Cure draw their own sheet (queen_view.c: 86b8:3200, 3319). */
+        if (k == 5) {
+            if (!queen_view_lay(game, member)) return false;
+        } else if (!queen_view_cure(game, member)) {
+            return false;
+        }
+        if (queen_view_ended(game)) return true;
     }
 }
 
@@ -6060,6 +6084,58 @@ void queen_combat_menu_close(cok_adventure *game)
     draw_frame_record(game, 6, 0, 0, NULL);
 }
 
+/* Manual's bar with the map's areas (dqk 1bdb:1862's five areas, read as cells): the strips and the map of the
+ * 8-pixel frame round the 7 by 7 cells of 24 pixels (rows and columns from pixel 8). Left: column 0 of pixels
+ * 0-8, the 7 rows (cursor 9); top: row 0 of pixels 0-8, the 7 columns (0x0b); right: column 7 of pixels 176-192,
+ * the 7 rows (5); bottom: row 7 of pixels 176-200, the 7 columns (7); the map: 49 cells (0x1c). Each cell is an
+ * area of its own (77 in all, after the buttons, so the buttons win where they overlap). A click on one gives
+ * QUEEN_AREA + its area (1 left, 2 top, 3 right, 4 bottom, 5 the map) with row and col set to the cell's:
+ * (y - 8) / 24 and (x - 8) / 24, as 1bdb:12f1 passes them to 52db:40d6. With no mouse no click comes: the bar
+ * alone. Returns an item's index, a key's code, QUEEN_AREA + an area, or -1 where the keys ran out. */
+enum { MANUAL_CELLS = 77, MANUAL_CELL = 24, MANUAL_EDGE = 8 };
+
+int queen_manual_menu(cok_adventure *game, const char *const *items, size_t count, int *row, int *col)
+{
+    if (!game->mouse.on) return queen_bar_menu(game, "", items, count, true);
+    rect areas[MANUAL_CELLS];
+    uint8_t cursors[MANUAL_CELLS];
+    int cell_row[MANUAL_CELLS], cell_col[MANUAL_CELLS], cell_area[MANUAL_CELLS];
+    size_t n = 0;
+    for (int k = 0; k < 7; ++k) { /* the left strip: area 1 */
+        int top = MANUAL_EDGE + MANUAL_CELL * k;
+        areas[n] = (rect){top, 0, top + MANUAL_CELL, MANUAL_EDGE};
+        cursors[n] = 9, cell_row[n] = k, cell_col[n] = 0, cell_area[n++] = 1;
+    }
+    for (int j = 0; j < 7; ++j) { /* the top strip: area 2 */
+        int left = MANUAL_EDGE + MANUAL_CELL * j;
+        areas[n] = (rect){0, left, MANUAL_EDGE, left + MANUAL_CELL};
+        cursors[n] = 0x0b, cell_row[n] = 0, cell_col[n] = j, cell_area[n++] = 2;
+    }
+    for (int k = 0; k < 7; ++k) { /* the right strip: area 3 */
+        int top = MANUAL_EDGE + MANUAL_CELL * k;
+        areas[n] = (rect){top, 176, top + MANUAL_CELL, 192};
+        cursors[n] = 5, cell_row[n] = k, cell_col[n] = 7, cell_area[n++] = 3;
+    }
+    for (int j = 0; j < 7; ++j) { /* the bottom strip: area 4 */
+        int left = MANUAL_EDGE + MANUAL_CELL * j;
+        areas[n] = (rect){176, left, 200, left + MANUAL_CELL};
+        cursors[n] = 7, cell_row[n] = 7, cell_col[n] = j, cell_area[n++] = 4;
+    }
+    for (int r = 0; r < 7; ++r) /* the map: area 5 */
+        for (int c = 0; c < 7; ++c) {
+            int top = MANUAL_EDGE + MANUAL_CELL * r, left = MANUAL_EDGE + MANUAL_CELL * c;
+            areas[n] = (rect){top, left, top + MANUAL_CELL, left + MANUAL_CELL};
+            cursors[n] = 0x1c, cell_row[n] = r, cell_col[n] = c, cell_area[n++] = 5;
+        }
+    int result = bar_menu_areas(game, "", items, count, true, false, 0, 0, areas, cursors, n, -1,
+                                false, 0);
+    if (result < AREA_MENU) return result;
+    size_t i = (size_t)(result - AREA_MENU);
+    *row = cell_row[i];
+    *col = cell_col[i];
+    return QUEEN_AREA + cell_area[i];
+}
+
 /* Speed (dqk 5045:166c, from 08cf's 0b22): "game speed: (N) " on the bar over Faster (while the
  * speed is above 0), Slower (below 9) and Exit, by 1bdb:1e29 with no extended keys; Faster lowers
  * var 0x12 (and game->speed) by one, Slower raises it, and the menu is shown again after each.
@@ -6396,29 +6472,15 @@ const cok_drawing cok_dark_queen_drawing = {
  * (the name in light cyan on row 1 with ", how can we help you?"), then the list of eleven cures
  * (list_menu: 1bdb:1f25, cells 2-38 by 3-15) with "Heal" (the current cure) and "Exit" (or
  * Escape), redrawn after each cure until Exit (177e:1ad1). The cures are DS:82a4's spell ids in
- * order. Stone to Flesh (0524) is ported; every other cure stops, cited with its routine and
- * what it needs: its effects go through 148f (part 27), its spell through 849a or 7fd8. */
+ * order, each run by queen_temple_cure (queen_temple.c: the ten cures and Stone to Flesh); the
+ * list stays where it is after a cure. */
 enum { HEAL_CURES = 11 };
-static bool stone_to_flesh(cok_adventure *game, cok_character *who);
 
 static bool heal(cok_adventure *game)
 {
     static const char *const bar[] = {"Heal", "Exit"};
     static const uint8_t ids[HEAL_CURES] = {0x25, 0x27, 0x03, 0x3a, 0x47, 0x24, 0x43, 0x4b, 0x2b,
                                             0x71, 0x66};
-    static const char *const stops[HEAL_CURES] = {
-        "dqk 7825:0045 (177e:1734, 148f:017d)",
-        "dqk 7825:00b8 (148f:017d, 148f:1dfc)",
-        "dqk 7825:0193 (148f:1968, 148f:25f7, 148f:017d, 148f:1dfc)",
-        "dqk 7825:0193 (148f:1968, 148f:25f7, 148f:017d, 148f:1dfc)",
-        "dqk 7825:0193 (148f:1968, 148f:25f7, 148f:017d, 148f:1dfc)",
-        "dqk 7825:0193 (148f:1968, 148f:25f7, 148f:017d, 148f:1dfc)",
-        "dqk 7825:0394 (148f:017d)",
-        "dqk 7825:02c0 (849a:21b5)",
-        "dqk 7825:0479 (its spell 7fd8:13ef is ported, part 32e)",
-        NULL, /* Stone to Flesh (0524): stone_to_flesh */
-        "dqk 7825:059e (849a:21b5)",
-    };
     const cok_rules *R = cok_game_rules(game);
     const cok_character_layout *L = R->character;
     const char *items[HEAL_CURES];
@@ -6452,39 +6514,9 @@ static bool heal(cok_adventure *game)
         int result = list_menu(game, "", bar, 2, items, HEAL_CURES, &at, 2, 3, 0x0f, 0x26);
         if (result < 0) return false;
         if (result == 1 || result == 0x1b) break;
-        if (stops[at] == NULL) {
-            if (!stone_to_flesh(game, who)) return false;
-        } else {
-            return cok_adventure_not_yet(game, items[at], stops[at]);
-        }
+        if (!queen_temple_cure(game, who, ids[at])) return false;
     }
     return screen_as_it_was(game); /* 7825:0615's end: 177e:1ad1, then the party's list */
-}
-
-/* Stone to Flesh (dqk 7825:0524): a member not stoned (status not 7) is asked "cast cure anyway? "
- * after "is not stoned." (0001: 177e:156e, 1bdb:0424), and nothing changes whatever the answer.
- * A stoned member with a readied item of type 0x8c (+0x37, 0x32 set; 177e:1389, queen_readied_8c)
- * is told "spell dosn't work!" (no name line) and stays stoned. Otherwise its status is 0, it is active and has
- * 1 hit point. No money is taken. False where the keys ran out. */
-static bool stone_to_flesh(cok_adventure *game, cok_character *who)
-{
-    const cok_character_layout *L = cok_game_rules(game)->character;
-    uint8_t *c = who->record;
-    if (cok_field_u8(L, c, COK_FIELD_STATUS) != 7) {
-        member_say(game, c, "is not stoned.");
-        int answer = yes_no(game, "cast cure anyway? ", false);
-        clear_cells(game, 1, 0x12, 0x26, 0x16); /* 0001's 177e:1665 (mode 1): rows 18-22 */
-        return answer >= 0;
-    }
-    if (queen_readied_8c(who)) {
-        member_say(game, NULL, "spell dosn't work!");
-        return true;
-    }
-    cok_field_set8(L, c, COK_FIELD_STATUS, 0);
-    c[0x65] = 0; /* 7825:0588's movw: the status is a word, +0x64 and +0x65 */
-    cok_field_set8(L, c, COK_FIELD_ACTIVE, 1);
-    cok_field_set8(L, c, COK_FIELD_HIT_POINTS, 1);
-    return true;
 }
 
 /* The screen after a fight on the overland (combat's redraw, 177e:1ad1: screen_as_it_was). */
@@ -7539,8 +7571,7 @@ cok_dark_queen_end_state cok_dark_queen_end_state_of(cok_adventure *game)
 /* The temple (dqk 7825:0af6): "Heal View Repair Exit" by the bar's buttons, the party's list
  * drawn after each choice, Exit's too (5e22:023b). The mode is 1, the shop's frame off while the
  * screen is drawn, and the pool's coins cleared. Heal (heal) and View (86b8:0b0c, view_character)
- * run; Repair (7825:08fa) stops, cited: it ends the party's effects (148f:017d) and casts 849a's
- * spell. Exit leaves; no money is asked for. Escape is Exit; Up and Down pick a member
+ * run; Repair (queen_temple_repair, queen_temple.c) runs too. Exit leaves; no money is asked for. Escape is Exit; Up and Down pick a member
  * (member_key, 5e22:067c). Keys that run out end it. */
 void cok_dark_queen_temple(cok_adventure *game)
 {
@@ -7574,12 +7605,17 @@ void cok_dark_queen_temple(cok_adventure *game)
         case TEMPLE_VIEW:
             /* The sheet leaves the screen as it was (the original's: the adventure's
              * screen by the mode, 177e:1ad1, as the adventure's View does after 2d99:0fef). */
-            if (!view_character(game, NULL)) return;
+            own(game)->temple_view = true; /* 7825:0bb5: DS:c2f5 is View's "done" */
+            {
+                bool viewed = view_character(game, NULL);
+                own(game)->temple_view = false;
+                if (!viewed) return;
+            }
             if (!screen_as_it_was(game)) return;
             break;
         case TEMPLE_REPAIR:
-            cok_adventure_not_yet(game, "Repair in the temple", "dqk 7825:08fa (148f:017d)");
-            return;
+            if (!queen_temple_repair(game)) return;
+            break;
         case TEMPLE_EXIT:
             party_list(game); /* 7825:0bcd: after every choice, Exit's too */
             return;

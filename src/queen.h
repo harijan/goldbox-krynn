@@ -89,6 +89,11 @@ int queen_combat_menu(cok_adventure *game, const char *prompt, const char *const
                       size_t count, int split, int p, int q, uint8_t pressed);
 /* The command menu taken off (1bdb:03d7): the bottom bar, then FRAME 6 over the whole window. */
 void queen_combat_menu_close(cok_adventure *game);
+/* Aim's Manual menu (dqk 1bdb:1862, read by 1bdb:1206's mode 5): the buttons of items on the bottom bar, and with
+ * the mouse on the map's areas after them (dark_queen.c: the strips and the 7 by 7 cells). A click on an area gives
+ * QUEEN_AREA + its area (1 to 5) with row and col set to the cell's (y - 8) / 24 and (x - 8) / 24. Else the item's
+ * index, a filtered key's code, or -1 where the keys ran out, as queen_bar_menu (which it is with no mouse). */
+int queen_manual_menu(cok_adventure *game, const char *const *items, size_t count, int *row, int *col);
 /* The command menu's Speed (dqk 5045:166c): "game speed: (N) " on the bar over Faster, Slower and
  * Exit, until Exit or Escape. False where the keys ran out. */
 bool queen_speed(cok_adventure *game);
@@ -428,6 +433,12 @@ bool queen_targets(cok_adventure *game, cok_character *c, uint8_t spell, bool ai
  * citation), then the guard after it (849a:000c, the pending lists). For an effect's cast in a battle: the
  * VAMPIREs' gaze (7e76:11d6, queen_effect.c). */
 bool queen_spell_dispatch(cok_adventure *game, uint8_t spell);
+
+/* The temple (queen_temple.c, dqk 7825:0001-0614 and 08fa): queen_temple_cure runs the cure id of the
+ * list (Heal's member m) and queen_temple_repair the temple's Repair for every party member. Both return
+ * false where the run stopped (the keys ran out, an effect or a dispatch failed). */
+bool queen_temple_cure(cok_adventure *game, cok_character *m, uint8_t id);
+bool queen_temple_repair(cok_adventure *game);
 
 /* part 39a, the pending lists (queen_lists.c). queen_pending_lists is the guard 849a:000c, the drawing's
  * pending_lists: each of 148f:2ab8 (BOZAK, 0x9a), 2c4f (ENCHANTED BOZAK, 0xbc) and 2d9b (ENCHANTED SIVAK,

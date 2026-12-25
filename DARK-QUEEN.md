@@ -443,13 +443,13 @@ menu, Alt, Order and the commands stop today.
   The potions (0x7f, 0x80, 0x83, 0x84, 0x86, 0x89) are ported in part 50a (an item's
   Use, `queen_band_c.c`'s `use_*`); the ids with no routine in the original (0x41, 0x5f,
   0x61, 0x63) stay stops.
-- **The temple's cures and Repair (open, a later part).** 46d's routines are
-  ported, but the temple's own code is not: Raise Dead (`7825:02c0`) and
-  Restoration (`059e`) need a question and then a dispatch of 0x4b or 0x66
-  (these handlers, once the question is ported); Neutralize Poison (`7825:0394`) is its own copy of
-  the cure with no text at the end; Repair (`7825:08fa`) needs 0x69 and 0x66
-  and more of its own. Stone to Flesh (`0524`) shares nothing with them. Fix
-  (`7070:2664`, part 47) dispatches 0x66 only, Repair (`7825:0a18`, `0a7d`) 0x69 and 0x66.
+- **The temple's cures and Repair (part 51b, done 2026-12-25).** The temple's ten other cures
+  (`7825:0001`-`0614`) and Repair (`7825:08fa`) are in `queen_temple.c` (`queen_temple_cure`,
+  `queen_temple_repair`); Heal calls the cure of each pick, and the list keeps its position. Each
+  question is "cast cure anyway? " after its text, and the cures with a question that the keys
+  answer (No or Yes) change nothing unless their dispatch runs (Raise Dead 0x4b, Restoration 0x66,
+  Resurrection 0x69 in Repair). Stone to Flesh moved there unchanged. Fix (`7070:2664`, part 47) is
+  not changed: the camp's Fix dispatches 0x66 only, the temple's Repair 0x69 (`7825:0a18`) and 0x66 (`0a7d`).
 - **Fix** (`7070:2ad0`) is part 47's, below.
 - **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
   contents; a bundle's contents stop Scribe, the marks forgotten and the scroll lists at `7070:0e63`, `0218` and
@@ -600,13 +600,13 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/51`. Order: a, e, b, c, 
 | Part | What | State |
 | --- | --- | --- |
 | 51a `dqk-51a-spoils` | The battle's end: a computer's surrender (`148f:1a69`), effects 0xb0 and 0xd0 removed (`5045:0051`), a crash with a monster of race 7 standing at the results (`177e:1fe5`), the lost weapons back (`75cc:1297`). Golden gate | done (branch `dqk-51a-spoils`: code 0143f5b, 1931842, 471642f; `dqk_spoils` ab710c1 with 28765b1; docs f8edfb7, 4af09ec). Golden at 471642f: 506 eclplay runs identical; krynn runs: none seeded differing (the 12 that differ are unseeded or real-time); `dqk_spoils` (4 flows) and the flows that reach the removed stops agree |
-| 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free | to do |
-| 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | to do |
+| 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free | done 2026-12-25: `queen_temple.c`; repo tests `test_temple_*`; `dqk_shops`' `temple`, `wounded`, `stoned`, `cures`, `cures2`, `cures3`, `repair` and `repair2`, and `dqk_rest`'s `fix`, agree with the original (not merged) |
+| 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | code and repo tests done: `queen_view_lay`, `queen_view_cure` and `queen_former_paladin` (`queen_view.c`); the temple's View ends on a filtered key (`bar_key` and `temple_view` in `dark_queen.c`, `queen_view_ended`); repo tests `test_lay_former_paladin`, `test_lay_view` and `test_lay_temple_view` (`test_monster.c`); `dqk_lay.py`'s flows `lay`, `lay2` and `temple` agree with the original (not merged) |
 | 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | to do |
-| 51e `dqk-51e-pointer` | Aim's Manual with the mouse (`52db:40a7`, `40d6`) | to do |
+| 51e `dqk-51e-pointer` | Aim's Manual with the mouse (`52db:40a7`, `40d6`) | done: `queen_manual_menu` and `manual_walk` (`queen_aim.c`); `dqk_pointer` walk, strips, own, own_away and own_foe, and `dqk_fight` aim and mouse, agree with the original (not merged) |
 | 51f `dqk-51f-demo` | The demonstration's battle (`5045:06cf`, `75cc:1390`). Golden gate; after 52's ADD NPC | to do |
 
-Closed without code: movement under water in View (46c's finding) is invisible, as View computes it again before it prints. The stops that stay, each with its reason, are listed in `scope.md`.
+Closed without code: movement under water in View (46c's finding) is invisible, as View computes it again before it prints (measured 2 becomes 6; only the record's +0x199 differs, and the battle computes its own). The stops that stay, each with its reason, are listed in `scope.md`.
 
 ### Step 4's last leftovers: part 52 (the script's commands, the overland, the adventure's menu)
 
@@ -654,7 +654,7 @@ From part 41a (dqk-41a-sell, 2026-12-25):
 
 From part 40a (dqk-40a-shop, 2026-12-25):
 
-- **The temple's View ends one Escape late** (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). c2f5 is 1 when the last menu ended by a special key, so in the temple only, Escape out of Items ends View at once (`86b8:0d66`-`0d8b`) and the original is back at the temple's menu; the port shows the sheet again. Measured (`v`, `i`, Escape); leaving Items by its Exit (`e`) keeps the sheet in both. Older than 40a. The shop, the adventure, the camp and the battle pass a local, so they are not affected. Part 51 should port it: a flag in `queen` set where `bar_menu_areas` and `list_menu_rows` return a key's code and cleared where they return an item, and a View that tests it after each choice, for the temple only. First trace the other writers of c2f5 (`1bdb:08f7`, `1bdb:1206`, `86b8:3488`) for Trade and Drop; that is why it is not in 40a. No flow takes this path (`scrolls` leaves the temple's sheet by Escape, which agrees).
+- **Closed in part 51c (dqk-51c-lay): the temple's View ends one Escape late** (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). Ported: the flag is `bar_key` (set by `bar_menu_areas` and `list_menu_rows` as they end, cleared as a bar is drawn) and the temple sets `temple_view` while it runs View; Items' loop and View leave on it (after Items, Spells, Trade, Drop, Lay and Cure), a question's Escape inside them too. An amount (`86b8:2586`) is no bar: its Escape leaves the flag at 0 and the coins are listed again, in Drop and in Trade (measured). The finding as it was first written: (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). c2f5 is 1 when the last menu ended by a special key, so in the temple only, Escape out of Items ends View at once (`86b8:0d66`-`0d8b`) and the original is back at the temple's menu; the port shows the sheet again. Measured (`v`, `i`, Escape); leaving Items by its Exit (`e`) keeps the sheet in both. Older than 40a. The shop, the adventure, the camp and the battle pass a local, so they are not affected. Part 51 should port it: a flag in `queen` set where `bar_menu_areas` and `list_menu_rows` return a key's code and cleared where they return an item, and a View that tests it after each choice, for the temple only. First trace the other writers of c2f5 (`1bdb:08f7`, `1bdb:1206`, `86b8:3488`) for Trade and Drop; that is why it is not in 40a. No flow takes this path (`scrolls` leaves the temple's sheet by Escape, which agrees).
 
 From part 50 (2026-12-24):
 
@@ -665,7 +665,7 @@ From part 50 (2026-12-24):
 
 From part 46c (dqk-46c-cast, 2026-12-23):
 
-- **Movement under water with variable 0x3c set is divided by 3 outside a battle too** (`177e:0be2` to `177e:0a5f`: +0x199 / 3 unless effect 0x96, and it also adds variable 0x1c and effect 0xb2). The port divides only in a battle: with 0x3c = 1 the original gives 2/4/3/4/4/3 and the port 6/12/9/12/12/9 at the command bar, before any cast (View prints the value, `86b8:0830`). Needs a part of its own.
+- **Movement under water with variable 0x3c set is divided by 3 outside a battle too** (`177e:0be2` to `177e:0a5f`: +0x199 / 3 unless effect 0x96, and it also adds variable 0x1c and effect 0xb2). The port divides only in a battle: with 0x3c = 1 the original gives 2/4/3/4/4/3 and the port 6/12/9/12/12/9 at the command bar, before any cast (View prints the value, `86b8:0830`). Closed in part 51 without code: View computes it again undivided before it prints (measured, 2 becomes 6), so only the record's byte +0x199 differs, and the battle computes its own.
 
 From part 39e (dqk-39e-qsquare):
 

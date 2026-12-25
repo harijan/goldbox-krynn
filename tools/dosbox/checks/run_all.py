@@ -195,6 +195,10 @@ DQK_SPLIT = {
                      "takeall", "items", "takeitems", "takeboth", "lost9"],
     "dqk_create": ["fighter", "cleric", "dwarf", "kender", "multi", "modify", "knights", "casters",
                    "exits"],
+    # part 51b (dqk-51b-cures): the temple's cures and Repair, one flow each (dqk_shops's --flows)
+    "dqk_shops": ["temple", "wounded", "stoned", "cures", "cures2", "cures3", "repair", "repair2"],
+    # part 51c (dqk-51c-lay): View's Lay and Cure, and the temple's View ending on a key (dqk_lay.py's flows)
+    "dqk_lay": ["lay", "lay2", "temple"],
     # part 40a (dqk-40a-shop): the shop's session (STOCK, Buy, Pool, Take, Share, View, Exit)
     # part 41a (dqk-41a-sell): Appraise, Sell and Id in the shop
     "dqk_stock": ["buy", "appraise", "sell", "identify", "drop", "wide", "scrolls"],
@@ -226,12 +230,15 @@ DQK_SPLIT = {
                   "use", "scroll",
                   # part 50b (dqk-50b-powers): the items' powers on and off (the items compared at each step)
                   "powers"],
+    # part 51e (dqk-51e-pointer): Aim's Manual with the mouse (the cursor's walk, the strips, the own cell)
+    "dqk_pointer": ["walk", "strips", "own", "own_away", "own_foe"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
-               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_stock",
-               "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_road", "dqk_area", "dqk_treasure", "dqk_bar"]
+               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
+               "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_road", "dqk_area", "dqk_treasure", "dqk_bar",
+               "dqk_pointer"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -258,7 +265,7 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dkk_fight-clouds": 4, "dkk_fight-cast": 3, "dkk_fight-band": 3, "dkk_fight-auto": 3,
         "dkk_fight-mage": 3, "dkk_start": 3, "dkk_mouse": 3, "dkk_items": 3, "dkk_sound": 5,
         "dqk_boot": 1, "dqk_views": 1, "dqk_menus": 1, "dqk_party": 1, "dqk_view_mouse": 1,
-        "dqk_ecl": 1, "dqk_ecl_input": 3, "dqk_ecl_text": 1, "dqk_ecl_flow": 2, "dqk_ecl_misc": 1, "dqk_ecl_party": 1, "dqk_ecl_items": 1, "dqk_program0": 1, "dqk_camp": 1, "dqk_shops": 1,
+        "dqk_ecl": 1, "dqk_ecl_input": 3, "dqk_ecl_text": 1, "dqk_ecl_flow": 2, "dqk_ecl_misc": 1, "dqk_ecl_party": 1, "dqk_ecl_items": 1, "dqk_program0": 1, "dqk_camp": 1, "dqk_shops-temple": 1, "dqk_shops-wounded": 1, "dqk_shops-stoned": 1, "dqk_shops-cures": 1, "dqk_shops-cures2": 1, "dqk_shops-cures3": 1, "dqk_shops-repair": 1, "dqk_shops-repair2": 1,
         "dqk_items": 2, "dqk_train": 2, "dqk_add": 4, "dqk_modify": 3, "dqk_stats": 1,
         "dqk_create-fighter": 2, "dqk_create-cleric": 2, "dqk_create-dwarf": 2,
         "dqk_create-kender": 3, "dqk_create-multi": 2, "dqk_create-modify": 2, "dqk_create-knights": 4,
@@ -300,7 +307,10 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 52a (dqk-52a-overland): not yet measured in a full run (a guess of 1 each)
         "dqk_road-walk": 1, "dqk_road-ev": 1, "dqk_road-mouse": 1, "dqk_road-treas": 1, "dqk_road-event": 1,
         # part 52b (dqk-52b-menu): not yet measured in a full run (a guess of 1 each)
-        "dqk_area-area": 1, "dqk_area-area2": 1, "dqk_area-hall": 1}
+        "dqk_area-area": 1, "dqk_area-area2": 1, "dqk_area-hall": 1,
+        # part 51e (dqk-51e-pointer): measured in its run, 0.3 to 0.4 minutes each
+        "dqk_pointer-walk": 1, "dqk_pointer-strips": 1, "dqk_pointer-own": 1,
+        "dqk_pointer-own_away": 1, "dqk_pointer-own_foe": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
