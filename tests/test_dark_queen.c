@@ -12089,6 +12089,10 @@ static void test_list_area_menus(void)
     list52_party(6);
     CHECK(list52_bar(LIST52_PICK, 0, 200, 58, "\x01\x1b", &picked) == 0x1b && picked == 3); /* Encamp, Alt, ... */
     CHECK(list52_bar(LIST52_PICK, 3, 200, 58, "\x01\x1b", &picked) == 0x1b && picked == 3); /* the same: nothing */
+    /* The treasure's (LIST_END): a click on another member ends the bar with LIST_PICKED (0x200), a click on the
+     * member selected changes nothing and the bar waits. */
+    CHECK(list52_bar(LIST52_END, 0, 200, 58, "\x01\x1b", &picked) == 0x200 && picked == 3);
+    CHECK(list52_bar(LIST52_END, 3, 200, 58, "\x01\x1b", &picked) == 0x1b && picked == 3);
     /* Magic (queen_camp_bar_menu's bar with the list). */
     menu_game.mouse.on = true;
     menu_game.vm.character = menu_game.party.members[0]->record;
@@ -12152,6 +12156,15 @@ static void test_list_area_order(void)
     size_t at = 4;
     for (int k = 0; k < 3; ++k, at = (at + 1) % 6) cok_party_move(&expect, at, true);
     CHECK(list52_bar(LIST52_MOVE, 4, 200, 32 + 8 * 1 + 3, "\x01\x1b", &picked) == 0x1b && picked == 1);
+    for (size_t i = 0; i < 6; ++i) CHECK(menu_game.party.members[i] == expect.members[i]);
+    /* From row 2 to row 0: four Downs, the last wrapping (2 0 1 3 4 5). The others keep their order whichever way
+     * a move goes, so the order is that of the row alone. */
+    list52_party(6);
+    start = menu_game.party;
+    expect = start;
+    at = 2;
+    for (int k = 0; k < 4; ++k, at = (at + 1) % 6) cok_party_move(&expect, at, true);
+    CHECK(list52_bar(LIST52_MOVE, 2, 200, 32 + 8 * 0 + 3, "\x01\x1b", &picked) == 0x1b && picked == 0);
     for (size_t i = 0; i < 6; ++i) CHECK(menu_game.party.members[i] == expect.members[i]);
     /* Place (the bar's Exit is not clicked here): a pick then only selects, the order kept. */
     cok_party after = menu_game.party;
