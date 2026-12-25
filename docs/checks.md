@@ -573,11 +573,12 @@ sheet and in Drop's list of coins (-2536).
 `dqk_vault.py` (flows `coins`, `signed`, `items`, `full`, `take`, `save` and `load`; in `make dqk-checks`) runs
 the bank's vault (part 43a) from a saved game: the members' items and coins replaced (`bank_save`, as
 `dqk_stock`'s), with the vault's file `VAULTA.DAT` empty, with some items, or with 49 or 50. Each flow
-has a folder of its own with real files (never a link). `coins` puts the steel, gems and jewelry in and
-out (Money, Deposit, View's Drop); `signed` shows the coins' signed words; `items` takes and deposits
-items; `full` runs the vault at 49 and 50; `take` takes with the count; `save` saves B (`VAULTB.DAT` is
-`VAULTT.DAT`); `load` stops at Save B, because eclplay stops at a load asked there (the camp's Load,
-`5f07:11f3`, is not ported to the block runs), so Load B is not compared. Each step is compared as
+has a folder of its own with real files (never a link). `coins` puts the steel, gems and jewelry in
+(Money, View's Deposit), stopping at each question; `signed` shows the coins' signed words; `items` has
+49 and puts in the 50th; `full` starts at 50, takes one and puts one in; `take` empties the vault; `save` puts
+coins and an item in, saves B (`VAULTB.DAT` is `VAULTT.DAT`) and visits again; `load` saves B, then each side
+starts a second run from its own B with its `VAULTB.DAT`, a saved game A with another vault beside it (the
+camp's own Load, `5f07:11f3`, is not run: eclplay stops at a load asked there). Each step is compared as
 `dqk_stock`'s steps are, and the vault's files byte for byte. `dqk_stock.py`'s `drop` (stock 2, factor 8,
 the save `buy`) is View's Drop of 300 steel into the pool, then the question and No.
 
