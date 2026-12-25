@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Dark Queen of Krynn's shop in the original and in eclplay (DARK-QUEEN.md's step 4, part 40a:
 dqk-40a-shop; docs/checks.md, "Checks against the original": dqk_stock). Flows (--flows, default
-all three):
+all of them):
 
 A test block (tools/dqkecl.py) replaces block 1 of a copy of DISK3\\ECL.GLB, and the original runs
 it from a saved game (dqk_fight's enter: plta, Begin Adventuring, the copy protection answered),
@@ -119,9 +119,10 @@ FIXTURES = {
             {ROLAND: coins(1000, 2, 2), TIMASALIN: coins(1000, 1, 1), CINDER: coins(60000),
              BALTHIR: coins(5)}),
     # part 41a, Appraise: 0 no items, 1000 steel, 2 gems and 2 jewelry; 1 sixteen items, 1 and 1;
-    # 4 (ROARK) one gem, 100 steel; 5 (WALKER) no items, one jewel
+    # 3 (BALTHIR) 40000 gems (shown as -25536); 4 (ROARK) one gem, 100 steel; 5 (WALKER) no items,
+    # one jewel
     "appr": ({ROLAND: [], TIMASALIN: [entry(0x0A)] * 16, SELL_WALKER: []},
-             {ROLAND: coins(1000, 2, 2), TIMASALIN: coins(1000, 1, 1),
+             {ROLAND: coins(1000, 2, 2), TIMASALIN: coins(1000, 1, 1), BALTHIR: coins(5, 40000),
               SELL_ROARK: coins(100, 1), SELL_WALKER: coins(100, 0, 1)}),
     # part 41a, Sell and Id: the items of "sale" (TIMASALIN's marked scroll and one arrow, CINDER
     # near the word's end, BALTHIR 3 steel); ROLAND's are 100 steel
@@ -227,14 +228,18 @@ SCROLLS_STEPS = [
 # WALKER (5), Down picks the next (\v).
 SELL_APPRAISE_STEPS = [
     ("the shop's menu", ""),
-    ("ROLAND: Appraise, gem 25 kept", "agk"),
+    ("ROLAND: Appraise, a gem of 25: Sell or Keep", "ag"),
+    ("ROLAND: the gem kept", "k"),
     ("ROLAND: jewelry 2433 sold: 1996 fit, 437 to the pool", "js"),
     ("ROLAND: jewelry 151 kept, the gem still there", "jk"),
     ("ROLAND: gem 50 sold, 1 fits", "gs"),
-    ("TIMASALIN: jewelry sold, 'Sell' alone: 4767, the pool 3915", "\\vajs"),
+    ("TIMASALIN: jewelry, 'Sell' alone", "\\vaj"),
+    ("TIMASALIN: the jewelry sold: 4767, the pool 3915", "s"),
     ("TIMASALIN: Appraise's Exit", "\\e"),
     ("CINDER: No Gems or Jewelry", "\\va"),
-    ("ROARK: gem 250, Escape sells", "\\v\\vag\\e"),
+    ("BALTHIR: 40000 gems, a signed word", "\\va"),
+    ("BALTHIR: Appraise's Exit", "\\e"),
+    ("ROARK: gem 250, Escape sells", "\\vag\\e"),
     ("WALKER: jewel 688 kept and lost", "\\vajk"),
     ("Exit's question", "e"),
     ("No: the shop leaves", "n"),
@@ -242,25 +247,31 @@ SELL_APPRAISE_STEPS = [
 # Part 41a: Sell in the shop's Items (the "sale" save; stock 2, factor 8).
 SELL_SALE_STEPS = [
     ("the shop's menu", ""),
-    ("ROLAND: View's Items: Sell the Long Sword, No", "visn"),
+    ("ROLAND: View's Items: Sell: 3 for the Long Sword", "vis"),
+    ("ROLAND: No", "n"),
     ("ROLAND: Sell, Yes: the Long Sword for 3", "sy"),
-    ("ROLAND: 10 Arrows, worthless", "\\vsy"),
-    ("ROLAND: 10 Arrows +2, unknown, 7500: 2716 and 4783 to the pool", "\\vsy"),
+    ("ROLAND: 10 Arrows are worthless", "\\vs"),
+    ("ROLAND: Yes", "y"),
+    ("ROLAND: 7500 for 10 Arrows +2, unknown", "\\vs"),
+    ("ROLAND: Yes: 2716 and 4783 to the pool", "y"),
     ("ROLAND: the readied sword: Must be unreadied", "\\vs\\e\\e"),
     ("TIMASALIN: the marked scroll, No", "\\vvi\\vsn"),
     ("TIMASALIN: Yes and Yes: 1250", "syy"),
     ("TIMASALIN: the potion for 125", "\\vsy"),
-    ("TIMASALIN: the one arrow, worthless, No", "sn\\e\\e"),
+    ("TIMASALIN: the one arrow is worthless", "s"),
+    ("TIMASALIN: No", "n\\e\\e"),
     ("CINDER: no room: 7500 to the pool", "\\vvisy"),
     ("CINDER: 125 to the pool, the last item gone, the sheet", "sy"),
-    ("the sheet left", "\\e"),
+    ("CINDER: Drop's coins, the steel a signed word", "d"),
+    ("the sheet left", "\\e\\e"),
     ("Exit's question", "e"),
     ("No: the shop leaves", "n"),
 ]
 # Part 41a: Id in the shop's Items (the "sale" save; stock 2, factor 8).
 SELL_IDENTIFY_STEPS = [
     ("the shop's menu", ""),
-    ("TIMASALIN, 15 steel: Id, No", "\\vvi" + "in"),
+    ("TIMASALIN, 15 steel: Id: Is It a Deal?", "\\vvii"),
+    ("TIMASALIN: No", "n"),
     ("TIMASALIN: Id, Yes: Not Enough Money", "iy"),
     ("the sheet left: the shop's menu", "\\e\\e"),
     ("CINDER: a potion of Speed, identified", "\\vvi\\viy"),
