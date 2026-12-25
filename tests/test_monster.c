@@ -1998,12 +1998,13 @@ static void test_dark_queen_after_combat(void)
     CHECK(dqk.vm.status == COK_ECL_OK && cok_character_find_effect(a, 0x03) == NULL);
     CHECK(cok_character_find_effect(b, 0x01) != NULL);
 
-    /* The demonstration skips 0593: the stop is at 1390 (19c), and 0593's state stays. */
+    /* The demonstration skips 0593 (1385): the mode is 6 (1390) and 11b0 removes the enemies, and 0593's
+     * state stays (test_dark_queen_demo_treasure checks the mode 6 itself). */
     st = cok_dark_queen_end_state_of(&dqk);
     dqk.demo = true;
     for (int k = 0; k < 6; ++k) dqk.vm.flags[k] = true;
     dq_combat(&dqk);
-    CHECK(strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 75cc:1390") != NULL);
+    CHECK(dqk.vm.status == COK_ECL_OK && dqk.vm.mode == 4); /* the COMBAT's ending sets the mode after 1390 (monster.c's battle) */
     CHECK(!dqk.vm.flags[0] && !dqk.vm.flags[3] && dqk.vm.flags[4] && dqk.vm.flags[5]);
     CHECK(cok_dark_queen_end_state_of(&dqk).b7a7 == st.b7a7 &&
           cok_dark_queen_end_state_of(&dqk).out == st.out);
@@ -5697,6 +5698,71 @@ static void test_dark_queen_standing_race7(void)
     CHECK(cok_field_u32(L, b->record, COK_FIELD_EXPERIENCE) == base_b);
 }
 
+/* The demonstration's treasure (75cc:135c's 1385, dark_queen.c's cok_dark_queen_no_monsters_treasure):
+ * the weapons lost in combat come back first (1297, the demonstration's too), var 0x2e and the
+ * flags are cleared, then the mode is 6 and 11b0 removes the enemies, and nothing else: no
+ * experience, no statuses (0593 is skipped), no results, no key read, no treasure_end (its
+ * variables stay). The key test is not run here (the battle's turn tail has it). */
+static void test_dark_queen_demo_treasure(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's demonstration treasure not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1);
+    /* Two enemies, one of them down; the member dying (status 5), with experience. */
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    for (uint8_t active = 0; active < 2; ++active) {
+        cok_character *m = dq_member(&dqk, 0, active);
+        cok_field_set8(L, m->record, COK_FIELD_HOSTILE, 1);
+        m->combat = calloc(1, sizeof *m->combat);
+        CHECK(m->combat != NULL);
+    }
+    cok_field_set8(L, a->record, COK_FIELD_STATUS, 5);
+    cok_field_set32(L, a->record, COK_FIELD_EXPERIENCE, 77);
+    uint8_t sword[COK_ITEM_SIZE];
+    dq_item_hex(sword, dq_sword_hex);
+    cok_lost_weapon *lost = calloc(1, sizeof *lost);
+    CHECK(lost != NULL);
+    memcpy(lost[0].item, sword, COK_ITEM_SIZE);
+    lost[0].owner = a->record;
+    dqk.lost_weapons = lost;
+    dqk.lost_weapon_count = 1;
+    dqk.demo = true;
+    dqk.vm.mode = 5;
+    dqk.vm.status = COK_ECL_OK;
+    dqk.vm.abort = false;
+    dqk.vm.halt = false;
+    dqk.vm.seed = 1;
+    cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
+    for (int k = 0; k < 4; ++k) dqk.vm.flags[k] = true;
+    cok_dark_queen_end_state st = cok_dark_queen_end_state_of(&dqk);
+    int32_t experience = dqk.experience;
+    uint32_t seed = dqk.vm.seed;
+
+    cok_dark_queen_no_monsters_treasure(&dqk);
+    /* 1297 first: the weapon is back in the owner's items (last, as the lost list has it), the list emptied. */
+    CHECK(dqk.lost_weapons == NULL && dqk.lost_weapon_count == 0);
+    CHECK(a->item_count == 1 && memcmp(a->items[0], sword, COK_ITEM_SIZE) == 0);
+    /* Then the rest: 1385's clears and the mode 6, with 11b0 run (the enemies removed; the status OK). */
+    CHECK(cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
+    CHECK(!dqk.vm.flags[0] && !dqk.vm.flags[1] && !dqk.vm.flags[2] && !dqk.vm.flags[3]);
+    CHECK(dqk.vm.status == COK_ECL_OK && !dqk.vm.abort && dqk.vm.mode == 6);
+    /* 11b0: the enemies are gone, the one down counted in variable 0x15; the member is selected. */
+    CHECK(dqk.party.count == 1 && dqk.party.members[0] == a && dqk.vm.character == a->record);
+    CHECK(cok_ecl_load_var(&dqk.vm, 0x15) == 1);
+    CHECK(cok_field_u8(L, a->record, COK_FIELD_STATUS) == 5);
+    CHECK(cok_field_u32(L, a->record, COK_FIELD_EXPERIENCE) == 77);
+    /* No experience, no statuses, no DS:b7a7: the end state and the experience are as they were. */
+    cok_dark_queen_end_state after = cok_dark_queen_end_state_of(&dqk);
+    CHECK(after.b7a7 == st.b7a7 && after.out == st.out && dqk.experience == experience);
+    CHECK(dqk.vm.seed == seed);
+    dqk.demo = false;
+    cok_party_free(&dqk.party);
+}
+
 /* 75cc:1297 (dark_queen.c's spoils_weapons_back): each weapon lost in combat goes last to its
  * owner, selected for it, and the list is emptied; an owner over his load has "OverLoaded" on the
  * bar and the weapon is lost, and the run goes on. Var 0x2e is cleared after them. */
@@ -5814,6 +5880,7 @@ int main(void)
     test_dark_queen_experience();
     test_dark_queen_standing_race7();
     test_dark_queen_spoils_weapons();
+    test_dark_queen_demo_treasure();
     test_dark_queen_pool_and_past_party();
     test_dark_queen_treasure_menu();
     test_dark_queen_vault_bar();

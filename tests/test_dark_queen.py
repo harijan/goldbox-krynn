@@ -338,15 +338,53 @@ class DarkQueenTests(unittest.TestCase):
         self.assertIn("message: No characters to delete.", result.stdout)
 
     def test_demonstration(self):
-        # Demo (or the menu's 70 seconds with no key) runs block 7 past its
-        # ADD NPC (part 52c) to the battle's turn tail, not yet ported (51f
-        # changes this stop); Escape typed in it ends it, back to the menu.
-        for keys in (r"\k\eD", r"\k\e\t"):
-            result = self.play("--start-menu", "--keys", keys, ASSETS)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("music: 36", result.stdout.splitlines())
-            self.assertEqual(result.stderr, "not yet ported: The Dark Queen of Krynn's a turn's "
-                             "tail (dqk 5045:06cf-070e (the demonstration's key test))\n")
+        # Demo runs block 7 past its ADD NPC (part 52c) into the demonstration's battle (part 51f): the
+        # computer plays both sides, nothing stops it, and with no key the party is lost, the script goes
+        # on to main's menu, and the keys run out there.
+        result = self.play("--start-menu", "--keys", r"\k\eD", ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        lines = result.stdout.splitlines()
+        self.assertIn("print: A battle begins...", lines)
+        self.assertIn("menu: Play Demo Quit", lines)
+        self.assertEqual(lines[-1], "(out of keys in block 7 at 86ab)")
+        # From RandSeed 0x3039 at main's menu (7 draws before it) the original's numbers, measured
+        # (dqk_demo): as the battle begins (three DELAYs' draws before it), its first turn's end, its end, main's
+        # menu after it; and with Escape waiting as the battle is set up, and in round 1's turn 7.
+        state, polls = self.folder / "state", self.folder / "polls"
+        for args, end, seed in (((), 0x575CD785, "bcec6959"),
+                                (("--escape-at", "0,0"), 0xDC07F310, "b0715db6"),
+                                (("--escape-at", "1,7"), None, "5316621b")):
+            result = self.play("--start-menu", "--seed", 105927430, "--state", state, "--battle-polls",
+                               polls, *args, "--keys", r"\k\eD", ASSETS)
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            self.assertIn(f"seed {seed}", state.read_text().splitlines())
+            self.assertIn("mode 4", state.read_text().splitlines())
+            self.assertEqual(polls.read_text().splitlines()[0], "0 0 3fa12640")
+            if end is not None:
+                self.assertIn(f"combat: seed {end}", result.stdout.splitlines())
+            if not args:
+                self.assertIn("0 1 fa176eab", polls.read_text().splitlines())
+        # An Escape for a turn the battle does not reach is said.
+        result = self.play("--start-menu", "--escape-at", "50,1", "--keys", r"\k\eD", ASSETS)
+        self.assertEqual(result.stderr, "(--escape-at 50,1: the Escape was not read)\n")
+        # The state after a demonstration is a new game's (5ebd:039b), as measured at main's menu
+        # (dqk_demo): variables 0x12, 0x22 and 0x27, the rest 0 (startup's lamps, 0x1fa-0x1fc, too).
+        variables = self.folder / "vars"
+        self.play("--start-menu", "--vars", variables, "--keys", r"\k\eD", ASSETS)
+        self.assertEqual({k + 1: b for k, b in enumerate(variables.read_bytes()) if b},
+                         {0x12: 4, 0x22: 1, 0x27: 3})
+        # Before the first one, startup's (64b2:0131): the lamps 2.
+        self.play("--start-menu", "--vars", variables, "--keys", r"\k\e", ASSETS)
+        self.assertEqual({k + 1: b for k, b in enumerate(variables.read_bytes()) if b},
+                         {0x12: 4, 0x22: 1, 0x27: 3, 0x1FA: 2, 0x1FB: 2, 0x1FC: 2})
+        # A key typed behind the Escape is dropped before the menu (5ebd:040f).
+        result = self.play("--start-menu", "--keys", r"\k\eD\[\eQ\]", ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("(quit to DOS)", result.stdout)
+        self.assertEqual(result.stdout.splitlines().count("menu: Play Demo Quit"), 2)
+        # Escape typed in the demonstration (its first instruction's key test) ends it: back to the
+        # menu, where Q quits.
         result = self.play("--start-menu", "--keys", r"\k\eD\k\eQ", ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),

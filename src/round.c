@@ -992,10 +992,11 @@ bool cok_combat_turn_tail(cok_adventure *game)
      * (vm.abort): the tail is not reached. */
     if (R->pending_unported == NULL || game->vm.abort) return true;
     if (!cok_combat_pending_lists(game, "a turn's tail")) return false;
-    /* The demonstration's key test (5045:06cf-070e) is after the sides and the early end in
-     * the original; here it is before them, which runs no state. */
-    if (game->demo) return cok_adventure_not_yet(game, "a turn's tail", R->demo_key_unported);
+    /* The demonstration's key test (5045:06cf-070e, the drawing's demo_key): it runs in the
+     * original after the pending lists and before the colour cycles; rounds() ends the battle
+     * when it halts the run. */
     const cok_drawing *D = cok_adventure_drawing(game);
+    if (game->demo && D != NULL && D->demo_key != NULL) D->demo_key(game);
     if (D != NULL && D->turn_tail_cycles != NULL) D->turn_tail_cycles(game); /* 261b:05be */
     return true;
 }
@@ -1215,6 +1216,14 @@ bool cok_combat_leadership(cok_adventure *game)
     return game->vm.status == COK_ECL_OK;
 }
 
+/* The demonstration's key test has halted the run (vm->halt) with the drawing's demo_key: the
+ * battle is ended after the round (5045:0734-0765). Champions' and Death Knights' never. */
+static bool demo_ended(const cok_adventure *game)
+{
+    const cok_drawing *D = cok_adventure_drawing(game);
+    return game->demo && D != NULL && D->demo_key != NULL && game->vm.halt;
+}
+
 static bool rounds(cok_adventure *game)
 {
     cok_combat *combat = &game->combat;
@@ -1239,6 +1248,7 @@ static bool rounds(cok_adventure *game)
      * round's start (5045:059d's done): cok_combat_end below. */
     /* dkk 3e05:00ec's [bp-1]: the round ended early once this battle. */
     bool ended_early = false;
+    bool ended = false; /* the demonstration's key ended it (demo_ended) */
     while (!done && !vm->abort) {
         if (!cok_combat_count_sides(combat, &game->party, cok_game_rules(game), game->ambush))
             return undefined(game, "a record on a side other than 0 or 1 (+0x18a) counts past "
@@ -1250,11 +1260,15 @@ static bool rounds(cok_adventure *game)
         log_order(game);
         cok_character *c = combat->turn[1];
         combat->turn_index = 1;
-        while (c != NULL && !done && !vm->abort) {
+        ended = demo_ended(game); /* 065b's jump to 0726: read by the battle's setup, no turn at all */
+        while (c != NULL && !done && !ended && !vm->abort) {
             if (!cok_combat_turn(game, c) || (R->explode && !cok_combat_explode(game)))
                 return false;
             /* 5045:059d's tail, before the sides: the pending lists (148f:2ab8, 2c4f, 2d9b). */
             if (!cok_combat_turn_tail(game)) return false;
+            /* 5045:0734-0747: the demonstration's key ended the run: no turn more (the sides are still
+             * counted below, 06a5); the round is finished (0750). */
+            ended = demo_ended(game);
             ++combat->turn_index;
             c = combat->turn_index > COK_COMBATANTS ? NULL : combat->turn[combat->turn_index];
             /* dkk 3e05:00ec: after each turn a side gone or the round
@@ -1269,6 +1283,7 @@ static bool rounds(cok_adventure *game)
                 done = ended_early = true;
         }
         if (vm->abort || !cok_combat_end_round(game, &done)) break;
+        if (ended) done = true; /* 5045:0755-0765 */
     }
     if (vm->status != COK_ECL_OK) return false;
     /* dkk 3e05:0264, after an effect 0x27 asked (DS:c463); Dark Queen's aging report (5045:012f)

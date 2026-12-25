@@ -87,7 +87,7 @@ bool cok_combat_act(cok_adventure *game, cok_character *c, bool computer);
 
 /* 5045:059d's tail after each turn, before the sides and the early end (ends_in_round): the
  * pending lists (148f:2ab8, 2c4f, 2d9b: rolls.damage_type 0 with them empty; a list that is not
- * empty stops, pending_unported), the demonstration's key test (demo_key_unported) and the
+ * empty stops, pending_unported), the demonstration's key test (the drawing's demo_key) and the
  * colour cycles (261b:05be, turn_tail_cycles). Champions and Death Knights have none and return
  * true. */
 bool cok_combat_turn_tail(cok_adventure *game);

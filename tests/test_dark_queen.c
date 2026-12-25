@@ -546,11 +546,7 @@ static void test_round_end(void)
     game.effects.rolls.damage_type = 8;
     CHECK(cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.damage_type == 0);
-    /* The demonstration's key test is a cited stop. */
-    game.demo = true;
-    CHECK(!cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "5045:06cf-070e") != NULL);
-    game.demo = false;
+    /* The demonstration's key test (demo_key) reads no key here: test_demo_key. */
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
 
@@ -657,6 +653,291 @@ static void test_round_end(void)
     CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
     CHECK(cok_combat_field_word(R, r, COK_FIELD_STATUS) == 0x100);
     cok_adventure_close(&game);
+}
+
+/* The demonstration's key test (demo_key: 5045:06cf-070e after a turn's pending lists, and the
+ * opcode's test, 5f07:0f46) and the battle it ends (round.c's rounds, 5045:0734-0765). The keys
+ * are read where the test is: '~' is the extended key 0 before its scan code (Alt-S is 0x1f). */
+static int demo_read(void *context)
+{
+    end_script *e = context;
+    if (e->at == e->length) return -1;
+    char c = e->keys[e->at++];
+    return c == '~' ? 0 : (unsigned char)c;
+}
+
+static cok_character *demo_gone[2]; /* no longer active from the first poll with a key waiting on */
+
+static bool demo_pending(cok_adventure *game, void *context)
+{
+    (void)game;
+    end_script *e = context;
+    if (e->at == e->length) return false;
+    for (int i = 0; i < 2; ++i)
+        if (demo_gone[i] != NULL) cok_field_set8(R->character, demo_gone[i]->record, COK_FIELD_ACTIVE, 0);
+    return true;
+}
+
+static void demo_keys(const char *keys)
+{
+    es.keys = keys;
+    es.length = strlen(keys);
+    es.at = 0;
+}
+
+static void test_demo_key(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the demonstration's key test not checked");
+        return;
+    }
+    static cok_rules rules;
+    rules = *R;
+    static cok_adventure game;
+    cok_keyboard keys = {demo_read, &es, NULL, NULL};
+    cok_adventure_hooks hooks = {.log = end_log, .context = &es, .key_pending = demo_pending};
+    CHECK(cok_adventure_open(&game, &rules, "DQKAssets", &keys, &hooks));
+    const cok_drawing *D = cok_adventure_drawing(&game);
+    CHECK(D != NULL && D->demo_key != NULL);
+    game.demo = true;
+    /* No key: nothing read, the run goes on. Escape and '`' halt the run; any other key is read and
+     * dropped; Alt-S (the sound's toggle) is read and dropped too. */
+    static const struct { const char *keys; bool halt; size_t read; } cases[] = {
+        {"", false, 0}, {"\x1b", true, 1}, {"`", true, 1}, {"x", false, 1}, {"~\x1f", false, 2},
+        {"~\x1f\x1b", false, 2}, {"x\x1b", false, 1}};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        demo_keys(cases[i].keys);
+        game.vm.halt = false;
+        D->demo_key(&game);
+        CHECK(game.vm.halt == cases[i].halt && es.at == cases[i].read);
+    }
+    /* One key a test: the next test reads the Escape that followed 'x' (and the run halts there). */
+    demo_keys("x\x1b");
+    game.vm.halt = false;
+    D->demo_key(&game);
+    D->demo_key(&game);
+    CHECK(game.vm.halt && es.at == 2);
+    /* Keys read in the turn's tail: Escape there ends the run; the tail is no error (the status is OK). */
+    demo_keys("\x1b");
+    game.vm.halt = false;
+    game.vm.status = COK_ECL_OK;
+    game.vm.abort = false;
+    game.combat_targets = true;
+    CHECK(cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.halt && es.at == 1);
+    /* The keyboard's read and its loop (2093:0078: 00ad, 0110) test each key; a menu's read (251e:00e7
+     * alone) tests none: Escape answers the question and the demonstration goes on. */
+    demo_keys("\x1bx");
+    game.vm.halt = false;
+    CHECK(queen_read_code(&game) != 0x1b && game.vm.halt && es.at == 2);
+    demo_keys("x`");
+    game.vm.halt = false;
+    (void)queen_read_code(&game);
+    CHECK(game.vm.halt && es.at == 2);
+    demo_keys("\x1b");
+    game.vm.halt = false;
+    (void)queen_yes_no(&game, "?");
+    CHECK(!game.vm.halt && es.at == 1);
+    /* Outside the demonstration no reader halts the game. */
+    game.demo = false;
+    demo_keys("\x1b`");
+    (void)queen_read_code(&game);
+    CHECK(!game.vm.halt && es.at == 2);
+    /* DELAY (5f07:0a26) draws one RandSeed for its wait (1df9:058a), nothing more. */
+    game.vm.seed = 1;
+    uint32_t want = 1;
+    cok_tp_random(&want, 1000);
+    memset(game.vm.code, 0, 4);
+    game.vm.code[0] = 0x3a;
+    game.vm.size = 2;
+    game.vm.depth = 0;
+    CHECK(cok_ecl_run(&game.vm, COK_ECL_BASE) == COK_ECL_OK && game.vm.seed == want);
+    game.vm.status = COK_ECL_OK;
+    /* With the demonstration off, the tail reads no key even with Escape pending. */
+    game.demo = false;
+    game.vm.halt = false;
+    demo_keys("\x1b");
+    CHECK(cok_combat_turn_tail(&game) && !game.vm.halt && es.at == 0);
+    game.combat_targets = false;
+    game.demo = false;
+    game.vm.status = COK_ECL_OK;
+    game.vm.abort = false;
+    game.vm.halt = false;
+    cok_adventure_close(&game);
+}
+
+/* A battle of two computer-played sides, CINDER and TIMASALIN (party, hostile 0) against BALTHIRN and
+ * DAWNSHINE (hostile 1), with the keys as given and the demonstration on or off: true where the
+ * battle's routine returned OK. Two a side, so one turn's kill leaves both sides standing: the first
+ * turn's end is not the battle's end. Escape typed in that turn ends the battle after the round
+ * (one turn taken, the round counted, the battle's end run: CINDER's 0xb0 removed, and no "Continue
+ * Battle?" question). */
+static cok_adventure demo_game;
+static cok_character *demo_c, *demo_d, *demo_e, *demo_f;
+
+/* The keys given to a battle are read from the battle's start on: its setup drops the keys waiting
+ * (1614:0479), so they are put in place by the battlefield hook, which rounds() calls after the setup. */
+static const char *demo_wanted;
+static bool demo_early; /* they wait from the setup on */
+
+static void demo_arm(cok_adventure *game, void *context)
+{
+    (void)game;
+    (void)context;
+    /* The four are computer-played (the setup leaves the party's turns to the player): no menu reads a key. */
+    const cok_character_layout *L = R->character;
+    cok_character *all[] = {demo_c, demo_d, demo_e, demo_f};
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i)
+        cok_field_set8(L, all[i]->record, COK_FIELD_COMPUTER, 1);
+    if (!demo_early) demo_keys(demo_wanted);
+}
+
+/* A record of the battle: active, hostile or not, computer-played, its hit points high. */
+static void demo_setup(cok_character *c, uint8_t hostile)
+{
+    const cok_character_layout *L = R->character;
+    uint8_t *r = c->record;
+    cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, r, COK_FIELD_HOSTILE, hostile);
+    cok_field_set8(L, r, COK_FIELD_COMPUTER, 1);
+    cok_field_set8(L, r, COK_FIELD_STATUS, 0);
+    cok_field_set8(L, r, COK_FIELD_HIT_POINTS, 200);
+    c->combat = calloc(1, sizeof *c->combat);
+    CHECK(c->combat != NULL);
+}
+
+/* TIMASALIN hurt and with 0xb5 (demo_heal), the points it healed (demo_healed); the enemies gone in the
+ * first turn (demo_leave). */
+static bool demo_heal, demo_leave;
+static int demo_healed;
+
+static bool demo_battle(const char *keys, bool demo)
+{
+    static cok_rules rules;
+    rules = *R;
+    static bool open;
+    if (!open) {
+        cok_keyboard kb = {demo_read, &es, NULL, NULL};
+        cok_adventure_hooks hooks = {.log = end_log, .context = &es, .key_pending = demo_pending};
+        CHECK(cok_adventure_open(&demo_game, &rules, "DQKAssets", &kb, &hooks));
+        demo_game.hooks.battlefield = demo_arm;
+        open = true;
+    }
+    cok_adventure *game = &demo_game;
+    cok_party_free(&game->party);
+    demo_c = dqk_member(game, "'CINDER'");
+    demo_e = dqk_member(game, "TIMASALI");
+    demo_d = dqk_member(game, "BALTHIRN");
+    demo_f = dqk_member(game, "ROLANDOF");
+    demo_setup(demo_c, 0);
+    demo_setup(demo_e, 0);
+    demo_setup(demo_d, 1);
+    demo_setup(demo_f, 1);
+    CHECK(cok_character_add_effect(demo_c, 0xb0, 0, 0x10, false) != NULL);
+    demo_gone[0] = demo_leave ? demo_d : NULL;
+    demo_gone[1] = demo_leave ? demo_f : NULL;
+    if (demo_heal) {
+        CHECK(cok_character_add_effect(demo_e, 0xb5, 0, 0, false) != NULL);
+        cok_field_set8(R->character, demo_e->record, COK_FIELD_MAX_HIT_POINTS, 250);
+    }
+    /* The party's list holds the monsters too, as the original's. */
+    CHECK(cok_party_add(&game->party, R, demo_c));
+    CHECK(cok_party_add(&game->party, R, demo_e));
+    CHECK(cok_party_add(&game->party, R, demo_d));
+    CHECK(cok_party_add(&game->party, R, demo_f));
+    cok_combat *k = &game->combat;
+    memset(k->cells, COK_COMBAT_FLOOR, sizeof k->cells);
+    k->count = 0;
+    place(game, demo_c, 5, 5);
+    place(game, demo_d, 6, 5);
+    place(game, demo_e, 5, 6);
+    place(game, demo_f, 6, 6);
+    /* The battle's pictures (as test_queen_fight's battle_ground): the missiles' and cursor's icons
+     * and each record's own icon, so that a combatant facing 4 or more (the hostile side's) draws. */
+    const cok_drawing *D = cok_adventure_drawing(game);
+    CHECK(D != NULL && D->arena_tiles(game, false, 1));
+    cok_character *all[] = {demo_c, demo_d, demo_e, demo_f};
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i)
+        CHECK(D->arena_load_icon(game, "CPIC.TLB", 64, cok_field_u8(R->character, all[i]->record, COK_FIELD_ICON)));
+    game->wall_ids[0] = 4;
+    game->combat_stub = COK_COMBAT_UNPORTED;
+    game->demo = demo;
+    game->vm.seed = 1;
+    game->vm.status = COK_ECL_OK;
+    game->vm.abort = false;
+    game->vm.halt = false;
+    game->input_ended = false;
+    game->effects.rolls.round = 0;
+    demo_wanted = keys;
+    demo_keys(demo_early ? keys : "");
+    es.log[0] = '\0';
+    bool ok = cok_combat_battle(game);
+    game->demo = false;
+    demo_healed = cok_field_u8(R->character, demo_e->record, COK_FIELD_HIT_POINTS) - 200;
+    return ok;
+}
+
+static void test_demo_battle(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the demonstration's battle not checked");
+        return;
+    }
+    /* Escape in the first turn: the tail ends the run after that turn; the round is finished (the
+     * count is one more), the battle's end runs (CINDER's 0xb0 goes), no question, no key left. */
+    CHECK(demo_battle("\x1b", true) && demo_game.vm.status == COK_ECL_OK);
+    CHECK(es.at == 1 && demo_game.vm.halt && !demo_game.vm.abort);
+    CHECK(demo_game.effects.rolls.round == 1);
+    CHECK(demo_game.combat.sides[0] == 2 && demo_game.combat.sides[1] == 2);
+    CHECK(cok_character_find_effect(demo_c, 0xb0) == NULL);
+    CHECK(!demo_game.combat_targets);
+    demo_game.vm.halt = false;
+
+    /* Escape typed while the battle is set up: 2093:0136 (59c7:1985 ...) drops the key, but its read
+     * ends the demonstration: the round has no turn (065b's jump to 0734's test) and is finished. In a
+     * game it is dropped and the battle is fought. */
+    demo_early = true;
+    CHECK(demo_battle("\x1b", true) && demo_game.vm.status == COK_ECL_OK);
+    CHECK(es.at == 1 && demo_game.vm.halt && demo_game.effects.rolls.round == 1);
+    CHECK(demo_game.combat.turn_index == 1 && !demo_game.combat_targets);
+    demo_game.vm.halt = false;
+    CHECK(demo_battle("\x1b", false) && !demo_game.vm.halt && es.at == 1);
+    CHECK(demo_game.combat.turn_index > 1);
+    /* Every key waiting is read (2093:0114), each tested: the Escape behind more others than the
+     * setup has places that drop one. */
+    CHECK(demo_battle("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\x1b", true));
+    CHECK(demo_game.vm.halt && es.at == 53);
+    CHECK(demo_game.combat.turn_index == 1);
+    demo_game.vm.halt = false;
+    demo_early = false;
+
+    /* The sides are counted (06a5) in the turn the key ends the battle after, before the round's end:
+     * with the enemies gone in it, TIMASALIN's 0xb5 (78e4:3baa: enemies up at the round's end) does
+     * not heal. */
+    demo_heal = true;
+    CHECK(demo_battle("\x1b", true) && demo_game.vm.halt && demo_game.effects.rolls.round == 1);
+    CHECK(demo_healed == 1); /* the enemies stand: healed */
+    demo_game.vm.halt = false;
+    demo_leave = true;
+    CHECK(demo_battle("\x1b", true) && demo_game.vm.halt && demo_game.effects.rolls.round == 1);
+    CHECK(demo_game.combat.sides[1] == 0 && demo_healed == 0);
+    demo_leave = demo_heal = false;
+    demo_gone[0] = demo_gone[1] = NULL;
+    demo_game.vm.halt = false;
+
+    /* Without a key the battle runs to a side's end (or the round limit), and the run is not halted. */
+    CHECK(demo_battle("", true) && demo_game.vm.status == COK_ECL_OK);
+    CHECK(!demo_game.vm.halt && es.at == 0);
+    CHECK(demo_game.combat.sides[0] == 0 || demo_game.combat.sides[1] == 0 ||
+          demo_game.effects.rolls.round >= demo_game.combat.round_limit);
+    demo_game.vm.halt = false;
+
+    /* Not a demonstration: no halt, and the battle runs to its end (the computer's key poll takes
+     * the Escape as any reader does, and nothing ends the run). */
+    CHECK(demo_battle("\x1b", false) && demo_game.vm.status == COK_ECL_OK);
+    CHECK(!demo_game.vm.halt && es.at <= 1);
+    cok_party_free(&demo_game.party);
+    cok_adventure_close(&demo_game);
 }
 
 /* The "combat: seed N" line that round.c's rounds logs after its loop for --combat auto (eclplay
@@ -12033,6 +12314,8 @@ int main(void)
     test_round_start_queen();
     test_turn_dispatch();
     test_round_end();
+    test_demo_key();
+    test_demo_battle();
     test_auto_seed_line();
     test_timer_walk();
     test_tails_timers_camp();

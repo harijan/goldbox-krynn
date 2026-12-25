@@ -320,6 +320,12 @@ typedef struct {
     bool (*pending_lists)(cok_adventure *game);
     bool (*round_clouds)(cok_adventure *game);
     bool (*square)(cok_adventure *game, cok_character *c, bool save, bool round_end);
+    /* Dark Queen's demonstration key test (5045:06cf-070e, the opcode's 5f07:0f46): with a key
+     * pending it is read; Escape or '`' halts the run (vm->halt, DS:a890), any other key is
+     * dropped. cok_combat_turn_tail calls it after each turn's pending lists in a demonstration,
+     * the opcode test calls it too, and combat.c's drop_key (the battle's setup). NULL: no such
+     * test (Champions', Death Knights'). */
+    void (*demo_key)(cok_adventure *game);
 } cok_drawing;
 
 /* The game's own drawing, or NULL for the 8x8 tiles'. */

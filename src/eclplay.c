@@ -49,6 +49,10 @@ typedef struct {
     bool fresh;           /* moved in a wait of the game's: its next read may take it */
     bool ended;           /* The keys ran out where the game polls them. */
     cok_game_port port;
+    /* --battle-polls' file, and --escape-at's round and turn. */
+    FILE *polls;
+    enum { ESCAPE_NONE, ESCAPE_GIVEN, ESCAPE_WAITS, ESCAPE_READ } escape;
+    unsigned escape_round, escape_turn;
 } player;
 
 /* --vars: the variable area's cells (0x4b00-0x4eff; Dark Queen's
@@ -408,6 +412,11 @@ static void usage(const char *program)
           "                  its items), an item a token of hex digits\n"
           "  --field FILE    save the battlefield as the run left it: RandSeed, the view's\n"
           "                  origin, the 50 by 25 cells and occupants in hex, the combatants\n"
+          "  --battle-polls FILE  write a line at each poll for a key in a battle: the round\n"
+          "                  (from 0), the turn (from 1) and RandSeed; Dark Queen's\n"
+          "                  demonstration polls after each turn too\n"
+          "  --escape-at R,T Escape typed in the battle's round R, turn T (as --battle-polls\n"
+          "                  counts them; T 0 the first battle's setup), read at the next poll\n"
           "  --vector N      run only vector N (0-4) instead of entering the block\n"
           "  --start ADDR    run only from code address ADDR (hex)\n"
           "  --at X,Y,DIR    party position and facing (0, 2, 4 or 6)\n"
@@ -655,6 +664,10 @@ static int next_key(void *context)
         p->owed = -1;
         return scan;
     }
+    if (p->escape == ESCAPE_WAITS) {
+        p->escape = ESCAPE_READ;
+        return 0x1b;
+    }
     release(p);
     if (!cok_key_script_owed(&p->keys) && p->shots != NULL) {
         char path[4096];
@@ -690,12 +703,24 @@ static int next_key(void *context)
     }
 }
 
+/* --battle-polls and --escape-at, at a poll in a battle: the poll's line; whether the Escape waits,
+ * from the first poll of its turn (turn 0: of the battle's setup) until it is read. */
+static bool battle_poll(player *p, const cok_adventure *game)
+{
+    if (!game->combat_targets) return false;
+    unsigned round = game->effects.rolls.round, turn = game->combat.turn_index;
+    if (p->polls != NULL) fprintf(p->polls, "%u %u %08lx\n", round, turn, (unsigned long)game->vm.seed);
+    if (p->escape == ESCAPE_GIVEN && round == p->escape_round && turn == p->escape_turn)
+        p->escape = ESCAPE_WAITS;
+    return p->escape == ESCAPE_WAITS;
+}
+
 /* KeyPressed: a key typed ahead waits, or \k in the keys (which the rest
  * loop polls). */
 static bool key_pending(cok_adventure *game, void *context)
 {
-    (void)game;
     player *p = context;
+    if (battle_poll(p, game)) return true;
     cok_key_script_tick(&p->keys);
     type_ahead(p, false);
     if (p->buffered > 0 || p->owed >= 0) return true;
@@ -1042,7 +1067,7 @@ static int run(int argc, char **argv)
     const char *state = NULL, *facing = NULL;
     const char *items = NULL;
     const char *icons = NULL;
-    const char *turns = NULL;
+    const char *turns = NULL, *polls = NULL;
     const char *ground = NULL, *ground_set = NULL;
     unsigned long file = 0, vector = 5, start = 0, fixture = 0, seed = 0;
     bool seeded = false;
@@ -1189,6 +1214,12 @@ static int run(int argc, char **argv)
                    sscanf(argv[i + 1], "%ld,%ld,%ld", &x, &y, &dir) == 3) {
             placed = true;
             ++i;
+        } else if (strcmp(option, "--escape-at") == 0 && has_value &&
+                   sscanf(argv[i + 1], "%u,%u", &p.escape_round, &p.escape_turn) == 2) {
+            p.escape = ESCAPE_GIVEN;
+            ++i;
+        } else if (strcmp(option, "--battle-polls") == 0 && has_value) {
+            polls = argv[++i];
         } else if (strcmp(option, "--set") == 0 && has_value && set_count < 64) {
             unsigned address, value;
             if (sscanf(argv[++i], "%x=%x", &address, &value) != 2 || address > 0xffff ||
@@ -1373,6 +1404,10 @@ static int run(int argc, char **argv)
         if (!sound_given && !config_read)
             cok_config_missing(rules, "sound", config_option, saves, argv[i]);
         if (!music) fprintf(stderr, "sound: no music: %s\n", p.sound->music_error);
+    }
+    if (polls != NULL && (p.polls = fopen(polls, "w")) == NULL) {
+        perror(polls);
+        return 1;
     }
     static cok_adventure game;
     p.game = &game;
@@ -1575,6 +1610,9 @@ static int run(int argc, char **argv)
 int main(int argc, char **argv)
 {
     int result = run(argc, argv);
+    if (p.escape == ESCAPE_GIVEN || p.escape == ESCAPE_WAITS)
+        fprintf(stderr, "(--escape-at %u,%u: the Escape was not read)\n", p.escape_round, p.escape_turn);
+    if (p.polls != NULL) fclose(p.polls);
     int written = finish_wav(&p);
     return result != 0 ? result : written;
 }

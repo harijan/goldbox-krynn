@@ -767,11 +767,10 @@ const cok_rules cok_rules_dark_queen = {
             .spell_unported = NULL,
             /* After each turn (5045:059d's tail, round.c): the pending lists (148f:2ab8, 2c4f,
              * 2d9b, the guard 849a:000c: queen_lists.c through the drawing's pending_lists, part 39),
-             * the demonstration's key test (5045:06cf-070e, cited) and the colour cycles (261b:05be,
+             * the demonstration's key test (5045:06cf-070e, the drawing's demo_key) and the colour cycles (261b:05be,
              * the port's palette). pending_unported is the stop a run with no drawing takes at a
              * list that is not empty (round.c's counts); the drawing's guard has none. */
             .pending_unported = "dqk 148f:2ab8, 2c4f, 2d9b (the pending lists, with no drawing's hook)",
-            .demo_key_unported = "dqk 5045:06cf-070e (the demonstration's key test)",
             /* The round's end (5045:0f6c): the clock 1396:044d(1, 1) (dark_queen.c's pass_time),
              * the clouds 148f:2817 and the square test 148f:12ab (queen_cloud.c through the drawing's
              * round_clouds and square, part 39), "Your Teammate is Dying" (177e:153c) and the Continue
