@@ -4714,10 +4714,29 @@ static void test_dark_queen_spoils_weapons(void)
     CHECK(a->item_count == 2 && memcmp(a->items[0], wand, COK_ITEM_SIZE) == 0);
     CHECK(memcmp(a->items[1], sword, COK_ITEM_SIZE) == 0);
     CHECK(b->item_count == 1 && memcmp(b->items[0], trident, COK_ITEM_SIZE) == 0);
-    /* The selected member is not checked here: the run goes on to the experience, whose award
-     * selects the records itself (the last owner is selected only until then). */
+    /* The run went on past 11b0, which selects the first record (75cc:1287), not the last owner. */
+    CHECK(dqk.vm.character == a->record);
     CHECK(cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
     while (a->item_count > 0) cok_character_remove_item(a, 0);
+    while (b->item_count > 0) cok_character_remove_item(b, 0);
+
+    /* The second owner is gone: the first one's weapon is back and he is the selected member, then
+     * the run stops (undefined) with var 0x2e as it was. */
+    lost = calloc(2, sizeof *lost);
+    CHECK(lost != NULL);
+    memcpy(lost[0].item, trident, COK_ITEM_SIZE);
+    lost[0].owner = b->record;
+    dqk.lost_weapons = lost;
+    dqk.lost_weapon_count = 2;
+    dqk.vm.character = a->record;
+    cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
+    dq_combat(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_UNDEFINED && cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 1);
+    CHECK(dqk.vm.character == b->record && a->item_count == 0);
+    CHECK(b->item_count == 1 && memcmp(b->items[0], trident, COK_ITEM_SIZE) == 0);
+    free(dqk.lost_weapons);
+    dqk.lost_weapons = NULL;
+    dqk.lost_weapon_count = 0;
     while (b->item_count > 0) cok_character_remove_item(b, 0);
 
     /* An owner over his load (sixteen items): OverLoaded on the bar, the sword is lost, and the

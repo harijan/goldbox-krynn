@@ -7179,11 +7179,11 @@ static bool treasure_end(cok_adventure *game)
 }
 
 /* 75cc:1297: each weapon lost in combat (DS:b415, in list order) goes back to its owner, who is
- * selected for it (DS:ad67; the last owner stays selected until 0427 or 11b0 changes it): a copy
- * goes last in the owner's items through queen_take_item (771f:0295). A weapon that would
- * overload its owner is lost, with "OverLoaded" on the bar, and the run goes on. An owner no
- * longer in the party is undefined. The list is emptied when all are given back. False where the
- * run stopped. */
+ * selected for it (DS:ad67; the award selects no one, 0593 only a member it removes, and 11b0 ends
+ * on the first record: the results have the first member selected, measured). A copy goes last in
+ * the owner's items through queen_take_item (771f:0295). A weapon that would overload its owner is
+ * lost, with "OverLoaded" on the bar, and the run goes on. An owner no longer in the party is
+ * undefined. The list is emptied when all are given back. False where the run stopped. */
 static bool spoils_weapons_back(cok_adventure *game)
 {
     for (size_t i = 0; i < game->lost_weapon_count; ++i) {

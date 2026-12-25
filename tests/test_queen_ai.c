@@ -572,8 +572,10 @@ static void test_morale_surrender(void)
     cok_field_set8_at(L, m->record, COK_FIELD_SCORE, COK_SCORE_INTELLIGENCE, 5);
     cok_ecl_set_var(&game.vm, COK_VAR_MORALE, 0);
     game.combat.enemy_health = 0;
+    const cok_combatant *on_map = &game.combat.combatant[cok_combat_index(&game.combat, m->record)];
     bool over = false;
     CHECK(cok_ai_morale(&game, m, &over) && !over);
+    CHECK(on_map->character == m && on_map->size == 1);
     CHECK(cok_field_u8(L, m->record, COK_FIELD_ACTIVE) == 1 && cok_field_u8(L, m->record, COK_FIELD_STATUS) == 0);
     cok_field_set8_at(L, m->record, COK_FIELD_SCORE, COK_SCORE_INTELLIGENCE, 6);
     log_text[0] = '\0';
@@ -583,7 +585,7 @@ static void test_morale_surrender(void)
     CHECK(cok_field_u8(L, m->record, COK_FIELD_ACTIVE) == 0);
     CHECK(cok_field_u8(L, m->record, COK_FIELD_STATUS) == 4);
     CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 0);
-    CHECK(cok_field_u8(L, m->record, COK_FIELD_SIZE) == 0);
+    CHECK(on_map->size == 0); /* the combatant's, not the record's */
     CHECK(LOGGED("Surrenders"));
     game.vm.status = COK_ECL_OK;
 }

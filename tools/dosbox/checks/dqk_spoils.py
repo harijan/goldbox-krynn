@@ -20,7 +20,7 @@ at the command menu (c7d7027b, 48f85199, 122cbf56) are read from it, saved game 
 - standing: 17 x2 GIANT SQUIDS. Alt-Q; the results at round 18 with one squid still standing ("receives 0"); Return: the
   adventure's menu, mode 4.
 - weapons: 87 x3 ENCHANTED BAAZ. Alt-Q; the
-  results at round 17 ("receives 2023"). The BAAZ's grip took ROLAND's and TIMASALIN's long swords and WALKER's hoopak:
+  results at round 17 ("receives 1011"). The BAAZ's grip took ROLAND's and TIMASALIN's long swords and WALKER's hoopak:
   each is given back to its owner (the hoopak last, unreadied), and the lost list is empty.
 
     python3 tools/dosbox/checks/dqk_spoils.py [--flows surrender,squid] [--workdir DIR] [--verbose]
