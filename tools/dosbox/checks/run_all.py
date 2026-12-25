@@ -221,7 +221,7 @@ DQK_SPLIT = {
                   # part 50b (dqk-50b-powers): the items' powers on and off (the items compared at each step)
                   "powers"],
     # part 51e (dqk-51e-pointer): Aim's Manual with the mouse (the cursor's walk, the strips, the own cell)
-    "dqk_pointer": ["walk", "strips", "own"],
+    "dqk_pointer": ["walk", "strips", "own", "own_away", "own_foe"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
@@ -292,7 +292,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 50c (dqk-50c-aging): its five cases (measured alone: 1.0 minute)
         "dqk_fight-aging": 1,
         # part 51e (dqk-51e-pointer): measured in its run, 0.3 to 0.4 minutes each
-        "dqk_pointer-walk": 1, "dqk_pointer-strips": 1, "dqk_pointer-own": 1}
+        "dqk_pointer-walk": 1, "dqk_pointer-strips": 1, "dqk_pointer-own": 1,
+        "dqk_pointer-own_away": 1, "dqk_pointer-own_foe": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
