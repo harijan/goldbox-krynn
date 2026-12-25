@@ -405,7 +405,7 @@ Scoped in December 2026 from the disassembly and about a dozen DOSBox-X runs of 
 original. Part 45 is the camp's Rest, part 46 its Magic menu (Cast, Memorize,
 Scribe, Display, Rest). They share code: Memorize and Scribe only mark spells
 (bit 7), and Rest turns the marks into time and learns them. Neither needs
-`5f07:01ae` (PROGRAM 9 on the overland, part 52). The member keys
+`5f07:01ae` (PROGRAM 9 on the overland, part 52a). The member keys
 (`5e22:067c`) are ported already as `member_key`; 45a calls it where the camp's
 menu, Alt, Order and the commands stop today.
 

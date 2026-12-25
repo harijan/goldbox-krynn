@@ -779,6 +779,7 @@ run, citing their handlers (`unported`). It holds:
   combatants are drawn over the view (part 11b; `dqk_fight.py`'s flow `icons`).
   The sound's own draws are not traced: the fight's are the same with the sound off in every
   run, and the sound's effect on them is step 5's question (see [checks](checks.md)).
+- the overland (step 4, part 52a; `dark_queen.c`'s `overland_commands`, `any_commands`, `view`, `marker`; `dqk_road.py`'s flows `walk`, `ev`, `mouse`, `treas`, `event`). In mode 3 with variable 0x24 1 the adventure's command is `6fea:0605`: variable 3 0, then the bar's Encamp and the nine areas over the picture with the mouse on (`bar_menu_areas`): the pad keys 0x81-0x88 (the facing, code & 7, into the direction, the party's cell read again at each turn), Encamp (4), the centre (0x20) and Escape or Alt keys wait on. Mode 4 keeps `commands`, and any other mode returns at once (variable 3 0, the text window cleared where shown). The areas are (x, y the party's cell times 8): west, north, east and south the four sides beside the cell, the four corners, and the centre (x+4 to x+16, y+4 to y+16); left and top belong to an area, right and bottom do not. The picture (`5e22:0000`) is drawn where DS:ae27 (`game->redraw`) is set: PICTURE 255 and Encamp's end set it, `177e:1ad1` (the screen as it was) sets it, and Look (`5f07:1243`) sets it before its view; a step on the overland does not, so only the mark moves (`7065:0011`). After a fight on the overland the screen is redrawn as it was and the party's mark is made where no load is asked (`5f07:0917-0987`, `7065:0011`). PROGRAM 9 is Encamp, then the script ends (`5f07:01ae`). Variable 0x24 0 in mode 3 (`6fea:0613`) is cited, not ported: no shipped script gets there.
 - its adventure's camp (step 4, part 44; `dark_queen.c`'s `encamp`, `encamp_menu`,
   `program_encamp`; `dqk_camp.py`'s flow `encamp`): Encamp (the commands' key 4, `5f07:122c`,
   which calls `5f07:0b3b`) and PROGRAM 9 (`5f07:0c6d`, the ECL position kept across it). The camp
@@ -810,7 +811,7 @@ run, citing their handlers (`unported`). It holds:
   scrolls with `849a:0a4a`, `08cb` and `03e6`, Keep or Exit at "scribe these spells? ", the marks forgotten at `7070:0218`) and Display
   (`12b6`: each member's effects by name, in the full window); a bundle with contents is a stop (`849a:0a4a`, `7070:0e63`, `0218`). Cast
   (`7070:0688`, part 46c, `queen_cast_menu` in `queen_cast.c`) is ported, with the camp's cast (`849a:145b` outside a battle, `135e`); Fix (`7070:2ad0`), part 47a, is ported (`queen_camp_fix`, below);
-  PROGRAM 9 on the overland stops at `5f07:01ae`. Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
+  PROGRAM 9 on the overland ends the script there (`5f07:01ae`, part 52a). Alt (`7070:1ce2`, "Order Drop Speed Icon Level Exit" in the bar, by its letters or
   index; Escape is Exit; Drop only with more than one member, variable 0x20): Order (`19a3`)
   Select or Place toggles the moving state ("has been selected" over the member, `177e:156e`),
   Down or End (`179b`, `18b6`: `cok_party_move`, the order wrapping) and Up or Home move it while
