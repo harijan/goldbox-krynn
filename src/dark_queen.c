@@ -56,7 +56,7 @@ enum {
     VIEW_END = 112,
     BAR_ROW = 188,           /* the bottom bar's buttons, 0x1f9e (1bdb:0801) */
     NO_BIG = 0xff,           /* DS:ae43 with no big picture loaded */
-    CONTROLS = 48,           /* the buttons of a screen the mouse's cursor knows */
+    CONTROLS = 96,           /* the buttons of a screen the mouse's cursor knows (Manual's 77 areas and 6 buttons) */
     AREA_MENU = 0x100,       /* bar_menu_areas: a click on an area's index + this */
     BAR_ROW_TOP = 178,       /* the combat menu's two rows (1595's 0x1f99, 0x1f9f) */
     BAR_ROW_BOTTOM = 190,
@@ -670,10 +670,13 @@ static void controls_clear(cok_adventure *game)
 static void control_add_cursor(cok_adventure *game, rect r, uint8_t cursor)
 {
     queen *q = own(game);
-    if (q->control_count < CONTROLS) {
-        q->control_cursor[q->control_count] = cursor;
-        q->controls[q->control_count++] = r;
+    if (q->control_count >= CONTROLS) {
+        cok_adventure_fail(game, COK_ECL_UNPORTED, "more than %d controls on a screen (CONTROLS)",
+                           (int)CONTROLS);
+        return;
     }
+    q->control_cursor[q->control_count] = cursor;
+    q->controls[q->control_count++] = r;
 }
 
 static void control_add(cok_adventure *game, rect r)
@@ -5835,6 +5838,58 @@ void queen_combat_menu_close(cok_adventure *game)
 {
     bottom_bar(game);
     draw_frame_record(game, 6, 0, 0, NULL);
+}
+
+/* Manual's bar with the map's areas (dqk 1bdb:1862's five areas, read as cells): the strips and the map of the
+ * 8-pixel frame round the 7 by 7 cells of 24 pixels (rows and columns from pixel 8). Left: column 0 of pixels
+ * 0-8, the 7 rows (cursor 9); top: row 0 of pixels 0-8, the 7 columns (0x0b); right: column 7 of pixels 176-192,
+ * the 7 rows (5); bottom: row 7 of pixels 176-200, the 7 columns (7); the map: 49 cells (0x1c). Each cell is an
+ * area of its own (77 in all, after the buttons, so the buttons win where they overlap). A click on one gives
+ * QUEEN_AREA + its area (1 left, 2 top, 3 right, 4 bottom, 5 the map) with row and col set to the cell's:
+ * (y - 8) / 24 and (x - 8) / 24, as 1bdb:12f1 passes them to 52db:40d6. With no mouse no click comes: the bar
+ * alone. Returns an item's index, a key's code, QUEEN_AREA + an area, or -1 where the keys ran out. */
+enum { MANUAL_CELLS = 77, MANUAL_CELL = 24, MANUAL_EDGE = 8 };
+
+int queen_manual_menu(cok_adventure *game, const char *const *items, size_t count, int *row, int *col)
+{
+    if (!game->mouse.on) return queen_bar_menu(game, "", items, count, true);
+    rect areas[MANUAL_CELLS];
+    uint8_t cursors[MANUAL_CELLS];
+    int cell_row[MANUAL_CELLS], cell_col[MANUAL_CELLS], cell_area[MANUAL_CELLS];
+    size_t n = 0;
+    for (int k = 0; k < 7; ++k) { /* the left strip: area 1 */
+        int top = MANUAL_EDGE + MANUAL_CELL * k;
+        areas[n] = (rect){top, 0, top + MANUAL_CELL, MANUAL_EDGE};
+        cursors[n] = 9, cell_row[n] = k, cell_col[n] = 0, cell_area[n++] = 1;
+    }
+    for (int j = 0; j < 7; ++j) { /* the top strip: area 2 */
+        int left = MANUAL_EDGE + MANUAL_CELL * j;
+        areas[n] = (rect){0, left, MANUAL_EDGE, left + MANUAL_CELL};
+        cursors[n] = 0x0b, cell_row[n] = 0, cell_col[n] = j, cell_area[n++] = 2;
+    }
+    for (int k = 0; k < 7; ++k) { /* the right strip: area 3 */
+        int top = MANUAL_EDGE + MANUAL_CELL * k;
+        areas[n] = (rect){top, 176, top + MANUAL_CELL, 192};
+        cursors[n] = 5, cell_row[n] = k, cell_col[n] = 7, cell_area[n++] = 3;
+    }
+    for (int j = 0; j < 7; ++j) { /* the bottom strip: area 4 */
+        int left = MANUAL_EDGE + MANUAL_CELL * j;
+        areas[n] = (rect){176, left, 200, left + MANUAL_CELL};
+        cursors[n] = 7, cell_row[n] = 7, cell_col[n] = j, cell_area[n++] = 4;
+    }
+    for (int r = 0; r < 7; ++r) /* the map: area 5 */
+        for (int c = 0; c < 7; ++c) {
+            int top = MANUAL_EDGE + MANUAL_CELL * r, left = MANUAL_EDGE + MANUAL_CELL * c;
+            areas[n] = (rect){top, left, top + MANUAL_CELL, left + MANUAL_CELL};
+            cursors[n] = 0x1c, cell_row[n] = r, cell_col[n] = c, cell_area[n++] = 5;
+        }
+    int result = bar_menu_areas(game, "", items, count, true, false, 0, 0, areas, cursors, n, -1,
+                                false, 0);
+    if (result < AREA_MENU) return result;
+    size_t i = (size_t)(result - AREA_MENU);
+    *row = cell_row[i];
+    *col = cell_col[i];
+    return QUEEN_AREA + cell_area[i];
 }
 
 /* Speed (dqk 5045:166c, from 08cf's 0b22): "game speed: (N) " on the bar over Faster (while the

@@ -89,6 +89,11 @@ int queen_combat_menu(cok_adventure *game, const char *prompt, const char *const
                       size_t count, int split, int p, int q, uint8_t pressed);
 /* The command menu taken off (1bdb:03d7): the bottom bar, then FRAME 6 over the whole window. */
 void queen_combat_menu_close(cok_adventure *game);
+/* Aim's Manual menu (dqk 1bdb:1862, read by 1bdb:1206's mode 5): the buttons of items on the bottom bar, and with
+ * the mouse on the map's areas after them (dark_queen.c: the strips and the 7 by 7 cells). A click on an area gives
+ * QUEEN_AREA + its area (1 to 5) with row and col set to the cell's (y - 8) / 24 and (x - 8) / 24. Else the item's
+ * index, a filtered key's code, or -1 where the keys ran out, as queen_bar_menu (which it is with no mouse). */
+int queen_manual_menu(cok_adventure *game, const char *const *items, size_t count, int *row, int *col);
 /* The command menu's Speed (dqk 5045:166c): "game speed: (N) " on the bar over Faster, Slower and
  * Exit, until Exit or Escape. False where the keys ran out. */
 bool queen_speed(cok_adventure *game);

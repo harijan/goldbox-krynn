@@ -17,7 +17,7 @@
 /* Not modelled: DS:c6e4 (set to 1, 3 and 4 here; its readers are Use's and the spells'), DS:a898
  * (the step passed to 3465: always 0), DS:ae26 (3465's loop counter: a local here), the list's
  * DS:a899, a93a and a939 (aim_targets), DS:ae48 (Manual's Target: queen_ai.c's note), and Manual's
- * DS:a943, a945, a951 and a952 (the map click's cell and flags: mouse only, the stop there). */
+ * DS:a943, a945, a951 and a952 (the map click's cell and flags: manual_walk and manual's placed). */
 
 /* The menu's items in index order (DS:3ef2's "Next Prev Manual Target Center Exit"). */
 enum { AIM_NEXT, AIM_PREV, AIM_MANUAL, AIM_TARGET, AIM_CENTER, AIM_EXIT, AIM_ITEMS };
@@ -372,6 +372,92 @@ static bool manual_missile(cok_adventure *game, cok_character *c, uint16_t dista
  * run stopped. */
 enum { MANUAL_PICKED = 1, MANUAL_EXIT = 0, MANUAL_KEYS_OUT = -1, MANUAL_STOPPED = -2 };
 
+/* 52db:40a7 (dir): the view centred on the cursor's cell at margin 3 in dir, and the cursor stepped by dir. The
+ * cursor is not clamped here (the walk below is not, between its steps). */
+static bool walk_step(cok_adventure *game, int *x, int *y, int dir)
+{
+    if (!cok_arena_centre(game, (int8_t)*x, (int8_t)*y, 3, (uint8_t)dir)) return false; /* 5837:0846 */
+    *x += cok_step_x[dir];
+    *y += cok_step_y[dir];
+    return true;
+}
+
+/* 52db:40d6 (area, row, col): the walk of Manual's mouse. The cursor's offset from the view's corner, dx and si,
+ * is taken once; area 1 (left) steps west dx + 1 times, 2 (top) north si + 1 times, 3 (right) east while dx is at
+ * most col, 4 (bottom) south while si is at most row, and 5 (the map) steps diagonally and straight until the
+ * cursor's offset is col, row (the counts of 40d6's loops, each step's direction as its branch gives it). Area 5
+ * on the cursor's own cell moves nothing: *own is set (a951), and the caller's key is Target. Else the cursor is
+ * clamped to 0..0x31 by 0..0x18 (the caller's next pass starts from it: placed). */
+static bool manual_walk(cok_adventure *game, int area, int row, int col, int *x, int *y, bool *own)
+{
+    cok_combat *combat = &game->combat;
+    int si = *y - combat->view_y, dx = *x - combat->view_x;
+    *own = false;
+    if (area == 5 && si == row && dx == col) {
+        *own = true;
+        return true;
+    }
+    switch (area) {
+    case 1:
+        for (int i = dx; i >= 0; --i)
+            if (!walk_step(game, x, y, 6)) return false;
+        break;
+    case 2:
+        for (int i = si; i >= 0; --i)
+            if (!walk_step(game, x, y, 0)) return false;
+        break;
+    case 3:
+        for (int i = dx; i <= col; ++i)
+            if (!walk_step(game, x, y, 2)) return false;
+        break;
+    case 4:
+        for (int i = si; i <= row; ++i)
+            if (!walk_step(game, x, y, 4)) return false;
+        break;
+    case 5:
+        while (dx != col || si != row) {
+            int dir;
+            if (dx < col) {
+                ++dx;
+                if (si < row) {
+                    ++si;
+                    dir = 3;
+                } else if (si > row) {
+                    --si;
+                    dir = 1;
+                } else {
+                    dir = 2;
+                }
+            } else if (dx > col) {
+                --dx;
+                if (si < row) {
+                    ++si;
+                    dir = 5;
+                } else if (si > row) {
+                    --si;
+                    dir = 7;
+                } else {
+                    dir = 6;
+                }
+            } else if (si < row) {
+                ++si;
+                dir = 4;
+            } else {
+                --si;
+                dir = 0;
+            }
+            if (!walk_step(game, x, y, dir)) return false;
+        }
+        break;
+    default: break;
+    }
+    if (*x < 0) *x = 0;
+    if (*x > 0x31) *x = 0x31;
+    if (*y < 0) *y = 0;
+    if (*y > 0x18) *y = 0x18;
+    return true;
+}
+
 /* 52db:2e9c (rec, target, range, attack, empty, creatures, valid*, picked*, res, x, y): Manual, the cursor from
  * the target's cell (its own x, y, not Aim's, which the caller keeps). Each pass: the view centred on the
  * cursor's cell at margin 3 in dir (8 for none) and the cursor stepped by dir (the shared deltas, clamped to
@@ -387,7 +473,8 @@ enum { MANUAL_PICKED = 1, MANUAL_EXIT = 0, MANUAL_KEYS_OUT = -1, MANUAL_STOPPED 
  * is Exit, the keypad's 5 (0x80) centres at margin 0 and the pass again, a direction code (0x81-0x88, 0x88 is
  * 0) steps the next pass, any other special code the pass again. first is Aim's direction code given as
  * Manual's first key (37dd's a93f): it stands for the first pass's menu. Mouse on: the map areas of 1bdb:1862
- * are not ported (their stop, before the first menu that shows them). Keys running out: MANUAL_KEYS_OUT. */
+ * are read by queen_manual_menu (the mouse on): a click on one walks the cursor (manual_walk) and the pass starts
+ * from there with no centre or step (placed); the cursor's own cell is Target. Keys running out: MANUAL_KEYS_OUT. */
 static int manual(cok_adventure *game, cok_character *c, cok_character *target, uint8_t range,
                   uint8_t attack, uint8_t empty, uint8_t creatures, int first, bool *valid,
                   cok_combat_aimed *res, cok_character **picked)
@@ -399,14 +486,19 @@ static int manual(cok_adventure *game, cok_character *c, cok_character *target, 
     combat->cursor_size = 1;
     *picked = NULL;
     int dir = 8;
+    bool placed = false; /* 2e9c's a952: the walk put the cursor; the pass has no centre, step or clamp */
     for (;;) {
-        if (!cok_arena_centre(game, x, y, 3, (uint8_t)dir)) return MANUAL_STOPPED; /* 5837:0846 */
-        x = (int8_t)(x + cok_step_x[dir]);
-        y = (int8_t)(y + cok_step_y[dir]);
-        if (x < 0) x = 0;
-        if (y < 0) y = 0;
-        if (x > 0x31) x = 0x31;
-        if (y > 0x18) y = 0x18;
+        if (placed) {
+            placed = false;
+        } else {
+            if (!cok_arena_centre(game, x, y, 3, (uint8_t)dir)) return MANUAL_STOPPED; /* 5837:0846 */
+            x = (int8_t)(x + cok_step_x[dir]);
+            y = (int8_t)(y + cok_step_y[dir]);
+            if (x < 0) x = 0;
+            if (y < 0) y = 0;
+            if (x > 0x31) x = 0x31;
+            if (y > 0x18) y = 0x18;
+        }
         uint8_t occupant, terrain;
         cok_combat_cell(combat, x, y, &occupant, &terrain); /* 5837:0468 */
         *valid = false;
@@ -468,10 +560,6 @@ static int manual(cok_adventure *game, cok_character *c, cok_character *target, 
             special = true;
             first = 0;
         } else {
-            if (game->mouse.on) { /* 1bdb:1862's five map areas (40a7, 40d6): a later part */
-                cok_adventure_not_yet(game, "Manual with the mouse", "dqk 52db:40d6");
-                return MANUAL_STOPPED;
-            }
             const char *names[3];
             int codes[3];
             size_t count = 0;
@@ -489,10 +577,24 @@ static int manual(cok_adventure *game, cok_character *c, cok_character *target, 
                 strcat(text, names[i]);
             }
             cok_adventure_log(game, "menu", text);
-            int result = queen_bar_menu(game, "", names, count, true); /* 1bdb:1862 (keys only), 1e29 */
+            int row = 0, col = 0;
+            int result = queen_manual_menu(game, names, count, &row, &col); /* 1bdb:1862, 1e29 */
             if (result < 0) return MANUAL_KEYS_OUT;
             if ((size_t)result < count) {
                 key = codes[result];
+            } else if (result > QUEEN_AREA) {
+                /* 1bdb:12f1 (mode 5): the map area's walk, 52db:40d6, then the pass again (a952); its own cell
+                 * (a951, 32b9) is Target. */
+                bool own = false;
+                int wx = x, wy = y;
+                if (!manual_walk(game, result - QUEEN_AREA, row, col, &wx, &wy, &own)) return MANUAL_STOPPED;
+                if (!own) {
+                    x = (int8_t)wx;
+                    y = (int8_t)wy;
+                    placed = true;
+                    continue;
+                }
+                key = 0;
             } else {
                 key = result;
                 special = true;
@@ -508,6 +610,12 @@ static int manual(cok_adventure *game, cok_character *c, cok_character *target, 
                 if (!cok_arena_centre(game, x, y, 0, 8)) return MANUAL_STOPPED;
             }
             dir = key == 0x88 ? 0 : (key >= 0x81 && key <= 0x87) ? key - 0x80 : 8;
+        } else if (key == 0 && !*valid) {
+            /* A map click on a cell no Target reaches (the cursor's own cell with Target not offered, 32b9's a951):
+             * nothing is picked; Aim's menu comes back with the turn kept, as Exit leaves Manual. */
+            if (!cok_arena_redraw_cell(game, x, y)) return MANUAL_STOPPED;
+            *res = (cok_combat_aimed){NULL, 0, 0};
+            return MANUAL_EXIT;
         } else if (key == 0) { /* Target (33bd): picked, the cursor off, the cell redrawn */
             *picked = t;
             res->target = t != NULL ? t->record : NULL;
@@ -571,7 +679,8 @@ bool queen_aim(cok_adventure *game, cok_character *c, uint8_t range, uint8_t att
         case AIM_MANUAL: {
             /* 37dd 39ba-3ac0: a pick is Target's (done, the strike, the cell, then the tail as Target's).
              * Not picked, valid is set, and herself's panel shows after a menu's Exit or Escape (3ad7), not
-             * after a direction key's (3c6c: no panel); the tail runs either way. */
+             * after a direction key's (3c6c: no panel); the tail runs either way. A click on a cell no Target
+             * reaches is not a pick (manual's). */
             cok_character *picked = NULL;
             int r = manual(game, c, target, range, attack, empty, creatures, first, &valid, res,
                            &picked);
