@@ -197,6 +197,8 @@ DQK_SPLIT = {
                    "exits"],
     # part 51b (dqk-51b-cures): the temple's cures and Repair, one flow each (dqk_shops's --flows)
     "dqk_shops": ["temple", "wounded", "stoned", "cures", "cures2", "cures3", "repair"],
+    # part 51c (dqk-51c-lay): View's Lay and Cure, and the temple's View ending on a key (dqk_lay.py's flows)
+    "dqk_lay": ["lay", "lay2", "temple"],
     # part 40a (dqk-40a-shop): the shop's session (STOCK, Buy, Pool, Take, Share, View, Exit)
     # part 41a (dqk-41a-sell): Appraise, Sell and Id in the shop
     "dqk_stock": ["buy", "appraise", "sell", "identify", "drop", "wide", "scrolls"],
@@ -228,7 +230,7 @@ DQK_SPLIT = {
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
-               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_stock",
+               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
                "dqk_vault", "dqk_levels", "dqk_treasure", "dqk_bar", "dqk_pointer"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
