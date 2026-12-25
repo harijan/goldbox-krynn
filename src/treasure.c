@@ -4,6 +4,7 @@
 #include "cast.h"
 #include "effect.h"
 #include "items.h"
+#include "queen_vault.h"
 #include "screen.h"
 #include "sheet.h"
 #include "shop.h"
@@ -1854,6 +1855,10 @@ static void vault_loop(cok_adventure *game)
 
 void cok_treasure_vault(cok_adventure *game)
 {
+    if (cok_game_rules(game)->shops.routine == COK_SHOPS_DARK_QUEEN) {
+        queen_vault(game);
+        return;
+    }
     uint8_t outer = game->selected; /* as the treasure menu's */
     vault_loop(game);
     game->selected = outer;

@@ -1,12 +1,15 @@
 #include "queen_view.h"
 
 #include "arena.h"
+#include "dark_queen.h"
 #include "ecl.h"
 #include "queen_camp.h"
 #include "queen_items.h"
 #include "queen_levels.h"
 #include "queen_shop.h"
+#include "queen_vault.h"
 #include "round.h"
+#include "treasure.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -701,6 +704,45 @@ static bool use_item(cok_adventure *game, cok_character *c, size_t index, bool *
     return true;
 }
 
+/* 86b8:1315, Items' Deposit in the vault (mode 10, part 43a; may_lose has passed it). One item goes
+ * to the pool's end: the count (queen_vault_count) at 50 or more refuses it: "Vault is full!" (a
+ * bundle: "Scroll Bundle won't fit into Vault!"), which stays on row 21 (*full, with the count it was
+ * refused at). Else "Your <item>will be left in the vault" on row 21 in colour 0x0b, the count up one,
+ * the wait of 100 ms times var 0x12, a copy of the item at the pool's end, then the item leaves the
+ * member (its bytes all, a scroll's marks too: the copy first) and the row is cleared. A bundle is
+ * one item here (the port holds no bundle in a vault: si is 1). False where the run stopped. */
+static bool vault_deposit(cok_adventure *game, cok_character *character, size_t index, bool *full,
+                          size_t *full_count)
+{
+    const int si = 1;
+    int *count = queen_vault_count(game);
+    uint8_t *held = character->items[index];
+    char name[48], text[160];
+    if (*count + si > 50) {
+        snprintf(text, sizeof text, "%s", held[ITEM_TYPE] == SCROLL
+                                              ? "Scroll Bundle won't fit into Vault!"
+                                              : "Vault is full!");
+        if (!queen_print_window(game, text, 1, 0x15, 0x26, 0x16, 0x0b, true)) return false;
+        *full = true;
+        *full_count = character->item_count;
+        return true;
+    }
+    queen_item_name(&game->party, held, false, name, sizeof name);
+    snprintf(text, sizeof text, "Your %swill be left in the vault", name);
+    if (!queen_print_window(game, text, 1, 0x15, 0x26, 0x16, 0x0b, true)) return false;
+    *count += si;
+    cok_dark_queen_wait(game, 100u * cok_ecl_load_var(&game->vm, 0x12));
+    uint8_t copy[COK_ITEM_SIZE];
+    memcpy(copy, held, COK_ITEM_SIZE);
+    if (!cok_adventure_pool_insert(game, game->pool.item_count, copy)) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "out of memory");
+        return false;
+    }
+    cok_character_remove_item(character, index);
+    queen_clear_cells(game, 1, 0x15, 0x26, 0x16);
+    return true;
+}
+
 bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
 {
     const cok_rules *rules = cok_game_rules(game);
@@ -709,10 +751,16 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
     size_t at = 0;
     bool heading = true;
     bool ended = false; /* part 50a: Use's item ended the turn in a battle (86b8:16db) */
+    /* Part 43a: "Vault is full!" is on row 21 after a refused Deposit (86b8:1315), with the item
+     * count it was refused at; the text stays until the list is drawn whole again (a heading, a
+     * may_lose, a change of the count). */
+    bool full = false;
+    size_t full_count = 0;
     int choice = 0xff;
     do {
         uint8_t *c = character->record;
         if (character->item_count == 0) break;
+        if (full && character->item_count != full_count) full = false;
         /* The menu: Rdy always; Use where the character can act and it
          * is not combat's or the party's turn; Trade where it is not an
          * NPC that can act and is not the party's; Drop (Deposit in the
@@ -760,6 +808,7 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
             shown[i] = names[i];
         }
         if (heading) {
+            full = false;
             queen_title_window(game);
             queen_name_line(game, character, 1, 1, true);
             char name[17];
@@ -770,7 +819,9 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
         }
         for (size_t i = 0; i < rows; ++i) cok_adventure_log(game, "item", names[i]);
         cok_adventure_log(game, "menu", line);
+        queen_list_keep(game, full);
         int picked = queen_list_menu(game, "", bar, (size_t)n, shown, rows, &at, 1, 5, 0x16, 0x26);
+        queen_list_keep(game, false);
         for (size_t i = 0; i < rows; ++i) free(names[i]);
         free(names);
         free(shown);
@@ -797,14 +848,26 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
             break;
         }
         case B_TRADE:
+            full = false;
             if (may_lose(game, character, character->items[index]) > 0)
                 ok = trade_item(game, character, index, &last_target);
             else if (game->vm.status != COK_ECL_OK)
                 ok = false;
             heading = true;
             break;
-        case B_DEPOSIT: ok = cok_adventure_not_yet(game, "an item left in the vault", "dqk 86b8:1315"); break;
+        case B_DEPOSIT: {
+            full = false;
+            int may = may_lose(game, character, character->items[index]);
+            if (may < 0) {
+                ok = false;
+                break;
+            }
+            if (may == 0) break;
+            ok = vault_deposit(game, character, index, &full, &full_count);
+            break;
+        }
         case B_DROP: {
+            full = false;
             int may = may_lose(game, character, character->items[index]);
             if (may < 0) {
                 ok = false;
@@ -831,6 +894,7 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
         case B_JOIN: join_items(character, index); break;
         case B_SELL: {
             /* 771f:0be4 after may_lose (as Drop's): a readied item or a marked scroll kept is not sold. */
+            full = false;
             int may = may_lose(game, character, character->items[index]);
             if (may < 0) {
                 ok = false;
@@ -956,17 +1020,33 @@ static int coin_menu(cok_adventure *game, const cok_character *character, int x1
     return 1;
 }
 
-/* 86b8:2c32 in the camp: coins dropped, until none are left or Exit. */
-bool queen_view_drop(cok_adventure *game, cok_character *character)
+/* 86b8:2c32 with 2bc6, the coins' list of Drop, Deposit and the vault's Money (part 43a):
+ * coins given up until none are left or Exit. sheet: View's (the sheet's coins drawn first, the
+ * list in 0x14, 9 to 0x0f); else the vault's Money (the list in 1, 0x11 to 0x16, nothing drawn
+ * first). The prompt: in the vault (mode 10) "How much Steel will you deposit? ", "How many Gems
+ * will you deposit? " and "How much Jewelry do you deposit? " (measured); else "How much <coin>
+ * will you drop? ". The amount (queen_amount_input, up to the coin) is taken off the coin and the
+ * weight (2bc6); in modes 1, 6 and 10 it goes to the pool's coin (32 bits, it wraps: a coin dropped
+ * in a shop or the treasure is kept, measured), in the camp it is gone. False where the run
+ * stopped. */
+static bool vault_coins(cok_adventure *game, cok_character *character, bool sheet)
 {
-    queen_sheet_coins(game, character);
+    const bool vault = game->vm.mode == 10;
+    static const char *const deposit[3] = {"How much Steel will you deposit? ",
+                                           "How many Gems will you deposit? ",
+                                           "How much Jewelry do you deposit? "};
+    if (sheet) queen_sheet_coins(game, character);
     for (;;) {
         unsigned coin;
-        int picked = coin_menu(game, character, 0x14, 9, 0x0f, &coin);
+        int picked = sheet ? coin_menu(game, character, 0x14, 9, 0x0f, &coin)
+                           : coin_menu(game, character, 1, 0x11, 0x16, &coin);
         if (picked < 0) return false;
         if (picked == 0) return true;
         char prompt[64];
-        snprintf(prompt, sizeof prompt, "How much %s will you drop? ", coin_names[coin]);
+        if (vault)
+            snprintf(prompt, sizeof prompt, "%s", deposit[coin]);
+        else
+            snprintf(prompt, sizeof prompt, "How much %s will you drop? ", coin_names[coin]);
         long amount = queen_amount_input(game, prompt, (long)coin_of(character, coin));
         if (amount < 0) return false;
         /* 86b8:2bc6: the coin and the weight (+0x56) less it. */
@@ -975,9 +1055,24 @@ bool queen_view_drop(cok_adventure *game, cok_character *character)
         weight = (uint16_t)(weight - (uint16_t)amount);
         character->record[0x56] = (uint8_t)weight;
         character->record[0x57] = (uint8_t)(weight >> 8);
+        int mode = game->vm.mode;
+        if (vault || mode == 1 || mode == 6) game->pool.coins[4 + coin] += (uint32_t)amount;
         if (coin_of(character, 0) + coin_of(character, 1) + coin_of(character, 2) == 0)
             return true;
     }
+}
+
+/* View's Drop (86b8:2c32 in the camp, a shop, the treasure: part 43a's shape). Its Deposit in the vault
+ * is the same (dark_queen.c's view_character). */
+bool queen_view_drop(cok_adventure *game, cok_character *character)
+{
+    return vault_coins(game, character, true);
+}
+
+/* The vault's Money (part 43a): the member's coins, put in the pool. */
+bool queen_vault_money(cok_adventure *game, cok_character *character)
+{
+    return vault_coins(game, character, false);
 }
 
 /* 86b8:286a: coins given to a member: "trade to?", then the coins one

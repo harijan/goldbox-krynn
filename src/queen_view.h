@@ -29,6 +29,10 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
 bool queen_readied_8c(const cok_character *character);
 bool queen_view_trade(cok_adventure *game, cok_character *character);
 bool queen_view_drop(cok_adventure *game, cok_character *character);
+/* The vault's Money (part 43a, 86b8:2c32 with 2bc6 in mode 10): the member's coins listed (Select, Exit) in
+ * the window 1-0x26 by 0x11-0x16, each coin drawn from it and put in the pool (queen_view_drop's shape,
+ * without the sheet). False where the run stopped. */
+bool queen_vault_money(cok_adventure *game, cok_character *character);
 /* 771f:0295: a pool item (item) given to the selected member (game->vm.character), as Take's
  * items does: "Too many Bundles!" or "OverLoaded" on the bar and *failed (nothing taken), else
  * a copy last in its items, joined (86b8:1fda) and its stats recomputed. A member with no items
@@ -61,6 +65,9 @@ bool queen_item_ready(cok_adventure *game, cok_character *character, size_t inde
 int queen_list_menu(cok_adventure *game, const char *prompt, const char *const *bar,
                     size_t bar_count, const char *const *items, size_t count, size_t *at,
                     int x1, int y1, int y2, int x2);
+/* Vault's "Vault is full!" (part 43a): while keep is set, the list's rows past its last item are left as they are
+ * (the text of row 21 stays) until it is reset; queen_view_items sets it for its list only. */
+void queen_list_keep(cok_adventure *game, bool keep);
 /* queen_list_menu with headings: heading[i] (when heading is not NULL) marks a row that is no
  * one's choice (drawn in light red, skipped by the keys and by a click). */
 int queen_list_menu_rows(cok_adventure *game, const char *prompt, const char *const *bar,
