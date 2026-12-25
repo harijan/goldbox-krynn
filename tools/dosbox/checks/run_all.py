@@ -220,12 +220,14 @@ DQK_SPLIT = {
                   "use", "scroll",
                   # part 50b (dqk-50b-powers): the items' powers on and off (the items compared at each step)
                   "powers"],
+    # part 51e (dqk-51e-pointer): Aim's Manual with the mouse (the cursor's walk, the strips, the own cell)
+    "dqk_pointer": ["walk", "strips", "own"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_stock",
-               "dqk_vault", "dqk_levels", "dqk_treasure", "dqk_bar"]
+               "dqk_vault", "dqk_levels", "dqk_treasure", "dqk_bar", "dqk_pointer"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
