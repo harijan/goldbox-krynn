@@ -334,6 +334,11 @@ void queen_clear_cast_spells(const cok_character_layout *L, uint8_t *record);
 /* 148f:1bc6 (c, id, &cured): the first effect id on c is said "is Cured" (row 10, waited) and removed; cured is whether
  * one was found (queen_cast.c). Haste and Slow (queen_band_c.c) take it; band c5 and c6 do too. False where the run stopped. */
 bool queen_cure(cok_adventure *game, cok_character *c, uint8_t id, bool *cured);
+/* 78e4:17dd (queen_effect.c): the level drain of t by levels (1 or 2): "gets drained", the pause, then each level (the
+ * experience halfway down, the class's level, the hit points, the spells over the spells a day forgotten); "dies from
+ * draining" or "collapses from draining" at the end. NULL t does nothing. Its callers: the drains of a battle (drain_hit,
+ * 7e76:093b and 0960) and PROGRAM 3 (dark_queen.c, part 48a). False where the run stopped. */
+bool queen_level_drain(cok_adventure *game, cok_character *t, uint8_t levels);
 /* 148f:19c2 (c, id, minutes, value, flag), the raw add of an effect (queen_effect.c's: a full pool stops, cited). Enlarge
  * (queen_band_c.c) adds its 0x0c this way. False where the run stopped. */
 bool queen_add_raw(cok_adventure *game, cok_character *c, uint8_t id, uint16_t minutes, uint8_t value, bool on_remove);
@@ -368,11 +373,12 @@ bool queen_meteor_try(cok_adventure *game, int8_t cx, int8_t cy, int8_t tx, int8
 bool queen_spell_usable(cok_adventure *game, const cok_character *character, uint8_t spell,
                         bool scroll);
 /* 849a:2080 (queen_spells.c): the spell list of kind (0 the memorised spells that may be cast, 1 the known
- * spells of the grimoire, 5 the marked ones) in mode (0 View's Spells, 1 Cast, 2 Memorize's choice, 5 none,
- * 8 "spells OK?"). index is the row, -1 to start at the top (it is set to the row after); nonempty is
- * whether the list has rows (none is drawn when not). Returns the row's spell for the first button (or
- * for Exit in a list with one), 0 for the second or Escape, -1 where the run stopped or the keys ran out.
- * Kinds and modes outside these stop (cok_adventure_not_yet, "dqk 849a:2080"). */
+ * spells of the grimoire, 4 the mages' spells to learn (QUEEN_LIST_TO_CHOOSE), 5 the marked ones) in mode (0 View's
+ * Spells, 1 Cast, 2 Memorize's choice, 4 Learn (QUEEN_MODE_LEARN), 5 none, 8 "spells OK?"). index is the row, -1 to
+ * start at the top (it is set to the row after); nonempty is whether the list has rows (none is drawn when not).
+ * Returns the row's spell for the first button (or for Exit in a list with one), 0 for the second or Escape,
+ * -1 where the run stopped or the keys ran out. Kinds and modes outside these stop (cok_adventure_not_yet,
+ * "dqk 849a:2080"). */
 int queen_spell_list(cok_adventure *game, cok_character *character, int kind, int mode, int *index,
                      bool *nonempty);
 /* 849a:0b39: whether the list of kind has rows (drawn nothing). */
@@ -385,6 +391,10 @@ enum { QUEEN_LIST_SCROLLS = 3, QUEEN_LIST_TO_SCRIBE = 6, QUEEN_MODE_SCRIBE = 3, 
 /* part 50a: the list of one scroll (kind 2, "Spells on Scroll" in mode 1: Cast and Exit), made by queen_scroll_pick for Use an
  * item (queen_view.c's use_item, 86b8:2175); its rows are 08cb's with by scroll 0, the cleric's scrolls listed too. */
 enum { QUEEN_LIST_SCROLL = 2 };
+/* part 48a (the training's new spell, 6be8:05fb): kind 4, the mages' spells to learn ("Spells to Choose": the levels with
+ * spells a day in list 2, the spells not known, the mage lists of DS:1728 and DS:1782, the order's list 2 or 3); mode 4,
+ * "Choose Spell:" with Learn and Exit (queen_spell_list, queen_train.c). */
+enum { QUEEN_LIST_TO_CHOOSE = 4, QUEEN_MODE_LEARN = 4 };
 /* 86b8:2175 (queen_scroll_pick, queen_spells.c): the spell picked from the list of the one scroll item (of c): the spell, 0
  * for Exit or no rows (nothing drawn, nothing said), -1 where the run stopped or the keys ran out. */
 int queen_scroll_pick(cok_adventure *game, cok_character *c, uint8_t *item);
