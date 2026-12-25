@@ -10124,7 +10124,7 @@ static void test_vault_deposit_full(void)
     CHECK(*queen_vault_count(&menu_game) == 50);
     /* The text is on row 21 at the keys after the refusal, and stays through Down (the list is not
      * drawn whole again). */
-    CHECK(sale_run("d\x01Pe", "Vault is full!", NULL, false) && sale_text_seen > 0);
+    CHECK(sale_run("d~Pe", "Vault is full!", NULL, false) && sale_text_seen > 0);
 
     vault_setup();
     sale_add(0x40, 100, 1, 0, 0);
@@ -10132,6 +10132,90 @@ static void test_vault_deposit_full(void)
     *queen_vault_count(&menu_game) = 49;
     CHECK(use_run("dde") && menu_c->item_count == 1 && menu_game.pool.item_count == 1);
     CHECK(*queen_vault_count(&menu_game) == 50);
+}
+
+/* "Vault is full!" on row 21 at each key read after the refusal, until the list is drawn whole again (86b8:16ad: the item count is
+ * another) or may_lose clears the rows (0f26). Down (~P) is two reads. */
+static void test_vault_full_text(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's full text not checked");
+        return;
+    }
+    static const struct { const char *keys; int seen; } cases[] = {
+        {"de", 1},          /* e */
+        {"d~Pe", 3},        /* Down keeps it */
+        {"d~Phe", 4},       /* the second item is one piece: "Can't halve that", and it stays */
+        {"dhe", 1},         /* the first's 10 halved: gone */
+        {"d~P~Pde", 5},     /* the third is readied: "Must be unreadied", and it is gone */
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        vault_setup();
+        sale_add(0x40, 100, 10, 0, 0);
+        sale_add(0x41, 100, 1, 0, 0);
+        sale_add(0x42, 100, 1, 1, 0);
+        *queen_vault_count(&menu_game) = 50;
+        CHECK(sale_run(cases[i].keys, "Vault is full!", NULL, false));
+        CHECK(sale_text_seen == cases[i].seen && menu_game.pool.item_count == 0);
+    }
+}
+
+/* A marked scroll is asked about first: No keeps it with no draw, Yes puts it in with its marks. */
+static void test_vault_deposit_marked(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's Deposit of a marked scroll not checked");
+        return;
+    }
+    vault_setup();
+    size_t at = sale_add(0x27, 100, 1, 0, 0);
+    menu_c->items[at][0x36] = 0x85;
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(use_run("dne") && menu_c->item_count == 1 && menu_game.pool.item_count == 0 && menu_game.vm.seed == seed);
+    CHECK(use_run("dy") && menu_c->item_count == 0 && menu_game.pool.item_count == 1);
+    CHECK(menu_game.pool.items[0][0x36] == 0x85 && menu_game.pool.items[0][0x28] == 0x27);
+}
+
+/* The question on the bar as the amount's input draws it (86b8:2586: white on grey). */
+static const char *vault_question;
+static int vault_question_seen;
+static void vault_draw_question(void)
+{
+    queen_prompt_box(&menu_game, 0, vault_question, 0x0f, 8);
+}
+
+static void vault_question_look(void)
+{
+    if (sale_same(vault_draw_question, 8 * (int)strlen(vault_question))) ++vault_question_seen;
+}
+
+/* The questions of the coins (86b8:2e8d-2f35): the vault's three, by Money and by View's Deposit, and Drop's. */
+static void test_vault_prompts(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the vault's questions not checked");
+        return;
+    }
+    static const struct { uint8_t mode; int coin; const char *prompt; } cases[] = {
+        {10, 4, "How much Steel will you deposit? "}, {10, 5, "How many Gems will you deposit? "},
+        {10, 6, "How much Jewelry do you deposit? "}, {2, 5, "How much Gems will you drop? "},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i)
+        for (int money = 0; money <= (cases[i].mode == 10 ? 1 : 0); ++money) {
+            vault_setup();
+            menu_game.vm.mode = cases[i].mode;
+            for (int k = 4; k < 7; ++k)
+                cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, k, k == cases[i].coin ? 9 : 0);
+            script.keys = "\r3\r\x1b";
+            script.at = 0;
+            vault_question = cases[i].prompt;
+            vault_question_seen = 0;
+            script.look = vault_question_look;
+            CHECK(money ? queen_vault_money(&menu_game, menu_c) : queen_view_drop(&menu_game, menu_c));
+            script.look = NULL;
+            CHECK(vault_question_seen == 2); /* at the 3 and at the Return */
+            CHECK(menu_game.pool.coins[cases[i].coin] == (cases[i].mode == 10 ? 3u : 0u));
+        }
 }
 
 /* The vault's Money (queen_vault_money): Return takes the first coin, Steel; 400 of 1000 go to the
@@ -10273,6 +10357,9 @@ int main(void)
     test_vault_deposit();
     test_vault_deposit_readied();
     test_vault_deposit_full();
+    test_vault_full_text();
+    test_vault_deposit_marked();
+    test_vault_prompts();
     test_vault_money();
     test_vault_drop_modes();
     test_sell_marked_scroll();
