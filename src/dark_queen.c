@@ -3811,13 +3811,12 @@ void queen_party_list(cok_adventure *game, const uint8_t *selected)
  * items, Spells with a spell memorized (+0xce-+0x156), Trade with coins
  * but in combat (mode 5) where an NPC that can act and is not hostile
  * may not, Deposit with coins in the vault (mode 10), Drop with coins
- * elsewhere, Lay and Cure for a paladin who may (86b8:314e, 31af: +0x5a 3,
- * not in combat, status 0, Lay without effect 0x8c, Cure with +0x88 left;
- * a former paladin's, 177e:21bd, not ported outside a battle (in one 314e and 31af give 0
- * whatever 21bd says)), Exit always); Exit or Escape leaves it; the others are not ported yet
- * (the run stops).
- * done (NULL outside a battle) is set where Items ends the turn (queen_view_items), and the
- * sheet is then not drawn again. False where the run stopped. */
+ * elsewhere, Lay and Cure for a paladin who may (86b8:314e, 31af: +0x5a 3, or a former paladin
+ * (queen_former_paladin, 177e:21bd) with +0xaf above 0; not in combat, status 0, Lay without
+ * effect 0x8c, Cure with +0x88 left; queen_view.c's queen_view_lay and queen_view_cure), Exit
+ * always); Exit or Escape leaves it. done (NULL outside a battle) is set where Items ends the turn
+ * (queen_view_items), and the sheet is then not drawn again. In the temple (temple_view) a choice that
+ * ended on a filtered key (queen_view_ended) ends View with no sheet. False where the run stopped. */
 static bool view_character(cok_adventure *game, bool *done)
 {
     cok_ecl *vm = &game->vm;
