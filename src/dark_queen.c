@@ -152,9 +152,11 @@ typedef struct {
      * sets it, 135c clears it); DS:b1da, the members out. */
     bool standing, fled, monsters_present;
     uint8_t out;
-    /* DS:a260: the timers' flags, by the record's list index (1-based; 0x35 bytes, 1396:019f):
-     * set outside camp by the memset, and in camp left by the last pass. */
-    uint8_t timed[0x35];
+    /* DS:a260: the timers' flags, by the record's list index (1-based; 1396:019f reads 0x4a bytes,
+     * to DS:a2a9, the next variable a2aa). The memset (1396:0d7d) sets 0x35 of them, outside camp,
+     * and the rest are zero, as the original's bytes are, so the records from 53 on have no
+     * timer running down. Left in camp by the last pass. */
+    uint8_t timed[0x4a];
     /* DS:ae4f: the share of the experience (01fb's, 414-41c), which 0427 gives out. */
     uint32_t share;
     /* DS:acc4: a load asked from the adventure's camp (5f07:0004 sets it to 1;
@@ -2649,11 +2651,12 @@ void queen_camp_party_list(cok_adventure *game)
     party_list(game);
 }
 
-/* Every timed effect's flag set (1396:0d7d's memset of DS:a260, 0x35 bytes). */
+/* Every timed effect's flag set (1396:0d7d's memset of DS:a260, 0x35 bytes: the rest of timed
+ * stays zero, as in the original's bytes past 0x35, which nothing sets). */
 void queen_camp_timers_on(cok_adventure *game)
 {
     queen *q = own(game);
-    memset(q->timed, 1, sizeof q->timed);
+    memset(q->timed, 1, 0x35);
 }
 
 /* Set the speed: the variable 0x12 the Speed menu reads and the text's delay reads
@@ -5360,7 +5363,7 @@ static bool pass_time(cok_adventure *game, unsigned count, unsigned unit)
         for (unsigned i = 2; i <= last && !any; ++i) any = q->timed[i] != 0;
         if (!any) return true;
     } else {
-        memset(q->timed, 1, sizeof q->timed);
+        memset(q->timed, 1, 0x35); /* 1396:0d7d's 0x35 bytes, not the array's 0x4a (see timed) */
     }
     while (minutes > 0) {
         uint16_t step = (uint16_t)(minutes < 11 ? minutes : 10);
