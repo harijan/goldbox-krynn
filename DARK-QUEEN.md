@@ -616,7 +616,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; 
 | --- | --- | --- |
 | 52a `dqk-52a-overland` | The overland: its commands and mouse (`6fea:0605`), when its picture is drawn (`5e22:0000`), Encamp there (`5f07:01ae`), the mark after a fight (`7065:0011`). Golden gate | to do |
 | 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | done (2026-12-25, branch `dqk-52b-menu`): tests `test_menu52_area`, `test_menu52_inv`, `test_menu52_print`, `test_menu52_lost` (partly), `dqk_area` `area`, `area2`, `hall`; `test_menu52_loaded` not written |
-| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | done (2026-12-25: repo tests pass; `dqk_script` all, each, road and spell agree; `lost` and `lost2` written, not registered until 52b merges) |
+| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | done (2026-12-25: repo tests pass; `dqk_script` all, each, road and spell agree; `lost` and `lost2` (after 52b's merge) DIFFER: the first difference is RandSeed at `i` (the port draws none), and the camp from main stops at `5ebd:039b`, not ported (part 51d) |
 | 52d `dqk-52d-fallen` | A battle with a fallen member (`59c7:1c0d`), magic resistance before the first spell (`177e:1900`), the armour a BLACK PUDDING dissolves (`78e4:3f30`). Golden gate | to do |
 | 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | to do |
 
