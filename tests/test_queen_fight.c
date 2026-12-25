@@ -8973,7 +8973,7 @@ static void test_stale_apply(void)
  * value on another effect does not. */
 static void test_stale_dispel(void)
 {
-    static const uint8_t ids[] = {0x21, 0x22, 0x24, 0x0d};
+    static const uint8_t ids[] = {0x21, 0x22, 0x24, 0x2b, 0x2c, 0x0d};
     for (size_t i = 0; i < sizeof ids; ++i) {
         cok_character *a = holds_caster();
         c4_level(a, 10);
