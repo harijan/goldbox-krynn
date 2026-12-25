@@ -230,7 +230,10 @@ WHO = ("WHO", text("WHO?"))
 BITE = [WHO, ("PRINTCLEAR", text("THE MAN SINKS HIS TEETH.")), ("PRESS_KEY",), ("PROGRAM", imm(3)),
         ("PROGRAM", imm(3)), ("PRINT_RETURN",), ("PRINT_RETURN",),
         ("PRINT", text("SMOKE POURS OUT OF THE OTHER COFFINS.")), ("PRESS_KEY",)]
-MOON = [("SAVE", imm(2), var(0x1F9)), ("SAVE", imm(1), var(0x200)), WHO, ("PROGRAM", imm(3)), ("PRESS_KEY",),
+# the neighbours (0x1fa, 0x201) differ from the moons read (0x1f9, 0x200), so a read one off changes the extra
+# spells kept (phases 0, 2 and 1 keep none, two and one more): the flow fails on a wrong address
+MOON = [("SAVE", imm(2), var(0x1F9)), ("SAVE", imm(1), var(0x200)), ("SAVE", imm(3), var(0x1FA)),
+        ("SAVE", imm(2), var(0x201)), WHO, ("PROGRAM", imm(3)), ("PRESS_KEY",),
         ("PRESS_KEY",), ("PRESS_KEY",), ("PROGRAM", imm(3)), ("PRESS_KEY",), ("PRINT", text("NEXT")), ("PRESS_KEY",)]
 LOAD = [("LOAD_CHARACTER", imm(0), imm(5)), ("PROGRAM", imm(3)), ("PRESS_KEY",), ("PROGRAM", imm(3)),
         ("PRESS_KEY",), ("PRINT", text("NEXT")), ("PRESS_KEY",), ("PROGRAM", imm(4)), ("PRESS_KEY",)]
