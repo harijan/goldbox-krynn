@@ -189,7 +189,9 @@ DQK_SPLIT = {
                   # part 50b (dqk-50b-powers): the battle's Use and the powers in a battle
                   "useitem", "eyes",
                   # part 50c (dqk-50c-aging): the aging report at a battle's end
-                  "aging"],
+                  "aging",
+                  # part 53a (dqk-53a-stops): the reversed cleric spells' levels, the timers' walk past 0xa3
+                  "reversed", "spentwalk"],
     "dqk_treasure": ["won", "fled", "lost", "pool", "bonus", "zero", "negative", "rest", "gentle",
                      "fledmix", "enemy", "enemyout", "enemyhigh", "take", "share", "gather", "overload",
                      "takeall", "items", "takeitems", "takeboth", "detect", "lost9"],
@@ -317,6 +319,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_magic-powers": 1, "dqk_fight-useitem": 1, "dqk_fight-eyes": 1,
         # part 50c (dqk-50c-aging): its five cases (measured alone: 1.0 minute)
         "dqk_fight-aging": 1,
+        # part 53a (dqk-53a-stops): its flows (measured four at a time: 3.8 and 0.5 minutes)
+        "dqk_fight-reversed": 4, "dqk_fight-spentwalk": 1,
         # part 52a (dqk-52a-overland): not yet measured in a full run (a guess of 1 each)
         "dqk_road-walk": 1, "dqk_road-ev": 1, "dqk_road-mouse": 1, "dqk_road-treas": 1, "dqk_road-event": 1,
         # part 52c (dqk-52c-script): not yet measured in a full run (a guess of 1 each)
