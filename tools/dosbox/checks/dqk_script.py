@@ -13,10 +13,8 @@ are compared at each step, and each step is also run in eclplay):
 - road: the overland entered (dqk_road's overland_start), one DAMAGE to all with no save: 120 49 78 98 79 43.
 - spell: SPELL three times (31, 0x99, 1, 3) and ADD NPC 112, 113, 114 (no room for 114: 8 in the party) and 115 after
   LOAD CHARACTER 1: the variables 0x100-0x107 are compared at each step.
-
-The flows lost and lost2 (a party lost in a DAMAGE from the start menu, then part 52b's menu after it) are written
-here but not registered in run_all.py: they need 52b's menu and its runner's wait steps ("~SECONDS"), which are on
-branch dqk-52b-menu, not in this part's base.
+- lost and lost2: a party lost in a DAMAGE from the start menu, then part 52b's menu (the camp from main); the wait
+  steps ("~SECONDS") are dqk_road's, from part 52b.
 
     python3 tools/dosbox/checks/dqk_script.py [--flows all,each] [--workdir DIR] [--verbose]
 
@@ -135,13 +133,12 @@ LOST2 = ({}, lost_block, [
     S("", 0x3039), S(r"\r", 0x23057A5D), S(r"\r", 0x64E44872), S("~4", 0x64E44872), S(r"\r", 0x64E44872),
     S(r"\<", 0x64E44872), S(r"\^", 0x64E44872, mode=0), S("l", 0x64E44872, mode=0),
 ])
-FLOWS = {"all": ALL, "each": EACH, "road": ROAD, "spell": SPELL}
-LOST_FLOWS = {"lost": LOST, "lost2": LOST2}
+FLOWS = {"all": ALL, "each": EACH, "road": ROAD, "spell": SPELL, "lost": LOST, "lost2": LOST2}
 
 
 def run_flow(v, work, name):
-    variables, block, steps = FLOWS.get(name) or LOST_FLOWS[name]
-    states = R.road_run(v, work, name, variables, {}, block, steps, start_menu=name in LOST_FLOWS)
+    variables, block, steps = FLOWS[name]
+    states = R.road_run(v, work, name, variables, {}, block, steps, start_menu=name.startswith("lost"))
     if name in ("all", "each", "road"):
         measured = {"all": [119, 53, 67, 98, 87, 58], "each": [134, 53, 40, 76, 83, 14],
                     "road": [120, 49, 78, 98, 79, 43]}[name]
@@ -153,7 +150,7 @@ def run_flow(v, work, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--flows", default=",".join(FLOWS),
-                        help="which flows: " + ", ".join(list(FLOWS) + list(LOST_FLOWS)) +
+                        help="which flows: " + ", ".join(FLOWS) +
                         " (comma-separated)")
     parser.add_argument("--workdir")
     parser.add_argument("--verbose", "-v", action="store_true")
@@ -162,8 +159,8 @@ def main():
     work = checklib.workdir(opts.workdir, "dqk_script")
     v = checklib.Verdict()
     for name in opts.flows.split(","):
-        if name not in FLOWS and name not in LOST_FLOWS:
-            parser.error(f"flow {name}: one of {', '.join(list(FLOWS) + list(LOST_FLOWS))}")
+        if name not in FLOWS:
+            parser.error(f"flow {name}: one of {', '.join(FLOWS)}")
         run_flow(v, work, name)
     return v.finish()
 

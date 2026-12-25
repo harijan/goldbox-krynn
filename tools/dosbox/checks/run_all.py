@@ -206,8 +206,10 @@ DQK_SPLIT = {
     "dqk_spoils": ["surrender", "squid", "standing", "weapons"],
     # part 52a (dqk-52a-overland): the overland's keys, mouse and picture, the treasure and an event there (dqk_road.py)
     "dqk_road": ["walk", "ev", "mouse", "treas", "event"],
-    # part 52c (dqk-52c-script): DAMAGE, SPELL and ADD NPC (dqk_script.py; lost and lost2 wait for part 52b)
-    "dqk_script": ["all", "each", "road", "spell"],
+    # part 52c (dqk-52c-script): DAMAGE, SPELL and ADD NPC; the lost party's menu (dqk_script.py)
+    "dqk_script": ["all", "each", "road", "spell", "lost", "lost2"],
+    # part 52b (dqk-52b-menu): Area, Inv, the view of a loaded game's entry, the menu after a lost party (dqk_area.py)
+    "dqk_area": ["area", "area2", "hall"],
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'
@@ -231,7 +233,8 @@ DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mous
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_stock",
-               "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_road", "dqk_script", "dqk_treasure", "dqk_bar"]
+               "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_road", "dqk_script", "dqk_area", "dqk_treasure",
+               "dqk_bar"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -300,7 +303,10 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 52a (dqk-52a-overland): not yet measured in a full run (a guess of 1 each)
         "dqk_road-walk": 1, "dqk_road-ev": 1, "dqk_road-mouse": 1, "dqk_road-treas": 1, "dqk_road-event": 1,
         # part 52c (dqk-52c-script): not yet measured in a full run (a guess of 1 each)
-        "dqk_script-all": 1, "dqk_script-each": 1, "dqk_script-road": 1, "dqk_script-spell": 1}
+        "dqk_script-all": 1, "dqk_script-each": 1, "dqk_script-road": 1, "dqk_script-spell": 1,
+        "dqk_script-lost": 1, "dqk_script-lost2": 1,
+        # part 52b (dqk-52b-menu): not yet measured in a full run (a guess of 1 each)
+        "dqk_area-area": 1, "dqk_area-area2": 1, "dqk_area-hall": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
@@ -453,6 +459,7 @@ def self_test():
     import dqk_magic
     import dqk_road
     import dqk_script
+    import dqk_area
     import dqk_spoils
     import dqk_rest
     import dqk_stock
@@ -463,7 +470,8 @@ def self_test():
                           ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS),
                           ("dqk_stock", dqk_stock.FLOWS), ("dqk_vault", dqk_vault.FLOWS),
                           ("dqk_levels", dqk_levels.FLOWS), ("dqk_spoils", dqk_spoils.FLOWS),
-                          ("dqk_road", dqk_road.FLOWS), ("dqk_script", dqk_script.FLOWS)):
+                          ("dqk_road", dqk_road.FLOWS), ("dqk_script", dqk_script.FLOWS),
+                          ("dqk_area", dqk_area.FLOWS)):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"

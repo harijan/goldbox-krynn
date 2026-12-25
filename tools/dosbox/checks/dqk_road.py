@@ -4,8 +4,8 @@ dqk-52a-overland; docs/checks.md, "Checks against the original": dqk_road).
 
 Five flows (--flows, default all of them). Three play the shipped block 5 (the overland) from the saved game A
 with the fixture below, typed by keys (walk, ev) or with the mouse on the overland's areas (mouse). Two run a test
-block in place of block 1 of a copy of DISK3\\ECL.GLB (treas: the treasure after a fight outside 3D, then PROGRAM 9;
-event: a wagon, the picture and the fight that ends the event):
+block in place of block 1 of a copy of DISK3\\ECL.GLB (treas: a treasure outside 3D, then PROGRAM 9; event: a
+wagon's picture, a temple and the overland's picture again):
 
     python3 tools/dosbox/checks/dqk_road.py [--flows walk,mouse] [--workdir DIR] [--verbose]
 
@@ -13,13 +13,21 @@ The original runs once per flow, its steps typed one after another. Each step is
 that step (a fresh run of the port for each step), so that the port's state at a step is what the port reaches with
 the keys of the steps so far. Each step is compared: the screen whole, the 1 KB of variables (a step's skipped ones
 are said), the party's records (pointers masked), RandSeed (the port against the original, and against the measured
-value the step gives), the mode, and the facing where the port logs one (the overland's direction keys log none: the
-moves that follow check it through the variables).
+value the step gives), the mode, and the facing where the port has logged one (its last "step:" or "turn:" line:
+none before the first direction).
+
+The port's state is what eclplay's --state and --vars hold after the run, and the run has ended by then: where the keys
+run out in one of COMBAT's own menus, COMBAT still goes through its ending (5f07:0917: the mode 3 on the overland or 4,
+variable 0x14 0 after the temple) before the files are written. At the wait itself the port has the original's values
+(seen with gdb at the last key read: mode 6 in the treasure, mode 1 and variable 0x14 1 in the temple;
+tests/test_monster.c checks the same). So at those steps (treas's five in the treasure, event's one in the temple) the
+port's mode is not compared, nor variable 0x14 in the temple; the original's mode is still checked against the measured
+one, and all the rest is compared.
 
 run_flow's road_run(v, work, name, variables, members, block, steps, start_menu=False) is the runner the overland's
 later flows (52b, 52c, 52e) import: variables are added to the fixture (and var 0x16 is 1 for a block), members is
 dqk_levels.rebuild's, block is None (the shipped ECL) or a function of a dqkecl.Block that writes the block's ops
-(its first op a PRESS_KEY, which the entry Return answers) and steps are S(keys, seed, mode, skip, facing) rows, the
+(its first op a PRESS_KEY, which the entry Return answers) and steps are S(keys, seed, mode, ...) rows, the
 first being the start (keys ""). start_menu types the start menu's Load first, as eclplay's --start-menu does.
 
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
@@ -59,11 +67,13 @@ FIXTURE = {0x16: 5, 0x22: 0, 0x24: 1, 0x3E: 0xF0, 0x25: 0x0C, 0x26: 8, 0x111: 0x
 BLOCK_ONE = 1  # the block a test block replaces (dqk_ecl.JUMP)
 
 
-def S(keys="", seed=None, mode=None, skip=(), facing=None, seed_compared=True):
-    """One step: the keys typed at it, RandSeed after them (None: no measured value), the mode (None: not
-    compared), the variables not compared (skip), the facing (None: not compared), and whether RandSeed is
-    compared between the two (False in a treasure's menu: its picture's frames advance with the clock)."""
-    return dict(keys=keys, seed=seed, mode=mode, skip=tuple(skip), facing=facing, seed_compared=seed_compared)
+def S(keys="", seed=None, mode=None, skip=(), facing=None, seed_compared=True, mode_compared=True):
+    """One step: the keys typed at it; the original's measured RandSeed, mode and facing after them (None: no
+    measured value; the two are compared all the same); the variables not compared (skip); whether RandSeed is
+    compared between the two (False in a treasure's menu: its picture's frames advance with the clock); and
+    whether the mode is (False where the keys run out in one of COMBAT's menus: the module's doc)."""
+    return dict(keys=keys, seed=seed, mode=mode, skip=tuple(skip), facing=facing, seed_compared=seed_compared,
+                mode_compared=mode_compared)
 
 
 # ---- the test blocks (the overland's, from the probe's ops: PRESS KEY, the overland entered, ...) ----
@@ -97,8 +107,8 @@ def treas_block(b):
 
 
 def event_block(b):
-    """A wagon on the overland: the picture 131 and then 255, the fight that the blessing ends it (the temple's
-    variable 0x14 set for the COMBAT), the picture back on the overland."""
+    """A wagon on the overland: the picture 131 and then 255; a temple (COMBAT with variable 0x14 set and no
+    monsters, as block 5's priest has it), and the overland's picture again."""
     b.op("PRESS_KEY")
     overland_start(b)
     b.op("SAVE", imm(1), var(0x22))
@@ -145,14 +155,17 @@ MOUSE = ({0x97: 6}, None,
              S("\\m30,192,1.", 0x6A61C4E3, mode=2)])
 TREAS = ({}, treas_block, [
     S("", 0x00F61BD0),
-    S(r"\r", seed_compared=False), S("e", seed_compared=False), S(r"\r", seed_compared=False),
-    S(r"\^", seed_compared=False), S("e", seed_compared=False),
+    # The treasure's menu (mode 6): the module's doc has why the port's mode is not compared there.
+    *(S(keys, mode=6, seed_compared=False, mode_compared=False) for keys in (r"\r", "e", r"\r", r"\^", "e")),
     S(r"\e", 0xC005DD75, mode=3), S(r"\r", 0xC005DD75, mode=2), S(r"\>", 0xC005DD75),
+    # The camp left: PROGRAM 9 ends the block's run (5f07:01ae), so the overland's menu comes with no
+    # NOT REACHED on the screen; then a step there.
+    S(r"\e", 0x720DA7DC, mode=3), S(r"\>", 0x720DA7DC, facing=2),
 ])
 EVENT = ({}, event_block, [
     S("", 0xF17DDCAB),
     S(r"\r", 0xF17DDCAB),
-    S(r"\r", 0xF17DDCAB, mode=1, skip=(0x14,)),
+    S(r"\r", 0xF17DDCAB, mode=1, skip=(0x14,), mode_compared=False),  # the temple's menu: the module's doc
     S("e", 0xAA723152, mode=3),
     S(r"\r", 0xF70E560A),
     S(r"\>", 0xF70E560A, facing=2),
@@ -164,7 +177,10 @@ FLOWS = {"walk": WALK, "ev": EV, "mouse": MOUSE, "treas": TREAS, "event": EVENT}
 
 def typed_keys(keys, last):
     """The keys one step types into eclplay: a mouse step is its click, or its hover (the last one ends
-    the wait with a key: dqk_view_mouse.hover), else nothing."""
+    the wait with a key: dqk_view_mouse.hover), a wait step ("~SECONDS": the original is left that long,
+    eclplay has nothing to type) nothing, else the keys."""
+    if keys.startswith("~"):
+        return ""
     if not keys.startswith("\\m"):
         return keys
     x, y, *button = keys[2:].rstrip(".").split(",")
@@ -253,10 +269,13 @@ def port_run(work, name, typed, qsv, glb, seed, start_menu=False):
 
 
 def original_step(box, keys):
-    """One step typed in the original: a mouse step's pointer (and its click), else the keys."""
+    """One step typed in the original: a wait step's seconds, a mouse step's pointer (and its click), else
+    the keys."""
     if not keys:
         return
-    if keys.startswith("\\m"):
+    if keys.startswith("~"):
+        box.settle(float(keys[1:]))
+    elif keys.startswith("\\m"):
         x, y, *button = keys[2:].rstrip(".").split(",")
         box.point(int(x), int(y))
         box.settle(0.5)
@@ -366,7 +385,8 @@ def road_run(v, work, name, variables, members, block, steps, start_menu=False):
             v.value(f"RandSeed at {label} agrees", o["seed"], p["st"].get("seed"))
         if step["seed"] is not None:
             v.value(f"RandSeed at {label}, measured", f"{step['seed']:08x}", o["seed"])
-        v.value(f"the mode at {label} agrees", o["mode"], int(p["st"].get("mode", -1)))
+        if step["mode_compared"]:
+            v.value(f"the mode at {label} agrees", o["mode"], int(p["st"].get("mode", -1)))
         if step["mode"] is not None:
             v.value(f"the mode at {label}, measured", step["mode"], o["mode"])
         if p["facing"] is None:

@@ -27,6 +27,15 @@ bool cok_dark_queen_load_asked(cok_adventure *game);
 bool cok_dark_queen_redraw(cok_adventure *game);
 void cok_dark_queen_mark(cok_adventure *game);
 
+/* The overhead map of Area (dqk 6fea:0427, 8a8b:000d), for the tests: its origin (x0, y0), the party's record
+ * (0x11 + facing / 2) and a square's record (1 plus 1 << d for each wall on side d). */
+void cok_dark_queen_area_origin_for_test(cok_adventure *game, int *x0, int *y0, unsigned *party);
+unsigned cok_dark_queen_area_id_for_test(const cok_adventure *game, int x, int y);
+/* Inv's list (6fea:0241) for the tests: the names of the items held, in order (shown, at least 40 entries); the count. */
+size_t cok_dark_queen_inventory_items_for_test(cok_adventure *game, const char **shown);
+/* The adventure's 'again' flag (main starts over after a lost party), for the tests. */
+bool cok_dark_queen_again_for_test(const cok_adventure *game);
+
 /* A wait of ms as the game's 1df9:052a does it (one random(1000) first for ms != 0): the wait of
  * ADD EP (1a62:0949 -> 1df9:052a, var 0x12's 100 ms times). */
 void cok_dark_queen_wait(cok_adventure *game, unsigned ms);

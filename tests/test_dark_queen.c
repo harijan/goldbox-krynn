@@ -10483,9 +10483,10 @@ static void test_overland_keys(void)
     overland_open();
     for (size_t i = 0; i < sizeof pad / sizeof pad[0]; ++i) {
         menu_game.vm.direction = 5;
+        cok_ecl_store(&menu_game.vm, 3, 5); /* cleared at the start (036f) */
         CHECK(overland_run(pad[i].keys) == pad[i].code);
         CHECK(menu_game.vm.direction == (pad[i].code & 7));
-        CHECK(cok_ecl_var(&menu_game.vm, 3) == 0);
+        CHECK(cok_ecl_load_var(&menu_game.vm, 3) == 0);
     }
     menu_game.vm.direction = 5;
     CHECK(overland_run("e") == 4 && menu_game.vm.direction == 5);
@@ -10493,6 +10494,13 @@ static void test_overland_keys(void)
     CHECK(overland_run("~\x24" "e") == 4);
     CHECK(overland_run("") == -1);
     CHECK(overland_run("\x1b") == -1);
+    /* The text window is cleared on the way out where text was shown (0726), else left. */
+    for (int shown = 0; shown < 2; ++shown) {
+        menu_game.text_shown = shown != 0;
+        menu_game.screen.pixels[150 * 320 + 100] = 0x77;
+        CHECK(overland_run("~H") == 0x88 && !menu_game.text_shown);
+        CHECK(menu_game.screen.pixels[150 * 320 + 100] == (shown ? 0x17 : 0x77));
+    }
     menu_close();
 }
 
@@ -10555,10 +10563,17 @@ static void test_overland_modes(void)
         script.at = 0;
         menu_game.vm.status = COK_ECL_OK;
         CHECK(cok_dark_queen_any_commands_for_test(&menu_game) == 0);
-        CHECK(script.at == 0 && cok_ecl_var(&menu_game.vm, 3) == 0 && menu_game.vm.status == COK_ECL_OK);
+        CHECK(script.at == 0 && cok_ecl_load_var(&menu_game.vm, 3) == 0 && menu_game.vm.status == COK_ECL_OK);
         menu_game.text_shown = true;
+        memset(menu_game.screen.pixels, 0x77, 320 * 200);
         CHECK(cok_dark_queen_any_commands_for_test(&menu_game) == 0);
         CHECK(!menu_game.text_shown && script.at == 0);
+        /* Cells 1-38 by 17-22 and no more (0726: 1a62:09a1). */
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 320; ++x) {
+                bool in = x >= 8 && x < 312 && y >= 136 && y < 184;
+                CHECK(menu_game.screen.pixels[y * 320 + x] == (in ? 0x17 : 0x77)); /* the window's grey */
+            }
     }
     menu_game.vm.mode = 3;
     script.keys = "";
@@ -10608,6 +10623,45 @@ static void test_overland_redraw(void)
     cok_dark_queen_view_for_test(&menu_game);
     CHECK(menu_game.screen.pixels[100 * 320 + 100] == 0x77 && menu_game.redraw);
     menu_game.redraw = false;
+    menu_close();
+}
+
+/* PICTURE on the overland (5f07:04a0) and DS:ae27: a big picture (0xf0) clears it once it is shown
+ * (04df), on both ways, in mode 3 with the party's mark and in another without; 255 sets it before its
+ * view (0532), so that the overland's picture comes back over a small one though it was clear. */
+static void test_overland_picture(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's PICTURE not checked");
+        return;
+    }
+    static const uint8_t modes[] = {3, 4};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
+        overland_open();
+        menu_game.vm.mode = modes[i];
+        static const uint8_t code[] = {0x0e, 0, 0xf0, 0x00}; /* PICTURE 240; EXIT */
+        memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+        memcpy(menu_game.vm.code, code, sizeof code);
+        menu_game.redraw = true;
+        CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK && !menu_game.redraw);
+        int col, row;
+        CHECK(cok_dark_queen_marked_for_test(&menu_game, &col, &row) == (modes[i] == 3));
+    }
+    overland_open();
+    static const uint8_t code[] = {0x0e, 0, 0xf0, 0x0e, 0, 131, 0x0e, 0, 0xff, 0x00};
+    memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+    memcpy(menu_game.vm.code, code, sizeof code);
+    static uint8_t big[320 * 200];
+    static const uint8_t first[] = {0x0e, 0, 0xf0, 0x00};
+    memcpy(menu_game.vm.code + 16, first, sizeof first);
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE + 16) == COK_ECL_OK);
+    memcpy(big, menu_game.screen.pixels, sizeof big);
+    /* The small picture and 255: the overland's again, but for the mark (12, 8: 104-111 by 72-79). */
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK && !menu_game.redraw);
+    for (int y = 8; y < 128; ++y)
+        for (int x = 8; x < 312; ++x)
+            if (x < 104 || x >= 112 || y < 72 || y >= 80)
+                CHECK(menu_game.screen.pixels[y * 320 + x] == big[y * 320 + x]);
     menu_close();
 }
 
@@ -11076,6 +11130,226 @@ static void test_script_add_npc(void)
     CHECK(strstr(menu_game.error, "has no record 140") != NULL);
 }
 
+/* ---- Part 52b: the adventure's menu (Area, Inv, the view of a loaded game, the menu after a lost party),
+ * and PRINT of a number. The menu is mode 4's command (any_commands). ---- */
+
+/* The adventure's command in mode 4 with keys: its code, -1 where the keys run out. The menu's logged
+ * lines are kept in script.all (script.menus counts them). */
+static int menu52_run(const char *keys)
+{
+    script.keys = keys;
+    script.at = 0;
+    script.menus = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    int key = cok_dark_queen_any_commands_for_test(&menu_game);
+    script.keys = "";
+    return key;
+}
+
+/* Mode 4, variables 0x1a 0, 0x22 0 and 0x24 1, the mouse off, Area off, no Helm. */
+static void menu52_open(void)
+{
+    menu_open();
+    menu_game.vm.mode = 4;
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    cok_ecl_store(&menu_game.vm, 0x24, 1);
+    menu_game.mouse.on = false;
+    menu_game.text_shown = false;
+    menu_game.redraw = false;
+    menu_game.overhead = false;
+    menu_game.helm = false;
+    script.all[0] = '\0';
+}
+
+/* A map of its own size (the GEO record: height, width, 6 bytes, four planes of width * height bytes), all
+ * squares without walls; the planes are written by the caller into record_bytes before menu52_map_set. */
+static uint8_t menu52_record[16 * 16 * 4 + 8];
+
+static void menu52_map(unsigned height, unsigned width)
+{
+    memset(menu52_record, 0, sizeof menu52_record);
+    menu52_record[0] = (uint8_t)height;
+    menu52_record[1] = (uint8_t)width;
+    CHECK(cok_view_set_geo(&menu_game.view, menu52_record, (size_t)height * width * 4 + 8));
+}
+
+/* Area (6fea:0427): on, off, on with variable 0x1a 0; with 0x1a set and no Helm "not here" and the flag kept; with
+ * the Helm on. The overhead map's origin (8a8b:000d) on a 16 by 16 map, the party's record by facing, and each
+ * square's record for each wall side alone (one bit at a time). The one draw of "not here" is one random step. */
+static void test_menu52_area(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Area not checked");
+        return;
+    }
+    menu52_open();
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    CHECK(menu52_run("a") == -1 && !menu_game.overhead);
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    /* Variable 0x1a 1 with no Helm: "not here", one draw, the flag unchanged. */
+    menu_game.overhead = true;
+    cok_ecl_store(&menu_game.vm, 0x1a, 1);
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    CHECK(menu_game.vm.seed == (uint32_t)(seed * 0x6d25u + 1u));
+    CHECK(script.menus == 2); /* the bar again after the message */
+    /* With the Helm, Area goes on. */
+    menu_game.overhead = false;
+    menu_game.helm = true;
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    menu_game.helm = false;
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    menu_game.overhead = false;
+
+    /* The origin on a 16 by 16 map, the party's y 8: x 0, 5, 6, 10, 15 give x0 0, 0, 1, 5, 5 (y0 3). */
+    menu52_map(16, 16);
+    static const struct { int x, x0; } origin[] = {{0, 0}, {5, 0}, {6, 1}, {10, 5}, {15, 5}};
+    for (size_t i = 0; i < sizeof origin / sizeof origin[0]; ++i) {
+        menu_game.vm.map_x = (int8_t)origin[i].x;
+        menu_game.vm.map_y = 8;
+        int x0 = -1, y0 = -1;
+        unsigned party = 0;
+        cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
+        CHECK(x0 == origin[i].x0 && y0 == 3);
+    }
+    /* On a map 11 wide and 11 high every origin is 0. */
+    menu52_map(11, 11);
+    for (size_t i = 0; i < sizeof origin / sizeof origin[0]; ++i) {
+        menu_game.vm.map_x = (int8_t)origin[i].x;
+        menu_game.vm.map_y = (int8_t)origin[i].x;
+        int x0 = -1, y0 = -1;
+        unsigned party = 0;
+        cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
+        CHECK(x0 == 0 && y0 == 0);
+    }
+    /* The party's record: 0x11, 0x12, 0x13, 0x14 for facings 0, 2, 4, 6. */
+    menu52_map(16, 16);
+    menu_game.vm.map_x = 6;
+    menu_game.vm.map_y = 8;
+    for (unsigned facing = 0; facing < 8; facing += 2) {
+        menu_game.vm.direction = (uint8_t)facing;
+        int x0, y0;
+        unsigned party = 0;
+        cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
+        CHECK(party == 0x11u + facing / 2);
+    }
+    /* Each wall side alone at square (5, 5): the record 1 + (1 << d) for side d (north 2, south 3 (dir 2),
+     * east 5 (dir 4), west 9 (dir 6)), the square's neighbour (5, 6) left at 1. The walls' planes: 0 and 1, the
+     * north and south nibbles of plane 0 and the east and west nibbles of plane 1. */
+    static const struct { unsigned plane; uint8_t value; unsigned id; } walls[] = {
+        {0, 0x10, 2}, {0, 0x01, 3}, {1, 0x10, 5}, {1, 0x01, 9},
+    };
+    for (size_t i = 0; i < sizeof walls / sizeof walls[0]; ++i) {
+        menu52_map(16, 16);
+        menu52_record[8 + walls[i].plane * 16 * 16 + 5 * 16 + 5] = walls[i].value;
+        CHECK(cok_view_set_geo(&menu_game.view, menu52_record, 16 * 16 * 4 + 8));
+        CHECK(cok_dark_queen_area_id_for_test(&menu_game, 5, 5) == walls[i].id);
+        CHECK(cok_dark_queen_area_id_for_test(&menu_game, 5, 6) == 1);
+    }
+    menu52_map(16, 16);
+    CHECK(cok_dark_queen_area_id_for_test(&menu_game, 5, 5) == 1);
+    menu_close();
+}
+
+/* Inv (6fea:0241): "Empty!" with no item, the menu waiting on after it (e gives 4); the list of the items whose
+ * variable is not 0, in order (0x6f: Crylokon, 0x71: Rusty Key, 0x8d: Item 30, 0x96: Item 39), with Escape out of
+ * it; each of 0x6e and 0x97 alone gives "Empty!"; all 40: the list's last is "Item 39"; with keys out in the list
+ * the run is not resumed (the list gives false: the menu logs once more only if it went on). */
+static void test_menu52_inv(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Inv not checked");
+        return;
+    }
+    menu52_open();
+    CHECK(menu52_run("ie") == 4);
+    cok_ecl_store(&menu_game.vm, 0x6e, 1);
+    CHECK(menu52_run("ie") == 4);
+    cok_ecl_store(&menu_game.vm, 0x6e, 0);
+    cok_ecl_store(&menu_game.vm, 0x97, 1);
+    CHECK(menu52_run("ie") == 4);
+    cok_ecl_store(&menu_game.vm, 0x97, 0);
+    cok_ecl_store(&menu_game.vm, 0x6f, 1);
+    cok_ecl_store(&menu_game.vm, 0x71, 1);
+    cok_ecl_store(&menu_game.vm, 0x8d, 1);
+    cok_ecl_store(&menu_game.vm, 0x96, 1);
+    script.all[0] = '\0';
+    CHECK(menu52_run("i\x1b" "e") == 4);
+    const char *shown[40];
+    CHECK(cok_dark_queen_inventory_items_for_test(&menu_game, shown) == 4);
+    CHECK(strcmp(shown[0], "Crylokon") == 0 && strcmp(shown[1], "Rusty Key") == 0);
+    CHECK(strcmp(shown[2], "Item 30") == 0 && strcmp(shown[3], "Item 39") == 0);
+    /* With keys out in the list the run stops (-1): the menu is not logged again. */
+    script.all[0] = '\0';
+    CHECK(menu52_run("i") == -1 && script.menus == 1);
+    /* All 40: the list's last is "Item 39", and Item 30 before it. */
+    for (unsigned i = 0; i < 40; ++i) cok_ecl_store(&menu_game.vm, (uint16_t)(0x6f + i), 1);
+    script.all[0] = '\0';
+    CHECK(menu52_run("i\x1b" "e") == 4);
+    CHECK(cok_dark_queen_inventory_items_for_test(&menu_game, shown) == 40);
+    CHECK(strcmp(shown[30], "Item 30") == 0 && strcmp(shown[39], "Item 39") == 0);
+    menu_close();
+}
+
+/* PRINT and PRINTCLEAR of a word (6c70:1d18: "%d", signed): 32767 is "32767", 32768 "-32768", 65535 "-1". The
+ * code is PRINT (or PRINTCLEAR) of the word, then EXIT. */
+static int menu52_opcode(unsigned meaning)
+{
+    for (unsigned op = 0; op < 256; ++op)
+        if (cok_ecl_meaning_of(R, op) == meaning) return (int)op;
+    return -1;
+}
+
+static void test_menu52_print(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; PRINT of a number not checked");
+        return;
+    }
+    menu52_open();
+    int print = menu52_opcode(COK_ECL_PRINT), clear = menu52_opcode(COK_ECL_PRINTCLEAR);
+    CHECK(print >= 0 && clear >= 0);
+    static const struct { uint16_t value; const char *text; } cases[] = {
+        {32767, "32767"}, {32768, "-32768"}, {65535, "-1"},
+    };
+    for (int k = 0; k < 2; ++k)
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+            /* The operand is a word (type 2, low byte first). */
+            uint8_t code[] = {(uint8_t)(k == 0 ? print : clear), 2, (uint8_t)(cases[i].value & 0xff),
+                              (uint8_t)(cases[i].value >> 8), 0x00};
+            memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+            memcpy(menu_game.vm.code, code, sizeof code);
+            script.keys = "\x1b";
+            script.at = 0;
+            CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK);
+            CHECK(strcmp(menu_game.vm.string[0], cases[i].text) == 0);
+        }
+    script.keys = "";
+    menu_close();
+}
+
+/* The menu after a lost party (5f07:11f3): with the party lost the command is still read (any_commands), and in
+ * mode 0 it reads no key (6fea:0365: the overland and 3D menus only). The adventure's run after the menu is checked
+ * in test_dark_queen.py (a lost party in a block's entry), and in dqk_treasure's flows against the original. */
+static void test_menu52_lost(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the menu after a lost party not checked");
+        return;
+    }
+    menu52_open();
+    menu_game.party_killed = true;
+    menu_game.vm.mode = 0;
+    CHECK(menu52_run("ie") == 0 && script.at == 0 && script.menus == 0);
+    CHECK(!cok_dark_queen_again_for_test(&menu_game));
+    menu_game.vm.mode = 4;
+    CHECK(menu52_run("ie") == 4 && script.menus == 2);
+    menu_game.party_killed = false;
+    menu_close();
+}
+
 int main(void)
 {
     test_wilderness();
@@ -11271,6 +11545,7 @@ int main(void)
     test_overland_modes();
     test_overland_unset();
     test_overland_redraw();
+    test_overland_picture();
     test_overland_program9();
     test_script_damage_all();
     test_script_damage_selected();
@@ -11282,6 +11557,11 @@ int main(void)
     test_script_spell();
     test_script_spell_inactive();
     test_script_add_npc();
+    /* Part 52b. */
+    test_menu52_area();
+    test_menu52_inv();
+    test_menu52_print();
+    test_menu52_lost();
     puts("dark queen tests passed");
     return 0;
 }

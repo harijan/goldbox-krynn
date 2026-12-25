@@ -34,13 +34,13 @@
 enum {
     LIB_ALWAYS, LIB_FRAME, LIB_TITLE, LIB_BACK, LIB_WALLS_B, LIB_WALLS_C, LIB_PIC_A, LIB_PIC_B,
     LIB_PIC_C, LIB_BIGPIC, LIB_GEN, LIB_FINAL, LIB_DUNGCOM, LIB_CBODY, LIB_WILDCOM, LIB_SPRIT,
-    LIB_CPIC, LIB_COMSPR,
+    LIB_CPIC, LIB_COMSPR, LIB_TOPVIEW,
     LIBS
 };
 static const char *const lib_names[LIBS] = {
     "ALWAYS.TLB", "FRAME.TLB", "TITLE.TLB", "BACK.TLB",   "8X8DB.TLB", "8X8DC.TLB",
     "PICA.TLB",   "PICB.TLB",  "PICC.TLB",  "BIGPIC.TLB", "GEN.TLB",   "FINAL.TLB",
-    "DUNGCOM.TLB", "CBODY.TLB",  "WILDCOM.TLB", "SPRIT.TLB", "CPIC.TLB", "COMSPR.TLB",
+    "DUNGCOM.TLB", "CBODY.TLB",  "WILDCOM.TLB", "SPRIT.TLB", "CPIC.TLB", "COMSPR.TLB", "TOPVIEW.TLB",
 };
 _Static_assert((int)LIB_DUNGCOM == (int)QUEEN_LIB_DUNGCOM && (int)LIB_CBODY == (int)QUEEN_LIB_CBODY &&
                (int)LIB_WILDCOM == (int)QUEEN_LIB_WILDCOM,
@@ -161,6 +161,9 @@ typedef struct {
      * 5f07:000f reads it at 5f07:1372). The loop loads it (5f07:137a), then
      * main takes the camp from main again (5ebd:0312). */
     bool load_asked;
+    /* DS:b7a7 with the party lost and no load asked: main takes the camp from main again (5ebd:039b,
+     * a new game and main's menu). Set at adventure's end (5f07:132e's tail) when the party is lost. */
+    bool again;
     /* The small picture's id (DS:ae42, 0xff for none: 63ae:02b0); DS:bd92,
      * which turns Train and Knight new Order on in the camp (0 at startup,
      * its stores found keep what it held); the overland's cell under the
@@ -1424,6 +1427,54 @@ static void backdrop(cok_adventure *game, int x, int y)
     draw(game, &back, 1, VIEW_AT, VIEW_AT, NULL, NULL);
 }
 
+/* The overhead map of Area (6fea:0427, 8a8b:000d; DS:ca07 is game->overhead): the origin of its
+ * 11 by 11 squares, kept inside the map, and each square's record of TOPVIEW.TLB (area_id). */
+static void area_origin(cok_adventure *game, int *x0, int *y0)
+{
+    cok_ecl *vm = &game->vm;
+    const cok_view *v = &game->view;
+    *x0 = (int8_t)(vm->map_x - 5);
+    *y0 = (int8_t)(vm->map_y - 5);
+    if (*x0 > v->geo_header[1] - 11) *x0 = v->geo_header[1] - 11;
+    if (*y0 > v->geo_header[0] - 11) *y0 = v->geo_header[0] - 11;
+    if (*x0 < 0) *x0 = 0;
+    if (*y0 < 0) *y0 = 0;
+}
+
+/* A square's record: 1, plus 1 << d for each wall on side d (cok_view_wall, dir 2 * d). */
+static unsigned area_id(const cok_view *v, int x, int y)
+{
+    unsigned id = 1;
+    for (unsigned d = 0; d < 4; ++d)
+        if (cok_view_wall(v, 2 * d, x, y) != 0) id += 1u << d;
+    return id;
+}
+
+static void area_map(cok_adventure *game)
+{
+    cok_ecl *vm = &game->vm;
+    const cok_view *v = &game->view;
+    int x0, y0;
+    area_origin(game, &x0, &y0);
+    for (int r = 0; r < 11; ++r)
+        for (int c = 0; c < 11; ++c)
+            draw(game, lib(game, LIB_TOPVIEW), area_id(v, x0 + c, y0 + r), 8 * (r + 3), 8 * (c + 3), NULL, NULL);
+    draw(game, lib(game, LIB_TOPVIEW), 0x11u + vm->direction / 2, 8 * (vm->map_y - y0 + 3),
+         8 * (vm->map_x - x0 + 3), NULL, NULL);
+}
+
+/* The overhead map's origin, and the party's record (0x11 + facing / 2), for the tests; and a square's record. */
+void cok_dark_queen_area_origin_for_test(cok_adventure *game, int *x0, int *y0, unsigned *party)
+{
+    area_origin(game, x0, y0);
+    *party = 0x11u + game->vm.direction / 2;
+}
+
+unsigned cok_dark_queen_area_id_for_test(const cok_adventure *game, int x, int y)
+{
+    return area_id(&game->view, x, y);
+}
+
 static void draw_view(cok_adventure *game)
 {
     queen *q = own(game);
@@ -1434,6 +1485,10 @@ static void draw_view(cok_adventure *game)
     q->picture_loaded = false;
     q->picture_id = 0xff;
     if (v->geo == NULL) return;
+    if (game->overhead) {
+        area_map(game);
+        return;
+    }
     /* The wall sets the map names (its header's bytes 2-4) when slot 0's
      * is not loaded. */
     if (!q->wall_loaded[0]) {
@@ -2263,7 +2318,7 @@ static bool screen_as_it_was(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
     queen *q = own(game);
-    game->redraw = true; /* 177e:1ad1's first store, DS:ae27 (no reader of it here) */
+    game->redraw = true; /* 177e:1ad1's first store, DS:ae27: the overland's view (view) reads it */
     switch (vm->mode) {
     case 0:
         full_window(game);
@@ -3028,7 +3083,7 @@ static bool opcode(cok_adventure *game)
     switch (cok_ecl_meaning(vm)) {
     case COK_ECL_PRINT: case COK_ECL_PRINTCLEAR: {
         if (vm->operand[0].type < 0x80)
-            snprintf(vm->string[0], sizeof vm->string[0], "%u", cok_ecl_value(vm, 0));
+            snprintf(vm->string[0], sizeof vm->string[0], "%d", (int)(int16_t)cok_ecl_value(vm, 0)); /* 6c70:1d18: signed */
         bool clear = cok_ecl_meaning(vm) == COK_ECL_PRINTCLEAR;
         if (clear) vm->cursor = (cok_text_cursor){1, 0x11};
         game->text_shown = true;
@@ -5380,6 +5435,40 @@ bool cok_dark_queen_marked_for_test(cok_adventure *game, int *col, int *row)
  * (6); Cast is command_cast, View the sheet; Area and Inv are not ported yet
  * (the run stops). Then the text window cleared where text was shown
  * (DS:b2fb). Returns the command, -1 where the run stopped. */
+/* Inv (6fea:0241): the party's 40 plot items, variables 0x6f-0x96 (one byte each), the names of the
+ * ones not 0 in DS:78c8's order, in a list with Exit; "Empty!" where none is. Any way out of the list
+ * ends it. The screen as it was after it (177e:1ad1) in both cases; false where the run stopped. */
+static const char *const inventory_names[40] = {"Crylokon", "Golden Key", "Rusty Key", "Ring of Deception", "Iron Dragon Scale", "Book of Amrocar", "A Piece of the Oracle", "Two pieces of the Oracle", "Three pieces of the Oracle", "Four pieces of the Oracle", "The Oracle of Tengur", "Circlet of Gold", "Heart Shaped Key", "Clay Pass", "Keyhole Pass", "Lantern Pass", "Sword Pass", "Quill Pass", "Swamp Pass", "Baton Pass", "Incense Pass", "Ziggurat Pass", "Davik Release", "Prison Keys", "Signet Ring", "Odd Contraption", "Thenol Army Uniforms", "Thenol Palace Uniforms", "Big Grey Cat", "Mislaxa Talisman", "Item 30", "Item 31", "Item 32", "Item 33", "Item 34", "Item 35", "Item 36", "Item 37", "Item 38", "Item 39"};
+
+/* The names of the items held (variables 0x6f-0x96 not 0), in order; the count. */
+static size_t inventory_items(cok_adventure *game, const char *shown[40])
+{
+    size_t n = 0;
+    for (unsigned i = 0; i < 40; ++i)
+        if (cok_ecl_load_var(&game->vm, (uint16_t)(0x6f + i)) != 0) shown[n++] = inventory_names[i];
+    return n;
+}
+
+size_t cok_dark_queen_inventory_items_for_test(cok_adventure *game, const char **shown)
+{
+    return inventory_items(game, shown);
+}
+
+static bool inventory_show(cok_adventure *game)
+{
+    static const char *const bar[] = {"Exit"};
+    const char *shown[40];
+    size_t at = 0;
+    size_t n = inventory_items(game, shown);
+    if (n == 0) {
+        queen_bar_message(game, "Empty!");
+    } else {
+        full_window(game);
+        if (list_menu(game, "", bar, 1, shown, n, &at, 1, 1, 0x16, 0x26) < 0) return false;
+    }
+    return screen_as_it_was(game);
+}
+
 static int commands(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
@@ -5416,17 +5505,24 @@ static int commands(cok_adventure *game)
         }
         log_choice(game, choice + 1);
         switch (choice + 1) {
-        case 1: cok_adventure_not_yet(game, "Area", "dqk 6fea:0427"); return -1;
+        case 1:
+            /* 6fea:0427: not without the Helm while variable 0x1a is set; else the overhead map
+             * switched (DS:ca07) and the view drawn. */
+            if (cok_ecl_load_var(vm, 0x1a) != 0 && !game->helm) {
+                queen_bar_message_colour(game, "not here", 11);
+                break;
+            }
+            game->overhead = !game->overhead;
+            cok_adventure_log(game, "area", game->overhead ? "on" : "off");
+            draw_view(game);
+            break;
         case 2:
             if (!command_cast(game)) return -1;
             break;
         case 3:
             /* 2d99:0fef, then the screen as it was (177e:1ad1). */
             if (!view_character(game, NULL)) return -1;
-            adventure_screen(game);
-            party_list(game);
-            status_line(game);
-            draw_view(game);
+            if (!screen_as_it_was(game)) return -1;
             break;
         case 4: result = 4; done = true; break;
         case 5:
@@ -5440,7 +5536,9 @@ static int commands(cok_adventure *game)
             result = 6;
             done = true;
             break;
-        default: cok_adventure_not_yet(game, "Inv", "dqk 6fea:0241"); return -1;
+        default:
+            if (!inventory_show(game)) return -1;
+            break;
         }
     }
     if (game->text_shown) {
@@ -5544,9 +5642,9 @@ static bool ended(cok_adventure *game)
  * not as before; Encamp (encamp) then the next command; then the
  * after-move vector; the last square in variables 0x17 and 0x18, the
  * step (6fea:0753), the view and the location vector, each NEWECL
- * entering its block (5f07:0ff4: cok_adventure_reenter). Outside 3D
- * (mode 3) its loop is not ported yet. The block is the variable 0x16's
- * (the start's), or the play's (eclplay's --play). */
+ * entering its block (5f07:0ff4: cok_adventure_reenter). The loop is the
+ * same on the overland (mode 3), its command overland_commands'. The block
+ * is the variable 0x16's (the start's), or the play's (eclplay's --play). */
 
 static cok_ecl_status adventure(cok_adventure *game, uint8_t block, bool begun)
 {
@@ -5575,20 +5673,30 @@ static cok_ecl_status adventure(cok_adventure *game, uint8_t block, bool begun)
      * set, cok_adventure_restore's keep_vars); 10cd clears b1ed once it
      * has entered it. */
     cok_ecl_status status = cok_adventure_enter(game, block != 0 ? block : 4);
+    /* 5f07:11bb-11df: a game loaded in 3D (not on the overland) has its view drawn after its entry
+     * (view's redraw), so that the view is not black where the block draws none. */
+    if (status == COK_ECL_OK && !vm->abort && vm->mode != 3 && own(game)->loaded_game && !vm->halt) {
+        game->redraw = true;
+        view(game);
+    }
     own(game)->loaded_game = false;
     vm->keep_vars = false;
-    /* 5f07:1164-11ed: the entry's run is followed by no DS:b7a7 test. After a lost party the
-     * menu (11f3, 1d99:1369) waits with the party empty and b7a7 kept; the run goes on only
-     * after that command (not ported). */
-    if (status == COK_ECL_OK && !vm->abort && own(game)->b7a7) {
-        cok_adventure_not_yet(game, "the adventure's menu with DS:b7a7 set (a lost party, or a "
-                                    "load asked: the party empty, b7a7 kept)",
-                              "dqk 5f07:11f3 (1164-11ed: no b7a7 test after the entry's run)");
-        return vm->status;
+    /* 5f07:1164-11ed: the entry's run is followed by no DS:b7a7 test. After a lost party (or a load
+     * asked, b7a7 kept) the menu (11f3, 1d99:1369) waits once more with the members still in the
+     * list; the first command that ends it (Encamp, a step, Look) goes to the tail (132e), which
+     * frees the members and loads a game asked for, the run going on to main otherwise. Area, Cast,
+     * View, Search and Inv stay in the menu (any_commands). */
+    bool lost = status == COK_ECL_OK && !game->input_ended && (game->party_killed || own(game)->b7a7);
+    if (lost) {
+        bool aborted = vm->abort;
+        vm->abort = vm->halt = false;
+        int key = any_commands(game);
+        vm->abort = aborted;
+        if (key < 0) return vm->status;
     }
     /* DS:b7a7 ends the run and the commands: nothing after it runs here (5f07:126c skips
      * the next command). */
-    while (status == COK_ECL_OK && !vm->abort && !ended(game)) {
+    while (!lost && status == COK_ECL_OK && !vm->abort && !ended(game)) {
         int key = any_commands(game);
         if (key < 0) return vm->status;
         while (status == COK_ECL_OK && !vm->abort && !ended(game) &&
@@ -5644,7 +5752,10 @@ static cok_ecl_status adventure(cok_adventure *game, uint8_t block, bool begun)
             return vm->status;
         }
         if (!load_game(game)) return vm->status;
+        game->party_killed = false; /* the party is the loaded game's */
     }
+    /* A party lost with no load asked: main starts over (5ebd:039b), in start's loop. */
+    if (status == COK_ECL_OK && game->party_killed && !game->input_ended && !game->quit) own(game)->again = true;
     return status != COK_ECL_OK ? status : vm->status;
 }
 
@@ -5700,8 +5811,24 @@ static cok_ecl_status start(cok_adventure *game)
         if (choice != 1) {
             bool begin;
             cok_ecl_status status = camp(game, true, &begin);
-            for (bool first = true; status == COK_ECL_OK && begin && !vm->abort; first = false) {
+            for (bool first = true; status == COK_ECL_OK && begin && !vm->abort;) {
                 status = adventure(game, (uint8_t)cok_ecl_load_var(vm, 0x16), first);
+                first = false;
+                if (status == COK_ECL_OK && own(game)->again) {
+                    /* 5ebd:039b: the party is gone and nothing asked to load: a new game (64b2:04ec)
+                     * and the camp from main (1d99:1175 with 1); the copy protection is asked again. */
+                    own(game)->again = false;
+                    cok_party_free(&game->party);
+                    vm->character = NULL;
+                    cok_ecl_store(vm, 0x20, 0);
+                    vm->abort = vm->halt = false;
+                    game->party_killed = false;
+                    own(game)->b7a7 = false;
+                    new_game(game);
+                    status = camp(game, true, &begin);
+                    first = true;
+                    continue;
+                }
                 if (status != COK_ECL_OK || vm->abort || !own(game)->load_asked) return status;
                 /* 5ebd:031e-033a: the mode the last (DS:ae67), the request cleared (DS:acc4
                  * by 5f07:0004 with 0, DS:b7a7 with it: the run is not halted again), then
@@ -6401,6 +6528,12 @@ void cok_dark_queen_mark(cok_adventure *game)
 
 /* Whether a load is asked (DS:b7a7): the overland's mark after a fight is not made then
  * (5f07:0974), which combat's descriptor reads through this. */
+/* The tests' looks at the adventure's state (the menu after a lost party, the loaded game's entry). */
+bool cok_dark_queen_again_for_test(const cok_adventure *game)
+{
+    return ((const queen *)game->own)->again;
+}
+
 bool cok_dark_queen_load_asked(cok_adventure *game)
 {
     return own(game)->b7a7;
