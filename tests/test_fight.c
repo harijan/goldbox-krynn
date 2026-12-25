@@ -976,6 +976,40 @@ static void load_screen(void)
     game.vm.mode = 5;
 }
 
+/* The next battle's setup clears the body table (410b:1eb1, 0x38 bytes from DS:bd41): the kill searches
+ * all eight entries (6f03:0fdb), so one left from an earlier battle would end the second kill of the same
+ * record before it lies down. */
+static void test_fallen_again(void)
+{
+    const cok_character_layout *L = R->character;
+    reset();
+    cok_character *a = record('A', 0, 0, 0);
+    record('M', 1, 0, 0);
+    game.vm.character = cok_party_record(&game.party, 0);
+    cok_ecl_set_var(&game.vm, COK_VAR_PARTY_SIZE, 2);
+    for (unsigned battle = 0; battle < 2; ++battle) {
+        cok_combat *k = &game.combat;
+        game.vm.mode = 4;
+        CHECK(cok_combat_setup(&game));
+        CHECK(k->bodies == 0);
+        for (unsigned i = 0; i < COK_COMBAT_BODIES; ++i) CHECK(k->body[i].character == NULL);
+        game.vm.mode = 5;
+        unsigned n = 1;
+        while (n < k->count && k->combatant[n].character != a) ++n;
+        CHECK(n < k->count && k->combatant[n].size == 1);
+        int8_t x = k->combatant[n].x, y = k->combatant[n].y;
+        cok_field_set8(L, a->record, COK_FIELD_ACTIVE, 0);
+        cok_field_set8(L, a->record, COK_FIELD_STATUS, 6);
+        CHECK(cok_arena_kill(&game, a, COK_ARENA_STALE_UNKNOWN, NULL));
+        CHECK(k->bodies == 1 && k->body[0].character == a && k->combatant[n].size == 0);
+        CHECK(k->cells[y][x] == COK_COMBAT_BODY);
+        CHECK(cok_combat_end(&game));
+        cok_field_set8(L, a->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(L, a->record, COK_FIELD_STATUS, 0);
+    }
+    game.vm.mode = 5;
+}
+
 /* The demonstration's flag changes nothing in Death Knights' rounds (its drawing has no demo_key, which
  * is Dark Queen's: DARK-QUEEN.md, part 51f): a key waiting, the same battle, no halt. */
 static unsigned keys_read;
@@ -1055,6 +1089,7 @@ int main(void)
     test_cloud_dispel();
     test_demo_rounds();
     test_cloud_body();
+    test_fallen_again();
     test_cloud_handlers();
     test_strength_unset();
     test_leadership_unset();

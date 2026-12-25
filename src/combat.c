@@ -1547,9 +1547,10 @@ bool cok_combat_setup(cok_adventure *game)
     game->effects.rolls.attack_roll = 0;
     combat->bodies = 0; /* the entries are kept (6beb:0e08 can read them) */
     bool dark = cok_game_rules(game)->combat.placement == COK_PLACEMENT_DARK_QUEEN;
-    /* Dark Queen's 1dd7 clears them (1e29: 0x48 bytes from DS:c52f), so its kill (5837:0d74, which
-     * searches all eight) finds no body of an earlier battle. */
-    if (dark) memset(combat->body, 0, sizeof combat->body);
+    /* Where the kill searches all eight (dkk 6f03:0fdb, dqk 5837:0d74) the setup clears them, so it
+     * finds no body of an earlier battle: dkk 410b:1eb1 (0x38 bytes from DS:bd41), dqk 59c7:1e29
+     * (0x48 from DS:c52f). */
+    if (cok_game_rules(game)->fight.kill_finds_body) memset(combat->body, 0, sizeof combat->body);
     combat->yelled = NULL;
     memset(combat->exploding, 0, sizeof combat->exploding);
     combat->exploding_count = 0;
