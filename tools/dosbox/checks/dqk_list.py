@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""The party's list as a mouse area of the bars, the camp's, and WHO's Escape and mouse, against the original in
+DOSBox-X (DARK-QUEEN.md's step 4, part 52e: dqk-52e-list; docs/checks.md, "Checks against the original": dqk_list).
+
+Six flows (--flows, default all of them), each a test block in place of block 1 of a copy of DISK3\\ECL.GLB with saved
+game A, compared with dqk_road.py's runner (road_run: the screens, the variables, the records, RandSeed, the mode and
+the facing at each step):
+
+- menus: the adventure's commands in 3D and their clicks on the list's rows: View's Exit, Encamp (its rows, then the
+  rows past the six members, and Encamp's Exit), and the rows outside the list (a click at 300,80 is no area).
+- treasure: the treasure's menu (a click on a row picks the member and the menu is built again for it), Exit's Yes
+  No (a click there is not taken), No, and the temple's menu, where a click on a row selects the member.
+- who: WHO's Select with the mouse: a click on a row selects it, a click outside does nothing, Select picks it.
+  The hover steps are not compared by themselves: the port's keys end them with Escape, which ends WHO there (the
+  click after each compares the screen, the hover's cursor shown in it).
+- who2: WHO's Up, then Escape, which takes the member shown (the original does not stop there).
+- camp: from the start menu, the camp from main (PROGRAM 0): a click on another member selects it, a click on the one
+  selected is View Character, then Load's three keys.
+- alt: Encamp's Alt and its Order (not measured before): a click on a row selects its member, Select then a click
+  moves the member to the row (Place ends the moving), Exit.
+
+    python3 tools/dosbox/checks/dqk_list.py [--flows menus,who] [--workdir DIR] [--verbose]
+
+The measured values (RandSeed, the mode) are the original's, read in the flows. Each flow's block and fixture are the
+scoping's (probes/ops, probes/logs). Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
+import argparse
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # tools/: dqkecl
+import checklib  # noqa: E402
+import dqk_lib  # noqa: E402
+import dqk_road as R  # noqa: E402
+import dqk_ecl_party  # noqa: E402,F401  (registers WHO)
+import dqk_ecl_text  # noqa: E402,F401  (registers PRINTCLEAR)
+import dqkecl  # noqa: E402
+from dqk_ecl_flow import start_files  # noqa: E402
+from dqkecl import imm, var  # noqa: E402
+
+S = R.S
+SEED_START = 0x3039
+# The variables of the 3D flows (the overland's fixture, as dqk_area's 3D flows give them).
+IN_3D = {0x1A: 0, 0x22: 1, 0x24: 1}
+
+
+def c(x, y):
+    """A click at x, y (its button 1)."""
+    return f"\\m{x},{y},1."
+
+
+def h(x, y):
+    """The pointer moved to x, y (no button)."""
+    return f"\\m{x},{y}."
+
+
+def menus_block(b):
+    """The entry's PRESS KEY (the entry Return answers it), the start's LOAD FILES map and PRESS KEY, then the 3D
+    commands (the block's EXIT ends it there)."""
+    b.op("PRESS_KEY")
+    start_files(b, 1)
+    b.op("EXIT")
+
+
+def treasure_block(b):
+    """A treasure of five items outside 3D (COMBAT with no monsters, its treasure's menu), its PRESS KEY, variable 0x14
+    set and COMBAT again (the temple's), then the end."""
+    b.op("PRESS_KEY")
+    start_files(b, 1)
+    b.op("CLEARMONSTERS")
+    b.op("TREASURE_ITEMS", imm(5), imm(0), imm(0), imm(0))
+    b.op("COMBAT")
+    b.op("PRINTCLEAR", dqkecl.text("BACK"))
+    b.op("PRESS_KEY")
+    b.op("SAVE", imm(1), var(0x14))
+    b.op("COMBAT")
+    b.op("PRESS_KEY")
+    b.op("EXIT")
+
+
+def who_block(b):
+    """WHO's prompt on the bar (its text CHOOSE) after the start's text, then PRESS KEY and the end."""
+    b.op("PRESS_KEY")
+    start_files(b, 1)
+    b.op("PRINTCLEAR", dqkecl.text("WHO GOES"))
+    b.op("WHO", dqkecl.text("CHOOSE"))
+    b.op("PRESS_KEY")
+    b.op("EXIT")
+
+
+def camp_block(b):
+    """From the start menu: the start's text, then the camp from main (PROGRAM 0)."""
+    b.op("PRESS_KEY")
+    start_files(b, 1)
+    b.op("PROGRAM", imm(0))
+    b.op("EXIT")
+
+
+# The flows: (variables added to the fixture, the test block, the steps; the first step is the start). The start menu
+# is typed for camp (its Load and Begin, as dqk_area's hall: road_run's start_menu).
+MENUS = (IN_3D, menus_block, [
+    S("", SEED_START), S(r"\r", SEED_START),
+    S(c(200, 50), SEED_START), S(c(200, 50), SEED_START),
+    S("v", SEED_START), S("e", SEED_START), S("e", SEED_START, mode=2),
+    S(c(200, 66), SEED_START), S(c(200, 75), SEED_START), S(c(200, 84), SEED_START),
+    S("e", SEED_START, mode=4),
+    S(c(140, 33), SEED_START), S(c(137, 40), SEED_START), S(h(135, 40), SEED_START),
+    S(c(300, 79), SEED_START), S(c(300, 80), SEED_START),
+])
+TREASURE = (IN_3D, treasure_block, [
+    S("", SEED_START), S(r"\r", SEED_START, mode=6, mode_compared=False),
+    S(c(200, 50), SEED_START, mode=6, mode_compared=False),
+    S(c(200, 58), SEED_START, mode=6, mode_compared=False),
+    S(c(200, 58), SEED_START, mode=6, mode_compared=False),
+    S("e", SEED_START, mode=6, mode_compared=False),
+    S(c(200, 34), SEED_START, mode=6, mode_compared=False),
+    S(r"\r", SEED_START, mode=6, mode_compared=False),
+    S(c(200, 42), SEED_START, mode=6, mode_compared=False),
+    S(c(200, 42), SEED_START, mode=6, mode_compared=False),
+    S("v", SEED_START, mode=6, mode_compared=False),
+    S("e", SEED_START, mode=6, mode_compared=False),
+    S("e", 0x472E04B7, mode=6, mode_compared=False),
+    S(c(200, 58), 0x472E04B7, mode=6, mode_compared=False),
+    S("n", 0xC44DFDA3, mode=4),
+    S(r"\r", 0xC44DFDA3, mode=1, mode_compared=False, skip=(0x14,)),
+])
+WHO = (IN_3D, who_block, [
+    S("", SEED_START), S(r"\r", 0xED699511),
+    S(h(200, 50), 0xED699511, screen=False), S(c(200, 50), 0xED699511),
+    S(c(200, 66), 0xED699511), S(c(60, 66), 0xED699511), S(c(200, 66), 0xED699511),
+    S(r"\v", 0xED699511),
+    S(h(80, 190), 0xED699511, screen=False), S(c(80, 190), 0xED699511),
+])
+WHO2 = (IN_3D, who_block, [
+    S("", SEED_START), S(r"\r", 0xED699511),
+    S(r"\^", 0xED699511), S(r"\e", 0xED699511),
+])
+CAMP = ({}, camp_block, [
+    S("", SEED_START), S(r"\r", SEED_START, mode=0),
+    S(c(100, 50), SEED_START), S(c(100, 50), SEED_START),
+    S("e", SEED_START), S(c(30, 58), SEED_START),
+    S("l", SEED_START), S("y", SEED_START), S("t", SEED_START), S("a", SEED_START),
+    S(r"\^", SEED_START),
+])
+# Encamp's Alt, then Order: a row picks (Select), Select begins a move, a row click moves the member to it, Place ends it.
+# No RandSeed is measured here: the original's after Select is not the scoping's 3039 (it draws), so the port is compared with it.
+ALT = (IN_3D, menus_block, [
+    S(""), S(r"\r"),
+    S("e", SEED_START, mode=2), S("a"),
+    S(c(200, 58)), S(c(200, 66)),
+    S("o"),
+    S(c(200, 42)), S("s"), S(c(200, 66)), S("p"),
+    S(c(200, 50)), S("e"), S("e"),
+])
+FLOWS = {"menus": MENUS, "treasure": TREASURE, "who": WHO, "who2": WHO2, "camp": CAMP, "alt": ALT}
+
+
+def run_flow(v, work, name):
+    variables, block, steps = FLOWS[name]
+    R.road_run(v, work, name, variables, {}, block, steps, start_menu=name == "camp")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--flows", default=",".join(FLOWS),
+                        help="which flows: " + ", ".join(FLOWS) + " (comma-separated)")
+    parser.add_argument("--workdir")
+    parser.add_argument("--verbose", "-v", action="store_true")
+    opts = parser.parse_args()
+    dqk_lib.need_assets()
+    work = checklib.workdir(opts.workdir, "dqk_list")
+    v = checklib.Verdict()
+    for name in opts.flows.split(","):
+        if name not in FLOWS:
+            parser.error(f"flow {name}: one of {', '.join(FLOWS)}")
+        run_flow(v, work, name)
+    return v.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(checklib.run(main))

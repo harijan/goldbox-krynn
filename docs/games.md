@@ -1706,7 +1706,13 @@ most; not on the overland nor under a big picture shown outside it
 (`DS:b256`). The status (`5e22:03f8`, `cok_drawing`'s `status`): the time
 on row 15 ("h:mm AM", "12:mm PM", from variables 8, 7 and 6), the square
 on row 13 unless variable 0x1a is set, the compass's needle, "camping" or
-"searching" on row 14; `CALL 1` draws it too (`6c70:1685`).
+"searching" on row 14; `CALL 1` draws it too (`6c70:1685`). Its rows are mouse areas
+in the bars that show it (part 52e: `bar_menu_list` and `list_click` in
+`dark_queen.c`, `1bdb:0c00`): a click selects the member, Order's moves it
+down to the row, the treasure's ends its menu for that member; in the camp
+(`camp_menu`, `7368:3364`) a click on the member selected is View Character;
+WHO's picker (`queen_pick_member`, `6c70:2fe0`) takes Select alone, and
+Escape takes the member shown.
 
 Begin Adventuring (`5ebd:00ef`): the copy protection (`65cc:008b`, a word
 from the journal; DARK-QUEEN.md's decision) logged and passed over, its two
@@ -1743,7 +1749,8 @@ where the port stops (the encounter is ported; the battle is step 4's). The mous
 (`1bdb:1aef`: turn left, step ahead, turn right and turn around, each a
 click as its arrow key, with its cursor) are ported and checked
 (`dqk_view_mouse.py`); not ported: the areas of the outside-3D commands
-(`1bdb:1beb`) and the party list's control (`1bdb:0a33`).
+(`1bdb:1beb`). The party list's control (`1bdb:0a33`) is ported in part 52e:
+the bars that show the list take a click on a row (`dqk_list.py`).
 
 Part 52b (`dark_queen.c`'s `area_map`, `inventory_show`, `commands`, `adventure` and `start`; `dqk_area.py`): Area
 (`6fea:0427`) turns the overhead map on and off (`game->overhead`, DS:ca07) and draws the view; with variable 0x1a

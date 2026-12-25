@@ -66,13 +66,14 @@ FIXTURE = {0x16: 5, 0x22: 0, 0x24: 1, 0x3E: 0xF0, 0x25: 0x0C, 0x26: 8, 0x111: 0x
 BLOCK_ONE = 1  # the block a test block replaces (dqk_ecl.JUMP)
 
 
-def S(keys="", seed=None, mode=None, skip=(), facing=None, seed_compared=True, mode_compared=True):
+def S(keys="", seed=None, mode=None, skip=(), facing=None, seed_compared=True, mode_compared=True, screen=True):
     """One step: the keys typed at it; the original's measured RandSeed, mode and facing after them (None: no
     measured value; the two are compared all the same); the variables not compared (skip); whether RandSeed is
     compared between the two (False in a treasure's menu: its picture's frames advance with the clock); and
-    whether the mode is (False where the keys run out in one of COMBAT's menus: the module's doc)."""
+    whether the mode is (False where the keys run out in one of COMBAT's menus: the module's doc); and whether the
+    screen is (False for a hover step that the port's keys end with Escape, as WHO's: the click after it compares)."""
     return dict(keys=keys, seed=seed, mode=mode, skip=tuple(skip), facing=facing, seed_compared=seed_compared,
-                mode_compared=mode_compared)
+                mode_compared=mode_compared, screen=screen)
 
 
 # ---- the test blocks (the overland's, from the probe's ops: PRESS KEY, the overland entered, ...) ----
@@ -361,7 +362,9 @@ def road_run(v, work, name, variables, members, block, steps, start_menu=False):
                 f"eclplay runs to {label} with no error", last[0])
         if o["waiting"]:
             v.check(last[0].startswith("(out of keys"), f"eclplay waits at {label} (its keys are out)", last[0])
-        if p["shot"] is not None:
+        if not step.get("screen", True):
+            pass
+        elif p["shot"] is not None:
             v.screen(f"the screen at {label}", o["shot"], p["shot"], work=work)
         else:
             v.check(False, f"eclplay saves the screen at {label}")

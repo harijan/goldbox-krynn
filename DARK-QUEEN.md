@@ -163,7 +163,7 @@ start.
    blocks run in the original and the port, `dqk_ecl*.py`; left for step 4:
    LOAD MONSTER, SETUP MONSTERS, APPROACH, COMBAT, DAMAGE, SPELL, TREASURE
    ITEMS, STOCK TREASURE, ADD NPC, PROGRAM 3 and 9, PROGRAM 0's redraw in
-   modes 1, 2, 6 and 10, the party list's mouse control and the mouse
+   modes 1, 2, 6 and 10, the party list's mouse control (part 52e) and the mouse
    branches of YES NO and the bar menus): each handler of `dqk 5f07:0d34`
    checked against the port's, the 52 IF-skip differences explained, changed
    handlers ported.
@@ -618,7 +618,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; 
 | 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | done (2026-12-25, branch `dqk-52b-menu`): tests `test_menu52_*`, `dqk_area` (`area`, `area2`, `hall`, `loaded`, `off`, `battle`) |
 | 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | done (2026-12-25, branch `dqk-52c-script`): tests `test_script_*`; `dqk_script`'s nine flows agree with the original, `lost` and `lost2` (after 52b's merge) too |
 | 52d `dqk-52d-fallen` | A battle with a fallen member (`59c7:1c0d`), magic resistance before the first spell (`177e:1900`), the armour a BLACK PUDDING dissolves (`78e4:3f30`). Golden gate | done 2026-12-25: `dqk_fallen`'s `bodies` agrees with the original; the body table and the spell being cast cleared at each battle's setup; golden gate clean |
-| 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | to do |
+| 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | done (branch `dqk-52e-list`): the bars that show the list take a click on a row (`bar_menu_list`: Encamp, Alt, Order with its move, the commands in 3D, Magic, Take, the treasure's end, the temple, the shop's and Appraise's); the camp's list too (a click on the one selected is View); WHO picks with Select alone, Escape taking the member shown (`queen_pick_member`). `dqk_list`'s menus, treasure, who, who2, camp and alt agree with the original (the brief's 81 checks of `make dqk-checks` all agree); `test_list_area_*` in `test_dark_queen.c`. No shared code, so no golden gate |
 
 Closed without code: the party's list takes no click in YES NO (`1bdb:0424`), View, Speed, Rest, the vault and on the overland, as in the original. The stops that stay are listed in `scope.md`; what part 53 runs is in `53-gate.md`.
 
