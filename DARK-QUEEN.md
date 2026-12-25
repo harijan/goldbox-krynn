@@ -1024,3 +1024,22 @@ From part 37b (the spiders' poison and the UMBER HULK's gaze, 2026-12-06):
 - **37b: the gaze's distance-2 branch has no test.** `queen_targets` for 0x44 never picked a victim two squares away over 300 seeds (along a row and a diagonal), so the real aim never reaches the distance test (`51c2:0b26`, below 2).
 - **37b: two cases are repo tests only.** The UMBER HULK on a 0x7e holder (the save rolls 20, no 0x23) and the ENORMOUS SPIDER's 0x40 in the second slot (event 3) are not in flow `spiders`.
 - **37b: the failed bite's exact draw count is not pinned.** `cok_cast_add_effect`'s say and the kill's waits draw, so `test_spiders_bite` asserts the outcome and the save roll, not the RandSeed after a failed save.
+
+## Left for after the port
+
+Things kept as they are on purpose, to be decided once the port is complete.
+
+- **The FIRESHADOW's fire with nine or more combatants beside it**
+  (`78e4:2f61`, effect 0xa1; `src/queen_effect.c`, "copies more than 8
+  listed records into its frame"). At the start of its turn a FIRESHADOW
+  "immolates": every enemy beside it takes 1d6 of fire. The original copies the
+  combatants it lists there (the FIRESHADOW itself first, which is left out)
+  into a frame of eight words, so a ninth one beside it overwrites the routine's saved BP and the
+  game hangs (measured in the demonstration, 2026-12-25: RandSeed 200 and 3307
+  at main's menu, the CPU stuck at `0ddd:ff90`). The port stops there with a
+  message instead. It needs a crowded fight: about 1 demonstration in 800
+  reaches it (5 of the seeds 1-3999). *Decided by the user on 2026-12-25: the
+  stop stays for now.* To go on instead, the port needs no more than a longer
+  list (the ninth and later ones burnt as the first eight are), which is a
+  choice and not the original's behaviour: the extra ones' damage
+  draws from RandSeed, so nothing after it can be compared.
