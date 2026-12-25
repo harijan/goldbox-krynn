@@ -31,8 +31,9 @@ bool queen_view_trade(cok_adventure *game, cok_character *character);
 bool queen_view_drop(cok_adventure *game, cok_character *character);
 /* 771f:0295: a pool item (item) given to the selected member (game->vm.character), as Take's
  * items does: "Too many Bundles!" or "OverLoaded" on the bar and *failed (nothing taken), else
- * a copy last in its items, joined (86b8:1fda) and its stats recomputed. False where the run
- * stopped (771f:03b4, a member with no items takes a counted item, is cited). */
+ * a copy last in its items, joined (86b8:1fda) and its stats recomputed. A member with no items
+ * takes a counted item too, not joined (771f:03b4: 1fda's unset node matches nothing; part 40a).
+ * False where the run stopped. */
 bool queen_take_item(cok_adventure *game, const uint8_t *item, bool *failed);
 /* 86b8:1965's readied branch (Rdy off, DESTROY ITEMS and ROB): false where the
  * run stopped. */

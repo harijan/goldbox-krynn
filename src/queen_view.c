@@ -534,8 +534,9 @@ static uint16_t bundles(const cok_party *party)
  * 86b8:2fbf) is "OverLoaded"; both set *failed (the message on the bar, the item left in the
  * pool). Else a copy goes last in the member's items, joined with the others of its kind when
  * it has a count (86b8:1fda), and the member's stats are recomputed (177e:0be2). A member with
- * no items takes a counted item to 1fda with an unset node: a cited stop (771f:03b4). False
- * where the run stopped. */
+ * no items takes a counted item as any other: the original's join (1fda) is given an unset node
+ * there (771f:03b4), which never matches anything (measured: the item keeps its count), so the
+ * join is skipped and the item is simply added. False where the run stopped. */
 bool queen_take_item(cok_adventure *game, const uint8_t *item, bool *failed)
 {
     *failed = false;
@@ -559,17 +560,15 @@ bool queen_take_item(cok_adventure *game, const uint8_t *item, bool *failed)
         return true;
     }
     if (bad) return false;
-    if (who->item_count == 0 && item[ITEM_COUNT] > 0)
-        return cok_adventure_not_yet(game, "a counted item taken by a member with no items",
-                                     "dqk 771f:03b4 (86b8:1fda given an unset node: a member "
-                                     "with no items takes a counted item)");
     uint8_t copy[COK_ITEM_SIZE];
     memcpy(copy, item, sizeof copy);
-    if (!cok_character_insert_item(who, who->item_count, copy)) {
+    size_t before = who->item_count;
+    if (!cok_character_insert_item(who, before, copy)) {
         cok_adventure_fail(game, COK_ECL_UNDEFINED, "out of memory");
         return false;
     }
-    if (item[ITEM_COUNT] > 0) join_items(who, who->item_count - 1);
+    /* A member with no items (771f:03b4) has nothing to join: 1fda would join to an unset node. */
+    if (item[ITEM_COUNT] > 0 && before > 0) join_items(who, before);
     return stats(game, who);
 }
 

@@ -1,0 +1,327 @@
+#include "queen_shop.h"
+
+#include "dark_queen.h"
+#include "ecl.h"
+#include "monster.h"
+#include "queen.h"
+#include "queen_camp.h"
+#include "queen_items.h"
+#include "queen_view.h"
+#include "shop.h"
+#include "treasure.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* The shop of The Dark Queen of Krynn (dqk 6c70:335e, 771f:06f4, 771f:0490): STOCK TREASURE and
+ * the shop's menu (Buy, View, Take, Pool, Share, Appraise, Exit) and its Buy. Item fields of the
+ * 63-byte record, as queen_view.c names them: the 17 bytes of the item file sit at +0x28. */
+enum { SHOP_VALUE = 0x2e, SHOP_UNKNOWN = 0x33, SHOP_COUNT = 0x35 };
+
+/* A list row of Buy: the name, and the price ending at column 34 (34 columns, 0-33). */
+enum { SHOP_WIDTH = 34, SHOP_ROW = SHOP_WIDTH + 1 };
+
+/* The ids of each stock (6c70:335e's DS:75c6, 75d8 and 75ea: the first and last of each stock
+ * and the ids in order). A run {stock, first, last} gives first..last in the list's order; 0xff
+ * is the random scroll. */
+static const struct {
+    uint8_t stock, first, last;
+} shop_runs[] = {
+    {1, 0x01, 0x1f},
+    {2, 0x20, 0x23}, {2, 0x31, 0x31}, {2, 0xdf, 0xdf},
+    {3, 0x24, 0x2b},
+    {4, 0x05, 0x05}, {4, 0x09, 0x09}, {4, 0x01, 0x01}, {4, 0x0b, 0x0b}, {4, 0x0f, 0x0f},
+    {4, 0x14, 0x14}, {4, 0x3d, 0x3d}, {4, 0x56, 0x56},
+    {5, 0x16, 0x16}, {5, 0x19, 0x19}, {5, 0x01, 0x01}, {5, 0x0b, 0x0b}, {5, 0x0f, 0x0f},
+    {5, 0x14, 0x14}, {5, 0x3b, 0x3b}, {5, 0x50, 0x50},
+    {6, 0xf3, 0xf7},
+    {7, 0xfa, 0xfa}, {7, 0xfa, 0xfa}, {7, 0xff, 0xff}, {7, 0xff, 0xff}, {7, 0xff, 0xff},
+    {8, 0x2f, 0x2f}, {8, 0xd0, 0xd0}, {8, 0xee, 0xee}, {8, 0xf0, 0xf0}, {8, 0xf1, 0xf1},
+    {9, 0x01, 0x23}, {9, 0x31, 0x31}, {9, 0xdf, 0xdf}, {9, 0x24, 0x2b},
+};
+
+/* The pool's insert of an item at the head (the shop's stock: the last id is listed first). */
+static bool shop_put(cok_adventure *game, const uint8_t *item)
+{
+    if (!cok_adventure_pool_insert(game, 0, item)) {
+        cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "out of memory");
+        return false;
+    }
+    return true;
+}
+
+/* 771f:0490's price (shop_price): the value word (+0x2e, the entry's bytes 6 and 7 of ITEM.DAT;
+ * 0 is made 1 in the pool's item, for good), by cok_shop_price with variable 0x28 (another factor
+ * is x1: its result is not used), a counted item (above 1) times its count, and 0 made 1. All
+ * 16-bit. */
+static uint16_t shop_price(cok_adventure *game, uint8_t *item)
+{
+    uint16_t value = (uint16_t)(item[SHOP_VALUE] | item[SHOP_VALUE + 1] << 8);
+    if (value == 0) {
+        value = 1;
+        item[SHOP_VALUE] = 1;
+        item[SHOP_VALUE + 1] = 0;
+    }
+    uint16_t price;
+    cok_shop_price(value, cok_ecl_load_var(&game->vm, 0x28), &price);
+    if (item[SHOP_COUNT] > 1) price = (uint16_t)(price * item[SHOP_COUNT]);
+    if (price == 0) price = 1;
+    return price;
+}
+
+/* 771f:0005's row: 34 blanks with the price ("%u") ending at column 34, the item's name over
+ * it from column 0 (the name's own text covers the price where they meet). */
+static void shop_row(cok_adventure *game, uint8_t *item, char *row)
+{
+    char digits[8], name[96];
+    uint16_t price = shop_price(game, item);
+    memset(row, ' ', SHOP_WIDTH);
+    snprintf(digits, sizeof digits, "%u", (unsigned)price); /* at most five digits */
+    size_t len = strlen(digits);
+    if (len >= sizeof digits) len = sizeof digits - 1;
+    memcpy(row + SHOP_WIDTH - len, digits, len);
+    queen_item_name(&game->party, item, false, name, sizeof name);
+    size_t l = strlen(name);
+    if (l > SHOP_WIDTH) l = SHOP_WIDTH;
+    memcpy(row, name, l);
+    row[SHOP_WIDTH] = '\0';
+}
+
+/* 771f:03ce: the funds in colour 0x0b, the member's steel (+0x4c, a signed word: 60000 is -5536)
+ * on row 0x14 as "Personal funds:" and the pool's coins 4 (a long) on row 0x15 as "Pooled funds:"
+ * (each number in 10 columns, padded on the left with blanks). */
+static void shop_funds(cok_adventure *game, const cok_character_layout *L, const uint8_t *c)
+{
+    char text[48];
+    int16_t steel = (int16_t)cok_field_u16_at(L, c, COK_FIELD_COINS, 4);
+    snprintf(text, sizeof text, "Personal funds:%10d", (int)steel);
+    queen_say(game, 1, 0x14, text, 0x0b);
+    snprintf(text, sizeof text, "Pooled funds:  %10ld", (long)(int32_t)game->pool.coins[4]);
+    queen_say(game, 1, 0x15, text, 0x0b);
+}
+
+/* 771f:0490, Buy: the full window once, then the pool's items as a list (Buy, Exit: Return buys
+ * the row, Exit and Escape leave; at is kept from one purchase to the next). Each pass draws the
+ * funds and the rows (their prices). Buying: the price is paid from the member's steel first and
+ * then from the pool's steel (coin 4), the item is given (queen_take_item: "Too many Bundles!"
+ * and "OverLoaded" refuse it) and the money leaves after the item is given, without a recompute
+ * of the weight (+0x56: it still counts the price). The pool keeps its item. Not enough money is
+ * "not enough money." on the bar. The message after a purchase is "<name> buys <item> " (a
+ * counted item) or "<name> buys a <item> ". False where the run stopped. */
+static bool shop_buy(cok_adventure *game)
+{
+    cok_ecl *vm = &game->vm;
+    static const char *const bar[] = {"Buy", "Exit"};
+    size_t i = cok_party_index(&game->party, vm->character);
+    if (i >= game->party.count) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED, "no member selected");
+        return false;
+    }
+    cok_character *who = game->party.members[i];
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    queen_full_window(game); /* 20b2:0030, once */
+    size_t at = 0;
+    for (;;) {
+        shop_funds(game, L, who->record);
+        size_t n = game->pool.item_count, cap = n > 0 ? n : 1;
+        char *rows = malloc(cap * SHOP_ROW);
+        const char **shown = malloc(cap * sizeof *shown);
+        if (rows == NULL || shown == NULL) {
+            free(rows);
+            free(shown);
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "out of memory");
+            return false;
+        }
+        for (size_t k = 0; k < n; ++k) {
+            shop_row(game, game->pool.items[k], rows + SHOP_ROW * k);
+            shown[k] = rows + SHOP_ROW * k;
+        }
+        int picked = queen_list_menu(game, "items : ", bar, 2, shown, n, &at, 1, 1, 0x12, 0x26);
+        if (picked < 0) {
+            free(rows);
+            free(shown);
+            return false;
+        }
+        if (picked != 0) { /* Exit (1) or Escape */
+            free(rows);
+            free(shown);
+            return true;
+        }
+        size_t which = at < n ? at : 0;
+        if (n == 0) {
+            free(rows);
+            free(shown);
+            continue;
+        }
+        uint8_t *item = game->pool.items[which];
+        uint16_t price = shop_price(game, item);
+        free(rows);
+        free(shown);
+        uint32_t steel = cok_field_u16_at(L, who->record, COK_FIELD_COINS, 4);
+        uint32_t pool = game->pool.coins[4];
+        bool failed = false;
+        if (steel >= price) {
+            if (!queen_take_item(game, item, &failed)) return false;
+            if (failed) continue;
+            cok_field_set16_at(L, who->record, COK_FIELD_COINS, 4, (uint16_t)(steel - price));
+        } else if ((int32_t)price > (int32_t)(uint32_t)(steel + pool)) {
+            queen_bar_message(game, "not enough money.");
+            continue;
+        } else {
+            if (!queen_take_item(game, item, &failed)) return false;
+            if (failed) continue;
+            game->pool.coins[4] = (uint32_t)(pool - (price - steel));
+            cok_field_set16_at(L, who->record, COK_FIELD_COINS, 4, 0);
+        }
+        char name[96], text[160], member[17];
+        queen_item_name(&game->party, item, false, name, sizeof name);
+        cok_field_name(L, who->record, member);
+        if (item[SHOP_COUNT] > 0)
+            snprintf(text, sizeof text, "%s buys %s ", member, name);
+        else
+            snprintf(text, sizeof text, "%s buys a %s ", member, name);
+        queen_bar_message(game, text);
+    }
+}
+
+/* The shop's menu (771f:06f4) and its codes, in the order the list draws them. */
+enum { SHOP_BUY, SHOP_VIEW, SHOP_TAKE, SHOP_POOL, SHOP_SHARE, SHOP_APPRAISE, SHOP_EXIT, SHOP_ITEMS };
+static const char *const shop_words[SHOP_ITEMS] = {"Buy", "View", "Take", "Pool", "Share",
+                                                   "Appraise", "Exit"};
+
+/* 771f:06f4, the shop: the mode is 1 (saved, put back on the way out) and the screen as it was
+ * drawn without the shop's frame (the script's text stays under the menu, measured), the
+ * party's list and the pool's coins cleared (all seven, as the temple does). The menu is "Buy
+ * View Take Pool Share Appraise Exit" with money in the pool, else without Take and Share.
+ * Every pick redraws the screen but Share (Pool's redraw is always made: it hangs on a local
+ * that only Appraise sets). Escape is Exit; Down, End, Home and Up pick a member
+ * (queen_member_key), other codes do nothing. Appraise stops (part 41a). Exit with money in the
+ * pool asks whether to go back for it: Yes goes on, No and Escape leave. False where the run
+ * stopped or the keys ran out (the mode and the pool are left as they are). */
+static bool shop(cok_adventure *game)
+{
+    cok_ecl *vm = &game->vm;
+    uint8_t saved = vm->mode;
+    vm->mode = 1;
+    game->shop_frame = false; /* 771f:06fa: DS:bee9 clear while the screen is drawn */
+    bool drawn = queen_screen_as_it_was(game);
+    game->shop_frame = true;
+    if (!drawn) return false;
+    queen_camp_party_list(game);
+    memset(game->pool.coins, 0, sizeof game->pool.coins);
+    for (;;) {
+        bool money, items;
+        queen_pool_flags(game, &money, &items);
+        const char *labels[SHOP_ITEMS];
+        int codes[SHOP_ITEMS];
+        size_t n = 0;
+        codes[n] = SHOP_BUY; labels[n++] = shop_words[SHOP_BUY];
+        codes[n] = SHOP_VIEW; labels[n++] = shop_words[SHOP_VIEW];
+        if (money) { codes[n] = SHOP_TAKE; labels[n++] = shop_words[SHOP_TAKE]; }
+        codes[n] = SHOP_POOL; labels[n++] = shop_words[SHOP_POOL];
+        if (money) { codes[n] = SHOP_SHARE; labels[n++] = shop_words[SHOP_SHARE]; }
+        codes[n] = SHOP_APPRAISE; labels[n++] = shop_words[SHOP_APPRAISE];
+        codes[n] = SHOP_EXIT; labels[n++] = shop_words[SHOP_EXIT];
+        queen_log_menu(game, labels, n);
+        int choice = queen_bar_menu(game, "", labels, n, true);
+        if (choice < 0) return false;
+        int code;
+        if (choice == 0x1b) {
+            code = SHOP_EXIT;
+        } else if (choice == 0x84 || choice == 0x85 || choice == 0x87 || choice == 0x88) {
+            queen_member_key(game, choice); /* Down, End, Home, Up: all four, the treasure's two aside */
+            continue;
+        } else if (choice < (int)n) {
+            code = codes[choice];
+        } else {
+            continue; /* other codes do nothing */
+        }
+        queen_log_choice(game, code);
+        switch (code) {
+        case SHOP_BUY:
+            if (!shop_buy(game)) return false;
+            if (!queen_screen_as_it_was(game)) return false;
+            break;
+        case SHOP_VIEW: /* the sheet draws the screen itself: once is enough */
+            if (!queen_view_member(game)) return false;
+            if (!queen_screen_as_it_was(game)) return false;
+            break;
+        case SHOP_TAKE:
+            if (!queen_take_money(game)) return false;
+            if (!queen_screen_as_it_was(game)) return false;
+            break;
+        case SHOP_POOL:
+            cok_pool_gather(game);
+            if (!queen_screen_as_it_was(game)) return false;
+            break;
+        case SHOP_SHARE:
+            if (!queen_share_pool(game)) return false;
+            break;
+        case SHOP_APPRAISE: /* part 41a */
+            return cok_adventure_not_yet(game, "Appraise", "dqk 74b9:097c");
+        case SHOP_EXIT: {
+            queen_pool_flags(game, &money, &items);
+            if (!money) {
+                vm->mode = saved;
+                return true;
+            }
+            if (!queen_print_window(game, "as you leave, the shopkeeper says, 'excuse me but you "
+                                          "have left some money here.' ",
+                                    1, 0x11, 0x26, 0x16, 7, true))
+                return false;
+            if (!queen_print_window(game, "do you want to go back and get your money?", 1, 0x11,
+                                    0x26, 0x16, 0x0b, false))
+                return false;
+            int yes = queen_ask(game, "", game->picture_shown);
+            if (yes < 0) return false;
+            if (yes == 0) {
+                vm->mode = saved;
+                return true;
+            }
+            queen_clear_cells(game, 1, 0x11, 0x26, 0x16);
+            break;
+        }
+        default:
+            break;
+        }
+    }
+}
+
+bool queen_shop_for_test(cok_adventure *game)
+{
+    return shop(game);
+}
+
+/* 6c70:335e, STOCK TREASURE n: the pool is cleared (75cc:151b), n (its low byte; below 1 or above 9
+ * is 1) gives the items of its ids (each id's entry, skipped where the entry starts 0xff; id 0xff
+ * is a random scroll, drawn afresh), each put at the head of the pool, then the shop (shop). Its
+ * end clears the pool again (34c8), unless the shop stopped or the keys ran out: the flows read
+ * the pool there. No redraw here. */
+void queen_stock(cok_adventure *game)
+{
+    cok_ecl *vm = &game->vm;
+    cok_monster_clear(game);
+    unsigned n = (uint8_t)cok_ecl_value(vm, 0);
+    if (n < 1 || n > 9) n = 1;
+    const cok_rules *rules = cok_game_rules(game);
+    for (size_t r = 0; r < sizeof shop_runs / sizeof shop_runs[0]; ++r) {
+        if (shop_runs[r].stock != n) continue;
+        for (unsigned k = shop_runs[r].first; k <= shop_runs[r].last; ++k) {
+            uint8_t entry[COK_ITEM_ENTRY];
+            if (k == 0xff) {
+                cok_dark_queen_random_scroll(rules, &vm->seed, entry);
+            } else {
+                if (game->item_table[k][0] == 0xff) continue;
+                memcpy(entry, game->item_table[k], COK_ITEM_ENTRY);
+            }
+            uint8_t item[COK_ITEM_SIZE] = {0};
+            memcpy(item + rules->item_record.file_at, entry, COK_ITEM_ENTRY);
+            item[SHOP_UNKNOWN] &= 0xf8; /* the stock's item is known: its low three bits cleared */
+            if (!shop_put(game, item)) return;
+        }
+    }
+    if (!shop(game)) return;
+    cok_monster_clear(game); /* 34c8: what is not bought, and the pool's money, are gone */
+}
