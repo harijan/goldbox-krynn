@@ -1595,7 +1595,8 @@ typed on the bar `86b8:2586`, "Overloaded" `86b8:27ac`) and Drop
 (`86b8:2c32`), and the stats' recompute it starts with (`177e:0be2`). Spells
 (`86b8:0d24`, part 46a: the list in mode 0, then the sheet again; checked by `dqk_magic.py`'s `view`)
 is ported; Lay and Cure (`86b8:3200`, `3319`: they heal and cure by effects,
-step 4) are not ported yet. Begin Adventuring
+step 4) are ported in part 51c (`queen_view_lay`, `queen_view_cure`), with a former paladin's
+rule (`177e:21bd`, `queen_former_paladin`: human, a level over +0x92) that gives them too outside a battle. Begin Adventuring
 returns to main, the mode the last (4 for none), its screen
 (`7368:07af`-`0804`): a game not loaded with small picture 9 not shown
 (`DS:ae42`) the overland's frame on the overland in mode 3, else the

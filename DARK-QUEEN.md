@@ -601,12 +601,12 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/51`. Order: a, e, b, c, 
 | --- | --- | --- |
 | 51a `dqk-51a-spoils` | The battle's end: a computer's surrender (`148f:1a69`), effects 0xb0 and 0xd0 removed (`5045:0051`), a crash with a monster of race 7 standing at the results (`177e:1fe5`), the lost weapons back (`75cc:1297`). Golden gate | to do |
 | 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free (done 2026-12-25: repo tests `test_temple_*` pass, `make sanitize`; `dqk_shops`' `temple`, `wounded`, `stoned`, `cures`, `cures2`, `cures3` and `repair` agree, and `dqk_rest`'s `fix` agrees) | `queen_temple.c`, `dark_queen.c`'s Heal and temple, the tests, `dqk_shops.py` (four flows) |
-| 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | to do |
+| 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | code and repo tests done: `queen_view_lay`, `queen_view_cure` and `queen_former_paladin` (`queen_view.c`); the temple's View ends on a filtered key (`bar_key` and `temple_view` in `dark_queen.c`, `queen_view_ended`); repo tests `test_lay_former_paladin`, `test_lay_view` and `test_lay_temple_view` (`test_monster.c`); `dqk_lay.py` flow `temple` agrees; flows `lay` and `lay2` differ on the screen (open finding below) |
 | 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | to do |
 | 51e `dqk-51e-pointer` | Aim's Manual with the mouse (`52db:40a7`, `40d6`) | done: `queen_manual_menu` and `manual_walk` (`queen_aim.c`); `dqk_pointer` walk, strips, own, own_away and own_foe, and `dqk_fight` aim and mouse, agree with the original (not merged) |
 | 51f `dqk-51f-demo` | The demonstration's battle (`5045:06cf`, `75cc:1390`). Golden gate; after 52's ADD NPC | to do |
 
-Closed without code: movement under water in View (46c's finding) is invisible, as View computes it again before it prints. The stops that stay, each with its reason, are listed in `scope.md`.
+Closed without code: movement under water in View (46c's finding) is invisible, as View computes it again before it prints (measured 2 becomes 6; only the record's +0x199 differs, and the battle computes its own). The stops that stay, each with its reason, are listed in `scope.md`.
 
 ## Size
 
@@ -628,6 +628,10 @@ The user chose on 2026-10-26:
 
 ## Open findings
 
+From part 51c (dqk-51c-lay, 2026-12-25):
+
+- **View's Lay on the camp's menu: the screens differ, the rest agrees** (`dqk_lay.py`, flows `lay` and `lay2`, both rerun alone). At the picker ("Heal whom?") the bottom bar differs by 434 pixels in (92, 187)-(195, 197), the Select and Exit buttons. After Select the original's screen keeps the picker's party list (its rows, the names and the hit points of the ones healed) over the top right of the sheet, 22044 pixels in all; the port draws the sheet alone. Variables, records, RandSeed, mode and effect chains agree at every step. Both call the sheet routine `86b8:0000`, so the cause is not known: not looked for further.
+
 From part 48a (dqk-48a-levels, 2026-12-25):
 
 - **The 3D view is black after a test block's EXIT** where the block runs LOAD FILES and no CALL 1 (measured with PRESS KEY, LOAD FILES 2 1, EXIT: 7178 pixels, (24, 24)-(111, 111)); the original draws the view. Older than 48a. The cause was not looked for, nor whether a script of the game gets there; for part 52.
@@ -640,7 +644,7 @@ From part 41a (dqk-41a-sell, 2026-12-25):
 
 From part 40a (dqk-40a-shop, 2026-12-25):
 
-- **The temple's View ends one Escape late** (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). c2f5 is 1 when the last menu ended by a special key, so in the temple only, Escape out of Items ends View at once (`86b8:0d66`-`0d8b`) and the original is back at the temple's menu; the port shows the sheet again. Measured (`v`, `i`, Escape); leaving Items by its Exit (`e`) keeps the sheet in both. Older than 40a. The shop, the adventure, the camp and the battle pass a local, so they are not affected. Part 51 should port it: a flag in `queen` set where `bar_menu_areas` and `list_menu_rows` return a key's code and cleared where they return an item, and a View that tests it after each choice, for the temple only. First trace the other writers of c2f5 (`1bdb:08f7`, `1bdb:1206`, `86b8:3488`) for Trade and Drop; that is why it is not in 40a. No flow takes this path (`scrolls` leaves the temple's sheet by Escape, which agrees).
+- **Closed in part 51c (dqk-51c-lay): the temple's View ends one Escape late** (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). Ported: the flag is `bar_key` (set by `bar_menu_areas` and `list_menu_rows` as they end, cleared as a bar is drawn) and the temple sets `temple_view` while it runs View; Items' loop, Trade, Drop and their amounts leave on it, and View draws no sheet after it. The finding as it was first written: (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). c2f5 is 1 when the last menu ended by a special key, so in the temple only, Escape out of Items ends View at once (`86b8:0d66`-`0d8b`) and the original is back at the temple's menu; the port shows the sheet again. Measured (`v`, `i`, Escape); leaving Items by its Exit (`e`) keeps the sheet in both. Older than 40a. The shop, the adventure, the camp and the battle pass a local, so they are not affected. Part 51 should port it: a flag in `queen` set where `bar_menu_areas` and `list_menu_rows` return a key's code and cleared where they return an item, and a View that tests it after each choice, for the temple only. First trace the other writers of c2f5 (`1bdb:08f7`, `1bdb:1206`, `86b8:3488`) for Trade and Drop; that is why it is not in 40a. No flow takes this path (`scrolls` leaves the temple's sheet by Escape, which agrees).
 
 From part 50 (2026-12-24):
 

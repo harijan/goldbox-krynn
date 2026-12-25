@@ -298,7 +298,7 @@ minutes, in real time).
 
 The Dark Queen of Krynn (see [The Dark Queen](games.md#the-dark-queen)) is
 checked by `tools/dosbox/checks/dqk_views.py`, `dqk_boot.py`,
-`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_pointer.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_levels.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
+`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_pointer.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_lay.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_levels.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
 (`run_all.py --set dqk`; about a minute each), in RGB
 (the original in VGA, `RGBScreen`; the title's scenes taken as the
 original waits in each, by its loop's scene number, `dqk_lib.title_scene`,
@@ -614,6 +614,8 @@ table and eclplay's `--state`), and at Exit the effect chains (`--effects`).
 The wounded hit points are drawn by the original's colour byte 0x00 (`7825:0737-074b`) on the
 window's grey, which `dark_queen.c` writes as `0x80 | fg`: with a black background the Heal screen
 differs by 121 pixels.
+
+`dqk_lay.py` (flows `lay`, `lay2` and `temple`, part 51c; in `make dqk-checks`; `lay` and `lay2` differ, see below) checks View's Lay and Cure and the temple's View that ends on a key. `lay` and `lay2` are dqk_rest's camp flows from saved game LAY (dqk_shops' fixture builder: ROLAND a paladin of 11, TIMASALIN at 30 hit points, CINDER at 20 with 0xb9, ROARK dead, WALKER a human former paladin of 9): the camp's menu, View, Lay's picker (Down, Select: the heal and 0x8c), Cure's picker and question (Yes: +0x88 down and 0x6e), and the wraps of the camp's party list, each step compared in RGB, the variables, RandSeed, the mode, the records and the effect chains as dqk_rest does. `temple` is dqk_shops' block (the temple from saved game A's temple fixture) typed as View, Items, Trade, Lay and Drop each end by Escape back to the temple's menu, View's Exit and Items' Exit give View's menu again, and a readied item's Trade in Items says its message with Items still open; compared as dqk_shops compares. Result (2026-12-25): `temple` agrees; `lay` and `lay2` differ on the screen only, at the picker's bar and after Select (see DARK-QUEEN.md, the part 51c finding); their variables, records, RandSeed and effect chains agree.
 
 `dqk_treasure.py` (flows `won`, `fled`, `lost`, `pool`, `bonus`, `zero`, `negative`, `rest`, `gentle`,
 `fledmix`, `lost9`, `enemy`, `enemyout`, `enemyhigh`, `take`, `share`, `gather`, `overload`, `takeall`, `items`, `takeitems` and `takeboth`; in `make dqk-checks`) runs the end of combat with no monsters from the treasure's start: a test block
