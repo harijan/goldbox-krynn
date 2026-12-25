@@ -211,7 +211,7 @@ DQK_SPLIT = {
     # part 52a (dqk-52a-overland): the overland's keys, mouse and picture, the treasure and an event there (dqk_road.py)
     "dqk_road": ["walk", "ev", "mouse", "treas", "event"],
     # part 52c (dqk-52c-script): DAMAGE, SPELL and ADD NPC; the lost party's menu (dqk_script.py)
-    "dqk_script": ["all", "each", "road", "spell", "lost", "lost2"],
+    "dqk_script": ["all", "each", "made", "road", "spell", "lost", "lost2", "lostroad", "loststep"],
     # part 52b (dqk-52b-menu): Area, Inv, the view of a loaded game's entry, the menu after a lost party (dqk_area.py)
     "dqk_area": ["area", "area2", "hall", "loaded", "off", "battle"],
     # part 52d (dqk-52d-fallen): a battle that starts with a member not active (dqk_fallen.py's flow)
@@ -314,7 +314,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_road-walk": 1, "dqk_road-ev": 1, "dqk_road-mouse": 1, "dqk_road-treas": 1, "dqk_road-event": 1,
         # part 52c (dqk-52c-script): not yet measured in a full run (a guess of 1 each)
         "dqk_script-all": 1, "dqk_script-each": 1, "dqk_script-road": 1, "dqk_script-spell": 1,
-        "dqk_script-lost": 1, "dqk_script-lost2": 1,
+        "dqk_script-lost": 1, "dqk_script-lost2": 1, "dqk_script-made": 1, "dqk_script-lostroad": 1,
+        "dqk_script-loststep": 1,
         # part 52b (dqk-52b-menu): not yet measured in a full run (a guess of 1 each)
         "dqk_area-area": 1, "dqk_area-area2": 1, "dqk_area-hall": 1, "dqk_area-loaded": 1,
         "dqk_area-off": 1, "dqk_area-battle": 1,

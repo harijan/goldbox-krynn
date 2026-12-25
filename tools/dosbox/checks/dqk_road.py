@@ -13,8 +13,7 @@ The original runs once per flow, its steps typed one after another. Each step is
 that step (a fresh run of the port for each step), so that the port's state at a step is what the port reaches with
 the keys of the steps so far. Each step is compared: the screen whole, the 1 KB of variables (a step's skipped ones
 are said), the party's records (pointers masked), RandSeed (the port against the original, and against the measured
-value the step gives), the mode, and the facing where the port has logged one (its last "step:" or "turn:" line:
-none before the first direction).
+value the step gives), the mode and the facing (DS:c9f2; the port's from eclplay's --facing).
 
 The port's state is what eclplay's --state and --vars hold after the run, and the run has ended by then: where the keys
 run out in one of COMBAT's own menus, COMBAT still goes through its ending (5f07:0917: the mode 3 on the overland or 4,
@@ -177,10 +176,9 @@ FLOWS = {"walk": WALK, "ev": EV, "mouse": MOUSE, "treas": TREAS, "event": EVENT}
 
 def typed_keys(keys, last):
     """The keys one step types into eclplay: a mouse step is its click, or its hover (the last one ends
-    the wait with a key: dqk_view_mouse.hover), a wait step ("~SECONDS": the original is left that long,
-    eclplay has nothing to type) nothing, else the keys."""
-    if keys.startswith("~"):
-        return ""
+    the wait with a key: dqk_view_mouse.hover), else the keys without their wait ("~SECONDS" at the end, or
+    alone: the original is left that long, eclplay has nothing to type)."""
+    keys = keys.partition("~")[0]
     if not keys.startswith("\\m"):
         return keys
     x, y, *button = keys[2:].rstrip(".").split(",")
@@ -219,12 +217,6 @@ def back(x, n):
     return x
 
 
-def port_facing(log):
-    """The facing of the port's last step or turn line, or None where the log has none."""
-    found = M.LOG.findall(log)
-    return int(found[-1][2]) if found else None
-
-
 def read_port(folder, name, log, shots):
     """The port's files after a run: the screen (its last shot), variables, state and records."""
     files = sorted(shots.glob("*.bmp"), key=lambda p: int(p.stem)) if shots.is_dir() else []
@@ -235,14 +227,16 @@ def read_port(folder, name, log, shots):
         state = dict(line.split(" ", 1) for line in (folder / "state").read_text().splitlines() if " " in line)
     return dict(
         vars=(folder / "vars").read_bytes() if (folder / "vars").exists() else b"",
-        st=state, log=log, facing=port_facing(log),
+        st=state, log=log,
+        facing=int((folder / "facing").read_text()) if (folder / "facing").exists() else None,
         rec=[raw[k:k + RECORD] for k in range(0, max(len(raw) - 3, 0), RECORD)],
         shot=cokbox.RGBScreen.load(files[-1]) if files else None)
 
 
 def port_run(work, name, typed, qsv, glb, seed, start_menu=False):
     """eclplay's run of the port with the saved game QSV and the patched ECL.GLB, typed TYPED, its RandSeed
-    SEED at the start: the files are the variables, the state (mode, seed), the records, the screens."""
+    SEED at the start: the files are the variables, the state (mode, seed), the facing, the records, the
+    screens."""
     folder = work / f"port-{name}"
     shutil.rmtree(folder, ignore_errors=True)
     (folder / "save").mkdir(parents=True)
@@ -261,7 +255,8 @@ def port_run(work, name, typed, qsv, glb, seed, start_menu=False):
     start = ["--start-menu"] if start_menu else ["--load", str(folder / "save/SAVGAMA.QSV"), "--play"]
     args = [str(cokbox.ECLPLAY), *GAME, "--seed", str(seed), "--vars", str(folder / "vars"),
             "--keys", keys, *start, "--saves", str(folder / "save"), "--records", str(folder / "rec"),
-            "--state", str(folder / "state"), "--shots", str(folder / "shots"), "--mouse", str(assets)]
+            "--state", str(folder / "state"), "--facing", str(folder / "facing"),
+            "--shots", str(folder / "shots"), "--mouse", str(assets)]
     result = subprocess.run(args, capture_output=True, text=True, cwd=cokbox.ROOT, timeout=300)
     log = result.stdout + result.stderr
     (work / f"port-{name}.txt").write_text(log)
@@ -269,20 +264,19 @@ def port_run(work, name, typed, qsv, glb, seed, start_menu=False):
 
 
 def original_step(box, keys):
-    """One step typed in the original: a wait step's seconds, a mouse step's pointer (and its click), else
-    the keys."""
-    if not keys:
-        return
-    if keys.startswith("~"):
-        box.settle(float(keys[1:]))
-    elif keys.startswith("\\m"):
+    """One step typed in the original: a mouse step's pointer (and its click), else the keys, and then the
+    step's wait ("~SECONDS" at the end, or alone), the state being read after it."""
+    keys, _, seconds = keys.partition("~")
+    if keys.startswith("\\m"):
         x, y, *button = keys[2:].rstrip(".").split(",")
         box.point(int(x), int(y))
         box.settle(0.5)
         if button:
             box.click(int(x), int(y))
-    else:
+    elif keys:
         box.keys(keys)
+    if seconds:
+        box.settle(float(seconds))
 
 
 def original_state(box):
@@ -389,10 +383,7 @@ def road_run(v, work, name, variables, members, block, steps, start_menu=False):
             v.value(f"the mode at {label} agrees", o["mode"], int(p["st"].get("mode", -1)))
         if step["mode"] is not None:
             v.value(f"the mode at {label}, measured", step["mode"], o["mode"])
-        if p["facing"] is None:
-            print(f"  note: no facing logged for {label}; the moves check it through the variables")
-        else:
-            v.value(f"the facing at {label} agrees", o["dir"], p["facing"])
+        v.value(f"the facing at {label} agrees", o["dir"], p["facing"])
         if step["facing"] is not None:
             v.value(f"the facing at {label}, measured", step["facing"], o["dir"])
     return states
