@@ -12078,7 +12078,7 @@ static void dr_end(void)
 
 /* 0xbb, the lost weapon (78e4:3f58, the d20 at or above dex - 3 (7 for 10); the weapon unreadied, copied with its owner to
  * the lost weapons, removed from a and the slot 0 cleared; "loses his weapon" waited (one draw), the d20 drawn and one more
- * draw for the wait. The return is at the battle's end (75cc:1297, not run here). */
+ * draw for the wait. The return is at the treasure (75cc:1297, spoils_weapons_back, not run here). */
 static void test_draconians_grip_lose(void)
 {
     cok_character *a, *t;

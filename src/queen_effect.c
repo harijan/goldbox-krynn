@@ -3966,7 +3966,8 @@ static bool acid_pools(cok_adventure *game, cok_character *c)
  * item returns; a cursed item (+0x34) returns; a pending list running (DS:b257, DS:c6f2, DS:c6f3: the throes' flags) returns.
  * The distance from the killer to the holder (51c2:0b26) must be exactly 1, else returns. "loses his weapon" (row 10, waited),
  * then a spiritual hammer (type 6, named 0x79) returns; else draconian_lose (78e4:4050's, which 0xbb shares). The weapon goes to
- * the lost weapons, so a battle's end after it stops at 75cc:1297 (part 16's list). */
+ * the lost weapons, which the treasure gives back at its start (75cc:1297, dark_queen.c's
+ * spoils_weapons_back, part 51a). */
 static bool acid_disarm(cok_adventure *game, cok_character *c)
 {
     enum { ACID_ITEM_TYPE = 0x28, ACID_ITEM_NAME = 0x2b, ACID_ITEM_FLAG = 0x34 };
