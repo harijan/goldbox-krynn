@@ -434,6 +434,12 @@ bool queen_targets(cok_adventure *game, cok_character *c, uint8_t spell, bool ai
  * VAMPIREs' gaze (7e76:11d6, queen_effect.c). */
 bool queen_spell_dispatch(cok_adventure *game, uint8_t spell);
 
+/* The temple (queen_temple.c, dqk 7825:0001-0614 and 08fa): queen_temple_cure runs the cure id of the
+ * list (Heal's member m) and queen_temple_repair the temple's Repair for every party member. Both return
+ * false where the run stopped (the keys ran out, an effect or a dispatch failed). */
+bool queen_temple_cure(cok_adventure *game, cok_character *m, uint8_t id);
+bool queen_temple_repair(cok_adventure *game);
+
 /* part 39a, the pending lists (queen_lists.c). queen_pending_lists is the guard 849a:000c, the drawing's
  * pending_lists: each of 148f:2ab8 (BOZAK, 0x9a), 2c4f (ENCHANTED BOZAK, 0xbc) and 2d9b (ENCHANTED SIVAK,
  * 0xbd) runs unless its flag is set. queen_throes_add is the adder of 0x9a, 0xbc and 0xbd (78e4:2b1e,
