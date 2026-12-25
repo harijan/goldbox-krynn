@@ -1260,17 +1260,15 @@ static bool rounds(cok_adventure *game)
         log_order(game);
         cok_character *c = combat->turn[1];
         combat->turn_index = 1;
-        while (c != NULL && !done && !vm->abort) {
+        ended = demo_ended(game); /* 065b's jump to 0726: read by the battle's setup, no turn at all */
+        while (c != NULL && !done && !ended && !vm->abort) {
             if (!cok_combat_turn(game, c) || (R->explode && !cok_combat_explode(game)))
                 return false;
             /* 5045:059d's tail, before the sides: the pending lists (148f:2ab8, 2c4f, 2d9b). */
             if (!cok_combat_turn_tail(game)) return false;
-            /* 5045:0734-0747: the demonstration's key ended the run; the round is finished below,
-             * the turns are not taken on. */
-            if (demo_ended(game)) {
-                ended = true;
-                break;
-            }
+            /* 5045:0734-0747: the demonstration's key ended the run: no turn more (the sides are still
+             * counted below, 06a5); the round is finished (0750). */
+            ended = demo_ended(game);
             ++combat->turn_index;
             c = combat->turn_index > COK_COMBATANTS ? NULL : combat->turn[combat->turn_index];
             /* dkk 3e05:00ec: after each turn a side gone or the round

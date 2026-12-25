@@ -239,13 +239,15 @@ DQK_SPLIT = {
                   "powers"],
     # part 51e (dqk-51e-pointer): Aim's Manual with the mouse (the cursor's walk, the strips, the own cell)
     "dqk_pointer": ["walk", "strips", "own", "own_away", "own_foe"],
+    # part 51f (dqk-51f-demo): the demonstration's battle, lost, won and broken off by Escape (dqk_demo.py)
+    "dqk_demo": ["whole", "won", "escape", "begin"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
                "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_fallen", "dqk_road", "dqk_script", "dqk_area", "dqk_roster",
-               "dqk_treasure", "dqk_bar", "dqk_pointer"]
+               "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -326,7 +328,9 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_treasure-detect": 1, "dqk_roster-icon": 1, "dqk_roster-npc": 1, "dqk_roster-emptied": 1,
         # part 51e (dqk-51e-pointer): measured in its run, 0.3 to 0.4 minutes each
         "dqk_pointer-walk": 1, "dqk_pointer-strips": 1, "dqk_pointer-own": 1,
-        "dqk_pointer-own_away": 1, "dqk_pointer-own_foe": 1}
+        "dqk_pointer-own_away": 1, "dqk_pointer-own_foe": 1,
+        # part 51f (dqk-51f-demo): measured one at a time, 0.9, 1.0, 0.6 and 0.4 minutes
+        "dqk_demo-whole": 1, "dqk_demo-won": 1, "dqk_demo-escape": 1, "dqk_demo-begin": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
@@ -487,6 +491,7 @@ def self_test():
     import dqk_treasure
     import dqk_vault
     import dqk_fallen
+    import dqk_demo
     split_bad = 0
     for script, flows in (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
                           ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS),
@@ -494,7 +499,8 @@ def self_test():
                           ("dqk_levels", dqk_levels.FLOWS), ("dqk_spoils", dqk_spoils.FLOWS),
                           ("dqk_road", dqk_road.FLOWS), ("dqk_script", dqk_script.FLOWS),
                           ("dqk_area", dqk_area.FLOWS),
-                          ("dqk_roster", dqk_roster.FLOWS), ("dqk_fallen", dqk_fallen.FLOWS)):
+                          ("dqk_roster", dqk_roster.FLOWS), ("dqk_fallen", dqk_fallen.FLOWS),
+                          ("dqk_demo", dqk_demo.FLOWS)):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"

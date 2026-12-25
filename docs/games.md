@@ -502,7 +502,8 @@ run, citing their handlers (`unported`). It holds:
   (`8a8b:0807`), 0x10 0 (no member to have effect 5); `COMPARE AND`
   finding a pair of strings never equal (`5f07:05be` compares the slots'
   addresses: `compare_and_unequal_strings`); a block's start clearing
-  0x2b and 0x2c (`start_stores`) and its locals 0x97-0xc8; `DELAY` 600 ms;
+  0x2b and 0x2c (`start_stores`) and its locals 0x97-0xc8; `DELAY` 600 ms, with the wait's one draw
+  of RandSeed (`5f07:0a26` -> `1df9:052a`, `058a`);
   `CALL` 1 the view again, 2 a step, 3 the picture's next frame
   (`5f07:0aba`); a new game's block 4 (`5f07:10cd`); ECL CLOCK (`5f07:0a35`:
   the count is the first operand, a byte, the unit the second, a word; `1396:044d` and its carry
@@ -1296,8 +1297,16 @@ Dkk, Exit; Exit back) and loads (see Dark Queen's saved games and party
 below), Add and Delete their rosters, and Create makes a character (see Create Character below). Demo, or the menu's time, runs the
 demonstration (`5f07:10cd` with `DS:ae59`): block 7's start with the speed
 5, its keys read only where typed, Escape or `` ` `` ending it
-(`5f07:0f46`, `DS:a890`), then the title again (unless a key ended it)
-and the menu; block 7 stops in its battle (`5045:06cf`, part 51f). `krynn --game dark-queen`
+(`5f07:0f46`, `DS:a890`), then a new game's state (`64b2:04ec` at `5ebd:039b`), the
+title again (unless a key ended it), the keyboard flushed (`5ebd:040f`) and the menu.
+The first one starts from startup's state (`64b2:0131`: a new game's with the lamps,
+variables 0x1fa-0x1fc, 2; `startup_state`), as Play's first party does: variable 0x22 is 1,
+so its battle is on the dungeon's field. Its battle (29 records, 3 against 16 that can act, the computer
+playing both sides, part 51f) is lost or won with no question and no results (`75cc:1385`), and
+the script goes on alike. Escape and `` ` `` are tested after each turn (`5045:06cf-070e`, the
+drawing's `demo_key`) and by the keyboard's reader (`2093:0078`: the computer's keys and
+the keys the battle's setup drops, `2093:0136`), not by a menu's read (`251e:00e7` alone): the battle
+ends after that turn, or before the first, its round finished (`5045:0734-0765`). `krynn --game dark-queen`
 shows it all in 256 colours (its frames eclplay's, its window's colours
 compared with them in its `--shots`).
 

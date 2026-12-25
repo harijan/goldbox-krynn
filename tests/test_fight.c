@@ -976,6 +976,51 @@ static void load_screen(void)
     game.vm.mode = 5;
 }
 
+/* The demonstration's flag changes nothing in Death Knights' rounds (its drawing has no demo_key, which
+ * is Dark Queen's: DARK-QUEEN.md, part 51f): a key waiting, the same battle, no halt. */
+static unsigned keys_read;
+
+static int escape_key(void *context)
+{
+    (void)context;
+    ++keys_read;
+    return 0x1b;
+}
+
+static bool escape_waits(cok_adventure *g, void *context)
+{
+    (void)g, (void)context;
+    return true;
+}
+
+static void test_demo_rounds(void)
+{
+    uint32_t seed[2];
+    unsigned round[2], read[2];
+    cok_keyboard keys = game.keys;
+    cok_adventure_hooks hooks = game.hooks;
+    CHECK(cok_adventure_drawing(&game) == NULL || cok_adventure_drawing(&game)->demo_key == NULL);
+    for (int demo = 0; demo < 2; ++demo) {
+        reset();
+        cok_field_set8(R->character, record('A', 0, 5, 5)->record, COK_FIELD_COMPUTER, 1);
+        cok_field_set8(R->character, record('M', 1, 7, 5)->record, COK_FIELD_COMPUTER, 1);
+        game.keys = (cok_keyboard){escape_key, NULL, NULL, NULL};
+        game.hooks.key_pending = escape_waits;
+        game.combat_stub = COK_COMBAT_PASS;
+        game.demo = demo != 0;
+        keys_read = 0;
+        CHECK(cok_combat_battle(&game) && !game.vm.halt);
+        game.demo = false;
+        seed[demo] = game.vm.seed;
+        round[demo] = game.effects.rolls.round;
+        read[demo] = keys_read;
+        CHECK(strstr(log_text, "round: 2:") != NULL);
+    }
+    CHECK(seed[0] == seed[1] && round[0] == round[1] && read[0] == read[1]);
+    game.keys = keys;
+    game.hooks = hooks;
+}
+
 int main(void)
 {
     struct stat st;
@@ -1008,6 +1053,7 @@ int main(void)
     test_cloud_kill();
     test_cloud_age();
     test_cloud_dispel();
+    test_demo_rounds();
     test_cloud_body();
     test_cloud_handlers();
     test_strength_unset();

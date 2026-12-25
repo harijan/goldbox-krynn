@@ -5712,6 +5712,16 @@ static void test_dark_queen_demo_treasure(void)
     }
     DQK_RUN(&dqk, DQK_CLEARMONSTERS);
     cok_character *a = dq_member(&dqk, 0, 1);
+    /* Two enemies, one of them down; the member dying (status 5), with experience. */
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    for (uint8_t active = 0; active < 2; ++active) {
+        cok_character *m = dq_member(&dqk, 0, active);
+        cok_field_set8(L, m->record, COK_FIELD_HOSTILE, 1);
+        m->combat = calloc(1, sizeof *m->combat);
+        CHECK(m->combat != NULL);
+    }
+    cok_field_set8(L, a->record, COK_FIELD_STATUS, 5);
+    cok_field_set32(L, a->record, COK_FIELD_EXPERIENCE, 77);
     uint8_t sword[COK_ITEM_SIZE];
     dq_item_hex(sword, dq_sword_hex);
     cok_lost_weapon *lost = calloc(1, sizeof *lost);
@@ -5740,6 +5750,11 @@ static void test_dark_queen_demo_treasure(void)
     CHECK(cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
     CHECK(!dqk.vm.flags[0] && !dqk.vm.flags[1] && !dqk.vm.flags[2] && !dqk.vm.flags[3]);
     CHECK(dqk.vm.status == COK_ECL_OK && !dqk.vm.abort && dqk.vm.mode == 6);
+    /* 11b0: the enemies are gone, the one down counted in variable 0x15; the member is selected. */
+    CHECK(dqk.party.count == 1 && dqk.party.members[0] == a && dqk.vm.character == a->record);
+    CHECK(cok_ecl_load_var(&dqk.vm, 0x15) == 1);
+    CHECK(cok_field_u8(L, a->record, COK_FIELD_STATUS) == 5);
+    CHECK(cok_field_u32(L, a->record, COK_FIELD_EXPERIENCE) == 77);
     /* No experience, no statuses, no DS:b7a7: the end state and the experience are as they were. */
     cok_dark_queen_end_state after = cok_dark_queen_end_state_of(&dqk);
     CHECK(after.b7a7 == st.b7a7 && after.out == st.out && dqk.experience == experience);

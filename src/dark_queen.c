@@ -645,10 +645,15 @@ static int read_input(cok_adventure *game, input *in)
         if (scan < 0) return scan;
         key = extended(scan);
     }
-    /* 2093:0078 in the demonstration (DS:ae59): Escape or '`' sets DS:a890, the run's halt, whichever
-     * reader takes the key (the menus', the computer's, the waits', the tests'). */
-    if (game->demo && (key == 0x1b || key == 0x60)) game->vm.halt = true;
     return in->key = key;
+}
+
+/* The demonstration's end (2093:0006 with 1, from the opcode's test 5f07:0fbe, the turn's
+ * 5045:0709 and 2093:0078's two reads 00ad and 0110): with DS:ae59 set, Escape or '`' sets
+ * DS:a890, the run's halt. The menus' reads (251e:00e7 alone) do not test it. */
+static void demo_halt(cok_adventure *game, int key)
+{
+    if (game->demo && (key == 0x1b || key == 0x60)) game->vm.halt = true;
 }
 
 /* The code a key gives as a menu's result or a computer's key (0cd7's c2f5 filter, 5bb8:1050's
@@ -3106,7 +3111,7 @@ static void demo_key(cok_adventure *game)
 {
     if (!cok_adventure_key_pending(game)) return;
     input in;
-    (void)read_input(game, &in); /* Escape or '`' halts the run there */
+    demo_halt(game, read_input(game, &in));
 }
 
 static bool opcode(cok_adventure *game)
@@ -3119,6 +3124,9 @@ static bool opcode(cok_adventure *game)
         if (vm->halt) return true;
     }
     switch (cok_ecl_meaning(vm)) {
+    case COK_ECL_DELAY: /* 5f07:0a26: 1df9:052a(600), with its draw (1df9:058a) */
+        pass(game, cok_game_rules(game)->ecl.delay_ms);
+        return true;
     case COK_ECL_PRINT: case COK_ECL_PRINTCLEAR: {
         if (vm->operand[0].type < 0x80)
             snprintf(vm->string[0], sizeof vm->string[0], "%d", (int)(int16_t)cok_ecl_value(vm, 0)); /* 6c70:1d18: signed */
@@ -4126,6 +4134,16 @@ static void new_game(cok_adventure *game)
     own(game)->loaded_game = false; /* DS:b1ed */
     game->effects.aging = false; /* 6478:0a01: DS:bce7 */
     vm->keep_vars = false;
+}
+
+/* Startup's state (64b2:0131, before the title): a new game's, but the three lamps (variables
+ * 0x1fa-0x1fc) 2 and the facing (DS:c9f2) 0. Play's first party and the first demonstration
+ * start from it, the later ones from new_game's. */
+static void startup_state(cok_adventure *game)
+{
+    new_game(game);
+    for (uint16_t a = 0x1fa; a <= 0x1fc; ++a) cok_ecl_store(&game->vm, a, 2); /* 025b-0267 */
+    game->vm.direction = 0; /* 036a */
 }
 
 /* The saved games' letters A-J there are in dir (604b:2e87: findfirst of
@@ -5854,6 +5872,7 @@ static cok_ecl_status demonstration(cok_adventure *game, bool *stopped)
 static cok_ecl_status start(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
+    startup_state(game);
     mouse_start(game);
     if (!title(game)) return vm->status;
     frame_palette_of(game, 0);
@@ -5899,8 +5918,10 @@ static cok_ecl_status start(cok_adventure *game)
         bool stopped;
         cok_ecl_status status = demonstration(game, &stopped);
         if (status != COK_ECL_OK || vm->abort) return status;
+        new_game(game); /* 5ebd:039b, a key or none */
         if (!stopped && !title(game)) return vm->status;
         frame_palette_of(game, 0);
+        cok_adventure_flush(game); /* 5ebd:040f: a key typed late is not the menu's */
         choice = main_menu(game, 0x4b0);
     }
 }
@@ -5922,15 +5943,17 @@ int queen_read_code(cok_adventure *game)
 {
     input in;
     int key = read_input(game, &in);
+    demo_halt(game, key);
     if (key < 0) return key;
     if (in.click) return 0; /* a click is read and gives no key (timed_wait's rule) */
     if (key == 0) return 0;
     int code = result_code(key);
     /* 2093:0078's loop (0x114): while a key waits, read it; the last one read is kept. In the
-     * demonstration (DS:ae59) an Escape or '`' halts the run in read_input (DS:a890, part 51f). */
+     * demonstration (DS:ae59) each read tests Escape and '`' (demo_halt). */
     while (queen_key_waiting(game)) {
         input next;
         int k = read_input(game, &next);
+        demo_halt(game, k);
         if (k < 0) break;
         code = next.click ? 0 : result_code(k);
     }

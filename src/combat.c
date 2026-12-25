@@ -1057,12 +1057,20 @@ static void log_text(cok_adventure *game, const char *kind, const char *text)
     cok_adventure_log(game, kind, text);
 }
 
-/* 1614:0479: read and drop a key if one is waiting. */
+/* 1614:0479: read and drop a key if one is waiting. Dark Queen's (2093:0136, at 59c7:1985, 1e47,
+ * 1e50 and 1e59) reads through 2093:0078, which takes every key waiting (0114) and tests the
+ * demonstration's: Escape or '`' typed while its battle is set up ends it before the first turn
+ * (round.c). */
 static void drop_key(cok_adventure *game)
 {
-    if (!cok_adventure_key_pending(game)) return;
+    const cok_drawing *D = cok_adventure_drawing(game);
+    bool every = D != NULL && D->demo_key != NULL;
     cok_keyboard keys = cok_adventure_keyboard(game);
-    keys.read(keys.context);
+    while (cok_adventure_key_pending(game)) {
+        if (every && game->demo) D->demo_key(game);
+        else if (keys.read(keys.context) < 0) return;
+        if (!every || game->input_ended || game->vm.abort) return;
+    }
 }
 
 bool cok_combat_place_all(cok_adventure *game)
