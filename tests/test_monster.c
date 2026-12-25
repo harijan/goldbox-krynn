@@ -1257,10 +1257,13 @@ static void dq_keys(const char *keys)
     dq_quiet.length = strlen(keys);
 }
 
-/* The Dark Queen screen (320 by 200 pixels) when the last key was read, for the results' lines:
- * dq_read copies dq_watch's screen at each read, as scripted does for watched. */
+/* The Dark Queen screen (320 by 200 pixels), the mode and variable 0x14 when the last key was read,
+ * for the results' lines and COMBAT's menus: dq_read copies dq_watch's at each read, as scripted does
+ * for watched. */
 static uint8_t dq_shown[320 * 200];
-static const cok_adventure *dq_watch;
+static uint8_t dq_wait_mode;
+static uint16_t dq_wait_temple;
+static cok_adventure *dq_watch;
 
 /* The picture checks' keys: \x02 lets the front end's idle work run (the small picture's next
  * frame, when the menu waiting animates it: dq_frames), \x03 records whether the menu waiting
@@ -1270,7 +1273,11 @@ static bool dq_animating;
 
 static int dq_read(void *context)
 {
-    if (dq_watch != NULL) memcpy(dq_shown, dq_watch->screen.pixels, sizeof dq_shown);
+    if (dq_watch != NULL) {
+        memcpy(dq_shown, dq_watch->screen.pixels, sizeof dq_shown);
+        dq_wait_mode = dq_watch->vm.mode;
+        dq_wait_temple = cok_ecl_load_var(&dq_watch->vm, 0x14);
+    }
     int key = scripted(context);
     while (key == 2 || key == 3) {
         if (key == 3 && dq_frames != NULL) {
@@ -1364,7 +1371,12 @@ static void test_dark_queen_no_monsters(void)
     CHECK(dqk.vm.mode == 4); /* no 3D area (0x22 0) and variable 0x24 not 1 */
     cok_ecl_set_var(&dqk.vm, COK_VAR_TEMPLE, 1);
     cok_ecl_store(&dqk.vm, 0x24, 1);
+    /* While its menu waits the mode is 1 and variable 0x14 still 1 (dqk_road.py's event, whose state
+     * is read after the run's end, does not compare them). */
+    dq_watch = &dqk;
     dq_combat(&dqk);
+    dq_watch = NULL;
+    CHECK(dq_wait_mode == 1 && dq_wait_temple == 1 && cok_ecl_var(&dqk.vm, COK_VAR_TEMPLE) == 0);
     CHECK(dqk.vm.status == COK_ECL_OK && dqk.vm.mode == 3); /* the overland */
     cok_ecl_set_var(&dqk.vm, COK_VAR_TEMPLE, 1);
     cok_ecl_store(&dqk.vm, 0x22, 1); /* a 3D area: fought (the redraw), mode 4 */
@@ -1440,8 +1452,12 @@ static void test_dark_queen_overland_mark(void)
         }
         if (i == 1) {
             dq_keys(""); /* the treasure's keys run out: an abort */
+            dq_watch = adv;
             DQK_RUN(adv, DQK_COMBAT);
-            CHECK(adv->vm.abort);
+            dq_watch = NULL;
+            /* The mode 6 while its menu waits, 3 once COMBAT has gone through its ending: what
+             * dqk_road.py's treas reads after the run. */
+            CHECK(adv->vm.abort && dq_wait_mode == 6 && adv->vm.mode == 3);
         } else {
             dq_combat_leave(adv);
             CHECK(adv->vm.status == COK_ECL_OK);

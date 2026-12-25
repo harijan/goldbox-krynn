@@ -10483,9 +10483,10 @@ static void test_overland_keys(void)
     overland_open();
     for (size_t i = 0; i < sizeof pad / sizeof pad[0]; ++i) {
         menu_game.vm.direction = 5;
+        cok_ecl_store(&menu_game.vm, 3, 5); /* cleared at the start (036f) */
         CHECK(overland_run(pad[i].keys) == pad[i].code);
         CHECK(menu_game.vm.direction == (pad[i].code & 7));
-        CHECK(cok_ecl_var(&menu_game.vm, 3) == 0);
+        CHECK(cok_ecl_load_var(&menu_game.vm, 3) == 0);
     }
     menu_game.vm.direction = 5;
     CHECK(overland_run("e") == 4 && menu_game.vm.direction == 5);
@@ -10493,6 +10494,13 @@ static void test_overland_keys(void)
     CHECK(overland_run("~\x24" "e") == 4);
     CHECK(overland_run("") == -1);
     CHECK(overland_run("\x1b") == -1);
+    /* The text window is cleared on the way out where text was shown (0726), else left. */
+    for (int shown = 0; shown < 2; ++shown) {
+        menu_game.text_shown = shown != 0;
+        menu_game.screen.pixels[150 * 320 + 100] = 0x77;
+        CHECK(overland_run("~H") == 0x88 && !menu_game.text_shown);
+        CHECK(menu_game.screen.pixels[150 * 320 + 100] == (shown ? 0x17 : 0x77));
+    }
     menu_close();
 }
 
@@ -10555,10 +10563,17 @@ static void test_overland_modes(void)
         script.at = 0;
         menu_game.vm.status = COK_ECL_OK;
         CHECK(cok_dark_queen_any_commands_for_test(&menu_game) == 0);
-        CHECK(script.at == 0 && cok_ecl_var(&menu_game.vm, 3) == 0 && menu_game.vm.status == COK_ECL_OK);
+        CHECK(script.at == 0 && cok_ecl_load_var(&menu_game.vm, 3) == 0 && menu_game.vm.status == COK_ECL_OK);
         menu_game.text_shown = true;
+        memset(menu_game.screen.pixels, 0x77, 320 * 200);
         CHECK(cok_dark_queen_any_commands_for_test(&menu_game) == 0);
         CHECK(!menu_game.text_shown && script.at == 0);
+        /* Cells 1-38 by 17-22 and no more (0726: 1a62:09a1). */
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 320; ++x) {
+                bool in = x >= 8 && x < 312 && y >= 136 && y < 184;
+                CHECK(menu_game.screen.pixels[y * 320 + x] == (in ? 0x17 : 0x77)); /* the window's grey */
+            }
     }
     menu_game.vm.mode = 3;
     script.keys = "";
@@ -10608,6 +10623,45 @@ static void test_overland_redraw(void)
     cok_dark_queen_view_for_test(&menu_game);
     CHECK(menu_game.screen.pixels[100 * 320 + 100] == 0x77 && menu_game.redraw);
     menu_game.redraw = false;
+    menu_close();
+}
+
+/* PICTURE on the overland (5f07:04a0) and DS:ae27: a big picture (0xf0) clears it once it is shown
+ * (04df), on both ways, in mode 3 with the party's mark and in another without; 255 sets it before its
+ * view (0532), so that the overland's picture comes back over a small one though it was clear. */
+static void test_overland_picture(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's PICTURE not checked");
+        return;
+    }
+    static const uint8_t modes[] = {3, 4};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
+        overland_open();
+        menu_game.vm.mode = modes[i];
+        static const uint8_t code[] = {0x0e, 0, 0xf0, 0x00}; /* PICTURE 240; EXIT */
+        memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+        memcpy(menu_game.vm.code, code, sizeof code);
+        menu_game.redraw = true;
+        CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK && !menu_game.redraw);
+        int col, row;
+        CHECK(cok_dark_queen_marked_for_test(&menu_game, &col, &row) == (modes[i] == 3));
+    }
+    overland_open();
+    static const uint8_t code[] = {0x0e, 0, 0xf0, 0x0e, 0, 131, 0x0e, 0, 0xff, 0x00};
+    memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+    memcpy(menu_game.vm.code, code, sizeof code);
+    static uint8_t big[320 * 200];
+    static const uint8_t first[] = {0x0e, 0, 0xf0, 0x00};
+    memcpy(menu_game.vm.code + 16, first, sizeof first);
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE + 16) == COK_ECL_OK);
+    memcpy(big, menu_game.screen.pixels, sizeof big);
+    /* The small picture and 255: the overland's again, but for the mark (12, 8: 104-111 by 72-79). */
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK && !menu_game.redraw);
+    for (int y = 8; y < 128; ++y)
+        for (int x = 8; x < 312; ++x)
+            if (x < 104 || x >= 112 || y < 72 || y >= 80)
+                CHECK(menu_game.screen.pixels[y * 320 + x] == big[y * 320 + x]);
     menu_close();
 }
 
@@ -10863,6 +10917,7 @@ int main(void)
     test_overland_modes();
     test_overland_unset();
     test_overland_redraw();
+    test_overland_picture();
     test_overland_program9();
     puts("dark queen tests passed");
     return 0;
