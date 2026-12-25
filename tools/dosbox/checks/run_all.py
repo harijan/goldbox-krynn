@@ -257,9 +257,9 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_create-casters": 4, "dqk_create-exits": 3,
         # part 41a (dqk-41a-sell): measured 0.4, 0.6 and 0.5 minutes
         "dqk_stock-appraise": 1, "dqk_stock-sell": 1, "dqk_stock-identify": 1,
-        # part 43a (dqk-43a-vault): measured in the scope's run, to be remeasured
-        "dqk_vault-coins": 2, "dqk_vault-signed": 1, "dqk_vault-items": 2, "dqk_vault-full": 2,
-        "dqk_vault-take": 2, "dqk_vault-save": 3, "dqk_vault-load": 1, "dqk_stock-drop": 1,
+        # part 43a (dqk-43a-vault): measured in its final run, 0.3 to 0.6 minutes each
+        "dqk_vault-coins": 1, "dqk_vault-signed": 1, "dqk_vault-items": 1, "dqk_vault-full": 1,
+        "dqk_vault-take": 1, "dqk_vault-save": 1, "dqk_vault-load": 1, "dqk_stock-drop": 1,
         "dqk_fight-aim": 5, "dqk_fight-keys": 4, "dqk_fight-cast": 2, "dqk_fight-melee-dying": 2,
         "dqk_fight-melee-long": 2, "dqk_fight-field": 1, "dqk_fight-move": 1, "dqk_fight-turn": 1,
         "dqk_fight-walk": 1, "dqk_fight-icons": 1, "dqk_fight-altq_missile": 1,

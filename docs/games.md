@@ -690,7 +690,7 @@ run, citing their handlers (`unported`). It holds:
   too: not ported. A record missing stops, storing neither image (`19a4:004b`, untraced: Q1).
   `icon_slots` is 15: LOAD MONSTER takes 8 to 13 (it stops at 0x0e, `29ac`), and 170e's
   extras take 14. COMBAT starts the battle (`5045:059d`, below) and with no monsters, the
-  branches of `5f07:081b` in their order: the vault (var 0x31, `771f:09a0`) stops, cited; the
+  branches of `5f07:081b` in their order: the vault (var 0x31, `771f:09a0`) is ported (part 43a); the
   temple (var 0x14, `7825:0af6`) runs its menu, "Heal View Repair Exit" (`dark_queen.c`'s
   `cok_dark_queen_temple`): View (`86b8:0b0c`, the sheet, then the screen as it was) and Exit
   leave (Exit draws the party's list, `5e22:023b`), Up and Down pick a member; Heal (`7825:0615`,
@@ -744,7 +744,7 @@ run, citing their handlers (`unported`). It holds:
   else a copy last in the member's items, joined with its kind (`86b8:1fda`, the count and +0x33) and
   the stats recomputed; a member with no items taking a counted item joins nothing (part 40a: the
   unset node at `771f:03b4` matches no item, so the item is only counted); the vault's
-  Take's items stops, `63ee:00db`, part 43) and Detect's cast (`849a:145b`, part 28) are cited stops); the pool is emptied (`63ee:0002`),
+  Take's items, `63ee:00db`, are ported, part 43a) and Detect's cast (`849a:145b`, part 28) are cited stops); the pool is emptied (`63ee:0002`),
   vars 0x01, 0x2f, 0x1c, 0x1e, 0x1d and 0x1f cleared, the monsters cleared (`75cc:151b`, monster.c's
   clear), and COMBAT's ending runs. TREASURE ITEMS (`6c70:2127`) adds its three header words to the pool's coins (steel, gems,
   jewelry), and then (`6c70:218f`, part 21a) each list id's item goes first in the pool: an id whose
@@ -1489,6 +1489,21 @@ touches it as a saved game is written under another letter than its own
 for 'Z') and written as the new letter's (`3600`); a load makes the
 saved game's letter the vault's (`604b:2ab4`).
 
+Part 43a (`dqk-43a-vault`, `queen_vault.c`): the vault's menu (`771f:09a0`, from `cok_treasure_vault`
+when COMBAT wants the vault), its file and Deposit. Each visit reads the letter's file (none for 'Z';
+a missing one is empty) into the pool and the count (`DS:acd4`), and Exit writes `VAULTT.DAT` with the
+pool's items and makes the letter 'T' (a visit never writes the letter's own file). The menu lists View,
+Take (with money or items in the pool), Pool, Money (a member's coins 4 to 6), Items (a member's items)
+and Exit. Deposit (`86b8:1315`) puts an item last in the pool and stops at 50 with "Vault is full!" on
+row 21 ("Scroll Bundle won't fit into Vault!" for a bundle); Take takes one from the count. View's Drop of
+coins puts them in the pool in a shop, in the treasure and in the vault (`86b8:2c32`, modes 1, 6 and 10).
+Known differences: in the vault's Items, Trade with nobody viewed since the program started lights the
+first member, where the original lights no name (decision 1: left as it is; do not type Trade before a
+View in a flow). "Vault is full!" can come early in a new game begun in a session with a fuller vault:
+the original's count stays the last vault's, and the port keeps that. A vault file that is broken, or
+cannot be written, stops the run with the error, as Save does; the original asks for the save disk in a
+loop. Not ported: a marked bundle of scrolls and a filled one in the file (not in play).
+
 The save path is the game's `SAVE` folder (`DQK.CFG`'s floppy letter 0,
 `217e:0132` with 'S'): `--saves DIR` where given, else the assets' `SAVE`,
 which the port reads but never writes (Save and Remove then log that
@@ -1563,12 +1578,12 @@ sets to the member viewed, `86b8:0b1d`) and "Overloaded" `86b8:2fbf`; Drop asks
 "Lose it?" under "Your <item>will be gone forever"; Halve `86b8:1d13`;
 Join `86b8:1fda`; all but a bundle of scrolls, whose contents the port
 holds none of (a scroll's own contents are read: Use is ported, part 50a), and
-in the vault or a shop, Deposit, Sell and Id, which stop cited; the power an item puts on or takes off when it is readied is ported, part 50b), the coins' Trade (`86b8:286a`, the
+the shop's Sell and Id (part 41a) and the vault's Deposit (part 43a) are ported; the power an item puts on or takes off when it is readied is ported, part 50b), the coins' Trade (`86b8:286a`, the
 picker's "trade to?", "select type of coin " over the coins' box, a number
 typed on the bar `86b8:2586`, "Overloaded" `86b8:27ac`) and Drop
 (`86b8:2c32`), and the stats' recompute it starts with (`177e:0be2`). Spells
 (`86b8:0d24`, part 46a: the list in mode 0, then the sheet again; checked by `dqk_magic.py`'s `view`)
-is ported; Deposit (the vault's), Lay and Cure (`86b8:3200`, `3319`: they heal and cure by effects,
+is ported; Lay and Cure (`86b8:3200`, `3319`: they heal and cure by effects,
 step 4) are not ported yet. Begin Adventuring
 returns to main, the mode the last (4 for none), its screen
 (`7368:07af`-`0804`): a game not loaded with small picture 9 not shown
