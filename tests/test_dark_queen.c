@@ -615,8 +615,10 @@ static void test_round_end(void)
     CHECK(cok_character_add_effect(c, 0xb0, 0, 0x10, false) != NULL);
     CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
     CHECK(cok_character_find_effect(c, 0xb0) == NULL);
-    /* 0xd0 likewise; both together are both gone, 0xb1 (neither) is kept. */
+    /* 0xd0 likewise, alone; both together are both gone, 0xb1 (neither) is kept. */
     CHECK(cok_character_add_effect(c, 0xd0, 0, 0x10, false) != NULL);
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c, 0xd0) == NULL);
     CHECK(cok_character_add_effect(c, 0xb1, 0, 0x10, false) != NULL);
     CHECK(cok_character_add_effect(c, 0xb0, 0, 0x10, false) != NULL);
     CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
