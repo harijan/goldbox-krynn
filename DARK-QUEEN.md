@@ -554,9 +554,9 @@ of the original.
 - **It is in play**: block 38's Imperial Bank of Kristophan (`a29d`: variable 0x31, then COMBAT).
 - **Every visit writes `VAULTT.DAT`** and makes the vault's letter 'T'; a Save turns it into the
   saved game's. A visit never writes the letter's own file (measured).
-- **The golden gate** (`GOLDEN_DKK=1 sh tools/golden/go.sh 80f4f66`): no krynn or tool output differs
-  except the timing and unseeded runs the tool lists, and the runs only the working tree has (its
-  leftover saves folders, `build/sanitize_dqk_saves` and the root `SAVE`, which the base tree lacks).
+- **The golden gate** (`GOLDEN_DKK=1 sh tools/golden/go.sh 80f4f66`, at `10fdbd3`; no source changed
+  after it): all 506 `eclplay` runs and 81 tool runs identical; of 61 `krynn` runs 12 unseeded or
+  real-time ones differ, and one in its count of dropped sound samples only (the machine's speed).
   The shared code it touches is `cok_treasure_vault` (`treasure.c`), which COMBAT calls, handing
   Dark Queen's over; no other shared code changes.
 - **Found on the way** (43a puts it right): coins dropped in a shop or the treasure go into the
