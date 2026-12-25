@@ -1457,20 +1457,23 @@ static bool big_picture(cok_adventure *game, unsigned n);
 
 /* The view again (5e22:0000): on the overland (variables 0x22 0 and 0x24
  * 1) its map, variable 0x3e's big picture, whole (without the party's
- * place: the callers that want it draw it); else, in mode 4 or in mode 3
- * with variable 0x24 not 1 (the mode test at 5e22:0032-0049), the 3D view
- * in its box, the rest of the screen as it is; in any other mode nothing.
- * The square's byte is the saved one (DS:c9f4), not recomputed here. Nothing while DS:b7a7 is
- * set (5e22:0000-0005: a lost party, a load asked), DS:ae27 (game->redraw) kept. */
+ * place: the callers that want it draw it), where DS:ae27 (game->redraw)
+ * is set; else, in mode 4 or in mode 3 with variable 0x24 not 1 (the mode
+ * test at 5e22:0032-0049), the 3D view in its box, the rest of the screen
+ * as it is; in any other mode nothing, and DS:ae27 is kept. The square's
+ * byte is the saved one (DS:c9f4), not recomputed here. Nothing while DS:b7a7
+ * is set (5e22:0000-0005: a lost party, a load asked), DS:ae27 kept. */
 static void view(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
     if (game->party_killed || own(game)->b7a7) return;
-    if (cok_ecl_load_var(vm, 0x22) == 0 && cok_ecl_load_var(vm, 0x24) == 1) {
+    if (cok_ecl_load_var(vm, 0x22) == 0 && cok_ecl_load_var(vm, 0x24) == 1 && game->redraw) {
         if (!big_picture(game, cok_ecl_load_var(vm, 0x3e)))
             cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
     } else if (vm->mode == 4 || (vm->mode == 3 && cok_ecl_load_var(vm, 0x24) != 1)) {
         draw_view(game);
+    } else {
+        return;
     }
     game->redraw = false;
 }
@@ -1670,6 +1673,7 @@ static void picture(cok_adventure *game)
         if ((vm->last_mode != 4 || vm->mode == 4) &&
             (game->picture_shown || game->sprite_shown)) {
             game->picture_shown = game->sprite_shown = false;
+            game->redraw = true; /* 5f07:0532 */
             view(game);
         }
         game->sprite_loaded = game->closeup_shown = false; /* DS:c6f6 */
@@ -1686,6 +1690,7 @@ static void picture(cok_adventure *game)
         else
             q->big_no_party = true; /* DS:b256 */
         game->picture_shown = true;
+        game->redraw = false; /* 5f07:04df */
         return;
     }
     small_picture(game, n);
@@ -2860,6 +2865,7 @@ static cok_ecl_status encamp(cok_adventure *game)
             if (status != COK_ECL_OK || vm->abort) return status;
         }
     }
+    game->redraw = true; /* 5f07:0b85 */
     view(game);
     if (vm->abort) return vm->status;
     /* 5f07:0b8f: the party's mark where variable 0x22 is 0 or 0x24 is 1; then 0ba6 clears
@@ -2870,7 +2876,8 @@ static cok_ecl_status encamp(cok_adventure *game)
 }
 
 /* PROGRAM 9 (5f07:0c6d): Encamp, with the ECL position (DS:b7f9) kept across it;
- * then, where variable 0x24 is 1 (the overland), 5f07:01ae, not ported. */
+ * then, where variable 0x24 is 1 (the overland), 5f07:01ae: the script's run ends
+ * there, its picture flags cleared (what follows PROGRAM 9 in the block is not run). */
 static void program_encamp(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
@@ -2878,8 +2885,11 @@ static void program_encamp(cok_adventure *game)
     cok_ecl_status status = encamp(game);
     vm->ip = at;
     if (status != COK_ECL_OK || vm->abort) return;
-    if (cok_ecl_load_var(vm, 0x24) == 1)
-        cok_adventure_not_yet(game, "PROGRAM 9 on the overland", "dqk 5f07:01ae");
+    if (cok_ecl_load_var(vm, 0x24) == 1) {
+        cok_ecl_exit(vm);
+        game->picture_shown = false;
+        game->sprite_loaded = game->closeup_shown = false;
+    }
 }
 
 /* PROGRAM n (5f07:0baf): Move mode (DS:af3d) is kept and off meanwhile, the
@@ -5314,6 +5324,20 @@ bool cok_dark_queen_command_cast_for_test(cok_adventure *game)
     return command_cast(game);
 }
 
+void cok_dark_queen_view_for_test(cok_adventure *game)
+{
+    view(game);
+}
+
+/* The party's mark on the overland as the port keeps it (queen's marked, mark_x, mark_y). */
+bool cok_dark_queen_marked_for_test(cok_adventure *game, int *col, int *row)
+{
+    queen *q = own(game);
+    *col = q->mark_x;
+    *row = q->mark_y;
+    return q->marked;
+}
+
 /* The adventure's commands in 3D (6fea:0365, mode 4): variable 3 0, then
  * the bar's "Area Cast View Encamp Search Look Inv" (DS:5088 but Move,
  * 1bdb:0005; 1aef: the extended keys' filter) until one ends it: Right,
@@ -5399,6 +5423,80 @@ static int commands(cok_adventure *game)
     return result;
 }
 
+/* The overland's commands (6fea:0605): the mode 3 menu of Encamp and the eight
+ * directions, the bar's button and nine areas over the picture (the mouse on): a key or a
+ * click gives its code, 0x81-0x88 (the facing, code & 7, into vm->direction) or 4 for
+ * Encamp, and the menu waits on for anything else (Escape, Alt keys, the centre's 0x20).
+ * Variable 0x24 0 is 6fea:0613, not ported (an unset byte: no shipped script gets there). */
+static int overland_commands(cok_adventure *game)
+{
+    cok_ecl *vm = &game->vm;
+    cok_ecl_store(vm, 3, 0);
+    mouse_start(game);
+    static const char *const items[] = {"Encamp"};
+    static const uint8_t cursors[] = {9, 11, 5, 7, 10, 4, 6, 8, 3};
+    static const int codes[] = {0x86, 0x88, 0x82, 0x84, 0x87, 0x81, 0x83, 0x85, 0x20};
+    int result = -1;
+    if (cok_ecl_load_var(vm, 0x24) == 0) {
+        cok_adventure_not_yet(game, "mode 3 with variable 0x24 0", "dqk 6fea:0613");
+        return -1;
+    }
+    for (bool done = false; !done;) {
+        int x = 8 * cok_ecl_load_var(vm, 0x25), y = 8 * cok_ecl_load_var(vm, 0x26);
+        const rect a[] = {{y + 4, -2, y + 16, x + 4}, {-2, x + 4, y + 4, x + 16},
+                          {y + 4, x + 16, y + 16, x + 16 + 2 * (255 - x / 2)},
+                          {y + 16, x + 4, y + 16 + 2 * (255 - y / 2), x + 16},
+                          {-2, -2, y + 4, x + 4}, {-2, x + 16, y + 4, 600},
+                          {y + 16, x + 16, 600, 600}, {y + 16, -2, 600, x + 4},
+                          {y + 4, x + 4, y + 16, x + 16}};
+        cok_adventure_log(game, "menu", "Encamp");
+        int choice = bar_menu_areas(game, "", items, 1, true, false, 0, 0, a, cursors,
+                                    game->mouse.on ? 9 : 0, -1, false, 0);
+        if (choice < 0) return -1;
+        if (choice >= AREA_MENU) choice = codes[choice - AREA_MENU];
+        if (choice == 0) {
+            log_choice(game, 4);
+            result = 4;
+            done = true;
+        } else if (choice >= 0x81 && choice <= 0x88) {
+            vm->direction = (uint8_t)(choice & 7);
+            /* The new facing, logged in 3D's turn format with the party's cell (variables 0x25, 0x26). */
+            char line[24];
+            snprintf(line, sizeof line, "%d,%d facing %u", x / 8, y / 8, vm->direction);
+            cok_adventure_log(game, "turn", line);
+            result = choice;
+            done = true;
+        }
+    }
+    if (game->text_shown) {
+        clear_cells(game, 1, 0x11, 0x26, 0x16);
+        game->text_shown = false;
+    }
+    return result;
+}
+
+/* The command of the adventure's loop (6fea:0365): mode 3 the overland's (overland_commands),
+ * mode 4 the 3D's (commands); any other mode returns at once, with no menu and no key: the
+ * variable 3 0 and the text window cleared where text was shown (0726). */
+static int any_commands(cok_adventure *game)
+{
+    cok_ecl *vm = &game->vm;
+    if (vm->mode == 3) return overland_commands(game);
+    if (vm->mode == 4) return commands(game);
+    cok_ecl_store(vm, 3, 0);
+    if (game->text_shown) {
+        clear_cells(game, 1, 0x11, 0x26, 0x16);
+        game->text_shown = false;
+    }
+    return 0;
+}
+
+/* The command of the adventure's loop (any_commands), for the tests. */
+int cok_dark_queen_any_commands_for_test(cok_adventure *game)
+{
+    return any_commands(game);
+}
+
 /* The adventure's run is left while DS:b7a7 is set (5f07:126c, 12ab, 12bc, 12da, 131d,
  * 132e): a load asked from the camp (DS:acc4 with it) or the party emptied. */
 static bool ended(cok_adventure *game)
@@ -5464,11 +5562,7 @@ static cok_ecl_status adventure(cok_adventure *game, uint8_t block, bool begun)
     /* DS:b7a7 ends the run and the commands: nothing after it runs here (5f07:126c skips
      * the next command). */
     while (status == COK_ECL_OK && !vm->abort && !ended(game)) {
-        if (vm->mode != 4) {
-            cok_adventure_not_yet(game, "the adventure's commands outside 3D", "dqk 6fea:0605");
-            return vm->status;
-        }
-        int key = commands(game);
+        int key = any_commands(game);
         if (key < 0) return vm->status;
         while (status == COK_ECL_OK && !vm->abort && !ended(game) &&
                (cok_ecl_load_var(vm, 0x19) > 1 || key == 4)) {
@@ -5478,6 +5572,7 @@ static cok_ecl_status adventure(cok_adventure *game, uint8_t block, bool begun)
             } else {
                 uint16_t searching = cok_ecl_load_var(vm, 0x19) & 1;
                 cok_ecl_store(vm, 0x19, 1);
+                game->redraw = true; /* 5f07:1243 */
                 cok_adventure_view(game);
                 status = cok_ecl_run(vm, vm->vectors[1]);
                 if (status == COK_ECL_OK && !vm->abort && vm->reload)
@@ -5485,7 +5580,7 @@ static cok_ecl_status adventure(cok_adventure *game, uint8_t block, bool begun)
                 cok_ecl_store(vm, 0x19, searching);
             }
             if (status != COK_ECL_OK || vm->abort || ended(game)) break;
-            key = commands(game);
+            key = any_commands(game);
             if (key < 0) return vm->status;
         }
         if (status != COK_ECL_OK || vm->abort || ended(game)) break;
@@ -5499,6 +5594,7 @@ static cok_ecl_status adventure(cok_adventure *game, uint8_t block, bool begun)
         cok_ecl_store(vm, 0x18, (uint16_t)(uint8_t)vm->map_y);
         if (!step(game)) return vm->status;
         cok_adventure_view(game);
+        game->picture_shown = false; /* 5f07:1304 */
         status = cok_ecl_run(vm, vm->vectors[1]);
         if (status == COK_ECL_OK && !vm->abort && vm->reload) status = cok_adventure_reenter(game);
     }
@@ -6262,6 +6358,18 @@ static bool stone_to_flesh(cok_adventure *game, cok_character *who)
     cok_field_set8(L, c, COK_FIELD_ACTIVE, 1);
     cok_field_set8(L, c, COK_FIELD_HIT_POINTS, 1);
     return true;
+}
+
+/* The screen after a fight on the overland (combat's redraw, 177e:1ad1: screen_as_it_was). */
+bool cok_dark_queen_redraw(cok_adventure *game)
+{
+    return screen_as_it_was(game);
+}
+
+/* The party's mark after a fight on the overland (5f07:0974-0982, 7065:0011: marker). */
+void cok_dark_queen_mark(cok_adventure *game)
+{
+    marker(game);
 }
 
 /* Whether a load is asked (DS:b7a7): the overland's mark after a fight is not made then

@@ -10428,6 +10428,246 @@ static void test_vault_drop_modes(void)
     }
 }
 
+/* ---- Part 52a: the overland (6fea:0605): its menu (any_commands, overland_commands), the view
+ * again (5e22:0000), PROGRAM 9 on the overland (5f07:01ae). The game is CINDER's menu game
+ * (menu_open) in mode 3 with variables 0x22 0, 0x24 1 and the party at 12, 8. ---- */
+
+/* The overland's state: mode 3, variables 0x22 0 and 0x24 1, the party at 12, 8, the mouse off. */
+static void overland_open(void)
+{
+    menu_open();
+    menu_game.vm.mode = 3;
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    cok_ecl_store(&menu_game.vm, 0x24, 1);
+    cok_ecl_store(&menu_game.vm, 0x25, 12);
+    cok_ecl_store(&menu_game.vm, 0x26, 8);
+    cok_ecl_store(&menu_game.vm, 0x3e, 0xf0);
+    menu_game.mouse.on = false;
+    menu_game.text_shown = false;
+    menu_game.redraw = false;
+}
+
+/* The adventure's command with keys (any_commands, mode 3): the command's code, -1 where the keys run out. */
+static int overland_run(const char *keys)
+{
+    script.keys = keys;
+    script.at = 0;
+    script.menus = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    int key = cok_dark_queen_any_commands_for_test(&menu_game);
+    script.keys = "";
+    return key;
+}
+
+/* One click at x, y (the pointer read with the '\x01' key), then the keys. */
+static int overland_click(int x, int y, const char *keys)
+{
+    click_x = (int16_t)x;
+    click_y = (int16_t)y;
+    return overland_run(keys);
+}
+
+/* The eight pad keys give their codes 0x81-0x88 (the facing code & 7 into the direction) and e gives
+ * 4; Escape and Alt+J stay in the menu, and the next key, e, ends it; no key left: -1. */
+static void test_overland_keys(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's keys not checked");
+        return;
+    }
+    static const struct { const char *keys; int code; } pad[] = {
+        {"~H", 0x88}, {"~I", 0x81}, {"~M", 0x82}, {"~Q", 0x83},
+        {"~P", 0x84}, {"~O", 0x85}, {"~K", 0x86}, {"~G", 0x87},
+    };
+    overland_open();
+    for (size_t i = 0; i < sizeof pad / sizeof pad[0]; ++i) {
+        menu_game.vm.direction = 5;
+        CHECK(overland_run(pad[i].keys) == pad[i].code);
+        CHECK(menu_game.vm.direction == (pad[i].code & 7));
+        CHECK(cok_ecl_var(&menu_game.vm, 3) == 0);
+    }
+    menu_game.vm.direction = 5;
+    CHECK(overland_run("e") == 4 && menu_game.vm.direction == 5);
+    CHECK(overland_run("\x1b" "e") == 4);
+    CHECK(overland_run("~\x24" "e") == 4);
+    CHECK(overland_run("") == -1);
+    CHECK(overland_run("\x1b") == -1);
+    menu_close();
+}
+
+/* The nine areas with the mouse on (the table of dark_queen.c's overland_commands): one click in each
+ * gives its code; the pixels on each side of x+4 (100), x+16 (112), y+4 (68) and y+16 (80): left and
+ * top belong to the area, right and bottom do not. The centre (0x20) waits on, so e gives 4 there. The
+ * bar's Encamp gives 4 (its button, 4-60 by 186-198, before the areas); with the mouse off nothing. */
+static void test_overland_areas(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's mouse areas not checked");
+        return;
+    }
+    static const struct { int16_t x, y; int code; } at[] = {
+        {50, 74, 0x86}, {106, 30, 0x88}, {200, 74, 0x82}, {106, 150, 0x84}, {50, 30, 0x87},
+        {250, 20, 0x81}, {250, 150, 0x83}, {20, 150, 0x85},
+        {99, 67, 0x87}, {100, 67, 0x88}, {111, 67, 0x88}, {112, 67, 0x81},
+        {99, 74, 0x86}, {99, 79, 0x86}, {99, 80, 0x85}, {100, 80, 0x84}, {111, 80, 0x84},
+        {112, 80, 0x83}, {112, 79, 0x82},
+        {3, 190, 0x85}, {30, 185, 0x85},
+    };
+    overland_open();
+    menu_game.mouse.on = true;
+    for (size_t i = 0; i < sizeof at / sizeof at[0]; ++i)
+        CHECK(overland_click(at[i].x, at[i].y, "\x01") == at[i].code);
+    /* The centre (100-111, 68-79): the menu waits on (shown again: two menu lines), so e gives 4 there. */
+    CHECK(overland_click(100, 74, "\x01" "e") == 4 && script.menus == 2);
+    CHECK(overland_click(111, 74, "\x01" "e") == 4 && script.menus == 2);
+    CHECK(overland_click(106, 68, "\x01" "e") == 4 && script.menus == 2);
+    CHECK(overland_click(106, 79, "\x01" "e") == 4 && script.menus == 2);
+    CHECK(overland_click(106, 74, "\x01") == -1 && script.menus == 2);
+    CHECK(overland_click(112, 74, "\x01") == 0x82 && script.menus == 1);
+    /* The bar's Encamp: its button at 4-60, 186-198 (the centre of the button, and its edges). */
+    CHECK(overland_click(30, 190, "\x01") == 4);
+    CHECK(overland_click(4, 186, "\x01") == 4);
+    CHECK(overland_click(59, 197, "\x01") == 4);
+    CHECK(overland_click(60, 190, "\x01") == 0x85);
+    /* The mouse off: no area answers, and the clicks give nothing. */
+    menu_game.mouse.on = false;
+    CHECK(overland_click(106, 30, "\x01") == -1);
+    CHECK(overland_click(50, 74, "\x01") == -1);
+    CHECK(overland_click(30, 190, "\x01") == 4);
+    menu_close();
+}
+
+/* Mode 0 and mode 2: any_commands returns 0, reads no key, and variable 3 is 0; with text shown
+ * the window is cleared (its flag). */
+static void test_overland_modes(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's other modes not checked");
+        return;
+    }
+    overland_open();
+    static const uint8_t modes[] = {0, 2};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
+        menu_game.vm.mode = modes[i];
+        cok_ecl_store(&menu_game.vm, 3, 5);
+        script.keys = "e";
+        script.at = 0;
+        menu_game.vm.status = COK_ECL_OK;
+        CHECK(cok_dark_queen_any_commands_for_test(&menu_game) == 0);
+        CHECK(script.at == 0 && cok_ecl_var(&menu_game.vm, 3) == 0 && menu_game.vm.status == COK_ECL_OK);
+        menu_game.text_shown = true;
+        CHECK(cok_dark_queen_any_commands_for_test(&menu_game) == 0);
+        CHECK(!menu_game.text_shown && script.at == 0);
+    }
+    menu_game.vm.mode = 3;
+    script.keys = "";
+    menu_close();
+}
+
+/* Mode 3 with variable 0x24 0 (6fea:0613): the cited stop, no menu. */
+static void test_overland_unset(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's unset variable not checked");
+        return;
+    }
+    overland_open();
+    cok_ecl_store(&menu_game.vm, 0x24, 0);
+    CHECK(overland_run("e") == -1 && menu_game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(cok_adventure_why(&menu_game, menu_game.vm.status), "dqk 6fea:0613") != NULL);
+    CHECK(script.at == 0);
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    menu_close();
+}
+
+/* The view again (5e22:0000): with DS:ae27 (redraw) false on the overland the big picture is not drawn
+ * (the pixel put under it stays); with it true the picture is drawn and redraw is false after. Mode 1
+ * with variable 0x24 0 draws nothing and keeps redraw true. */
+static void test_overland_redraw(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's view not checked");
+        return;
+    }
+    overland_open();
+    menu_game.screen.pixels[100 * 320 + 100] = 0x77;
+    menu_game.redraw = false;
+    cok_dark_queen_view_for_test(&menu_game);
+    CHECK(menu_game.screen.pixels[100 * 320 + 100] == 0x77 && !menu_game.redraw);
+    menu_game.redraw = true;
+    cok_dark_queen_view_for_test(&menu_game);
+    CHECK(menu_game.vm.status == COK_ECL_OK && !menu_game.redraw);
+    CHECK(menu_game.screen.pixels[100 * 320 + 100] != 0x77);
+    /* Mode 1 with variable 0x24 0: nothing drawn, redraw kept. */
+    menu_game.vm.mode = 1;
+    cok_ecl_store(&menu_game.vm, 0x24, 0);
+    memset(menu_game.screen.pixels, 0x77, 320 * 200);
+    menu_game.redraw = true;
+    cok_dark_queen_view_for_test(&menu_game);
+    CHECK(menu_game.screen.pixels[100 * 320 + 100] == 0x77 && menu_game.redraw);
+    menu_game.redraw = false;
+    menu_close();
+}
+
+/* The instruction addresses a run passes (its trace hook; the last run's list). */
+static uint16_t passed[16];
+static size_t passed_count;
+
+static void record_passed(cok_ecl *vm, void *context)
+{
+    (void)context;
+    if (passed_count < sizeof passed / sizeof passed[0]) passed[passed_count++] = vm->ip;
+}
+
+/* PROGRAM 9 on the overland (5f07:01ae): Encamp, then the script's run ends there (what follows
+ * PROGRAM 9 is not run: the SAVE at +3 is not passed), status OK, the picture flags false. With
+ * variable 0x24 0 the script passes the SAVE on and ends at its EXIT. (A variable set before an EXIT
+ * is read back from the EXIT's reset of the locals, so the passes are what the test reads.) */
+static void test_overland_program9(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; PROGRAM 9 on the overland not checked");
+        return;
+    }
+    rest_open();
+    menu_game.vm.mode = 3;
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    cok_ecl_store(&menu_game.vm, 0x3e, 0xf0);
+    /* PROGRAM 9; SAVE 5 to var 0x30 (type 1 and its address, two bytes); EXIT; at +10 the camp
+     * vector: a bare EXIT. */
+    static const uint8_t code[] = {0x38, 0, 9, 0x09, 0, 5, 1, 0x30, 0, 0x00, 0x00};
+    memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+    memcpy(menu_game.vm.code, code, sizeof code);
+    menu_game.vm.vectors[2] = COK_ECL_BASE + 10;
+    cok_ecl_store(&menu_game.vm, 0x24, 1);
+    menu_game.picture_shown = true;
+    menu_game.sprite_loaded = true;
+    menu_game.closeup_shown = true;
+    script.keys = "\x1b";
+    script.at = 0;
+    passed_count = 0;
+    menu_game.vm.hooks.trace = record_passed;
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK);
+    menu_game.vm.hooks.trace = NULL;
+    /* PROGRAM 9, then the camp vector's EXIT (+10); the run ends there: no SAVE (+3) passed. */
+    CHECK(passed_count == 2 && passed[0] == COK_ECL_BASE && passed[1] == COK_ECL_BASE + 10);
+    CHECK(!menu_game.picture_shown && !menu_game.sprite_loaded && !menu_game.closeup_shown);
+    /* With variable 0x24 0 the script runs on: the SAVE is passed, and the run ends at its EXIT. */
+    menu_game.vm.mode = 3;
+    cok_ecl_store(&menu_game.vm, 0x24, 0);
+    script.keys = "\x1b";
+    script.at = 0;
+    passed_count = 0;
+    menu_game.vm.hooks.trace = record_passed;
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK);
+    menu_game.vm.hooks.trace = NULL;
+    CHECK(passed_count == 4 && passed[2] == COK_ECL_BASE + 3 && passed[3] == COK_ECL_BASE + 9);
+    script.keys = "";
+    menu_close();
+}
+
 int main(void)
 {
     test_wilderness();
@@ -10618,6 +10858,12 @@ int main(void)
     test_fix_healed_no_sight();
     test_fix_second_green_fire();
     test_fix_encamp_key();
+    test_overland_keys();
+    test_overland_areas();
+    test_overland_modes();
+    test_overland_unset();
+    test_overland_redraw();
+    test_overland_program9();
     puts("dark queen tests passed");
     return 0;
 }

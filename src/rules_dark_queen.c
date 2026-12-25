@@ -719,7 +719,6 @@ const cok_rules cok_rules_dark_queen = {
             .no_monsters_treasure = COK_NO_MONSTERS_TREASURE_DARK_QUEEN,
             /* The mode after COMBAT (5f07:0917) and the overland's mark (5f07:0964). */
             .overland_var = 0x24,
-            .overland_mark_unported = "dqk 7065:0011 (the party's place on the overland)",
             .load_asked = COK_LOAD_ASKED_DARK_QUEEN,
             .temple_var_after = true, /* 5f07:0861-0871 clears var 0x14 after the temple's call */
             /* The open ground (59c7:0e3b: floor, river, trees, scatter, the

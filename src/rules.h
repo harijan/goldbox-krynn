@@ -1373,12 +1373,13 @@ typedef struct {
     const char *battle_unported;
     /* Where the mode after COMBAT is 3 only on the overland: with no 3D area (var COK_VAR_3D 0)
      * and this address 1 (dqk 5f07:0917-0949 read 0x24; the mode is 4 otherwise), or 0 where it
-     * is 3 with no 3D area (Champions', Death Knights'). The overland's mark after a fight (dqk
-     * 5f07:0964-0982, 7065:0011) is not ported: its text, or NULL. */
+     * is 3 with no 3D area (Champions', Death Knights'). Where it is not 0 the screen after a
+     * fight is redrawn and the overland's mark made by dark_queen.c (cok_dark_queen_redraw,
+     * cok_dark_queen_mark: dqk 177e:1ad1, 5f07:0974-0982, 7065:0011). */
     uint8_t overland_var;
-    const char *overland_mark_unported;
     /* Whether a load is asked (Dark Queen's DS:b7a7, 5f07:0974): the mark is not made while it is
-     * set (adventure.c's cok_adventure_load_asked); the mark is also not made after an abort. */
+     * set (adventure.c's cok_adventure_load_asked, which asks cok_dark_queen_load_asked); the mark
+     * is also not made after an abort. */
     cok_load_asked load_asked;
     /* Whether the temple's variable COK_VAR_TEMPLE is cleared after the temple runs (dqk
      * 5f07:0861-0871: it reads 1 meanwhile); Champions' and Death Knights' clear it first. */

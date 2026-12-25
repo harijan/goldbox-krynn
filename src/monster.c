@@ -1225,14 +1225,13 @@ static void combat(cok_adventure *game)
     game->sprite_loaded = game->closeup_shown = false;
     game->picture_shown = false;
     if (fought) {
-        cok_adventure_redraw(game);
+        if (R->overland_var != 0) cok_dark_queen_redraw(game);
+        else cok_adventure_redraw(game);
         if (R->overland_var != 0) {
             /* Dark Queen's mark on the overland (5f07:0974-0982) comes after a fought
-             * end (vault, treasure) that did not abort and with no load asked (DS:b7a7):
-             * cited, not ported. */
+             * end (vault, treasure) that did not abort and with no load asked (DS:b7a7). */
             bool asked = R->load_asked != COK_LOAD_ASKED_NONE && cok_adventure_load_asked(game);
-            if (overland && !vm->abort && !asked)
-                cok_adventure_not_yet(game, "the mark on the overland", R->overland_mark_unported);
+            if (overland && !vm->abort && !asked) cok_dark_queen_mark(game);
         } else if (!area && !vm->abort && !cok_ecl_flag(vm, COK_VAR_OFF_MAP)) {
             cok_adventure_mark(game);
         }

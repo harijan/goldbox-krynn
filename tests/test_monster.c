@@ -1376,10 +1376,15 @@ static void test_dark_queen_no_monsters(void)
     /* The treasure: nothing wanted. 75cc:135c's start gives back the weapons lost in combat
      * (1297, none here), clears the surprise byte (var 0x2e), then 0593 runs over the party
      * (none here) and stops at its rest, cited. */
+    /* On the overland (variable 0x24 1) the lost party asks a load (b7a7): the mark is not made. */
+    cok_ecl_store(&dqk.vm, 0x24, 1);
     cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
     dq_combat(&dqk);
     CHECK(dqk.vm.status == COK_ECL_OK && cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
     CHECK(cok_dark_queen_end_state_of(&dqk).b7a7); /* no party: lost, the continue prompt answered */
+    int mark_col = 0, mark_row = 0;
+    CHECK(!cok_dark_queen_marked_for_test(&dqk, &mark_col, &mark_row));
+    cok_ecl_store(&dqk.vm, 0x24, 0);
     /* A weapon whose owner is no record of the party is undefined (1297's record that is gone):
      * the list stays and var 0x2e is not cleared. */
     dqk.lost_weapons = calloc(1, sizeof *dqk.lost_weapons);
@@ -1403,6 +1408,55 @@ static cok_character *dq_member(cok_adventure *adv, uint8_t status, uint8_t acti
     cok_field_set8(L, m->record, COK_FIELD_STATUS, status);
     cok_field_set8(L, m->record, COK_FIELD_ACTIVE, active);
     return m;
+}
+
+/* The overland's mark after a fought end (dqk 5f07:0974-0982, 7065:0011; combat's tail): the treasure's end
+ * with a party leaves the party's mark at column 8 * (var 0x25 + 1), row 8 * (var 0x26 + 1) on the overland. None
+ * after an abort (the keys run out), none with a load asked (the lost party), none in a 3D area. */
+static void test_dark_queen_overland_mark(void)
+{
+    static cok_adventure fought, aborted, lost, area;
+    if (!dq_open(&fought)) {
+        puts("monster: DQKAssets not found; Dark Queen's overland mark not run");
+        return;
+    }
+    cok_adventure *all[] = {&fought, &aborted, &lost, &area};
+    int col = -1, row = -1;
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i) {
+        cok_adventure *adv = all[i];
+        if (i > 0) CHECK(dq_open(adv));
+        DQK_RUN(adv, DQK_CLEARMONSTERS);
+        cok_ecl_store(&adv->vm, 0x25, 12);
+        cok_ecl_store(&adv->vm, 0x26, 8);
+        cok_ecl_store(&adv->vm, 0x20, 0);
+        cok_ecl_store(&adv->vm, 0x22, i == 3 ? 1 : 0);
+        cok_ecl_store(&adv->vm, 0x24, 1);
+        cok_ecl_store(&adv->vm, 0x3e, 0xf0);
+        DQK_RUN(adv, 0x0e, 0, 0xf0); /* PICTURE 0xf0: the overland's big picture (its libraries) */
+        if (i != 2) {
+            dq_member(adv, 0, 1);
+            dq_member(adv, 0, 1);
+            cok_ecl_store(&adv->vm, 0x20, 2);
+        }
+        if (i == 1) {
+            dq_keys(""); /* the treasure's keys run out: an abort */
+            DQK_RUN(adv, DQK_COMBAT);
+            CHECK(adv->vm.abort);
+        } else {
+            dq_combat_leave(adv);
+            CHECK(adv->vm.status == COK_ECL_OK);
+        }
+        bool marked = cok_dark_queen_marked_for_test(adv, &col, &row);
+        if (i == 0) {
+            CHECK(adv->vm.mode == 3 && marked && col == 104 && row == 72);
+        } else {
+            CHECK(!marked);
+        }
+        if (i == 2) CHECK(cok_dark_queen_end_state_of(adv).b7a7);
+        if (i == 3) CHECK(adv->vm.mode == 4);
+        adv->vm.abort = false;
+        adv->vm.status = COK_ECL_OK;
+    }
 }
 
 /* 75cc:01fb and 0427 (part 19b), with nothing past the party: the share is the pool's coins
@@ -4716,6 +4770,7 @@ int main(void)
     test_dark_queen_monsters();
     test_dark_queen_appends();
     test_dark_queen_no_monsters();
+    test_dark_queen_overland_mark();
     test_dark_queen_after_combat();
     test_dark_queen_enemies();
     test_dark_queen_results();
