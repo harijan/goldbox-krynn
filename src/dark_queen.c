@@ -6507,11 +6507,6 @@ bool cok_dark_queen_again_for_test(const cok_adventure *game)
     return ((const queen *)game->own)->again;
 }
 
-void cok_dark_queen_loaded_for_test(cok_adventure *game, bool loaded)
-{
-    own(game)->loaded_game = loaded;
-}
-
 bool cok_dark_queen_load_asked(cok_adventure *game)
 {
     return own(game)->b7a7;
