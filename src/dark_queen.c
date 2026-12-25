@@ -4688,11 +4688,13 @@ static bool add_character(cok_adventure *game)
                                                      sizeof game->error);
             }
             /* 604b:2021: the stats (0be2) were run as it was read; the
-             * levels (8bcc:07f1) follow. */
-            if (ok &&
-                !cok_character_levels(c, rules, &game->item_types, game->error,
-                                      sizeof game->error))
-                ok = false;
+             * levels (8bcc:07f1) follow, putting by a readied item the class
+             * may not use (queen_levels). It fails the run itself, so the
+             * failure is not given again. */
+            if (ok && !queen_levels(game, c)) {
+                free(c);
+                return false;
+            }
             if (!ok) {
                 free(c);
                 cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
