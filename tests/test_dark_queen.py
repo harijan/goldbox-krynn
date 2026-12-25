@@ -1411,6 +1411,44 @@ class DarkQueenTests(unittest.TestCase):
             outs.append(result.stdout[result.stdout.index("protection:"):].splitlines(True))
         self.assertEqual(outs[0], outs[1])
 
+    def test_overland_walk(self):
+        # The overland (block 5, mode 3) from saved game A with dqk_road.py's fixture (variables 16=5 22=0
+        # 24=1 3e=f0 25=c 26=8 111=c 112=8 10f=1 9e=1 11=2 97=6) and the keys of its walk flow: the seed
+        # RandSeed has after each step (the original's measured values, the table of dqk_road.py), and the
+        # mode. The seed the --play run starts from is the one that gives 3039 at the first menu (the
+        # copy protection's two draws and the entry's seven, back from 12345).
+        def back(x, n):
+            inverse = pow(0x6D25, -1, 1 << 32)
+            for _ in range(n):
+                x = (x - 1) * inverse % (1 << 32)
+            return x
+        data = bytearray((ASSETS / "SAVE" / "SAVGAMA.QSV").read_bytes())
+        for address, value in {0x16: 5, 0x22: 0, 0x24: 1, 0x3E: 0xF0, 0x25: 0x0C, 0x26: 8, 0x111: 0x0C,
+                               0x112: 8, 0x10F: 1, 0x9E: 1, 0x11: 2, 0x97: 6}.items():
+            data[address - 1] = value
+        saved = self.folder / "SAVGAMA.QSV"
+        saved.write_bytes(data)
+        start = str(back(12345, 9))
+        # The pad keys' codes: up 0x88 (facing 0), right 0x82 (2), down 0x84 (4), left 0x86 (6), Home 0x87 (7),
+        # PgUp 0x81 (1), End 0x85 (5); the log's last turn line is the facing.
+        steps = [(r"\^", "f5c73ff7", 3, 0), (r"\>", "e238eb05", 3, 2), (r"\v", "6a61c4e3", 3, 4),
+                 (r"\<", "ed699511", 3, 6), (r"\#47", "7659370f", 3, 7), ("e", "7659370f", 2, None),
+                 (r"\e", "3d79d4ae", 3, None), (r"\#49", "def31fa4", 3, 1), (r"\#4f", "ff55e92a", 3, 5)]
+        typed = ""
+        for i, (keys, seed, mode, facing) in enumerate([("", "00003039", 3, None)] + steps):
+            typed += keys
+            state = self.folder / f"walk-{i}.txt"
+            result = self.play("--load", saved, "--play", "--seed", start, "--keys", typed,
+                               "--state", state, ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("(out of keys in block 5", result.stdout.splitlines()[-1])
+            lines = dict(line.split(" ", 1) for line in state.read_text().splitlines() if " " in line)
+            self.assertEqual(lines["seed"], seed, f"RandSeed after {keys or 'the start'}")
+            self.assertEqual(int(lines["mode"]), mode, f"the mode after {keys or 'the start'}")
+            if facing is not None:
+                turns = [line for line in result.stdout.splitlines() if line.startswith("turn: ")]
+                self.assertTrue(turns and turns[-1].endswith(f" facing {facing}"), f"the facing after {keys}")
+
     def test_view_clicks(self):
         # The view's areas of the commands' bar (1bdb:1aef, with the mouse on):
         # a click gives the arrow key's command (1206's codes, 126e): columns
