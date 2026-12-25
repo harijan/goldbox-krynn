@@ -1238,10 +1238,9 @@ typedef struct {
      * 0x16) and clears its block's turning byte (+0x12), not turns (+0x11); and 1dd7 clears Move
      * mode (DS:af3d) and leaves the cursors (DS:71a5, 71a6) as they are: setup_effect_8_only,
      * setup_clears_turning and setup_keeps_aim.
-     * The tail also clears combatant 0's x (DS:c3f1, its first byte) and DS:b2ea (the spell
-     * that magic resistance 148f:02ed reads; its level is 177e:1900's). The port does not model
-     * either yet: nothing before the first turn reads them, and a part that writes combatant 0 or
-     * casts (10b on) must clear them here. */
+     * The tail also clears DS:b2ea (1ef9: the spell that magic resistance 148f:02ed reads; its
+     * level is 177e:1900's), as cok_combat_setup does, and combatant 0's x (DS:c3f1, its first
+     * byte), which the port never writes; a part that does must clear it there. */
     bool setup_effect_8_only, setup_clears_turning, setup_keeps_aim;
     /* The movement is Dark Queen's (dqk 177e:0a5f and 01ef: the base movement at +0x90, the readied
      * items' weights, the effects 0x27, 0x2a, 0x4a, 0x96 and 0xb2, and the party's var 0x1c; no

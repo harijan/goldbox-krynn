@@ -10,6 +10,7 @@
 #include "arena.h"
 #include "camp.h"
 #include "cast.h"
+#include "cloud.h"
 #include "combat.h"
 #include "ecl.h"
 #include "dark_queen.h"
@@ -27,6 +28,7 @@
 #include "queen_modify.h"
 #include "round.h"
 #include "rules.h"
+#include "step.h"
 #include "rules_dark_queen_magic.h"
 #include "test_temp.h"
 #include "vga.h"
@@ -1560,6 +1562,154 @@ static void test_relayout_side(void)
     CHECK(x[0] == 27 && y[0] == 13 && x[1] == 27 && y[1] == 12);
 }
 
+/* Part 52d (59c7:1c0d, combat.c's place_dark_queen): a battle's setup of n party members, each placed on its side (0).
+ * Member i with off[i] is not active (+0x18b 0) and has status[i]; the others are active. The game is left open for
+ * the checks (the caller closes it). Returns the setup's result. */
+static bool fallen_setup(cok_adventure *game, unsigned n, const bool *off, const uint8_t *status, uint32_t seed)
+{
+    cok_keyboard keys = {NULL, NULL, NULL, NULL};
+    if (!cok_adventure_open(game, R, "DQKAssets", &keys, NULL)) return false;
+    game->vm.mode = 5;
+    game->vm.map_x = game->vm.map_y = 7;
+    game->vm.direction = 0;
+    game->wall_ids[0] = 1; /* the battlefield's set (WILDCOM's record 1; the 3D map's set, 1 in the game's maps) */
+    cok_ecl_set_var(&game->vm, COK_VAR_DISTANCE, 0);
+    cok_ecl_set_var(&game->vm, COK_VAR_PARTY_SIZE, (uint16_t)n); /* the records past it are not_party (cok_combat_records) */
+    for (unsigned i = 0; i < n; ++i) {
+        cok_character *c = placed(game, 0);
+        /* The party's combat icons, loaded as a game's load does (member_icon: CBODY record 1, slot 1 + i). */
+        cok_field_set8(R->character, c->record, COK_FIELD_ICON_BODY, 1);
+        cok_field_set8(R->character, c->record, COK_FIELD_ICON, (uint8_t)(1 + i));
+        CHECK(queen_added_icons(game, c->record));
+        if (off[i]) {
+            cok_field_set8(R->character, c->record, COK_FIELD_ACTIVE, 0);
+            cok_field_set8(R->character, c->record, COK_FIELD_STATUS, status[i]);
+        }
+    }
+    game->vm.seed = seed;
+    return cok_combat_setup(game);
+}
+
+/* Part 52d (59c7:1c0d): a battle's setup of the six with members 1, 4 and 5 not active (status 6, 7 and 8). Members
+ * 1 and 4 are bodies, each with an entry (the character, x, y, the cell that was there), the map's cells 0x1f and 0x1e
+ * there, and their footprints 0; member 5 (status 8) is not a body and its cell is unchanged (the floor). The seed after
+ * the setup is the one with the same three at status 8, who leave no body: the body path draws nothing. A cell under a cloud's tile gives the
+ * saved one (cok_cloud_under, checked directly: the setup frees the clouds before the placement, so the placement
+ * itself never sees one). Skipped without DQKAssets/. */
+static void test_fallen_bodies(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK2", &st) != 0) {
+        puts("dark queen: no DQKAssets/; the fallen bodies not checked");
+        return;
+    }
+    static cok_adventure game;
+    static const bool off[6] = {true, false, false, true, true, false};
+    static const uint8_t status[6] = {6, 0, 0, 7, 8, 0};
+    /* The same three not active, but at status 8 (not a body): the placement's cells, positions and seed. */
+    static const uint8_t no_body[6] = {8, 0, 0, 8, 8, 0};
+    CHECK(fallen_setup(&game, 6, off, no_body, 0x3039));
+    CHECK(game.combat.bodies == 0);
+    uint32_t plain_seed = game.vm.seed;
+    int xy[6][2];
+    uint8_t plain[6];
+    for (unsigned j = 0; j < 6; ++j) {
+        xy[j][0] = game.combat.combatant[j + 1].x;
+        xy[j][1] = game.combat.combatant[j + 1].y;
+        plain[j] = game.combat.cells[xy[j][1]][xy[j][0]];
+    }
+    cok_adventure_close(&game);
+    /* Members 1, 4 and 5 not active (status 6, 7 and 8): bodies. */
+    CHECK(fallen_setup(&game, 6, off, status, 0x3039));
+    cok_combat *k = &game.combat;
+    CHECK(k->bodies == 2);
+    CHECK(k->body[0].character == game.party.members[0] && k->body[1].character == game.party.members[3]);
+    CHECK(k->combatant[1].x == xy[0][0] && k->combatant[1].y == xy[0][1]);
+    CHECK(k->combatant[4].x == xy[3][0] && k->combatant[4].y == xy[3][1]);
+    CHECK(k->body[0].x == xy[0][0] && k->body[0].y == xy[0][1]);
+    CHECK(k->body[1].x == xy[3][0] && k->body[1].y == xy[3][1]);
+    CHECK(k->body[0].cell == plain[0] && k->body[1].cell == plain[3]);
+    CHECK(k->cells[xy[0][1]][xy[0][0]] == COK_COMBAT_BODY && k->cells[xy[3][1]][xy[3][0]] == 0x1e);
+    CHECK(k->combatant[1].size == 0 && k->combatant[4].size == 0 && k->combatant[5].size == 0);
+    CHECK(k->combatant[5].character == game.party.members[4]);
+    CHECK(k->cells[xy[4][1]][xy[4][0]] == plain[4]);
+    CHECK(game.vm.seed == plain_seed);
+    /* A cloud's tile (0x1d, under Dark Queen's list) at cell 1 of a cloud gives its saved terrain. */
+    static cok_combat_cloud node;
+    memset(&node, 0, sizeof node);
+    node.x = 10;
+    node.y = 10;
+    node.covered[1] = 1;
+    node.saved[1] = 0x2a;
+    int8_t x1 = (int8_t)(10 + cok_step_x[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, 1)]);
+    int8_t y1 = (int8_t)(10 + cok_step_y[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, 1)]);
+    k->clouds = &node;
+    CHECK(cok_cloud_under(&game, x1, y1, 0x1d) == 0x2a);
+    k->clouds = NULL;
+    cok_adventure_close(&game);
+}
+
+/* Part 52d (59c7:1e29 and 1ef9): the next battle's setup starts with an empty body table and no spell being cast. Members
+ * 1 and 4 are bodies in the first battle; member 4 is well again in the second, where member 1 alone is one, and then
+ * falls there: a body like any other (5837:0d74 searches all eight entries, so one left from the first battle would end
+ * the kill before it). Members are counted from 1 here. Mutants: the table kept; the spell kept. Skipped without
+ * DQKAssets/. */
+static void test_fallen_again(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK2", &st) != 0) {
+        puts("dark queen: no DQKAssets/; the second battle's bodies not checked");
+        return;
+    }
+    static cok_adventure game;
+    static const bool off[6] = {true, false, false, true, false, false};
+    static const uint8_t status[6] = {6, 0, 0, 7, 0, 0};
+    CHECK(fallen_setup(&game, 6, off, status, 0x3039));
+    cok_combat *k = &game.combat;
+    cok_character *first = game.party.members[0], *fourth = game.party.members[3];
+    CHECK(k->bodies == 2 && k->body[0].character == first && k->body[1].character == fourth);
+    CHECK(cok_combat_end(&game));
+    cok_field_set8(R->character, fourth->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, fourth->record, COK_FIELD_STATUS, 0);
+    game.effects.rolls.spell = 0x5b; /* a cloud's, left set (queen_cloud.c) */
+    CHECK(cok_combat_setup(&game));
+    CHECK(game.effects.rolls.spell == 0);
+    CHECK(k->bodies == 1 && k->body[0].character == first);
+    for (unsigned i = 1; i < COK_COMBAT_BODIES; ++i) CHECK(k->body[i].character == NULL);
+    CHECK(k->combatant[4].character == fourth && k->combatant[4].size == 1);
+    cok_field_set8(R->character, fourth->record, COK_FIELD_ACTIVE, 0);
+    cok_field_set8(R->character, fourth->record, COK_FIELD_STATUS, 6);
+    CHECK(cok_arena_kill(&game, fourth, 0, NULL));
+    CHECK(k->bodies == 2 && k->body[1].character == fourth && k->combatant[4].size == 0);
+    CHECK(k->cells[k->combatant[4].y][k->combatant[4].x] == COK_COMBAT_BODY);
+    cok_adventure_close(&game);
+}
+
+/* Part 52d (59c7:1c0d's ninth body): nine party members, all not active with status 6, make eight bodies, and the
+ * ninth (bodies at 8 before it) is the cited stop, with no entry written past the table. Nine is more than Dark
+ * Queen's party can be (eight at most): a model of the original's table, which the setup reaches only this way.
+ * Skipped without DQKAssets/. */
+static void test_fallen_nine(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK2", &st) != 0) {
+        puts("dark queen: no DQKAssets/; the ninth body not checked");
+        return;
+    }
+    static cok_adventure game;
+    static bool off[9];
+    static uint8_t status[9];
+    for (unsigned i = 0; i < 9; ++i) {
+        off[i] = true;
+        status[i] = 6;
+    }
+    CHECK(!fallen_setup(&game, 9, off, status, 0x3039) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "DS:c526") != NULL);
+    CHECK(game.combat.bodies == 8);
+    game.vm.status = COK_ECL_OK;
+    cok_adventure_close(&game);
+}
+
 /* Whether queen_icon's slot and image hold record id of the library, byte for byte. */
 static bool icon_is(const cok_adventure *game, unsigned slot, unsigned image,
                     const hlib_library *lib, unsigned id)
@@ -2944,7 +3094,7 @@ static void test_command_aim(void)
 }
 
 /* Aim's Manual (dqk 52db:2e9c, queen_aim.c's manual; part 25): the cursor from the target's cell, stepped by
- * the direction keys (keys only: the mouse's map areas are the stop "dqk 52db:40d6"), Center centres it at
+ * the direction keys (the mouse's map areas: test_command_aim_manual_mouse), Center centres it at
  * margin 0, Target picks (the strike, as Aim's), Exit and Escape leave to Aim. The party's side is picked
  * here (Aim lists none): Target asks "attack ally? " (queen_attack_ally): No leaves the turn kept, Yes attacks.
  * Skipped without DQKAssets/. */
@@ -3021,12 +3171,6 @@ static void test_command_aim_manual(void)
     CHECK(strstr(script.all, "Target") == NULL && strstr(script.all, "Center Exit;Center Exit;") != NULL);
     k->bodies = 0;
     k->cells[5][6] = COK_COMBAT_FLOOR;
-    /* The mouse on: Manual stops before its first menu (1bdb:1862's map areas: "dqk 52db:40d6"). */
-    aim_open();
-    menu_game.mouse.on = true;
-    CHECK(!menu_run("AM") && menu_game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(menu_game.error, "dqk 52db:40d6") != NULL);
-    menu_game.mouse.on = false;
     /* The carry-over (dqk-aim-b's F3): Manual's pick of an ally, Target, asks "attack ally? ". Manual's
      * cursor is on (6, 5) at its menu with "Target Center Exit". No: not done, the turn kept, the command
      * menu again, no attack (the cursor off, the cell centred at margin 0). */
@@ -3154,6 +3298,384 @@ static void test_command_aim_manual(void)
     script.all[0] = '\0';
     CHECK(!aim_direct("ME", 1, 1, 0, 1, &done, &res) && menu_game.vm.status == COK_ECL_UNPORTED);
     CHECK(strstr(menu_game.error, "dqk 177e:085f") != NULL);
+}
+
+/* Manual's bar with the mouse on (dqk 1bdb:1862's map areas, 1bdb:12f1's mode 5 and 52db:40d6's walk; queen_aim.c's
+ * manual_walk, dark_queen.c's queen_manual_menu). Her cell is at offset 3, 3 in the view after Manual's first pass
+ * (the centre at margin 3), so the 7 by 7 map's cells are read from there. A click gives the cell's cursor as the walk
+ * leaves it; Center (margin 0) then centres on the cursor, which is how these tests read the cursor. The view's
+ * corner before a click is read after the keys that lead to it. Skipped without DQKAssets/. */
+
+/* The pixel at the middle of a map cell (col, row) of the 7 by 7 shown (cells of 24 pixels from 8, 8). */
+static void cell_pixel(int col, int row, int16_t *x, int16_t *y)
+{
+    *x = (int16_t)(8 + 24 * col + 12);
+    *y = (int16_t)(8 + 24 * row + 12);
+}
+
+/* Her at 12, 12 with the battle fresh: the view's middle, so the 7 by 7 map is round her (Manual's first pass centres
+ * her at margin 3, the view at 9, 9). */
+static void aim_centre(void)
+{
+    aim_open();
+    menu_game.combat.combatant[1].x = 12;
+    menu_game.combat.combatant[1].y = 12;
+    CHECK(cok_combat_occupy(&menu_game.combat, R));
+}
+
+/* Aim's Manual from her cell (keys "AM", the mouse on): the view's corner, her cell and the seed it stands at. */
+static void manual_at(int *vx, int *vy, int *cx, int *cy, uint32_t *seed)
+{
+    cok_combat *k = &menu_game.combat;
+    aim_centre();
+    menu_game.mouse.on = true;
+    CHECK(menu_run("AM") && menu_game.vm.status == COK_ECL_OK);
+    *vx = k->view_x;
+    *vy = k->view_y;
+    *cx = cok_combat_x(k, menu_c->record);
+    *cy = cok_combat_y(k, menu_c->record);
+    *seed = menu_game.vm.seed;
+}
+
+/* The view a click at x, y in Manual leaves (her at 12, 12) is the view the keys of its steps leave: 52db:40a7's
+ * step is a pass's centre (margin 3, in dir) and step (2f11-2f3e), one key each. No draw either way. */
+static void walk_view(int16_t x, int16_t y, const char *keys)
+{
+    cok_combat *k = &menu_game.combat;
+    aim_centre();
+    CHECK(menu_run(keys) && menu_game.vm.status == COK_ECL_OK);
+    int vx = k->view_x, vy = k->view_y;
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = x;
+    click_y = y;
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(menu_run("AM\x01") && menu_game.vm.status == COK_ECL_OK && strcmp(script.menu, "Center Exit") == 0);
+    CHECK(k->view_x == vx && k->view_y == vy && menu_game.vm.seed == seed);
+}
+
+/* A click on a strip with her at x, y, near the map's edge: Target (a spell's, any cell) then gives the cursor. */
+static void strip_edge(int x, int y, int16_t px, int16_t py, int want_x, int want_y)
+{
+    cok_combat *k = &menu_game.combat;
+    aim_open();
+    k->combatant[1].x = (int8_t)x;
+    k->combatant[1].y = (int8_t)y;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    bool done = false;
+    cok_combat_aimed res = {NULL, 0, 0};
+    CHECK(aim_direct("M\x01T", 0xfe, 0, 1, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+    CHECK(done && res.x == want_x && res.y == want_y);
+}
+
+static void test_command_aim_manual_mouse(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Aim's Manual with the mouse not checked");
+        return;
+    }
+    cok_combat *k = &menu_game.combat;
+    int vx, vy, cx, cy;
+    uint32_t seed;
+    int16_t px, py;
+    /* Keys only: the same menus, log, view and seed with the mouse on as off (the bar's areas are no key). */
+    aim_centre();
+    menu_game.mouse.on = false;
+    CHECK(menu_run("AM~M~MC") && menu_game.vm.status == COK_ECL_OK);
+    static char all_off[sizeof script.all], menu_off[sizeof script.menu];
+    memcpy(all_off, script.all, sizeof all_off);
+    memcpy(menu_off, script.menu, sizeof menu_off);
+    int menus_off = script.menus;
+    uint32_t seed_off = menu_game.vm.seed;
+    int vx_off = k->view_x, vy_off = k->view_y;
+    aim_centre();
+    menu_game.mouse.on = true;
+    CHECK(menu_run("AM~M~MC") && menu_game.vm.status == COK_ECL_OK);
+    CHECK(strcmp(all_off, script.all) == 0 && strcmp(menu_off, script.menu) == 0 && menus_off == script.menus);
+    CHECK(seed_off == menu_game.vm.seed && vx_off == k->view_x && vy_off == k->view_y);
+    /* The eight neighbours of her cell and two uneven cells (dx 2, dy 1; dx 1, dy 3): one click each, from the same
+     * start. The cursor lands on the cell clicked (Center then centres on it) and no draw is made (the seed holds). */
+    static const struct { int dx, dy; } clicks[] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0},
+                                                    {-1, 1}, {0, 1}, {1, 1}, {2, 1}, {1, 3}};
+    for (size_t i = 0; i < sizeof clicks / sizeof clicks[0]; ++i) {
+        manual_at(&vx, &vy, &cx, &cy, &seed);
+        int col = cx - vx + clicks[i].dx, row = cy - vy + clicks[i].dy;
+        cell_pixel(col, row, &px, &py);
+        aim_centre();
+        menu_game.mouse.on = true;
+        click_x = px;
+        click_y = py;
+        CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && menu_game.vm.seed == seed);
+        CHECK(centred_on(vx + col, vy + row) && k->cursor == 1 && strncmp(script.menu, "Center Exit", 11) == 0);
+    }
+    /* The strips (1bdb:1206's areas; the walk's last step is one cell past the old view): left, x = view_x - 1 (y
+     * kept); top, y = view_y - 1 (x kept); right, x = view_x + 8; bottom, y = view_y + 8. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    cell_pixel(3, 3, &px, &py);
+    px = 4;
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && centred_on(vx - 1, cy));
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 92;
+    click_y = 4;
+    CHECK(menu_run("AM\x01" "C") && centred_on(cx, vy - 1));
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 184;
+    click_y = 92;
+    CHECK(menu_run("AM\x01" "C") && centred_on(vx + 8, cy));
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 92;
+    click_y = 184;
+    CHECK(menu_run("AM\x01" "C") && centred_on(cx, vy + 8));
+    /* The view as after the same steps by keys (her cell is 3, 3 of the view, at pixel 80-104): the eight
+     * directions, the two uneven cells (diagonal first), and the four strips. */
+    walk_view(92, 68, "AM~H");
+    walk_view(116, 68, "AM~I");
+    walk_view(116, 92, "AM~M");
+    walk_view(116, 116, "AM~Q");
+    walk_view(92, 116, "AM~P");
+    walk_view(68, 116, "AM~O");
+    walk_view(68, 92, "AM~K");
+    walk_view(68, 68, "AM~G");
+    walk_view(140, 116, "AM~Q~M");
+    walk_view(116, 164, "AM~Q~P~P");
+    walk_view(4, 92, "AM~K~K~K~K");
+    walk_view(92, 4, "AM~H~H~H~H");
+    walk_view(184, 92, "AM~M~M~M~M~M");
+    walk_view(92, 184, "AM~P~P~P~P~P");
+    /* The areas' first and last pixels (1bdb:1895-1941: left 0-7, top 0-7, right 176-191, bottom 176-199). */
+    walk_view(0, 8, "AM~K~K~K~K");
+    walk_view(7, 175, "AM~K~K~K~K");
+    walk_view(8, 0, "AM~H~H~H~H");
+    walk_view(175, 7, "AM~H~H~H~H");
+    walk_view(176, 8, "AM~M~M~M~M~M");
+    walk_view(191, 175, "AM~M~M~M~M~M");
+    walk_view(8, 176, "AM~P~P~P~P~P");
+    walk_view(175, 199, "AM~P~P~P~P~P");
+    walk_view(8, 8, "AM~G~G~G");
+    walk_view(175, 175, "AM~Q~Q~Q");
+    /* Each strip clamped at its edge of the map, the other coordinate kept (4294-42bb). */
+    strip_edge(0, 12, 4, 92, 0, 12);
+    strip_edge(12, 0, 92, 4, 12, 0);
+    strip_edge(0x31, 12, 184, 92, 0x31, 12);
+    strip_edge(12, 0x18, 92, 184, 12, 0x18);
+    /* The strips at the map's corners: the walk's clamp (0..0x31 by 0..0x18) keeps the cursor on the map, so the view
+     * stays on it. Her at 0, 0 (left, then top: the cursor's x and y at -1 clamp to 0) and at 0x31, 0x18 (right, then
+     * bottom). The clamped cell itself is not read here (the view's own clamp hides it). */
+    aim_open();
+    k->combatant[1].x = 0;
+    k->combatant[1].y = 0;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = 4;
+    click_y = 92;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && k->view_x == 0 && k->view_y == 0);
+    aim_open();
+    k->combatant[1].x = 0;
+    k->combatant[1].y = 0;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = 92;
+    click_y = 4;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && k->view_x == 0 && k->view_y == 0);
+    aim_open();
+    k->combatant[1].x = 0x31;
+    k->combatant[1].y = 0x18;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = 184;
+    click_y = 92;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && k->view_x >= 0 && k->view_x <= 0x31);
+    aim_open();
+    k->combatant[1].x = 0x31;
+    k->combatant[1].y = 0x18;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = 92;
+    click_y = 184;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && k->view_y >= 0 && k->view_y <= 0x18);
+    /* The button wins over the bottom strip where both hold the pixel (90, 190): Exit (the bar's, 64-96 by 188)
+     * leaves to Aim's menu, and the view stays. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 90;
+    click_y = 190;
+    CHECK(menu_run("AM\x01") && menu_game.vm.status == COK_ECL_OK && strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+    CHECK(k->view_x == vx && k->view_y == vy);
+    /* Pad then click, and click then pad: one step each, no step twice. Right first (the cursor one cell east, the
+     * view with it), then a click on the cell (2, 3) of that view: centred on it. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    CHECK(menu_run("AM~M") && menu_game.vm.status == COK_ECL_OK);
+    int vx1 = k->view_x, vy1 = k->view_y;
+    cell_pixel(5, 3, &px, &py);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    CHECK(menu_run("AM~M\x01" "C") && menu_game.vm.status == COK_ECL_OK && centred_on(vx1 + 5, vy1 + 3));
+    /* A click on the cell east of her (4, 3 of the view at her start), then Right: the walk's cursor, then one step. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    cell_pixel(4, 3, &px, &py);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    CHECK(menu_run("AM\x01~MC") && menu_game.vm.status == COK_ECL_OK && centred_on(vx + 5, vy + 3));
+    /* A click outside every area (4, 4: the bar's corner) does nothing: the beep, the cursor where it was (Center
+     * centres on her cell), no draw. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 4;
+    click_y = 4;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && centred_on(cx, cy));
+    CHECK(menu_game.vm.seed == seed);
+    /* Her own cell with Target offered: the cursor starts on the foe, and a click on it is Target (picked, the strike
+     * as "ANMT"). The foe's cell is read from the view after "ANM". */
+    aim_open();
+    cok_character *beside = aim_foe(6, 5, 1);
+    CHECK(menu_run("ANM") && menu_game.vm.status == COK_ECL_OK);
+    cell_pixel(6 - k->view_x, 5 - k->view_y, &px, &py);
+    aim_open();
+    beside = aim_foe(6, 5, 1);
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    uint32_t before = menu_game.vm.seed;
+    CHECK(menu_run("ANM\x01") && menu_game.vm.status == COK_ECL_OK && script.menus == 4);
+    CHECK(beside->combat->hits == 1 && menu_game.vm.seed != before && menu_c->combat->initiative == 0);
+    /* Her own cell, Target not offered (self): the click is Target all the same, the turn is kept and Aim's menu
+     * comes back. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(cx - vx, cy - vy, &px, &py);
+    click_x = px;
+    click_y = py;
+    CHECK(menu_run("AM\x01") && menu_game.vm.status == COK_ECL_OK && strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+    CHECK(menu_c->combat->initiative == 5 && k->cursor == 0);
+    /* The own cell where Target is not offered, attacking (37dd 3a1d -> 3d05: picked with valid clear): no strike,
+     * whatever the cell holds, and Aim's menu comes back. Measured (dqk_pointer own_away, own_foe). The empty cell
+     * east of her: Center in Aim is on the clicked cell, the turn kept, res the cell with no record. */
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(4, 3, &click_x, &click_y);
+    seed = menu_game.vm.seed;
+    CHECK(menu_run("AM~M\x01" "C") && menu_game.vm.status == COK_ECL_OK && menu_game.vm.seed == seed);
+    CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0 && centred_on(13, 12));
+    CHECK(menu_c->combat->initiative == 5 && k->cursor == 0);
+    bool done = true;
+    cok_combat_aimed res = {menu_c->record, 0, 0};
+    aim_centre();
+    menu_game.mouse.on = true;
+    CHECK(aim_direct("M~M\x01" "E", 1, 1, 0, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+    CHECK(!done && res.target == NULL && res.x == 13 && res.y == 12);
+    /* A foe beside her (Target offered in Aim), then the click on an empty cell: Target is not offered until Next
+     * (or Manual's Exit) sets valid again. */
+    for (int i = 0; i < 2; ++i) {
+        aim_centre();
+        beside = aim_foe(13, 12, 1);
+        menu_game.mouse.on = true;
+        cell_pixel(3, 4, &click_x, &click_y);
+        CHECK(menu_run("ANM~O\x01") && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strstr(script.all, "Next Prev Manual Target Center Exit;") != NULL);
+        CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0 && beside->combat->hits == 0);
+        aim_centre();
+        beside = aim_foe(13, 12, 1);
+        menu_game.mouse.on = true;
+        CHECK(menu_run(i == 0 ? "ANM~O\x01" "C" : "ANM~O\x01M~O\x01" "C") && centred_on(12, 13));
+        aim_centre();
+        beside = aim_foe(13, 12, 1);
+        menu_game.mouse.on = true;
+        CHECK(menu_run(i == 0 ? "ANM~O\x01N" : "ANM~O\x01ME") && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strcmp(script.menu, "Next Prev Manual Target Center Exit") == 0);
+    }
+    /* Manual left by Exit on a cell that may not be picked: valid is set (3a19), Target offered as before. */
+    aim_centre();
+    beside = aim_foe(13, 12, 1);
+    menu_game.mouse.on = true;
+    CHECK(menu_run("ANM~OE") && strcmp(script.menu, "Next Prev Manual Target Center Exit") == 0);
+    /* A foe out of reach under the cursor (and an ally: 0): res is its record and cell, no strike and no question.
+     * Behind a wall it is not looked up (3049): no record. */
+    for (int i = 0; i < 3; ++i) {
+        aim_centre();
+        if (i == 2) k->cells[12][13] = 1;
+        beside = aim_foe(14, 12, i == 1 ? 0 : 1);
+        menu_game.mouse.on = true;
+        cell_pixel(5, 3, &click_x, &click_y);
+        done = true;
+        CHECK(aim_direct("M~M~M\x01" "E", 1, 1, 0, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+        CHECK(!done && res.target == (i == 2 ? NULL : beside->record) && res.x == 14 && res.y == 12);
+        CHECK(beside->combat->hits == 0);
+        k->cells[12][13] = COK_COMBAT_FLOOR;
+    }
+    /* The same after a direction key at Aim's menu (3c63 -> 3d05). */
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(4, 3, &click_x, &click_y);
+    CHECK(menu_run("A~M\x01" "C") && menu_game.vm.status == COK_ECL_OK && centred_on(13, 12));
+    CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+    /* An empty cell that may be picked (empty 1, a spell's): picked with its cell. With attack 1 as well (no caller
+     * gives both: Aim's empty is 0) the strike would read a NULL record: undefined (52db:2d46). */
+    cell_pixel(4, 3, &px, &py);
+    click_x = px;
+    click_y = py;
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(4, 3, &px, &py); /* the cell east of her: the cursor's, after Right (the view stays: 9, 9) */
+    click_x = px;
+    click_y = py;
+    done = false;
+    CHECK(!aim_direct("M~M\x01", 1, 1, 1, 1, &done, &res) && menu_game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(menu_game.error, "no creature") != NULL);
+    menu_game.vm.status = COK_ECL_OK;
+    aim_centre();
+    menu_game.mouse.on = true;
+    done = false;
+    res = (cok_combat_aimed){NULL, 0, 0};
+    CHECK(aim_direct("M~M\x01", 1, 0, 1, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+    CHECK(res.target == NULL && res.x == cx + 1 && res.y == cy);
+    menu_game.mouse.on = false;
+    menu_close();
+}
+
+/* Manual's 77 areas do not fit the controls' list with 20 buttons (97 > CONTROLS): the overflow fails with a status,
+ * and writes nothing (dark_queen.c's control_add_cursor). Skipped without DQKAssets/. */
+static void test_manual_controls_full(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the controls' overflow not checked");
+        return;
+    }
+    static const char *const items[20] = {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J",
+                                          "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T"};
+    queen_rect areas[77];
+    for (size_t i = 0; i < 77; ++i) areas[i] = (queen_rect){0, 0, 1, 1};
+    aim_open();
+    menu_game.mouse.on = true;
+    script.keys = "";
+    script.at = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    (void)queen_bar_menu_areas(&menu_game, "", items, 20, true, areas, 77);
+    CHECK(menu_game.vm.status == COK_ECL_UNPORTED);
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.mouse.on = false;
 }
 
 /* Quick, Alt-Q and Alt-M, Speed (dqk 5045:0a2c, 0c0f, 0bd7, 166c): the state each leaves, the
@@ -11137,6 +11659,7 @@ static void test_script_add_npc(void)
  * lines are kept in script.all (script.menus counts them). */
 static int menu52_run(const char *keys)
 {
+    script.messages[0] = '\0';
     script.keys = keys;
     script.at = 0;
     script.menus = 0;
@@ -11189,19 +11712,37 @@ static void test_menu52_area(void)
     CHECK(menu52_run("a") == -1 && !menu_game.overhead);
     CHECK(menu52_run("a") == -1 && menu_game.overhead);
     /* Variable 0x1a 1 with no Helm: "not here", one draw, the flag unchanged. */
-    menu_game.overhead = true;
     cok_ecl_store(&menu_game.vm, 0x1a, 1);
+    menu_game.overhead = true;
     uint32_t seed = menu_game.vm.seed;
     CHECK(menu52_run("a") == -1 && menu_game.overhead);
     CHECK(menu_game.vm.seed == (uint32_t)(seed * 0x6d25u + 1u));
     CHECK(script.menus == 2); /* the bar again after the message */
+    CHECK(strcmp(script.messages, "not here;") == 0);
     /* With the Helm, Area goes on. */
     menu_game.overhead = false;
     menu_game.helm = true;
     CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    CHECK(script.messages[0] == '\0');
     menu_game.helm = false;
     cok_ecl_store(&menu_game.vm, 0x1a, 0);
-    menu_game.overhead = false;
+    CHECK(menu_game.overhead); /* a store of 0 keeps the map (6c70:074a) */
+
+    /* The map goes off with a store to 0x1a that is not 0 (6c70:0758) and with one that changes 0x22
+     * (6c70:07cd); a store of 0x22's own value keeps it. */
+    cok_ecl_store(&menu_game.vm, 0x1a, 1);
+    CHECK(!menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    CHECK(menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 1);
+    CHECK(!menu_game.overhead);
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 1);
+    CHECK(menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    CHECK(!menu_game.overhead);
 
     /* The origin on a 16 by 16 map, the party's y 8: x 0, 5, 6, 10, 15 give x0 0, 0, 1, 5, 5 (y0 3). */
     menu52_map(16, 16);
@@ -11213,6 +11754,11 @@ static void test_menu52_area(void)
         unsigned party = 0;
         cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
         CHECK(x0 == origin[i].x0 && y0 == 3);
+        /* The same down the map, the party's x 8. */
+        menu_game.vm.map_x = 8;
+        menu_game.vm.map_y = (int8_t)origin[i].x;
+        cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
+        CHECK(x0 == 3 && y0 == origin[i].x0);
     }
     /* On a map 11 wide and 11 high every origin is 0. */
     menu52_map(11, 11);
@@ -11259,24 +11805,33 @@ static void test_menu52_area(void)
  * the run is not resumed (the list gives false: the menu logs once more only if it went on). */
 static void test_menu52_inv(void)
 {
+    static const char *const names[40] = {
+        "Crylokon", "Golden Key", "Rusty Key", "Ring of Deception", "Iron Dragon Scale", "Book of Amrocar",
+        "A Piece of the Oracle", "Two pieces of the Oracle", "Three pieces of the Oracle",
+        "Four pieces of the Oracle", "The Oracle of Tengur", "Circlet of Gold", "Heart Shaped Key",
+        "Clay Pass", "Keyhole Pass", "Lantern Pass", "Sword Pass", "Quill Pass", "Swamp Pass", "Baton Pass",
+        "Incense Pass", "Ziggurat Pass", "Davik Release", "Prison Keys", "Signet Ring", "Odd Contraption",
+        "Thenol Army Uniforms", "Thenol Palace Uniforms", "Big Grey Cat", "Mislaxa Talisman", "Item 30",
+        "Item 31", "Item 32", "Item 33", "Item 34", "Item 35", "Item 36", "Item 37", "Item 38", "Item 39",
+    };
     if (!have_assets()) {
         puts("dark queen: DQKAssets not found; Inv not checked");
         return;
     }
     menu52_open();
-    CHECK(menu52_run("ie") == 4);
+    CHECK(menu52_run("ie") == 4 && strcmp(script.messages, "Empty!;") == 0 && script.menus == 2);
     cok_ecl_store(&menu_game.vm, 0x6e, 1);
-    CHECK(menu52_run("ie") == 4);
+    CHECK(menu52_run("ie") == 4 && strcmp(script.messages, "Empty!;") == 0);
     cok_ecl_store(&menu_game.vm, 0x6e, 0);
     cok_ecl_store(&menu_game.vm, 0x97, 1);
-    CHECK(menu52_run("ie") == 4);
+    CHECK(menu52_run("ie") == 4 && strcmp(script.messages, "Empty!;") == 0);
     cok_ecl_store(&menu_game.vm, 0x97, 0);
     cok_ecl_store(&menu_game.vm, 0x6f, 1);
     cok_ecl_store(&menu_game.vm, 0x71, 1);
     cok_ecl_store(&menu_game.vm, 0x8d, 1);
     cok_ecl_store(&menu_game.vm, 0x96, 1);
     script.all[0] = '\0';
-    CHECK(menu52_run("i\x1b" "e") == 4);
+    CHECK(menu52_run("i\x1b" "e") == 4 && script.messages[0] == '\0');
     const char *shown[40];
     CHECK(cok_dark_queen_inventory_items_for_test(&menu_game, shown) == 4);
     CHECK(strcmp(shown[0], "Crylokon") == 0 && strcmp(shown[1], "Rusty Key") == 0);
@@ -11289,7 +11844,7 @@ static void test_menu52_inv(void)
     script.all[0] = '\0';
     CHECK(menu52_run("i\x1b" "e") == 4);
     CHECK(cok_dark_queen_inventory_items_for_test(&menu_game, shown) == 40);
-    CHECK(strcmp(shown[30], "Item 30") == 0 && strcmp(shown[39], "Item 39") == 0);
+    for (unsigned i = 0; i < 40; ++i) CHECK(strcmp(shown[i], names[i]) == 0); /* DS:78c8's */
     menu_close();
 }
 
@@ -11330,9 +11885,9 @@ static void test_menu52_print(void)
     menu_close();
 }
 
-/* The menu after a lost party (5f07:11f3): with the party lost the command is still read (any_commands), and in
- * mode 0 it reads no key (6fea:0365: the overland and 3D menus only). The adventure's run after the menu is checked
- * in test_dark_queen.py (a lost party in a block's entry), and in dqk_treasure's flows against the original. */
+/* The menu after a lost battle (5f07:11f3) has nobody selected: Cast does nothing (6fea:0490) and the menu waits on;
+ * in mode 0 no key is read (6fea:0365: the overland and 3D menus only). The adventure's run after the menu is checked
+ * in test_dark_queen.py (test_menu52_lost_battle) and, against the original, by dqk_area's battle. */
 static void test_menu52_lost(void)
 {
     if (!have_assets()) {
@@ -11340,13 +11895,14 @@ static void test_menu52_lost(void)
         return;
     }
     menu52_open();
-    menu_game.party_killed = true;
     menu_game.vm.mode = 0;
     CHECK(menu52_run("ie") == 0 && script.at == 0 && script.menus == 0);
     CHECK(!cok_dark_queen_again_for_test(&menu_game));
     menu_game.vm.mode = 4;
-    CHECK(menu52_run("ie") == 4 && script.menus == 2);
-    menu_game.party_killed = false;
+    uint8_t *selected = menu_game.vm.character;
+    menu_game.vm.character = NULL;
+    CHECK(menu52_run("ce") == 4 && script.menus == 2 && script.prints[0] == '\0' && script.messages[0] == '\0');
+    menu_game.vm.character = selected;
     menu_close();
 }
 
@@ -11355,6 +11911,9 @@ int main(void)
     test_wilderness();
     test_layout_distance();
     test_relayout_side();
+    test_fallen_bodies();
+    test_fallen_again();
+    test_fallen_nine();
     test_tables();
     test_combat_tables();
     test_magic_ids();
@@ -11383,6 +11942,8 @@ int main(void)
     test_command_move();
     test_command_aim();
     test_command_aim_manual();
+    test_command_aim_manual_mouse();
+    test_manual_controls_full();
     test_command_menu_quick_speed();
     test_command_menu_auto();
     test_arena_say();

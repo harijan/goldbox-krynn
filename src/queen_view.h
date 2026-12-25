@@ -27,6 +27,15 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
 /* 177e:1389: whether a readied item (+0x32 set) has type 0x8c (+0x37): Items' tail in a battle
  * (86b8:16bc) and Stone to Flesh (7825:0524) read it. */
 bool queen_readied_8c(const cok_character *character);
+/* View's Lay on hands (86b8:3200, menu item 5) and Cure (86b8:3319, item 6) of the viewed member:
+ * each draws its own sheet and returns false where the run stopped. */
+bool queen_view_lay(cok_adventure *game, cok_character *character);
+bool queen_view_cure(cok_adventure *game, cok_character *character);
+/* 177e:21bd: whether a record's former paladin may lay hands and cure (View's Lay and Cure, with +0xaf above 0). */
+bool queen_former_paladin(const uint8_t *c);
+/* The temple's View ended on a filtered key (DS:c2f5 as "done", 7825:0bb5): the temple runs View and the last bar's
+ * result was Escape, '`', a pad's code or Alt and a letter. Items' loop and view_character read it; an amount's Escape does not set it. */
+bool queen_view_ended(cok_adventure *game);
 bool queen_view_trade(cok_adventure *game, cok_character *character);
 bool queen_view_drop(cok_adventure *game, cok_character *character);
 /* The vault's Money (part 43a, 86b8:2c32 with 2bc6 in mode 10): the member's coins listed (Select, Exit) in

@@ -120,12 +120,15 @@ class Block:
 
 
 def assemble(block):
-    """The block's record: the five vectors, then the code."""
+    """The block's record: the five vectors, then the code. The last vector goes to the label "entry", the
+    others to "vector0" (after a move), "vector1" (the location) and so on where the block has them, else to
+    the code's first byte."""
     if block.size > CODE_LIMIT:
         raise ValueError(f"the block is {block.size} bytes; the limit is {CODE_LIMIT}")
     entry = block.labels["entry"]
     vectors = b"".join(
-        bytes([OPCODES["GOTO"]]) + word(CODE_START + (entry if i == VECTORS - 1 else 0))
+        bytes([OPCODES["GOTO"]]) + word(CODE_START + (entry if i == VECTORS - 1
+                                                      else block.labels.get(f"vector{i}", 0)))
         for i in range(VECTORS))
     code = b"".join(word(CODE_START + block.labels[p.name]) if isinstance(p, Ref) else p
                     for p in block.parts)

@@ -16,7 +16,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import dqkecl  # noqa: E402
 import hlib  # noqa: E402
+dqkecl.OPCODES["PRINTCLEAR"] = 0x12
 BUILD = ROOT / "build"
 ASSETS = ROOT / "DQKAssets"
 ECL = ASSETS / "DISK3" / "ECL.GLB"
@@ -581,6 +583,154 @@ class DarkQueenTests(unittest.TestCase):
         self.assertEqual(digest(shots / "005.bmp"), "31f954e7a44fbb5e834220525b0c98e5")
         self.assertEqual(digest(shots / "007.bmp"), "d0577b581dae6c184f892c088927a6a7")
         self.assertEqual(digest(shots / "009.bmp"), "3b674649f17f2d0b8e5eaa1fe11117ca")
+
+    # The adventure's menu (part 52b): a saved game in 3D, block 1 replaced by a test block that shows the view
+    # and ends; Return is its PRESS KEY's.
+    CAMP = ("menu: Create Character Delete Character Modify Character View Character Remove Character "
+            "Load Saved Game Save Current Game Begin Adventuring Exit From Game")
+    NO_PARTY = "menu: Create Character Delete Character Add Character Load Saved Game Exit From Game"
+
+    def menu52(self, name, keys, body=None, start_menu=True, block=1, fallen=False, variables=(),
+               loaded=True):
+        """eclplay's run from saved game A changed: its block, 3D, the variables; body adds the test block's ops
+        (None: the shipped block). loaded False: the block entered by a new game's lone member instead."""
+        folder = self.folder / name
+        assets = folder / "assets"
+        (assets / "DISK3").mkdir(parents=True)
+        for entry in ASSETS.iterdir():
+            if entry.name == "DISK3":
+                for x in entry.iterdir():
+                    if x.name != "ECL.GLB":
+                        (assets / "DISK3" / x.name).symlink_to(x.resolve())
+            elif entry.name != "SAVE":
+                (assets / entry.name).symlink_to(entry.resolve())
+        glb = ECL.read_bytes()
+        if body is not None:
+            b = dqkecl.Block()
+            b.op("PRESS_KEY")
+            b.op("LOAD_FILES", dqkecl.imm(2), dqkecl.imm(1))
+            body(b)
+            b.op("EXIT")
+            glb = hlib.replace(glb, block, dqkecl.assemble(b))
+        (assets / "DISK3" / "ECL.GLB").write_bytes(glb)
+        saves = folder / "saves"
+        saves.mkdir()
+        data = bytearray((ASSETS / "SAVE" / "SAVGAMA.QSV").read_bytes())
+        changes = {0x16: block, 0x1A: 0, 0x22: 1, 0x24: 1}
+        changes.update(variables)
+        for address, value in changes.items():
+            data[address - 1] = value
+        if fallen:  # no member stands: the status 2, not active
+            for at, _ in characters(data):
+                data[at + 0x64], data[at + 0x65], data[at + 0x18B] = 2, 0, 0
+        (saves / "SAVGAMA.QSV").write_bytes(bytes(data))
+        (saves / "BALTHIRN.QCH").write_bytes((ASSETS / "SAVE" / "BALTHIRN.QCH").read_bytes())
+        start = ["--start-menu"] if start_menu else ["--load", saves / "SAVGAMA.QSV", "--play"]
+        if not loaded:
+            start = ["--character", saves / "BALTHIRN.QCH", "--play", "--set", "22=1", "--set", "24=1"]
+        result = self.play(*start, "--saves", saves, "--keys", (r"\k\ePLTAB" if start_menu else "") + keys,
+                           "--screen", folder / "end.bmp", "--vars", folder / "vars", "--state",
+                           folder / "state", assets, *([] if loaded else [block]))
+        return result, folder
+
+    @staticmethod
+    def view_of(bmp):
+        data = pixels(bmp)
+        return b"".join(data[3 * (320 * y + 24):3 * (320 * y + 112)] for y in range(24, 112))
+
+    @staticmethod
+    def colours_of(view):
+        return {view[k:k + 3] for k in range(0, len(view), 3)}
+
+    @staticmethod
+    def lost_battle(b):
+        b.op("CLEARMONSTERS")
+        b.op("COMBAT")
+        b.op("PRINTCLEAR", dqkecl.text("NOT REACHED"))
+        b.op("PRESS_KEY")
+
+    def test_menu52_loaded(self):
+        # A game loaded in 3D (block 10 at 5, 5; the bytes past the variables: the place, the modes 4, the wall
+        # set) whose entry draws no view has it drawn all the same (5f07:11bb-11da; dqk_area's loaded): the view
+        # that turning around and back draws. With mode 3 there (the overland) it is not.
+        place = {0x15: 10, 0x13: 10, 0xC6: 10, 0x401: 5, 0x402: 5, 0x403: 0, 0x404: 0, 0x405: 0,
+                 0x407: 0, 0x409: 0, 0x40A: 2, 0x40B: 0, 0x40C: 2, 0x40D: 0}
+        views = {}
+        for name, mode, keys in (("entry", 4, ""), ("turned", 4, r"\v\v"), ("overland", 3, "")):
+            result, folder = self.menu52(name, keys, block=10, start_menu=False,
+                                         variables={**place, 0x406: mode, 0x408: mode,
+                                                    **({0x22: 0, 0x3E: 0xF0} if mode == 3 else {})})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"mode {mode}", (folder / "state").read_text().splitlines())
+            views[name] = self.view_of(folder / "end.bmp")
+        self.assertGreater(len(self.colours_of(views["entry"])), 4)
+        self.assertEqual(views["entry"], views["turned"])
+        self.assertNotEqual(views["entry"], views["overland"])
+        # A block entered with no game loaded: as before, no view but the script's.
+        for name, loaded in (("saved", True), ("new", False)):
+            result, folder = self.menu52(name, r"\r", lambda b: None, start_menu=False, loaded=loaded)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("mode 4", (folder / "state").read_text().splitlines())
+            views[name] = self.view_of(folder / "end.bmp")
+        self.assertEqual(self.colours_of(views["new"]), {bytes(3)})
+        self.assertNotEqual(self.colours_of(views["saved"]), {bytes(3)})
+
+    def test_menu52_lost_battle(self):
+        # A battle lost in the block's entry ends the script (5f07:0fcb) and the adventure's menu waits once more
+        # over the empty list (5f07:11f3). Inv, Area, Cast, View, Search and a turn stay in it; the keys out
+        # there, the run ends without main's new game.
+        result, _ = self.menu52("stays", r"\r\riaacvss\v\>", self.lost_battle, fallen=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("NOT REACHED", result.stdout)
+        self.assertIn("message: Empty!", result.stdout.splitlines())
+        self.assertEqual(result.stdout.splitlines().count(self.NO_PARTY), 1)  # the start menu's, before Load
+        self.assertTrue(result.stdout.splitlines()[-1].startswith("(out of keys in block 1"), result.stdout)
+        # Encamp, a step (Up) and Look end it: main makes a new game and takes the camp from main
+        # (5ebd:039b, 64b2:04ec), which has no party.
+        for name, key in (("encamp", "e"), ("step", r"\^"), ("look", "l")):
+            result, folder = self.menu52(name, r"\r\r" + key, self.lost_battle, fallen=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines().count(self.NO_PARTY), 2, name)
+            self.assertNotIn("NOT REACHED", result.stdout)
+            variables = (folder / "vars").read_bytes()
+            self.assertEqual((variables[0x20 - 1], variables[0x16 - 1]), (0, 0))
+            self.assertIn("b7a7 0", (folder / "state").read_text().splitlines())
+        # Lost in Look's script (the location vector), the loop ends with no menu more (5f07:126c, 132e).
+        def look(b):
+            b.op("EXIT")
+            b.label("vector1")
+            self.lost_battle(b)
+        result, _ = self.menu52("in-look", r"\rl\r", look, fallen=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines.count(self.NO_PARTY), 2, lines)
+        self.assertEqual(sum(line.startswith("menu: Area Cast") for line in lines), 1, lines)
+        # A member added there and Begin: the copy protection is asked again (5ebd:00ef) and the new game's
+        # block 4 begins.
+        result, _ = self.menu52("begun", r"\r\re" + r"ATA\eB", self.lost_battle, fallen=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(sum(line.startswith("protection:") for line in lines), 2, lines)
+        self.assertTrue(any(line.startswith("print: YOU ARRIVE IN PALANTHAS") for line in lines), lines)
+
+    def test_menu52_area_off(self):
+        # Area's map goes off with a script's store to variable 0x1a that is not 0, the view drawn at once
+        # (6c70:0740-0758: Look's location vector stores it and waits) and with a load (604b:2a10).
+        def look(b):
+            b.op("EXIT")
+            b.label("vector1")
+            b.op("SAVE", dqkecl.imm(1), dqkecl.var(0x1A))
+            b.op("PRESS_KEY")
+            b.op("SAVE", dqkecl.imm(0), dqkecl.var(0x1A))
+        views = {}
+        for name, keys in (("view", r"\r"), ("map", r"\ra"), ("stored", r"\ral"),
+                           ("loaded", r"\ra" + "ely" + "TAB" + r"\r")):
+            result, folder = self.menu52(name, keys, look)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            views[name] = self.view_of(folder / "end.bmp")
+        self.assertNotEqual(views["map"], views["view"])
+        self.assertEqual(views["stored"], views["view"])
+        self.assertEqual(views["loaded"], views["view"])
 
     def test_camp_load_from_adventure(self):
         # Encamp's Load (7070:2efe) asks "Game not saved. Load anyway? " (Yes); the run

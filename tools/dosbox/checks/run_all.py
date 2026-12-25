@@ -195,6 +195,10 @@ DQK_SPLIT = {
                      "takeall", "items", "takeitems", "takeboth", "lost9"],
     "dqk_create": ["fighter", "cleric", "dwarf", "kender", "multi", "modify", "knights", "casters",
                    "exits"],
+    # part 51b (dqk-51b-cures): the temple's cures and Repair, one flow each (dqk_shops's --flows)
+    "dqk_shops": ["temple", "wounded", "stoned", "cures", "cures2", "cures3", "repair", "repair2"],
+    # part 51c (dqk-51c-lay): View's Lay and Cure, and the temple's View ending on a key (dqk_lay.py's flows)
+    "dqk_lay": ["lay", "lay2", "temple"],
     # part 40a (dqk-40a-shop): the shop's session (STOCK, Buy, Pool, Take, Share, View, Exit)
     # part 41a (dqk-41a-sell): Appraise, Sell and Id in the shop
     "dqk_stock": ["buy", "appraise", "sell", "identify", "drop", "wide", "scrolls"],
@@ -209,7 +213,9 @@ DQK_SPLIT = {
     # part 52c (dqk-52c-script): DAMAGE, SPELL and ADD NPC; the lost party's menu (dqk_script.py)
     "dqk_script": ["all", "each", "road", "spell", "lost", "lost2"],
     # part 52b (dqk-52b-menu): Area, Inv, the view of a loaded game's entry, the menu after a lost party (dqk_area.py)
-    "dqk_area": ["area", "area2", "hall"],
+    "dqk_area": ["area", "area2", "hall", "loaded", "off", "battle"],
+    # part 52d (dqk-52d-fallen): a battle that starts with a member not active (dqk_fallen.py's flow)
+    "dqk_fallen": ["bodies"],
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'
@@ -228,13 +234,15 @@ DQK_SPLIT = {
                   "use", "scroll",
                   # part 50b (dqk-50b-powers): the items' powers on and off (the items compared at each step)
                   "powers"],
+    # part 51e (dqk-51e-pointer): Aim's Manual with the mouse (the cursor's walk, the strips, the own cell)
+    "dqk_pointer": ["walk", "strips", "own", "own_away", "own_foe"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
-               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_stock",
-               "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_road", "dqk_script", "dqk_area", "dqk_treasure",
-               "dqk_bar"]
+               "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
+               "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_fallen", "dqk_road", "dqk_script", "dqk_area", "dqk_treasure", "dqk_bar",
+               "dqk_pointer"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -261,7 +269,7 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dkk_fight-clouds": 4, "dkk_fight-cast": 3, "dkk_fight-band": 3, "dkk_fight-auto": 3,
         "dkk_fight-mage": 3, "dkk_start": 3, "dkk_mouse": 3, "dkk_items": 3, "dkk_sound": 5,
         "dqk_boot": 1, "dqk_views": 1, "dqk_menus": 1, "dqk_party": 1, "dqk_view_mouse": 1,
-        "dqk_ecl": 1, "dqk_ecl_input": 3, "dqk_ecl_text": 1, "dqk_ecl_flow": 2, "dqk_ecl_misc": 1, "dqk_ecl_party": 1, "dqk_ecl_items": 1, "dqk_program0": 1, "dqk_camp": 1, "dqk_shops": 1,
+        "dqk_ecl": 1, "dqk_ecl_input": 3, "dqk_ecl_text": 1, "dqk_ecl_flow": 2, "dqk_ecl_misc": 1, "dqk_ecl_party": 1, "dqk_ecl_items": 1, "dqk_program0": 1, "dqk_camp": 1, "dqk_shops-temple": 1, "dqk_shops-wounded": 1, "dqk_shops-stoned": 1, "dqk_shops-cures": 1, "dqk_shops-cures2": 1, "dqk_shops-cures3": 1, "dqk_shops-repair": 1, "dqk_shops-repair2": 1,
         "dqk_items": 2, "dqk_train": 2, "dqk_add": 4, "dqk_modify": 3, "dqk_stats": 1,
         "dqk_create-fighter": 2, "dqk_create-cleric": 2, "dqk_create-dwarf": 2,
         "dqk_create-kender": 3, "dqk_create-multi": 2, "dqk_create-modify": 2, "dqk_create-knights": 4,
@@ -276,6 +284,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_levels-drained": 1, "dqk_levels-moons": 1, "dqk_levels-loadchar": 1,
         # part 51a (dqk-51a-spoils): measured in its run, about 1 minute for the four together
         "dqk_spoils-surrender": 1, "dqk_spoils-squid": 1, "dqk_spoils-standing": 1, "dqk_spoils-weapons": 1,
+        # part 52d (dqk-52d-fallen): not yet measured in a full run (a guess of 2)
+        "dqk_fallen-bodies": 2,
         "dqk_fight-aim": 5, "dqk_fight-keys": 4, "dqk_fight-cast": 2, "dqk_fight-melee-dying": 2,
         "dqk_fight-melee-long": 2, "dqk_fight-field": 1, "dqk_fight-move": 1, "dqk_fight-turn": 1,
         "dqk_fight-walk": 1, "dqk_fight-icons": 1, "dqk_fight-altq_missile": 1,
@@ -306,7 +316,11 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_script-all": 1, "dqk_script-each": 1, "dqk_script-road": 1, "dqk_script-spell": 1,
         "dqk_script-lost": 1, "dqk_script-lost2": 1,
         # part 52b (dqk-52b-menu): not yet measured in a full run (a guess of 1 each)
-        "dqk_area-area": 1, "dqk_area-area2": 1, "dqk_area-hall": 1}
+        "dqk_area-area": 1, "dqk_area-area2": 1, "dqk_area-hall": 1, "dqk_area-loaded": 1,
+        "dqk_area-off": 1, "dqk_area-battle": 1,
+        # part 51e (dqk-51e-pointer): measured in its run, 0.3 to 0.4 minutes each
+        "dqk_pointer-walk": 1, "dqk_pointer-strips": 1, "dqk_pointer-own": 1,
+        "dqk_pointer-own_away": 1, "dqk_pointer-own_foe": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
@@ -465,18 +479,20 @@ def self_test():
     import dqk_stock
     import dqk_treasure
     import dqk_vault
+    import dqk_fallen
     split_bad = 0
     for script, flows in (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
                           ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS),
                           ("dqk_stock", dqk_stock.FLOWS), ("dqk_vault", dqk_vault.FLOWS),
                           ("dqk_levels", dqk_levels.FLOWS), ("dqk_spoils", dqk_spoils.FLOWS),
                           ("dqk_road", dqk_road.FLOWS), ("dqk_script", dqk_script.FLOWS),
-                          ("dqk_area", dqk_area.FLOWS)):
+                          ("dqk_area", dqk_area.FLOWS),
+                          ("dqk_fallen", dqk_fallen.FLOWS)):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"
             print(f"self-test FAILS: DQK_SPLIT[{script!r}] is not the script's flows: {diff}")
-    print(f"run_all self-test of DQK_SPLIT: {10 - split_bad} of 10 cases right")
+    print(f"run_all self-test of DQK_SPLIT: {12 - split_bad} of 12 cases right")
     cases = [
         ("  agrees: x\nVERDICT: AGREES\n", 0, "AGREES", ""),
         ("DIFFERENCE: x\nVERDICT: DIFFERS new (1: x)\n", 1, "DIFFERS new (1: x)", "new"),
