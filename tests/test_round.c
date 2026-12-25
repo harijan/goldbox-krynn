@@ -1458,6 +1458,13 @@ static void test_battle(void)
     /* Every die of the fifteen rounds, from seed 1: initiatives, the
      * order's ties and each turn's rolls. */
     CHECK(game.vm.seed == 0x329cf077);
+    /* The demonstration's flag changes nothing in Champions' battle: no drawing's demo key, and the
+     * goblins stand at the round limit (no question either way): the same fifteen rounds and seed. */
+    game.demo = true;
+    CHECK(fight("\rE", COK_COMBAT_PASS, surprised) == COK_ECL_OK);
+    game.demo = false;
+    CHECK(LOGGED("round: 15: ") && LOGGED("combat: removed 2 GOBLIN; 0 dropped;"));
+    CHECK(game.effects.rolls.round == 15 && game.vm.seed == 0x329cf077 && !game.vm.halt);
     /* Fifteen minutes passed. */
     CHECK(game.vm.mem4b00[0xc7] == 5 && game.vm.mem4b00[0xc8] == 1);
     /* A held (0x33) has no turn; one gating (0x4c) at its full hit points

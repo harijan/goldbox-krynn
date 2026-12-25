@@ -644,6 +644,9 @@ static int read_input(cok_adventure *game, input *in)
         if (scan < 0) return scan;
         key = extended(scan);
     }
+    /* 2093:0078 in the demonstration (DS:ae59): Escape or '`' sets DS:a890, the run's halt, whichever
+     * reader takes the key (the menus', the computer's, the waits', the tests'). */
+    if (game->demo && (key == 0x1b || key == 0x60)) game->vm.halt = true;
     return in->key = key;
 }
 
@@ -3084,19 +3087,26 @@ static void treasure_items(cok_adventure *game)
     }
 }
 
+/* The demonstration's key test (5f07:0f46 before each instruction, and 5045:06cf-070e after each
+ * turn's pending lists: the drawing's demo_key): a key typed is read where the test is, Escape or
+ * '`' ending the run (vm->halt, DS:a890, 2093:0006), the others dropped, Alt-S and Alt-T (the
+ * sound's toggles, 2023:0247 and 0272, not sounded yet) among them. With no key pending nothing is
+ * read. */
+static void demo_key(cok_adventure *game)
+{
+    if (!cok_adventure_key_pending(game)) return;
+    input in;
+    (void)read_input(game, &in); /* Escape or '`' halts the run there */
+}
+
 static bool opcode(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
-    /* The demonstration (5f07:0f46): a key typed is read after each
-     * instruction, Escape or '`' ending it (DS:a890, 2093:0006), the
-     * others dropped. */
-    if (game->demo && cok_adventure_key_pending(game)) {
-        input in;
-        int key = read_input(game, &in);
-        if (key == 0x1b || key == 0x60) {
-            vm->halt = true;
-            return true;
-        }
+    /* The demonstration's key test runs before each instruction; the instruction is not run when
+     * it halts the run. */
+    if (game->demo) {
+        demo_key(game);
+        if (vm->halt) return true;
     }
     switch (cok_ecl_meaning(vm)) {
     case COK_ECL_PRINT: case COK_ECL_PRINTCLEAR: {
@@ -6506,6 +6516,8 @@ const cok_drawing cok_dark_queen_drawing = {
     .pending_lists = queen_pending_lists,
     .round_clouds = queen_round_clouds,
     .square = queen_square,
+    /* the demonstration's key test (5045:06cf-070e, 5f07:0f46): one function for the turn tail and the opcode */
+    .demo_key = demo_key,
 };
 
 /* Heal (dqk 7825:0615): the selected member's name on row 19 and its hit points and maximum
@@ -7412,8 +7424,9 @@ static bool spoils_weapons_back(cok_adventure *game)
 /* 75cc:135c's treasure branch with no monsters (5f07:081b's last): the weapons lost in combat
  * come back first (spoils_weapons_back, 1297; the demonstration's too), var 0x2e is cleared
  * (136a), the flags = <> < > are cleared (2093:0015 with DS:b2f5 and 4: 136f), DS:c7df is cleared (1380),
- * then 0593 unless the demonstration runs (1385; then 1390 on, part 19d, cited). After 0593 the
- * mode is 6 (1390), 11b0 removes the enemies, and treasure_end (13ae-1517) finishes the branch,
+ * then 0593 unless the demonstration runs (1385: then the mode is 6 (1390) and 11b0 removes the
+ * enemies, and nothing else, part 51f). After 0593 the mode is 6 (1390), 11b0 removes the enemies,
+ * and treasure_end (13ae-1517) finishes the branch,
  * then COMBAT's ending (monster.c) runs. */
 void cok_dark_queen_no_monsters_treasure(cok_adventure *game)
 {
@@ -7422,9 +7435,9 @@ void cok_dark_queen_no_monsters_treasure(cok_adventure *game)
     cok_ecl_set_var(vm, COK_VAR_SURPRISE, 0); /* 136a */
     for (int k = 0; k < 4; ++k) vm->flags[k] = false; /* 136f */
     own(game)->monsters_present = false; /* 1380: DS:c7df */
-    if (game->demo) {
-        cok_adventure_not_yet(game, "the treasure", "dqk 75cc:1390 (the demonstration's: mode 6 "
-                                                    "and 11b0, part 19d)");
+    if (game->demo) { /* 1385: the demonstration gives no experience, no statuses, no results */
+        vm->mode = 6; /* 1390 */
+        enemies_removed(game);
         return;
     }
     if (!after_combat(game)) return;

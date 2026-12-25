@@ -1282,9 +1282,9 @@ typedef struct {
     const char *computer_unported, *spell_unported;
     /* Dark Queen's turn tail (5045:059d's, cok_combat_turn_tail): the pending lists run through
      * the drawing's pending_lists (queen_lists.c); with no drawing, a list that is not empty stops
-     * here, cited. The demonstration's key test (5045:06cf-070e) stops here too (demo_key_unported).
+     * here, cited. The demonstration's key test is the drawing's demo_key (part 51f).
      * The colour cycles step after them (cok_drawing's turn_tail_cycles). */
-    const char *pending_unported, *demo_key_unported;
+    const char *pending_unported;
     /* Dark Queen's round end (5045:0f6c; the drawing's hooks round_clock, teammate_dying and
      * continue_battle where set): the clouds and the square test are the drawing's round_clouds
      * and square; with no drawing, the clouds stop at round_clouds_unported when one exists, and

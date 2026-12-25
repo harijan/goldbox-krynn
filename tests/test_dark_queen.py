@@ -338,15 +338,18 @@ class DarkQueenTests(unittest.TestCase):
         self.assertIn("message: No characters to delete.", result.stdout)
 
     def test_demonstration(self):
-        # Demo (or the menu's 70 seconds with no key) runs block 7 past its
-        # ADD NPC (part 52c) to the battle's turn tail, not yet ported (51f
-        # changes this stop); Escape typed in it ends it, back to the menu.
-        for keys in (r"\k\eD", r"\k\e\t"):
-            result = self.play("--start-menu", "--keys", keys, ASSETS)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("music: 36", result.stdout.splitlines())
-            self.assertEqual(result.stderr, "not yet ported: The Dark Queen of Krynn's a turn's "
-                             "tail (dqk 5045:06cf-070e (the demonstration's key test))\n")
+        # Demo runs block 7 past its ADD NPC (part 52c) into the demonstration's battle (part 51f): the
+        # computer plays both sides, nothing stops it, and with no key the party is lost, the script goes
+        # on to main's menu, and the keys run out there.
+        result = self.play("--start-menu", "--keys", r"\k\eD", ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        lines = result.stdout.splitlines()
+        self.assertIn("print: A battle begins...", lines)
+        self.assertIn("menu: Play Demo Quit", lines)
+        self.assertEqual(lines[-1], "(out of keys in block 7 at 86ab)")
+        # Escape typed in the demonstration (its first instruction's key test) ends it: back to the
+        # menu, where Q quits.
         result = self.play("--start-menu", "--keys", r"\k\eD\k\eQ", ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
