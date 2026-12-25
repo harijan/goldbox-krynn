@@ -443,13 +443,13 @@ menu, Alt, Order and the commands stop today.
   The potions (0x7f, 0x80, 0x83, 0x84, 0x86, 0x89) are ported in part 50a (an item's
   Use, `queen_band_c.c`'s `use_*`); the ids with no routine in the original (0x41, 0x5f,
   0x61, 0x63) stay stops.
-- **The temple's cures and Repair (open, a later part).** 46d's routines are
-  ported, but the temple's own code is not: Raise Dead (`7825:02c0`) and
-  Restoration (`059e`) need a question and then a dispatch of 0x4b or 0x66
-  (these handlers, once the question is ported); Neutralize Poison (`7825:0394`) is its own copy of
-  the cure with no text at the end; Repair (`7825:08fa`) needs 0x69 and 0x66
-  and more of its own. Stone to Flesh (`0524`) shares nothing with them. Fix
-  (`7070:2664`, part 47) dispatches 0x66 only, Repair (`7825:0a18`, `0a7d`) 0x69 and 0x66.
+- **The temple's cures and Repair (part 51b, done 2026-12-25).** The temple's ten other cures
+  (`7825:0001`-`0614`) and Repair (`7825:08fa`) are in `queen_temple.c` (`queen_temple_cure`,
+  `queen_temple_repair`); Heal calls the cure of each pick, and the list keeps its position. Each
+  question is "cast cure anyway? " after its text, and the cures with a question that the keys
+  answer (No or Yes) change nothing unless their dispatch runs (Raise Dead 0x4b, Restoration 0x66,
+  Resurrection 0x69 in Repair). Stone to Flesh moved there unchanged. Fix (`7070:2664`, part 47) is
+  not changed: it dispatches 0x66 only, and Repair (`7825:0a18`, `0a7d`) is the camp's.
 - **Fix** (`7070:2ad0`) is part 47's, below.
 - **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
   contents; a bundle's contents stop Scribe, the marks forgotten and the scroll lists at `7070:0e63`, `0218` and
@@ -600,7 +600,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/51`. Order: a, e, b, c, 
 | Part | What | State |
 | --- | --- | --- |
 | 51a `dqk-51a-spoils` | The battle's end: a computer's surrender (`148f:1a69`), effects 0xb0 and 0xd0 removed (`5045:0051`), a crash with a monster of race 7 standing at the results (`177e:1fe5`), the lost weapons back (`75cc:1297`). Golden gate | to do |
-| 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free | to do |
+| 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free (done 2026-12-25: repo tests `test_temple_*` pass, `make sanitize`; `dqk_shops`' `temple`, `wounded`, `stoned`, `cures`, `cures2`, `cures3` and `repair` agree, and `dqk_rest`'s `fix` agrees) | `queen_temple.c`, `dark_queen.c`'s Heal and temple, the tests, `dqk_shops.py` (four flows) |
 | 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | to do |
 | 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | to do |
 | 51e `dqk-51e-pointer` | Aim's Manual with the mouse (`52db:40a7`, `40d6`) | done: `queen_manual_menu` and `manual_walk` (`queen_aim.c`); `dqk_pointer` walk, strips and own, and `dqk_fight` aim and mouse, agree with the original (not merged) |

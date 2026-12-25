@@ -697,12 +697,15 @@ run, citing their handlers (`unported`). It holds:
   leave (Exit draws the party's list, `5e22:023b`), Up and Down pick a member; Heal (`7825:0615`,
   its list of eleven cures, `085f`'s table: Cure Blindness `0045`, Cure Disease `00b8`, Cure Light,
   Serious and Critical Wounds and Heal `0193`, Neutralize Poison `0394`, Raise Dead `02c0`, Remove
-  Curse `0479`, Stone to Flesh `0524`, Restoration `059e`) runs, Stone to Flesh is ported (the
-  question "is not stoned." and "cast cure anyway? " for a member not stoned, which changes nothing;
-  a stoned one with a readied item of type 0x8c, `+0x37`, is told "spell dosn't work!"; else status
-  0, active, 1 hit point; no money); every other cure stops, cited (their effects run `148f`, the
-  spells `849a` and `7fd8`, not ported); Repair (`7825:08fa`, which ends the party's effects through
-  `148f:017d` and casts `849a:21b5`) stops, cited; the mode after it is 3
+  Curse `0479`, Stone to Flesh `0524`, Restoration `059e`) runs, each cure in `queen_temple.c`
+  (part 51b): the question "cast cure anyway? " after its text where a member is not blind, not
+  poisoned, not dead, not cursed or has no lost levels (No or Yes changes nothing, except a Yes that
+  dispatches the spell), Stone to Flesh (a stoned member with a readied item of type 0x8c, `+0x37`,
+  is told "spell dosn't work!"; else status 0, active, 1 hit point; no money), and the wounds and Heal
+  by `148f` (the roll, then the most less the hit points and the roll, or 0 past the most); Repair
+  (`7825:08fa`, `queen_temple_repair`: each member's cures, Resurrection for a dead half-elf or
+  better, Stone to Flesh's status, Restoration while a level is drained, the abilities, the hit
+  points to the most) runs too; no money in either; the mode after it is 3
   only on the overland (var 0x22 0 and 0x24 1, `5f07:0917`), else 4, the variable 0x14 cleared
   after the call (`5f07:0861-0871`); the treasure with no monsters (`75cc:135c`): the lost weapons'
   walk `1297` (empty with no battle; a list that is not empty stops, cited), var 0x2e cleared, the
@@ -1737,7 +1740,7 @@ stored exceptional strength at each recompute); intelligence and wisdom stored a
 does not check for one held. The removal (`148f:017d`) recomputes for 0x0e, 0x0c, 0x26 and 0x44
 (0x71's leaves the stats as they are). The heal (`148f:25f7`) is `cok_effects_heal`: without
 its flag a holder of 0xd7 is not healed. The temple's cures that call them (`7825:0045`,
-`00b8`, `0193`, `0394`) still stop, cited. A removal of 0x3e runs its handler (`78e4:0df6`, part 38d's
+`00b8`, `0193`, `0394`) run them too (part 51b, `queen_temple.c`). A removal of 0x3e runs its handler (`78e4:0df6`, part 38d's
 mending): the node is added again for 60 minutes, so a constitution that drops below 20 leaves 0x3e held.
 
 ### The character record's layout
