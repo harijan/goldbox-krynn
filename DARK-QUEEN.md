@@ -562,6 +562,10 @@ The user chose on 2026-10-26:
 
 ## Open findings
 
+From part 40a (dqk-40a-shop, 2026-12-25):
+
+- **The temple's View ends one Escape late** (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). c2f5 is 1 when the last menu ended by a special key, so in the temple only, Escape out of Items ends View at once (`86b8:0d66`-`0d8b`) and the original is back at the temple's menu; the port shows the sheet again. Measured (`v`, `i`, Escape); leaving Items by its Exit (`e`) keeps the sheet in both. Older than 40a. The shop, the adventure, the camp and the battle pass a local, so they are not affected. Part 51 should port it: a flag in `queen` set where `bar_menu_areas` and `list_menu_rows` return a key's code and cleared where they return an item, and a View that tests it after each choice, for the temple only. First trace the other writers of c2f5 (`1bdb:08f7`, `1bdb:1206`, `86b8:3488`) for Trade and Drop; that is why it is not in 40a. No flow takes this path (`scrolls` leaves the temple's sheet by Escape, which agrees).
+
 From part 50 (2026-12-24):
 
 - **Known difference, decided by the user (2026-12-24): a death from age crashes the original.** The aging report (`5045:012f`, part 50c) puts a member over its race's age limit to death, and the witnesses' text is copied into a 42-byte buffer it never fits (`5045:035c-03db`, `10d7:2564`): it overwrites the return address, so in six measured runs the game hung or stopped with "Error: 17" after the last key press. The port goes on: the member stays dead (status 8) and the battle ends normally with its results and treasure. Up to the last key press the port matches the original (`dqk_fight`: `aging`).

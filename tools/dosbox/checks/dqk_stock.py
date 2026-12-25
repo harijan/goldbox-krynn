@@ -7,8 +7,9 @@ A test block (tools/dqkecl.py) replaces block 1 of a copy of DISK3\\ECL.GLB, and
 it from a saved game (dqk_fight's enter: plta, Begin Adventuring, the copy protection answered),
 with the seed set after the block's entry PRESS KEY:
 
-    PRESS KEY; LOAD FILES 2 1; [TREASURE ITEMS 500 1 1 2 : 1 80]; PICTURE 130; PRINTCLEAR
-    "'LET ME SHOW YOU MY WARES.'"; [SAVE 1 -> var 0x14 (the temple: COMBAT's menu after the shop)];
+    PRESS KEY; LOAD FILES 2 1; [TREASURE ITEMS 500 1 1 2 : 1 80]; PICTURE 130; [PICTURE 255];
+    PRINTCLEAR "'LET ME SHOW YOU MY WARES.'"; [SAVE 1 -> var 0x14 (the temple: COMBAT's menu after
+    the shop)];
     SAVE price -> var 0x28; STOCK n; [COMBAT]; PRINTCLEAR "GOOD DAY."; PRESS KEY; EXIT
 
 The shop (771f:06f4) opens at STOCK. Each flow types its keys one step at a time for the original
@@ -22,13 +23,17 @@ must still be frozen.
   jewelry; 1 TIMASALIN sixteen items; 2 CINDER 60000 steel; 3 BALTHIR 5 steel): the shop's session,
   its rows one after another: Buy for 20 Bolts then 40 (ROLAND), OverLoaded by the sixteenth item
   (TIMASALIN), funds -5536 and OverLoaded by weight (CINDER), not enough for 15 and the Trident for
-  2 (BALTHIR), Pool and the pool's purchase, then Exit's question with both answers.
+  2 (BALTHIR), Pool and the pool's purchase, Take's 5 steel and a purchase of 15 with them (10 from
+  the pool), then Exit's question with both answers. PICTURE 255 after the picture: the view, and no
+  picture in the shop.
 - `wide` (stock 9, factor 32, TREASURE ITEMS first, saved game A as it is): the shop's member keys
-  (End, Home, Up, Down: members 1, 0, 5, 0), Pool, Take's coins, Share, Buy of 10 Arrows for 20, View,
-  and Escape. The treasure's items and coins are gone at STOCK (75cc:151b).
+  (End, Home, Up, Down: members 1, 0, 5, 0), Pool, Take's coins, Share, Buy of 10 Arrows for 20,
+  View (its Items with Sell and Id, its Trade's picker with the picture beside it), and Escape.
+  The treasure's items and coins are gone at STOCK (75cc:151b).
 - `scrolls` (stock 7, factor 16, the temple's variable 0x14 set, COMBAT after the shop, saved game A
-  as it is): Buy's 3000 scrolls ("not enough"), View's sheet in the shop (no Sell, no Id), the
-  shop's Exit, the temple's View and the picture back after the sheet (mode 1's picture, 177e:1b08).
+  as it is): Buy's 3000 scrolls ("not enough"), View's Items in the shop (no Sell, no Id),
+  the shop's Exit, the temple's View and Heal and the picture back after each (mode 1's picture,
+  177e:1b08).
 
     python3 tools/dosbox/checks/dqk_stock.py [--workdir DIR] [--flows buy,wide,scrolls] [--verbose]
 
@@ -110,14 +115,16 @@ def fixture(name):
 
 
 def block(o):
-    """Block 1 of a flow: o's TREASURE (the first item), TEMPLE (var 0x14), COMBAT, the stock and the
-    factor."""
+    """Block 1 of a flow: o's TREASURE (the first item), TEMPLE (var 0x14), COMBAT, VIEWED (PICTURE
+    255: the view, which frees the picture, 8a8b:0862), the stock and the factor."""
     b = Block()
     b.op("PRESS_KEY")
     b.op("LOAD_FILES", imm(2), imm(1))
     if o.get("treasure"):
         b.op("TREASURE_ITEMS", dqkecl.word(500), imm(1), imm(1), imm(2), imm(1), imm(0x50))
     b.op("PICTURE", imm(130))
+    if o.get("viewed"):
+        b.op("PICTURE", imm(255))
     b.op("PRINTCLEAR", text("'LET ME SHOW YOU MY WARES.'"))
     if o.get("temple"):
         b.op("SAVE", imm(1), var(SCROLLS_TEMPLE))
@@ -147,6 +154,11 @@ BUY_STEPS = [
     ("BALTHIR: the list left", "\\e"),
     ("Pool, then Buy, Down, Return: from the pool", "pb\\v\\r"),
     ("the pool's list left", "\\e"),
+    ("BALTHIR: Take: the coins' list", "t"),
+    ("BALTHIR: Down twice, 5 steel", "\\v\\v\\r5\\r"),
+    ("BALTHIR: Take left", "\\e"),
+    ("BALTHIR: Buy, Down, Return: 5 of the member's steel, 10 of the pool's", "b\\v\\r"),
+    ("BALTHIR: the shared purchase's list left", "\\e"),
     ("Exit's question", "e"),
     ("Yes: back to the menu", "y"),
     ("Exit's question again", "e"),
@@ -164,6 +176,10 @@ WIDE_STEPS = [
     ("Down three times, Return: 10 Arrows for 20", "\\#51\\#51\\#51\\r"),
     ("the list left", "\\e"),
     ("View: the sheet", "v"),
+    ("Items: Sell and Id", "i"),
+    ("Items left: the sheet", "\\e"),
+    ("Trade: the picker, the picture beside it", "t"),
+    ("Trade left: the sheet", "\\e"),
     ("the sheet left", "\\e"),
     ("Escape: the shop leaves", "\\e"),
 ]
@@ -172,18 +188,23 @@ SCROLLS_STEPS = [
     ("Buy: the list", "b"),
     ("Return: 3000 not enough", "\\r"),
     ("the list left", "\\e"),
-    ("View: the sheet, no Sell or Id", "v"),
+    ("View: the sheet", "v"),
+    ("Items: no Sell or Id", "i"),
+    ("Items left: the sheet", "\\e"),
     ("the sheet left", "\\e"),
     ("Exit: the temple's menu", "e"),
     ("the temple's View: the sheet", "v"),
     ("the sheet left: the picture", "\\e"),
+    ("Heal: the cures", "h"),
+    ("Heal left: the picture", "\\e"),
     ("the temple's Exit", "e"),
 ]
 FLOWS = {
-    "buy": dict(opts=dict(stock=1, price=16), qsv=lambda: fixture("buy"), steps=BUY_STEPS),
+    "buy": dict(opts=dict(stock=1, price=16, viewed=True), qsv=lambda: fixture("buy"),
+                steps=BUY_STEPS),
     "wide": dict(opts=dict(stock=9, price=32, treasure=True), qsv=lambda: None, steps=WIDE_STEPS),
     "scrolls": dict(opts=dict(stock=7, price=16, temple=True, combat=True), qsv=lambda: None,
-                    steps=SCROLLS_STEPS, temple_from=6),
+                    steps=SCROLLS_STEPS, temple_from=8),
 }
 
 
