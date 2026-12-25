@@ -862,8 +862,8 @@ run, citing their handlers (`unported`). It holds:
   by id), "spells OK? " with Keep, a second Bless ignored at a used-up level, Exit at "spells
   OK? " dropping the marks (`01d4`), "cannot memorize any spells" (no spells), and "is in
   no condition to memorize spells" (inactive). All agree with the original at each step: the screen, the
-  variables, the RandSeed, the records and the effect chains. Not ported: the scroll bar's mouse zones
-  (`21e9:0a0f`; see `VERTICAL MENU`).
+  variables, the RandSeed, the records and the effect chains. The scroll bar's mouse (`21e9:0a0f`) is ported
+  in part 53e (see the lists' bar in the list's entry, `dqk_list`).
   Part 46b (`dqk-46b-scribe`): Scribe (`7070:0e63`, with the scroll lists `849a:0a4a`, `08cb`, `03e6`, and the
   marks forgotten at `7070:0218`) and Display (`7070:12b6`, each member's effects by name in the full window).
   Only orders 1 and 2 (+0x19d) have rows, by the scroll's bits 0x20 and 0x10 (+0x33). An effect with an empty name
@@ -1249,7 +1249,15 @@ each a rectangle the mouse hits and hotkeys, polled for a key or a click
   stored either way; a click on another row makes it current. A longer
   list has the scroll bar beside it (`1b05:09aa`, `21e9:082d`: ALWAYS 12 and
   14, the track FRAME 20, 21 or 22 by the rows, the thumb FRAME 19); its
-  mouse zones (`21e9:0a0f`) are not ported. Every list of the game is this
+  mouse (`21e9:0a0f`, part 53e, measured in `dqk_list`'s `scroll`): the up
+  arrow's rows row - 1 to row + 9 take a row up, the down arrow's row + length
+  + 20 to row + length + 29 a row down, the track between them a page up or
+  down above or below the thumb, a page being rows - 1. **Known differences**:
+  the thumb's drag (`21e9:0570`, the button held and the thumb followed) is not
+  ported, the front end cannot hold a button across a poll; and after a press
+  on the up arrow the original leaves the arrow drawn darker (its pressed
+  picture, not identified), the port draws it as it is (the screens differ
+  there only, every other step agrees). Every list of the game is this
   one; the rows start at the last list's top (`DS:1d14`), so a list come
   back to keeps its scroll;
 - `INPUT NUMBER` and `INPUT STRING` (`6c70:2e7c`, `2ec8`, `1a62:0781`,

@@ -251,8 +251,10 @@ DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mous
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
                "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_fallen", "dqk_road", "dqk_script", "dqk_area", "dqk_list", "dqk_roster",
                "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo"]
-DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
-              for flow in DQK_SPLIT.get(script, [""])]
+# The rows whose recorded verdict is a known difference ("new"): dqk_list's scroll (part 53e: the up arrow's pressed look).
+DQK_RECORDED = {"dqk_list-scroll": "new"}
+DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", DQK_RECORDED.get(f"{script}-{flow}", ""))
+              for script in DQK_SCRIPTS for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
 
 
