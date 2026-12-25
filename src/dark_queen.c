@@ -3530,7 +3530,9 @@ static void sheet_score(cok_adventure *game, const uint8_t *c, int k, bool lit)
 
 /* 86b8:0590: the coins (+0x4c, a word each: steel, gems, jewelry): cells
  * 20-38 by rows 9-15 cleared, each kept one's name from row 9 at cell 20 and
- * its count ending at cell 38, in grey. */
+ * its count ending at cell 38, in grey. The count is printed as a signed word
+ * (2093:01c3, "%d": 63000 is -2536; measured), though it is kept where above 0
+ * unsigned (05c6). */
 static void sheet_coins_box(cok_adventure *game, const uint8_t *c)
 {
     char line[16];
@@ -3539,7 +3541,7 @@ static void sheet_coins_box(cok_adventure *game, const uint8_t *c)
         unsigned coins = rec16(c, 0x4c + 2u * k);
         if (coins == 0) continue;
         say(game, 0x14, (int)row, sheet_coins[k], 0x07);
-        snprintf(line, sizeof line, "%u", coins);
+        snprintf(line, sizeof line, "%d", (int)(int16_t)coins);
         say(game, 0x26 - (int)strlen(line), (int)row, line, 0x07);
         ++row;
     }
@@ -3580,7 +3582,7 @@ static void sheet(cok_adventure *game, const cok_character *character)
     const char *s = named(sheet_status, 9, rec16(c, 0x64));
     if (s != NULL) say(game, 0x1b, 1, s, 0x07);
     if ((s = named(sheet_gender, 3, rec16(c, 0x60))) != NULL) say(game, 1, 3, s, 0x0b);
-    snprintf(line, sizeof line, "%u years", rec16(c, 0x52));
+    snprintf(line, sizeof line, "%d years", (int)(int16_t)rec16(c, 0x52));
     say(game, 8, 3, line, 0x0b);
     if ((s = named(sheet_alignment, 9, rec16(c, 0x62))) != NULL) say(game, 1, 4, s, 0x0b);
     if ((s = named(sheet_race, 8, rec16(c, 0x58))) != NULL) say(game, 0x14, 4, s, 0x0b);
@@ -3667,7 +3669,7 @@ static void sheet_derived(cok_adventure *game, const uint8_t *c)
     snprintf(line, sizeof line, "%s%d ", value > 0 ? "-" : "", value < 0 ? -value : value);
     say(game, x, 0x11, line, 0x07);
     say(game, 0x14, 0x11, "Encumbrance", 0x0b);
-    snprintf(line, sizeof line, "%u", rec16(c, 0x56));
+    snprintf(line, sizeof line, "%d", (int)(int16_t)rec16(c, 0x56)); /* 2093:01c3, signed as the coins */
     right(line, sizeof line, 5);
     say(game, 0x21, 0x11, line, 0x07);
     say(game, 1, 0x12, "THAC0  ", 0x0b);

@@ -336,9 +336,9 @@ static bool appraise(cok_adventure *game)
         queen_name_line(game, who, 1, 1, false);
         queen_say(game, 1, 7, "You have a fine collection of:", 0x0b);
         char text[48];
-        snprintf(text, sizeof text, "gems : %u", (unsigned)gems);
+        snprintf(text, sizeof text, "gems : %d", (int)(int16_t)gems); /* 1df9:0057, signed */
         queen_say(game, 1, 9, text, 0x0b);
-        snprintf(text, sizeof text, "jewelry : %u", (unsigned)jewelry);
+        snprintf(text, sizeof text, "jewelry : %d", (int)(int16_t)jewelry);
         queen_say(game, 1, 10, text, 0x0b);
         const char *labels[3];
         int codes[3];
@@ -416,7 +416,7 @@ bool queen_sell(cok_adventure *game, cok_character *who, size_t index)
 /* The shop's Id (771f:0e61, part 41a): a bundle (0x49) is "Fool! You must remove them from the
  * bundle first!" and nothing else. Else 20 steel pieces for the item, asked "Is It a Deal? ": Yes
  * takes them from the member's steel, then from the member's steel and the pool's steel together
- * (the pool gives the rest), else "Not Enough Money" (animated wait, the money kept). Not paid, the
+ * (the pool gives the rest), else "Not Enough Money" (its wait, the money kept). Paid, the
  * item's unknown bits (+0x33 bits 0-2) are cleared when set, and "It looks like some sort of %s"
  * says what it is now; when nothing is unknown, "I can't tell anything new about your %s". The
  * money is gone either way. A readied item is identified too. False where the run stopped. */

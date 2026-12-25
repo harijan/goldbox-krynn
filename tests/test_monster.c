@@ -3579,6 +3579,20 @@ static void test_dark_queen_appraise(void)
     appraise_count(&dqk, a);
     dqk.vm.seed = 0xc82a00df;
     CHECK(dq_shop(&dqk, "agk\x1b\x1b") && a->item_count == 16);
+    /* The room for one more (the weight as it stands, the piece still in it): at the limit "Sell" alone, one below it Keep */
+    for (int below = 0; below <= 1; ++below) {
+        appraise_setup(&dqk, a, 1, 0);
+        cok_field_set16(L, a->record, COK_FIELD_WEIGHT, (uint16_t)((uint16_t)allowance + 0x5dc - below));
+        dqk.vm.seed = 0xc82a00df;
+        uint32_t want = dqk.vm.seed;
+        cok_dice(&want, 1, 100);
+        if (below == 0) cok_tp_random(&want, 1000); /* "Overloaded": its wait */
+        dq_quiet.log[0] = '\0';
+        CHECK(dq_shop(&dqk, "agk\x1b\x1b\x1b") && a->item_count == (size_t)below);
+        CHECK((strstr(dq_quiet.log, "~Keep") != NULL) == (below == 1));
+        CHECK(dqk.pool.coins[4] == (below == 1 ? 0u : 25u) && dqk.vm.seed == want);
+        CHECK((strstr(dq_quiet.log, "Overloaded. Money will be put in Pool.") != NULL) == (below == 0));
+    }
     /* Escape at Appraise leaves with the gem still there; Escape at the piece sells it */
     appraise_setup(&dqk, a, 1, 0);
     dqk.vm.seed = 0xc82a00df;

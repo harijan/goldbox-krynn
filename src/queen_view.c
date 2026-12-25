@@ -836,21 +836,14 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
                 ok = false;
                 break;
             }
-            if (may == 0) break;
-            size_t before = character->item_count;
-            ok = queen_sell(game, character, index);
-            /* 86b8:16a5: the list's heading is drawn again when the member's item count changed. */
-            if (ok && character->item_count != before) heading = true;
+            /* The heading is not drawn again: that is [bp-0x17] (113b), which only Use and Trade set
+             * (130e). A changed item count (16a5) and Id's out flag set [bp-0x16], the list's rows
+             * drawn again, which the port always does. */
+            if (may > 0) ok = queen_sell(game, character, index);
             break;
         }
-        case B_ID: {
-            /* 771f:0e61 has no may_lose: a readied item is identified too. Its out flag (86b8:1690)
-             * is set when an item was identified, and the heading drawn again, as for Sell. */
-            uint8_t unknown = character->items[index][ITEM_UNKNOWN];
-            ok = queen_identify(game, character, index);
-            if (ok && character->items[index][ITEM_UNKNOWN] != unknown) heading = true;
-            break;
-        }
+        /* 771f:0e61 has no may_lose: a readied item is identified too. */
+        case B_ID: ok = queen_identify(game, character, index); break;
         default: break;
         }
         if (!ok || !stats(game, character)) return false;
@@ -930,7 +923,7 @@ long queen_amount_input(cok_adventure *game, const char *prompt, long max)
 }
 
 /* The coins in a list (86b8:2c32's, 286a's: each kept one a row of 18
- * cells, its name, blanks and its count) under "select type of coin " and
+ * cells, its name, blanks and its count, a signed word as the sheet's: 2093:01c3) under "select type of coin " and
  * Select and Exit, over cells x1 to 38 by rows y1 to y2; *coin the one
  * picked. 1 where one was picked, 0 for Exit or Escape, -1 where the
  * keys ran out. */
@@ -945,7 +938,7 @@ static int coin_menu(cok_adventure *game, const cok_character *character, int x1
         unsigned count = coin_of(character, k);
         if (count == 0) continue;
         char number[16];
-        snprintf(number, sizeof number, "%u", count);
+        snprintf(number, sizeof number, "%d", (int)(int16_t)count);
         int blanks = 18 - (int)strlen(coin_names[k]) - (int)strlen(number);
         snprintf(rows[n], sizeof rows[n], "%s%*s%s", coin_names[k], blanks > 0 ? blanks : 0, "",
                  number);

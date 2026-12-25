@@ -9470,9 +9470,6 @@ static void test_power_levels_put_by(void)
     menu_close();
 }
 
-/* Use from the battle's command bar (5045:09a7): "U" opens the Items menu; a used item ends the turn (initiative 0, the command menu not
- * shown again); Exit from the Items menu gives the arena again (its redraw is test_use_command_redraw's) and the command menu
- * again (three menus drawn in all). */
 /* Part 41a: Sell and Id in the Items menu of the shop (queen_view.c's B_SELL and B_ID, queen_shop.c's queen_sell and queen_identify): mode 1
  * with var 0x14 0. The member is CINDER with the items sale_add makes, the first of them the one sold or identified; the pool empty. */
 static void sale_setup(void)
@@ -9603,6 +9600,7 @@ static void test_sell_last_and_bar(void)
     cok_field_set8(R->character, menu_c->record, COK_FIELD_NPC, 0x80);
     sale_add(0x40, 100, 1, 0, 0);
     CHECK(use_run("sye") && menu_c->item_count == 1 && sale_steel() == 0);
+    CHECK(strstr(script.all, "Sell") == NULL && strstr(script.all, " Id ") != NULL);
     cok_field_set8(R->character, menu_c->record, COK_FIELD_NPC, 0);
 }
 
@@ -9669,6 +9667,225 @@ static void test_identify_money(void)
     CHECK(use_run("ie") && sale_steel() == 20 && menu_c->items[0][0x33] == 0x16);
 }
 
+/* Part 41a's texts: whether the text shown now is s as the shop says it (1a62:0311 in cells 1-38 by 21-22, colour 0x0b) and whether
+ * the bar's prompt is prompt: drawn again over the screen, nothing changes left of x_end (the prompt's: the first button's edge). The screen and the cursor are put back. */
+static const char *sale_text, *sale_prompt;
+static int sale_text_seen, sale_prompt_seen;
+static bool sale_same(void (*drawn)(void), int x_end)
+{
+    static uint8_t before[320 * 200];
+    memcpy(before, menu_game.screen.pixels, sizeof before);
+    cok_text_cursor cursor = menu_game.vm.cursor;
+    drawn();
+    bool same = true;
+    for (int y = 0; y < 200; ++y)
+        if (memcmp(before + y * 320, menu_game.screen.pixels + y * 320, (size_t)x_end) != 0) same = false;
+    memcpy(menu_game.screen.pixels, before, sizeof before);
+    menu_game.vm.cursor = cursor;
+    return same;
+}
+
+static void sale_draw_text(void)
+{
+    queen_print_window(&menu_game, sale_text, 1, 0x15, 0x26, 0x16, 0x0b, true);
+}
+
+static void sale_draw_prompt(void)
+{
+    queen_prompt_box(&menu_game, 0, sale_prompt, 0, 7);
+}
+
+static void sale_look(void)
+{
+    if (sale_text != NULL && sale_same(sale_draw_text, 320)) ++sale_text_seen;
+    if (sale_prompt != NULL && sale_same(sale_draw_prompt, 8 * ((int)strlen(sale_prompt) + 1) - 4)) ++sale_prompt_seen;
+}
+
+/* The Items menu on keys, looking for text and prompt at each key read, or at each wait where at_wait. */
+static bool sale_run(const char *keys, const char *text, const char *prompt, bool at_wait)
+{
+    sale_text = text;
+    sale_prompt = prompt;
+    sale_text_seen = sale_prompt_seen = 0;
+    if (at_wait) delay_probe = sale_look;
+    else script.look = sale_look;
+    bool ok = use_run(keys);
+    delay_probe = NULL;
+    script.look = NULL;
+    return ok;
+}
+
+/* The speed 4 (at 0 Id's wait is none and draws nothing), the text printed at once (arena_tiles clears its delay, as PRINT does
+ * before a shop). */
+static void sale_speed(void)
+{
+    cok_ecl_store(&menu_game.vm, 0x12, 4);
+    CHECK(cok_adventure_drawing(&menu_game)->arena_tiles(&menu_game, false, 4));
+}
+
+/* seed after n waits of the speed (each one draw). */
+static uint32_t sale_draws(uint32_t seed, int n)
+{
+    while (n-- > 0) cok_tp_random(&seed, 1000);
+    return seed;
+}
+
+/* Sell's five offers and three messages (771f:0c48-0dd8): the text, the question and the message by the price, the count and the
+ * bundle; one draw. The item between two others goes, and they stay in their order. */
+static void test_sell_texts(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the shop's Sell texts not checked");
+        return;
+    }
+    static const struct { uint8_t type, count; uint16_t value; const char *text, *prompt, *message; } cases[] = {
+        {0x40, 1, 7, "I'll give you 3 steel pieces for your %s", "Will you sell it? ", "Sold!;"},
+        {0x40, 2, 100, "I'll give you 100 steel pieces for your %s", "Will you sell them? ", "Sold!;"},
+        {0x49, 3, 100, "I'll give you 50 steel pieces for your %s", "Will you sell it? ", "Sold!;"},
+        {0x40, 1, 1, "Your %s is worthless to me.", "Shall I dispose of it for you? ", "I will give it to one of my sons.;"},
+        {0x40, 2, 1, "Your %s are worthless.", "Would you like to discard them? ", "Very well.\tI'll take them.;"},
+        {0x49, 2, 0, "Your %s are worthless.", "Would you like to discard them? ", "Very well.\tI'll take them.;"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        sale_setup();
+        sale_add(0x41, 11, 1, 0, 0);
+        size_t at = sale_add(cases[i].type, cases[i].value, cases[i].count, 0, 0);
+        sale_add(0x42, 13, 1, 0, 0);
+        menu_c->items[at][0x2b] = 0x35; /* a word in its name */
+        char name[96], text[200];
+        queen_item_name(&menu_game.party, menu_c->items[at], false, name, sizeof name);
+        CHECK(name[0] != '\0' && name[strlen(name) - 1] == ' ');
+        snprintf(text, sizeof text, cases[i].text, name);
+        uint32_t seed = menu_game.vm.seed;
+        CHECK(sale_run("~Psye", text, cases[i].prompt, false));
+        CHECK(sale_text_seen == 1 && sale_prompt_seen == 1);
+        CHECK(strcmp(script.messages, cases[i].message) == 0 && menu_game.vm.seed == sale_draws(seed, 1));
+        CHECK(menu_c->item_count == 2 && menu_c->items[0][0x28] == 0x41 && menu_c->items[1][0x28] == 0x42);
+    }
+    /* No: no draw. Overloaded: its own text (with the tab), the second draw. */
+    sale_setup();
+    sale_add(0x40, 100, 1, 0, 0);
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(use_run("sne") && menu_game.vm.seed == seed && script.messages[0] == '\0');
+    sale_setup();
+    sale_add(0x40, 100, 1, 0, 0);
+    cok_field_set16(R->character, menu_c->record, COK_FIELD_WEIGHT, sale_cap());
+    seed = menu_game.vm.seed;
+    CHECK(use_run("sy") && menu_game.vm.seed == sale_draws(seed, 2));
+    CHECK(strcmp(script.messages, "Sold!;Overloaded.\tMoney will be put in pool.;") == 0);
+}
+
+/* Id's texts: the offer, and at its wait what was found (771f:0f93-1034): the unknown bits set, the new name; none, "nothing new".
+ * One draw, two where the money is refused. */
+static void test_identify_texts(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the shop's Id texts not checked");
+        return;
+    }
+    for (int known = 0; known <= 1; ++known) {
+        char before[96], after[96], offer[200], found[200], other[200];
+        for (int pass = 0; pass < 3; ++pass) {
+            sale_setup();
+            sale_speed();
+            cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 20);
+            size_t at = sale_add(0x2f, 250, 1, 0, known != 0 ? 0x10 : 0x16);
+            uint8_t *item = menu_c->items[at];
+            item[0x29] = 0x5c; /* a potion of Speed's words */
+            item[0x2a] = 0x5a;
+            item[0x2b] = 0x35;
+            queen_item_name(&menu_game.party, item, false, before, sizeof before);
+            uint8_t copy[COK_ITEM_SIZE];
+            memcpy(copy, item, sizeof copy);
+            copy[0x33] &= 0xf8;
+            queen_item_name(&menu_game.party, copy, false, after, sizeof after);
+            CHECK((strcmp(before, after) == 0) == (known != 0));
+            snprintf(offer, sizeof offer, "For 20 steel pieces I'll identify your %s", before);
+            snprintf(found, sizeof found, known != 0 ? "I can't tell anything new about your %s"
+                                                     : "It looks like some sort of %s", after);
+            snprintf(other, sizeof other, known != 0 ? "It looks like some sort of %s"
+                                                     : "I can't tell anything new about your %s", after);
+            uint32_t seed = menu_game.vm.seed;
+            if (pass == 0) {
+                CHECK(sale_run("iye", offer, "Is It a Deal? ", false));
+                CHECK(sale_text_seen == 1 && sale_prompt_seen == 1);
+            } else {
+                CHECK(sale_run("iye", pass == 1 ? found : other, NULL, true));
+                CHECK((sale_text_seen > 0) == (pass == 1));
+            }
+            CHECK(menu_game.vm.seed == sale_draws(seed, 1) && sale_steel() == 0);
+        }
+    }
+    sale_setup();
+    sale_speed();
+    sale_add(0x40, 100, 1, 0, 0x16);
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(use_run("iye") && menu_game.vm.seed == sale_draws(seed, 2));
+    CHECK(strcmp(script.messages, "Not Enough Money;") == 0);
+}
+
+/* The sheet's coins and encumbrance and the coins' list (86b8:060f, 076a, 2cf3: 2093:01c3, "%d") are signed words: 32767 is itself,
+ * 63000 is -2536 (dqk_stock's sell). Drawn again over the screen, the text changes nothing. */
+static int sheet_x, sheet_y;
+static unsigned sheet_fg;
+static const char *sheet_text;
+static void sheet_draw(void)
+{
+    queen_say(&menu_game, sheet_x, sheet_y, sheet_text, sheet_fg);
+}
+
+static bool sheet_reads(int x, int y, const char *text)
+{
+    sheet_x = x;
+    sheet_y = y;
+    sheet_text = text;
+    sheet_fg = 7;
+    return sale_same(sheet_draw, 320);
+}
+
+static bool coins_signed;
+static void coins_look(void)
+{
+    sheet_x = 0x14;
+    sheet_y = 9;
+    sheet_text = "Steel        -2536";
+    sheet_fg = 0x0b;
+    if (sale_same(sheet_draw, 320)) coins_signed = true;
+}
+
+static void test_sheet_signed_words(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the sheet's signed words not checked");
+        return;
+    }
+    sale_setup();
+    for (int k = 4; k <= 6; ++k) cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, k, 0);
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 32767);
+    CHECK(queen_sheet(&menu_game, menu_c));
+    CHECK(sheet_reads(0x20, 9, " 32767") && sheet_reads(0x20, 0x11, " 32767"));
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 63000);
+    CHECK(queen_sheet(&menu_game, menu_c));
+    CHECK(sheet_reads(0x20, 9, " -2536") && sheet_reads(0x20, 0x11, " -2536"));
+    coins_signed = false;
+    script.look = coins_look;
+    script.keys = "\x1b";
+    script.at = 0;
+    CHECK(queen_view_drop(&menu_game, menu_c) && coins_signed);
+    script.look = NULL;
+    /* gems and jewelry alike, the weight their sum */
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 0);
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 5, 1);
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 6, 32768);
+    CHECK(queen_sheet(&menu_game, menu_c));
+    CHECK(sheet_reads(0x24, 9, " 1") && sheet_reads(0x1f, 10, " -32768"));
+    CHECK(sheet_reads(0x21, 0x11, "-32767"));
+    menu_close();
+}
+
+/* Use from the battle's command bar (5045:09a7): "U" opens the Items menu; a used item ends the turn (initiative 0, the command menu not
+ * shown again); Exit from the Items menu gives the arena again (its redraw is test_use_command_redraw's) and the command menu
+ * again (three menus drawn in all). */
 static void test_use_command_bar(void)
 {
     if (!have_assets()) {
@@ -9911,6 +10128,9 @@ int main(void)
     test_sell_last_and_bar();
     test_sell_marked_scroll();
     test_identify_money();
+    test_sell_texts();
+    test_identify_texts();
+    test_sheet_signed_words();
     /* part 50b: the items' powers (86b8:16f7) */
     test_power_mage_levels();
     test_power_mage_off();
