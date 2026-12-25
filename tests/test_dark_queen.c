@@ -1593,7 +1593,7 @@ static bool fallen_setup(cok_adventure *game, unsigned n, const bool *off, const
 /* Part 52d (59c7:1c0d): a battle's setup of the six with members 1, 4 and 5 not active (status 6, 7 and 8). Members
  * 1 and 4 are bodies, each with an entry (the character, x, y, the cell that was there), the map's cells 0x1f and 0x1e
  * there, and their footprints 0; member 5 (status 8) is not a body and its cell is unchanged (the floor). The seed after
- * the setup is the one of the same six all active: the body path draws nothing. A cell under a cloud's tile gives the
+ * the setup is the one with the same three at status 8, who leave no body: the body path draws nothing. A cell under a cloud's tile gives the
  * saved one (cok_cloud_under, checked directly: the setup frees the clouds before the placement, so the placement
  * itself never sees one). Skipped without DQKAssets/. */
 static void test_fallen_bodies(void)
@@ -1646,6 +1646,42 @@ static void test_fallen_bodies(void)
     k->clouds = &node;
     CHECK(cok_cloud_under(&game, x1, y1, 0x1d) == 0x2a);
     k->clouds = NULL;
+    cok_adventure_close(&game);
+}
+
+/* Part 52d (59c7:1e29 and 1ef9): the next battle's setup starts with an empty body table and no spell being cast. Members
+ * 1 and 4 are bodies in the first battle; member 4 is well again in the second, where member 1 alone is one, and then
+ * falls there: a body like any other (5837:0d74 searches all eight entries, so one left from the first battle would end
+ * the kill before it). Members are counted from 1 here. Mutants: the table kept; the spell kept. Skipped without
+ * DQKAssets/. */
+static void test_fallen_again(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK2", &st) != 0) {
+        puts("dark queen: no DQKAssets/; the second battle's bodies not checked");
+        return;
+    }
+    static cok_adventure game;
+    static const bool off[6] = {true, false, false, true, false, false};
+    static const uint8_t status[6] = {6, 0, 0, 7, 0, 0};
+    CHECK(fallen_setup(&game, 6, off, status, 0x3039));
+    cok_combat *k = &game.combat;
+    cok_character *first = game.party.members[0], *fourth = game.party.members[3];
+    CHECK(k->bodies == 2 && k->body[0].character == first && k->body[1].character == fourth);
+    CHECK(cok_combat_end(&game));
+    cok_field_set8(R->character, fourth->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, fourth->record, COK_FIELD_STATUS, 0);
+    game.effects.rolls.spell = 0x5b; /* a cloud's, left set (queen_cloud.c) */
+    CHECK(cok_combat_setup(&game));
+    CHECK(game.effects.rolls.spell == 0);
+    CHECK(k->bodies == 1 && k->body[0].character == first);
+    for (unsigned i = 1; i < COK_COMBAT_BODIES; ++i) CHECK(k->body[i].character == NULL);
+    CHECK(k->combatant[4].character == fourth && k->combatant[4].size == 1);
+    cok_field_set8(R->character, fourth->record, COK_FIELD_ACTIVE, 0);
+    cok_field_set8(R->character, fourth->record, COK_FIELD_STATUS, 6);
+    CHECK(cok_arena_kill(&game, fourth, 0, NULL));
+    CHECK(k->bodies == 2 && k->body[1].character == fourth && k->combatant[4].size == 0);
+    CHECK(k->cells[k->combatant[4].y][k->combatant[4].x] == COK_COMBAT_BODY);
     cok_adventure_close(&game);
 }
 
@@ -10548,6 +10584,7 @@ int main(void)
     test_layout_distance();
     test_relayout_side();
     test_fallen_bodies();
+    test_fallen_again();
     test_fallen_nine();
     test_tables();
     test_combat_tables();

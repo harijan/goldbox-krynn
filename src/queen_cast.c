@@ -249,9 +249,10 @@ bool queen_resist_level(cok_adventure *game, uint8_t spell, uint8_t *level)
     if (caster == NULL) return false;
     bool unset;
     if (!caster_level(game, caster, spell, false, level, &unset)) return false;
-    /* A pending effect from no spell (spell 0 before the game's first cast, DS:b2ea) has a kind above
-     * 4 whose level 177e:1900 leaves unset. The original returns a stale byte there (11 samples: 44 most
-     * often, then 176, 47, 139); with each, resistance never works. 44 is the value taken (decisions.md 1). */
+    /* An effect from no spell (DS:b2ea is 0 from each battle's setup, 59c7:1ef9, and after each cast,
+     * 849a:1851) has a kind above 4, whose level 177e:1900 leaves unset. The original returns a stale
+     * byte there (11 samples: 44 seven times, 176 twice, 47 and 139). 44 is the value taken (part 52's
+     * decision 1): the chance is the resistance less 165, so only one above 165 can still work. */
     if (unset) *level = 44;
     return true;
 }

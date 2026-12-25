@@ -213,8 +213,7 @@ static void battle_clear(void)
     memset(k->combatant, 0, sizeof k->combatant);
     memset(k->enemies, 0, sizeof k->enemies);
     k->count = 1;
-    /* The bodies' table is cleared too (the battle's setup clears only its count; a stale entry
-     * would be a freed record's address here). */
+    /* The bodies' table is cleared too, as the battle's setup does (59c7:1e29). */
     k->bodies = 0;
     memset(k->body, 0, sizeof k->body);
     k->listed_count = 0;
@@ -2723,10 +2722,11 @@ static void test_resist_level(void)
     game.error[0] = '\0';
 }
 
-/* Part 52d (queen_resist_level, the effects' spell_level hook): with no spell cast yet, spell 0 is a kind above 4, and its
+/* Part 52d (queen_resist_level, the effects' spell_level hook): with no spell being cast, spell 0 is a kind above 4, and its
  * level (177e:1900's [bp-2]) is unset: the hook gives 44 (queen_spell_level still stops for it, capped and not, 2690-2697);
  * an item in use gives 6. A whole dispatch with a pending effect of spell 0 against resistance 0x5a draws one d100 and is
- * not resisted, even for a roll of 1 (the chance (11 - 44) * 5 + 0x5a is below 1). Mutants: the hook calling
+ * not resisted, even for a roll of 1 (the chance (11 - 44) * 5 + 0x5a is below 1); the BEHOLDER's 0xff leaves 90: a roll of
+ * 90 resists, 91 does not. Mutants: the hook calling
  * queen_spell_level (the stop); 44 read as the level; the chance without the signed word. */
 static void test_fallen_level(void)
 {
@@ -2761,6 +2761,18 @@ static void test_fallen_level(void)
     (void)cok_dice(&want, 1, 100);
     CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
     CHECK(game.vm.seed == want && game.effects.rolls.pending == 0x6f && game.effects.rolls.amount16 == 9);
+    cok_field_set8(R->character, t->record, COK_FIELD_MAGIC_RESISTANCE, 0xff);
+    for (unsigned face = 90; face <= 91; ++face) {
+        game.effects.rolls.amount16 = 9;
+        game.effects.rolls.amount = 9;
+        game.effects.rolls.damage_type = 0;
+        game.effects.rolls.pending = 0x6f;
+        game.vm.seed = seed_from(1, (const unsigned[]){100, face, face});
+        want = game.vm.seed;
+        (void)cok_dice(&want, 1, 100);
+        CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK && game.vm.seed == want);
+        CHECK(game.effects.rolls.pending == (face == 90 ? 0 : 0x6f) && game.effects.rolls.amount16 == (face == 90 ? 0 : 9));
+    }
     game.effects.rolls.pending = 0;
     game.effects.rolls.spell = 0;
     game.effects.rolls.amount16 = game.effects.rolls.amount = 0;
@@ -16345,12 +16357,14 @@ static void test_pudding_dissolve(void)
     CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
     CHECK(t->item_count == 0 && game.effects.rolls.amount16 == 0);
     battle_clear();
-    /* Two readied armours, the first removed: the walk ends at the freed item's 0 link, so the second is not touched. */
+    /* Three readied armours, the first removed: the walk ends at the freed item's 0 link, so the others are not touched
+     * (the list closes up: a walk that went on would pass the second and reach the third). */
     pudding_touch(&a, &t, 9);
     pudding_item(t, 0x1f, 0, true);
     pudding_item(t, 0x1f, 2, true);
+    pudding_item(t, 0x1f, 3, true);
     CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
-    CHECK(t->item_count == 1 && t->items[0][0x30] == 2 && game.effects.rolls.amount16 == 0 && !LOGGED("is Disolving"));
+    CHECK(t->item_count == 2 && t->items[0][0x30] == 2 && t->items[1][0x30] == 3 && game.effects.rolls.amount16 == 0 && !LOGGED("is Disolving"));
     CHECK(LOGGED("print: A;print: Dissolves M's armor!;"));
     battle_clear();
     /* An unreadied armour and a readied weapon: untouched, the damage kept (no armour found). */

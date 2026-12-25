@@ -3,8 +3,9 @@
 part 52d: dqk-52d-fallen; docs/checks.md, "Checks against the original": dqk_fallen). One flow, `bodies` (--flows,
 default that one).
 
-Saved game A with three members changed (dqk_modify): member 1 (index 0), member 4 (index 3) and member 5 (index 4)
-are not active (+0x18b 0) with status 6, 7 and 8 (+0x64) and no hit points (+0x198 0). A test block (tools/dqkecl.py)
+Saved game A with three members changed (dqk_modify; members counted from 0, their place in the list): member 1
+(TIMASALIN), member 4 (ROARK) and member 5 (WALKER KEYS) are not active (+0x18b 0) with status 6, 7 and 8 (+0x64) and no
+hit points (+0x198 0). A test block (tools/dqkecl.py)
 replaces block 1 of a copy of DISK3\\ECL.GLB:
 
     PRESS KEY; LOAD FILES 2 1, SAVEs of the square and a PRESS KEY (dqk_ecl_flow.start_files); CLEARMONSTERS;
@@ -21,8 +22,8 @@ the character's far pointer, x and y as words, the cell). The RandSeed values me
 eclplay (--load of a copy of the modified save, --play, the keys typed after its entry Return) stops at each of the same
 points; its --screen, --vars, --state (mode, seed), --records, --blocks, --turns, --field (the battlefield, the combatants
 and its body table) and --effects must agree with the original's there, with no key left unread. The body table is
-what the placement's 59c7:1c0d makes: members 1 and 4 are bodies (index 0 with cell 0x1f, index 3 with cell 0x1e at the
-original's combatant positions), member 5 (status 8) is not, and the battle's footprints of the three are 0.
+what the placement's 59c7:1c0d makes: members 1 and 4 are bodies (1 with the map's cell 0x1f, 4 with 0x1e, at their
+combatants' positions), member 5 (status 8) is not, and the battle's footprints of the three are 0.
 
     python3 tools/dosbox/checks/dqk_fallen.py [--flows bodies] [--workdir DIR] [--verbose]
 
@@ -53,10 +54,10 @@ SEED = dqk_ecl.SEED              # 0x3039: set at the block's second PRESS KEY
 VARIABLES = dqk_ecl.VARIABLES
 FLOWS = ("bodies",)
 
-# Saved game A's members 1, 4 and 5 (indexes 0, 3 and 4): not active, status 6, 7 and 8, no hit points.
-CHANGES = {0: {0x18B: 0, 0x64: 6, 0x198: 0},
-           3: {0x18B: 0, 0x64: 7, 0x198: 0},
-           4: {0x18B: 0, 0x64: 8, 0x198: 0}}
+# Saved game A's members 1, 4 and 5, counted from 0: not active, status 6, 7 and 8, no hit points.
+CHANGES = {1: {0x18B: 0, 0x64: 6, 0x198: 0},
+           4: {0x18B: 0, 0x64: 7, 0x198: 0},
+           5: {0x18B: 0, 0x64: 8, 0x198: 0}}
 # The body table (59c7:1c0d's): the count, then entries of 9 bytes from k = 1 (+0 far pointer, +4 x, +6 y, +8 cell).
 BODY_COUNT = 0xC5D3
 BODY_TABLE = 0xC526
@@ -68,10 +69,8 @@ STEPS = [("start", "", None), ("battle", "\\r", None), ("q", "\\rq", None), ("qq
 # eclplay's stop where its keys run out at a wait: its block's last line (the wait's pc).
 STOP = re.compile(r"\(out of keys in block 1 at [0-9a-f]{4}\)")
 BATTLE_STOP = F.BATTLE_STOP
-# The party members that are bodies: (party index, cell), in the table's order (k = 1, 2).
-BODIES = [(0, 0x1F), (3, 0x1E)]
-# The party's combatants (n = index + 1) of the members that are bodies, and of the one that is not (member 5).
-COMBATANT = {0: 1, 3: 4, 4: 5}
+# The members that are bodies: (member, the map's cell there), in the table's order (k = 1, 2).
+BODIES = [(1, 0x1F), (4, 0x1E)]
 
 
 def changed_save():
@@ -81,7 +80,7 @@ def changed_save():
 
 def block():
     """The entry PRESS KEY, the square's LOAD FILES and PRESS KEY (dqk_ecl_flow.start_files), CLEARMONSTERS, a
-    LOAD MONSTER of two SHARKMEN, COMBAT, a PRESS KEY, EXIT."""
+    LOAD MONSTER of two BORING BEETLEs (MONCHA 2; COMBAT adds its ten GORGONs), COMBAT, a PRESS KEY, EXIT."""
     b = Block()
     b.op("PRESS_KEY")
     dqk_ecl_flow.start_files(b, 1)
@@ -238,20 +237,20 @@ def bodies(v, work, opts):
         v.check(o["seed"] == SEEDS[what], f"RandSeed at {what} is {SEEDS[what]:08x}, measured",
                 f"original {o['seed']:08x}")
     v.check(battle["mode"] == 5, f"the battle's mode is 5 at the first menu", f"mode {battle['mode']}")
-    # The original's bodies: DS:c5d3 is two; members 1 and 4 (indexes 0 and 3) are the entries, with their cells
-    # (0x1f, 0x1e) on the battlefield at their combatants' positions; member 5 is not a body.
+    # The original's bodies: DS:c5d3 is two; members 1 and 4 are the entries, with 0x1f and 0x1e on the battlefield
+    # at their combatants' positions (combatant n is member n - 1); member 5 is not a body.
     cells = bytes.fromhex(battle["field"]["cells"])
     on_map = [cells[y * 50 + x] for (_, _, x, y, _) in battle["bodies"]]
-    v.check(len(battle["bodies"]) == 2 and [b[1] for b in battle["bodies"]] == [0, 3] and
-            [b[4] for b in battle["bodies"]] == [0x17, 0x17] and on_map == [0x1F, 0x1E],
+    v.check([b[1] for b in battle["bodies"]] == [m for m, _ in BODIES] and
+            [b[4] for b in battle["bodies"]] == [0x17, 0x17] and on_map == [cell for _, cell in BODIES],
             "the original's body table: two entries, members 1 and 4; each cell that was there is the floor "
             "(0x17), and the map shows 0x1f and 0x1e there",
             f"{battle['bodies']}, the map's cells there {[hex(c) for c in on_map]}")
     by_n = {c[0]: c for c in battle["combatants"]}
-    v.check(all((b[2], b[3]) == (by_n[COMBATANT[b[1]]][1], by_n[COMBATANT[b[1]]][2]) for b in battle["bodies"]),
+    v.check(all((b[2], b[3]) == (by_n[b[1] + 1][1], by_n[b[1] + 1][2]) for b in battle["bodies"]),
             "each body lies on its member's combatant's square",
             f"combatants {battle['combatants']}")
-    v.check(all(by_n[COMBATANT[m]][3] == 0 for m in (0, 3, 4)),
+    v.check(all(by_n[m + 1][3] == 0 for m in CHANGES),
             "the footprints of members 1, 4 and 5 are 0 (size 0)",
             f"combatants {battle['combatants']}")
     for what, o, typed in (("start", start, ""), ("battle", battle, "\\r"), ("q", q, "\\rq"),
