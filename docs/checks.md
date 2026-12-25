@@ -298,7 +298,7 @@ minutes, in real time).
 
 The Dark Queen of Krynn (see [The Dark Queen](games.md#the-dark-queen)) is
 checked by `tools/dosbox/checks/dqk_views.py`, `dqk_boot.py`,
-`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
+`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
 (`run_all.py --set dqk`; about a minute each), in RGB
 (the original in VGA, `RGBScreen`; the title's scenes taken as the
 original waits in each, by its loop's scene number, `dqk_lib.title_scene`,
@@ -545,8 +545,23 @@ not checked. The variables the original changed agree (0x30 and the marker; in t
 0x22, 0x24, 0x3e, 0x25 and 0x26 too). The other variables are not compared: eclplay starts from a
 fresh game, not saved game A (its `--load` is not ported). All agree (2026-11-02).
 
-`dqk_shops.py` (flows `temple`, `wounded` and `stoned`, about a minute each; in `make dqk-checks`)
-runs the temple: a test block (`tools/dqkecl.py`) runs LOAD FILES 2 1 (the jumper's, as
+`dqk_stock.py` (flows `buy`, `wide` and `scrolls`; in `make dqk-checks`) runs the shop of part 40a
+(STOCK, the menu and Buy). A test block runs LOAD FILES 2 1 and PICTURE 130, sets var 0x28 (the
+factor) and calls STOCK, from a saved game (the original's entry as `dqk_fight.py`'s). `buy` is stock 1,
+factor 16, on a copy of saved game A with the members' items and coins replaced (ROLAND no items and
+1000 steel, TIMASALIN sixteen items, CINDER 60000 steel, BALTHIR 5 steel): Buy for 20 Bolts and 40, the
+sixteenth item OverLoaded, a purchase OverLoaded by weight with the funds at -5536, not enough for 15,
+the Trident for 2, Pool's purchase, Exit's question with both answers. `wide` is stock 9, factor 32,
+TREASURE ITEMS first: the member keys End, Home, Up and Down, Pool, Take (100), Share, Buy of 10 Arrows,
+View. `scrolls` is stock 7, factor 16, with var 0x14 set and COMBAT after the shop: Buy's "not enough",
+View's sheet, Exit, then the temple's View and the picture after it. Each step is compared: the screen
+whole (the mouse's pointer too), the 1 KB of variables, the party's records (pointers masked), the
+pool's coins and items, each record's items and RandSeed. The temple's variable 0x14 is not compared
+while the temple's menu waits (from `scrolls`' step 6 to its last step), as `dqk_shops.py` does: eclplay's
+run ends by the menu's return, which clears it. The pool's share of a price paid partly from the member's
+steel (`pool - (price - steel)`) is not in these flows (the pool's purchase there has no steel left):
+the repo test `test_dark_queen_shop_steel` covers it. `dqk_shops.py` (flows `temple`, `wounded` and
+`stoned`, about a minute each; in `make dqk-checks`) runs the temple: a test block (`tools/dqkecl.py`) runs LOAD FILES 2 1 (the jumper's, as
 `dqk_ecl_text.py`'s start), sets var 0x14 and calls COMBAT with no monsters, from a saved game (the
 original's entry as `dqk_fight.py`'s). `temple` is saved game A: the menu, View's sheet, the menu
 after it, Heal's list (`h`), its Stone to Flesh question (Down nine times and Enter, then No), the

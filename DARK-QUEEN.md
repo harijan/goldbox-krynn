@@ -523,7 +523,7 @@ disassembly and 33 DOSBox-X runs of the original.
 
 | Sub-part, branch | Routines and stops | Size | Flow's fixture |
 | --- | --- | --- | --- |
-| 40a `dqk-40a-shop`: STOCK, the shop and Buy | stops `6c70:335e`, `771f:03b4` (a member with no items takes a counted item) and mode 1 of `177e:1ad1`; `771f:06f4 0490 0005 03ce` | 2.6 KB, about 370 lines, `queen_shop.c` | a new `dqk_stock`: `buy` (stock 1), `wide` (stock 9, twice the price), `scrolls` (stock 7, then the temple) |
+| 40a `dqk-40a-shop`: STOCK, the shop and Buy (done 2026-12-25: repo tests pass; `dqk_stock`'s `buy`, `wide` and `scrolls` agree; `dqk_shops`, `dqk_treasure`'s `takeitems`, `takeboth`, `items` and `pool`, `dqk_items`, `dqk_ecl_items` and `dqk_view_mouse` agree) | stops `6c70:335e`, `771f:03b4` (a member with no items takes a counted item) and mode 1 of `177e:1ad1`, all three ported; `771f:06f4 0490 0005 03ce` | 2.6 KB, about 370 lines, `queen_shop.c` | a new `dqk_stock`: `buy` (stock 1), `wide` (stock 9, twice the price), `scrolls` (stock 7, then the temple) |
 | 41a `dqk-41a-sell`: Appraise, Sell and Id | stops `771f:0be4`, `771f:0e61`; `74b9:097c 007a` | 3.2 KB, about 270 lines | `dqk_stock`: `appraise`, `sell`, `identify` (saves with the members' items and coins replaced) |
 
 41a stands on 40a: its flows go through the shop.

@@ -521,7 +521,8 @@ pool's items, which `TREASURE` put there; the shops are Throtl's armoury
 shop and the weapon smith of ECL2 block 50 (`8b85`, `8ceb`) and two of ECL3
 block 80 (`8f03`, `9458`); the temples are Throtl's (ECL1 block 17, `87ac`)
 and the pilgrims' of ECL1 block 16 (`8a94`). `eclplay` logs what is paid
-and appraised as `shop:`.
+and appraised as `shop:`. Dark Queen's STOCK and its shop are ported (part 40a,
+`queen_shop.c`; the Dark Queen section of `games.md`).
 
 Both set the mode to 1, which `COMBAT` replaces with the area's when they
 end, and redraw the screen for it (`6346:2c17`): the adventure frame
