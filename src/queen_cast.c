@@ -268,22 +268,28 @@ static cok_character *caster_member(cok_adventure *game);
  * - Bestow Curse's duration (10 a level): 207, the last id (0xcf) of event 0x10's list, pushed by 148f:0512 for the touch's
  *   hit roll (148f:1771). A roll of 1 ends 1771 before that event, but then the target counts as saved and gets no effect;
  * - the apply (849a:10f9) of a spell with no effect of its own: dropped;
- * - Curse's effect: 0x37, the return address 0237 in the overlay manager's exit (1d99:0234) from 51c2:08fd, capped to 31;
- * - Cause Disease's: 10, the number of the overlay that holds the cast, pushed by the same exit from the flight's last
- *   call (5837:09ab);
- * - Cause Blindness's and Bestow Curse's: there the overlay manager's own segment, so a byte of the address DOS loaded the
- *   game at, which the port does not have. The effect's node then holds QUEEN_STALE_LEVEL, a value the original's cap never
- *   leaves (32 to 127 become 31); only Dispel Magic reads the level of these nodes, and it stops there, cited. */
+ * - Curse's effect: 0x37, the return address 0237 in the overlay manager's exit (2d99:0234) from 51c2:08fd, capped to 31;
+ * - the touches' (Cause Blindness, Bestow Curse; Cause Disease one frame deeper): by the last call before the handler that
+ *   reached the place. The flight poses its caster (5837:09ab) where the caster is on the screen, not where it is off; the
+ *   end of the caster's invisibility (148f:1b2a) comes after either.
+ * One of them the port cannot have: posed, Cause Blindness's and Bestow Curse's is the low byte of the overlay manager's own
+ * segment (2d99:0720's DS), so of the address DOS loaded the game at. STALE_LEVEL_LOADED is a CHOSEN value: the byte in the
+ * checks' box (HOOK.COM resident, the game's PSP 087b, the manager at 2624: 0x24, capped to 31), which the reversed flow
+ * compares, and what 97 of the 256 bytes give. DOSBox-X without HOOK.COM loads the game at PSP 0813, where the byte is 0xbc
+ * (negative, not capped: 28 to Dispel Magic). Only Dispel Magic (7fd8:114e) reads the level of these nodes, as & 0x1f. */
 enum {
     STALE_CURSE = 0x02,
     STALE_BLINDNESS = 0x26,
     STALE_DISEASE = 0x28,
     STALE_BESTOW = 0x2c,
     STALE_DURATION_BESTOW = 0xcf,
-    STALE_LEVEL_CURSE = 0x1f,    /* 0x37 capped */
-    STALE_LEVEL_DISEASE = 0x0a,
-    STALE_LEVEL_UNSEEN = 0x1f,   /* no pose at the flight's end: 0x37 too, capped */
-    STALE_LEVEL_REVEALED = 0x87, /* 148f:1b2a's return address 0287 in 148f:017d: negative, not capped */
+    STALE_LEVEL_CURSE = 0x1f,      /* 0x37 capped */
+    STALE_LEVEL_LOADED = 0x1f,     /* chosen: see above */
+    STALE_LEVEL_UNSEEN = 0x1f,     /* no pose: 0x37, the return address 0237 of 5837:0626's exit, capped */
+    STALE_LEVEL_REVEALED = 0x87,   /* 148f:017d's return address 0287 from 1df9:03c1: negative, not capped */
+    STALE_DISEASE_LEVEL = 0x0a,    /* the number of the cast's overlay, pushed by the exit from the pose */
+    STALE_DISEASE_UNSEEN = 0x00,   /* the number of 5837's overlay, pushed by the entry to 5837:0626 */
+    STALE_DISEASE_REVEALED = 0x8b, /* 1df9:03c1's push of SI, 0x8b at every cast logged: negative, not capped */
 };
 
 /* Whether the cast under way ended its caster's invisibility (148f:1b2a), whose removal writes the stack too: set by
@@ -294,31 +300,19 @@ static bool stale_revealed;
 static bool stale_apply_level(cok_adventure *game, uint8_t spell, uint8_t *level)
 {
     cok_character *c = caster_member(game);
-    bool shown = false;
-    if (game->vm.mode == 5 && c != NULL) {
-        switch (spell) {
-        case STALE_CURSE:
-            *level = STALE_LEVEL_CURSE;
-            return true;
-        case STALE_DISEASE:
-        case STALE_BLINDNESS:
-        case STALE_BESTOW:
-            if (!cok_combat_visible(&game->combat, cok_game_rules(game), c->record, false, &shown))
-                return undefined(game, "a size past the footprints is read after them (5837:0626)");
-            *level = QUEEN_STALE_LEVEL;
-            if (spell == STALE_DISEASE) {
-                if (shown && !stale_revealed) *level = STALE_LEVEL_DISEASE;
-            } else if (stale_revealed) {
-                *level = STALE_LEVEL_REVEALED;
-            } else if (!shown) {
-                *level = STALE_LEVEL_UNSEEN;
-            }
-            return true;
-        default:
-            break;
-        }
+    if (game->vm.mode != 5 || c == NULL) return undefined(game, stale_stop);
+    if (spell == STALE_CURSE) {
+        *level = STALE_LEVEL_CURSE;
+        return true;
     }
-    return undefined(game, stale_stop);
+    if (spell != STALE_DISEASE && spell != STALE_BLINDNESS && spell != STALE_BESTOW) return undefined(game, stale_stop);
+    bool disease = spell == STALE_DISEASE, shown = false;
+    if (!cok_combat_visible(&game->combat, cok_game_rules(game), c->record, false, &shown))
+        return undefined(game, "a size past the footprints is read after them (5837:0626)");
+    if (stale_revealed) *level = disease ? STALE_DISEASE_REVEALED : STALE_LEVEL_REVEALED;
+    else if (!shown) *level = disease ? STALE_DISEASE_UNSEEN : STALE_LEVEL_UNSEEN;
+    else *level = disease ? STALE_DISEASE_LEVEL : STALE_LEVEL_LOADED;
+    return true;
 }
 
 /* The level of spell for the selected character where it is only multiplied by per: for a kind above 4 the value of

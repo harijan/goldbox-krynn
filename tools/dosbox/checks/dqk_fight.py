@@ -10009,17 +10009,16 @@ def blast(v, work, opts):
 # Part 53a's flow reversed: the reversed cleric spells the computer's clerics cast (kind 255), whose level 177e:1900 leaves to
 # what the stack holds (queen_cast.c's stale levels). Two fights on the open ground, the party's saving throws all 21 (none is
 # made), E at every menu, each at a RandSeed of its own at which the cleric casts them (found with eclplay). Compared at the
-# menu after each count of E: the RandSeed, records, blocks, turn list, effect chains and screen. The one byte the port cannot
-# have is Cause Blindness's (0x21) and Bestow Curse's (0x24) level, the low byte of the overlay manager's segment, which DOS
-# sets when it loads the game: the original's is checked against the box's own load address (capped at 31 as 177e:1900
-# does), the port's against its mark 0x7f, and the rest of the node with the others.
+# menu after each count of E: the RandSeed, records, blocks, turn list, effect chains and screen. Cause Blindness's (0x21) and
+# Bestow Curse's (0x24) level is the low byte of the overlay manager's segment, which DOS sets when it loads the game: the port
+# takes this box's (31, STALE_LEVEL_LOADED). The box's load address is checked to give it, so a box that loads the game
+# elsewhere (HOOK.COM of another size, a hook_pad) fails there and says why.
 REVERSED_CASES = {
-    # name: (MONCHA id, how many, RandSeed, {count of E: [(id, minutes, level: None for the load address's, flag)]})
-    "priest": (28, 3, 21, {26: [(0x22, 0, 10, 1)], 27: [(0x21, 0, None, 0)]}),
-    "priestess": (59, 2, 8, {24: [(0x24, 2070, None, 0)], 26: [(0x02, 5, 31, 0)]}),
+    # name: (MONCHA id, how many, RandSeed, {count of E: [(id, minutes, level, flag)]})
+    "priest": (28, 3, 21, {26: [(0x22, 0, 10, 1)], 27: [(0x21, 0, 31, 0)]}),
+    "priestess": (59, 2, 8, {24: [(0x24, 2070, 31, 0)], 26: [(0x02, 5, 31, 0)]}),
 }
-REVERSED_LOADED = (0x21, 0x24)          # the effects whose level is the load address's byte
-REVERSED_MARK = 0x7F                    # queen.h's QUEEN_STALE_LEVEL
+REVERSED_LEVEL = 31                     # queen_cast.c's STALE_LEVEL_LOADED
 REVERSED_MANAGER = 0x2D99               # the overlay manager's segment as the listings have it, the data segment's 0x422e
 
 
@@ -10047,25 +10046,17 @@ def reversed_case(v, work, opts, glb, name):
         if s is None:
             v.check(False, f"the original reaches {tag}")
             continue
-        for ident, minutes, level, flag in want[k]:
-            node = [ident, minutes, s["loaded"] if level is None else level, flag]
+        v.check(s["loaded"] == REVERSED_LEVEL, f"the box's load address gives level {REVERSED_LEVEL}, the port's choice, at {tag}",
+                f"{s['loaded']}")
+        for node in map(list, want[k]):
+            ident, minutes, _, flag = node
             held = [i for i in range(PARTY) if node in s["chains"][i]]
             v.check(held != [], f"a member holds {ident:#x} for {minutes} minutes at level {node[2]}, flag {flag}, at {tag} in "
                     f"the original", f"{s['chains'][:PARTY]}")
         p = command_port(work, patched, f"reversed-{name}-{k}", "E" * k, entry=entry, effects=True, rand=rand)
         v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
         command_state(v, tag, s, p, prev)
-        path = p["base"].with_suffix(".effects")
-        ported = chains_file(path) if path.exists() else []
-        loaded = [(i, j) for i, chain in enumerate(s["chains"]) for j, n in enumerate(chain) if n[0] in REVERSED_LOADED]
-        marks = [(i, j) for i, chain in enumerate(ported) for j, n in enumerate(chain) if n[2] == REVERSED_MARK]
-        v.check(marks == loaded and all(s["chains"][i][j][2] == s["loaded"] for i, j in loaded),
-                f"0x21's and 0x24's level is the load address's ({s['loaded']}) in the original and marked in eclplay at {tag}",
-                f"original {loaded}, eclplay {marks}")
-        for i, j in marks:
-            ported[i][j][2] = s["loaded"]
-        v.check(ported == s["chains"], f"eclplay's effect chains agree with the original's (id, minutes, value, flag, in "
-                f"order) ({tag})", f"original {s['chains']} eclplay {ported}")
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
         command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
         prev = s["seed"]
         print(f"eclplay (reversed, {name}, {k} E) ends {p['last']!r}", flush=True)

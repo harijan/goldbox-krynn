@@ -8924,8 +8924,8 @@ static cok_effect *stale_cast(cok_character *a, uint8_t spell, uint8_t id)
 }
 
 /* The level each effect takes: Curse's 31, Cause Disease's 10, and for Cause Blindness and Bestow Curse the byte of the load
- * address (QUEEN_STALE_LEVEL, 2070 minutes for 0x2c); a caster off the screen poses for no flight: 31 there, and the disease's
- * is not known. The spells with no effect of their own run to their end. Mutants: the disease's 10 as 31; the screen's test
+ * address, for which the port takes 31 (2070 minutes for 0x2c); a caster off the screen poses for no flight: 31 there, and 0
+ * for the disease. The spells with no effect of their own run to their end. Mutants: the disease's 10 as 31; the screen's test
  * left out; the stop where the effect is 0. */
 static void test_stale_apply(void)
 {
@@ -8939,11 +8939,11 @@ static void test_stale_apply(void)
     battle_clear();
     a = stale_caster();
     e = stale_cast(a, 0x26, 0x21);
-    CHECK(e != NULL && e->value == QUEEN_STALE_LEVEL && e->duration == 0);
+    CHECK(e != NULL && e->value == 31 && e->duration == 0);
     battle_clear();
     a = stale_caster();
     e = stale_cast(a, 0x2c, 0x24);
-    CHECK(e != NULL && e->value == QUEEN_STALE_LEVEL && e->duration == 2070);
+    CHECK(e != NULL && e->value == 31 && e->duration == 2070);
     battle_clear();
     static const uint8_t none[] = {0x04, 0x42, 0x44, 0x48, 0x4c, 0x38};
     for (size_t i = 0; i < sizeof none; ++i) {
@@ -8959,7 +8959,7 @@ static void test_stale_apply(void)
     /* Off the screen: the view moved away (the level is taken before the target is shown). */
     static const struct {
         uint8_t spell, id, value;
-    } unseen[] = {{0x26, 0x21, 31}, {0x2c, 0x24, 31}, {0x28, 0x22, QUEEN_STALE_LEVEL}, {0x02, 2, 31}};
+    } unseen[] = {{0x26, 0x21, 31}, {0x2c, 0x24, 31}, {0x28, 0x22, 0}, {0x02, 2, 31}};
     for (size_t i = 0; i < sizeof unseen / sizeof unseen[0]; ++i) {
         a = stale_caster();
         game.combat.view_x = 40;
@@ -8969,25 +8969,56 @@ static void test_stale_apply(void)
     }
 }
 
-/* Dispel Magic reads the level of a node (value & 0x1f): one the port has no level for stops, cited, before its d100; the same
- * value on another effect does not. */
+/* The party's caster of level 10 with Dispel Magic (0x2e) on t, the one target; in camp where mode is 2. */
+static bool stale_dispel(cok_character *t, unsigned mode, uint32_t seed)
+{
+    cok_character *a = record('D', 0, 0);
+    place(a, 4, 5);
+    c4_level(a, 10);
+    set_targets(a, 0x2e, (cok_character *[]){t}, 1);
+    game.spell_x = game.spell_y = 20;
+    game.vm.mode = (uint8_t)mode;
+    game.vm.seed = seed;
+    log_text[0] = '\0';
+    return c4_run(0x2e);
+}
+
+/* What a player does about them: a member the computer's cleric blinded (0x21), cursed (0x24) or diseased (0x22, with its
+ * drain and wasting), dispelled and cured, in battle and in camp. Dispel Magic at level 10 against level 31 (the chosen byte)
+ * is 50 - 2 * 21 = 8: a d100 of 8 takes the node, 9 leaves it; against the disease's 10, and its drain's and wasting's, 50.
+ * Cure Blindness and Cure Disease ask for no level. Mutants: the byte as 0xbc (28: 14); the disease's 10 as 31. */
 static void test_stale_dispel(void)
 {
-    static const uint8_t ids[] = {0x21, 0x22, 0x24, 0x2b, 0x2c, 0x0d};
-    for (size_t i = 0; i < sizeof ids; ++i) {
-        cok_character *a = holds_caster();
-        c4_level(a, 10);
-        cok_character *t = c4_target('T', 6, 6, 0);
-        CHECK(cok_character_add_effect(t, ids[i], 0, QUEEN_STALE_LEVEL, false) != NULL);
-        set_targets(a, 0x2e, (cok_character *[]){t}, 1);
-        game.spell_x = game.spell_y = 20;
-        game.vm.seed = 9;
-        bool ran = c4_run(0x2e);
-        if (ids[i] == 0x0d) CHECK(ran && game.vm.seed != 9);
-        else CHECK(!ran && game.vm.status == COK_ECL_UNDEFINED && game.vm.seed == 9 && strstr(game.error, "7fd8:114e") != NULL);
-        c6_reset();
-        battle_clear();
+    static const struct {
+        uint8_t spell, id, cure;
+        unsigned chance;
+    } rows[] = {{0x26, 0x21, 0x25, 8}, {0x2c, 0x24, 0, 8}, {0x28, 0x22, 0x27, 50}};
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
+        for (unsigned mode = 2; mode <= 5; mode += 3) {
+            unsigned n = rows[i].chance;
+            cok_effect *e = stale_cast(stale_caster(), rows[i].spell, rows[i].id);
+            CHECK(e != NULL);
+            cok_character *t = game.party.members[1];
+            unsigned held = 0;
+            for (const cok_effect *f = t->effects; f != NULL; f = f->next) held += f->value == e->value;
+            CHECK(held == (rows[i].spell == 0x28 ? 3 : 1));
+            CHECK(stale_dispel(t, mode, seed_from(3, (const unsigned[]){100, n + 1, n + 1, 100, 51, 100, 100, 51, 100})));
+            CHECK(c4_count(t, rows[i].id) == 1 && count_of("is affected") == 0);
+            CHECK(stale_dispel(t, mode, seed_from(1, (const unsigned[]){100, n, n})));
+            CHECK(c4_count(t, rows[i].id) == 0 && count_of("is affected") == 1);
+            CHECK(game.vm.status == COK_ECL_OK && game.error[0] == '\0');
+            battle_clear();
+            if (rows[i].cure == 0) continue;
+            CHECK(stale_cast(stale_caster(), rows[i].spell, rows[i].id) != NULL);
+            t = game.party.members[1];
+            game.vm.mode = (uint8_t)mode;
+            game.effects.rolls.spell = rows[i].cure;
+            CHECK(c1_run(rows[i].cure) && c4_count(t, rows[i].id) == 0);
+            CHECK(c4_count(t, 0x2b) == 0 && c4_count(t, 0x2c) == 0);
+            battle_clear();
+        }
     }
+    game.vm.mode = 5;
 }
 
 /* The keys the bar's menus read in the next tests: the string's bytes in order, then -1 (the keys ran out). */

@@ -5566,8 +5566,8 @@ static void test_stale_revealed(void)
         return;
     }
     CHECK(stale_cast_level(0x2c, 0x24, true) == 0x87);
-    CHECK(stale_cast_level(0x2c, 0x24, false) == QUEEN_STALE_LEVEL);
-    CHECK(stale_cast_level(0x28, 0x22, true) == QUEEN_STALE_LEVEL);
+    CHECK(stale_cast_level(0x2c, 0x24, false) == 31);
+    CHECK(stale_cast_level(0x28, 0x22, true) == 0x8b);
     CHECK(stale_cast_level(0x28, 0x22, false) == 10);
     menu_close();
 }

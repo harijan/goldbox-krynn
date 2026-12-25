@@ -272,9 +272,6 @@ uint16_t queen_spell_word(cok_adventure *game, unsigned id, unsigned off);
  * or a magic order past the moons is read. */
 bool queen_caster_level(cok_adventure *game, const uint8_t *caster, uint8_t spell, bool capped,
                         uint8_t *level);
-/* The level of an effect whose caster level is a byte of the address the original was loaded at (queen_cast.c's stale
- * levels: Cause Blindness and Bestow Curse cast by the computer). No level of the original's is 32 to 127. */
-enum { QUEEN_STALE_LEVEL = 0x7f };
 /* 849a:0f34: the spell's range for the selected character, as a byte (1 for 0 with a target, and for
  * 0xff, a touch). */
 bool queen_spell_range(cok_adventure *game, uint8_t spell, uint8_t *range);

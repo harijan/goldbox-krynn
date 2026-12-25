@@ -772,18 +772,10 @@ static bool dispel_clouds(cok_adventure *game, uint8_t lv, int stale)
     return queen_clouds_age(game, true);
 }
 
-/* The effects whose value may be QUEEN_STALE_LEVEL: blindness (0x21), the disease and its drain and wasting, which take the
- * disease's value (0x22, 0x2b, 0x2c), and Bestow Curse's (0x24). */
-static bool stale_level_effect(uint8_t id)
-{
-    return id == 0x21 || id == EFFECT_DISEASE || id == 0x24 || id == 0x2b || id == 0x2c;
-}
-
 /* 7fd8:114e, Dispel Magic (0x29, 0x2e): the images flag set and the caster level (uncapped) lv. Per target t[i] (1 to the
  * count, read again at each pass; NULL: undefined), each effect node (the next one read first) whose value is not 0xff:
  * lev = value & 0x1f (kept in stale, the last one tried: the cloud walk's 10d9 reads it, DS:c7e5), a d100 at or under dispel_chance
- * removes the node (cok_effects_remove, its handler run; a removal that frees the next node is undefined). A node of the
- * computer's Cause Blindness or Bestow Curse whose level the port cannot have (QUEEN_STALE_LEVEL) stops here. A target with
+ * removes the node (cok_effects_remove, its handler run; a removal that frees the next node is undefined). A target with
  * any removed is "is affected" (kind 1, a flash). No draw for 0xff: the racial effects skip. Then in mode 5 the clouds'
  * cells (dispel_clouds, part 39f). Racial effects with 0xff, or none, draw nothing. */
 static bool dispel_magic(cok_adventure *game)
@@ -799,10 +791,6 @@ static bool dispel_magic(cok_adventure *game)
         for (cok_effect *node = t->effects; node != NULL;) {
             cok_effect *next = node->next;
             if (node->value != 0xff) {
-                if (node->value == QUEEN_STALE_LEVEL && stale_level_effect(node->id))
-                    return undefined(game, "dqk 7fd8:114e reads the level of an effect the computer's Cause Blindness, "
-                                           "Cause Disease or Bestow Curse left, which 177e:1900 took from the address the "
-                                           "game was loaded at");
                 uint8_t lev = node->value & 0x1f;
                 stale = lev;
                 if (cok_dice(&game->vm.seed, 1, 100) <= dispel_chance(lv, lev)) {
