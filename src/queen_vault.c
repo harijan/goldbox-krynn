@@ -136,8 +136,9 @@ static bool vault_visit(cok_adventure *game)
         if (member_items) { codes[n] = VAULT_ITEMS; labels[n++] = vault_words[VAULT_ITEMS]; }
         codes[n] = VAULT_EXIT; labels[n++] = vault_words[VAULT_EXIT];
         queen_log_menu(game, labels, n);
-        int choice = queen_bar_menu(game, "", labels, n, true);
+        int choice = queen_bar_menu_list(game, "", labels, n, true); /* 0ac0: 1bdb:1a1b, with the list */
         if (choice < 0) return false;
+        member = vault_member(game); /* a click on the list may have picked another, the bar as it was */
         int code;
         if (choice == 0x1b) {
             code = VAULT_EXIT;

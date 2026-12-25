@@ -5,10 +5,14 @@
 #include "queen.h"
 #include "queen_shop.h"
 #include "queen_vault.h"
+#include "queen_view.h"
+#include "effect.h"
 
 #include "camp.h"
 #include "shop.h"
 #include "treasure.h"
+#include "round.h"
+#include "ecl.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -1257,10 +1261,13 @@ static void dq_keys(const char *keys)
     dq_quiet.length = strlen(keys);
 }
 
-/* The Dark Queen screen (320 by 200 pixels) when the last key was read, for the results' lines:
- * dq_read copies dq_watch's screen at each read, as scripted does for watched. */
+/* The Dark Queen screen (320 by 200 pixels), the mode and variable 0x14 when the last key was read,
+ * for the results' lines and COMBAT's menus: dq_read copies dq_watch's at each read, as scripted does
+ * for watched. */
 static uint8_t dq_shown[320 * 200];
-static const cok_adventure *dq_watch;
+static uint8_t dq_wait_mode;
+static uint16_t dq_wait_temple;
+static cok_adventure *dq_watch;
 
 /* The picture checks' keys: \x02 lets the front end's idle work run (the small picture's next
  * frame, when the menu waiting animates it: dq_frames), \x03 records whether the menu waiting
@@ -1268,10 +1275,29 @@ static const cok_adventure *dq_watch;
 static cok_adventure *dq_frames;
 static bool dq_animating;
 
+/* The seed set when the key dq_seed_key is read (once; 0 for none), and the seed at each read after it
+ * (dq_seeds): the Detect test's casts start from the probe's seed this way, after the results' Return. */
+static int dq_seed_key;
+static uint32_t *dq_seed_slot;
+static uint32_t dq_seed_value;
+static uint32_t dq_seeds[8];
+static size_t dq_seeds_count;
+
 static int dq_read(void *context)
 {
-    if (dq_watch != NULL) memcpy(dq_shown, dq_watch->screen.pixels, sizeof dq_shown);
+    if (dq_watch != NULL) {
+        memcpy(dq_shown, dq_watch->screen.pixels, sizeof dq_shown);
+        dq_wait_mode = dq_watch->vm.mode;
+        dq_wait_temple = cok_ecl_load_var(&dq_watch->vm, 0x14);
+    }
     int key = scripted(context);
+    if (dq_seed_key != 0 && key == dq_seed_key) {
+        *dq_seed_slot = dq_seed_value;
+        dq_seed_key = 0;
+        dq_seeds_count = 0;
+    } else if (dq_seed_slot != NULL && dq_seed_key == 0 && dq_seeds_count < 8) {
+        dq_seeds[dq_seeds_count++] = *dq_seed_slot;
+    }
     while (key == 2 || key == 3) {
         if (key == 3 && dq_frames != NULL) {
             dq_animating = cok_dark_queen_picture_animating(dq_frames);
@@ -1310,6 +1336,7 @@ static cok_ecl_status dq_run(cok_adventure *adv, const uint8_t *code, size_t siz
 {
     adv->vm.status = COK_ECL_OK;
     adv->vm.abort = false;
+    adv->vm.halt = false; /* a lost battle's (5f07:0fcb) */
     memset(adv->vm.code, 0, sizeof adv->vm.code);
     memcpy(adv->vm.code, code, size);
     adv->vm.size = size + 1;
@@ -1364,7 +1391,12 @@ static void test_dark_queen_no_monsters(void)
     CHECK(dqk.vm.mode == 4); /* no 3D area (0x22 0) and variable 0x24 not 1 */
     cok_ecl_set_var(&dqk.vm, COK_VAR_TEMPLE, 1);
     cok_ecl_store(&dqk.vm, 0x24, 1);
+    /* While its menu waits the mode is 1 and variable 0x14 still 1 (dqk_road.py's event, whose state
+     * is read after the run's end, does not compare them). */
+    dq_watch = &dqk;
     dq_combat(&dqk);
+    dq_watch = NULL;
+    CHECK(dq_wait_mode == 1 && dq_wait_temple == 1 && cok_ecl_var(&dqk.vm, COK_VAR_TEMPLE) == 0);
     CHECK(dqk.vm.status == COK_ECL_OK && dqk.vm.mode == 3); /* the overland */
     cok_ecl_set_var(&dqk.vm, COK_VAR_TEMPLE, 1);
     cok_ecl_store(&dqk.vm, 0x22, 1); /* a 3D area: fought (the redraw), mode 4 */
@@ -1373,23 +1405,30 @@ static void test_dark_queen_no_monsters(void)
     cok_ecl_store(&dqk.vm, 0x22, 0);
     cok_ecl_store(&dqk.vm, 0x24, 0);
 
-    /* The treasure: nothing wanted. 75cc:135c's start clears the surprise byte (var 0x2e),
-     * then 0593 runs over the party (none here) and stops at its rest, cited. A weapon lost
-     * in combat stops at 1297 first (no battle runs here, so the list is empty unless the
-     * test adds one). */
+    /* The treasure: nothing wanted. 75cc:135c's start gives back the weapons lost in combat
+     * (1297, none here), clears the surprise byte (var 0x2e), then 0593 runs over the party
+     * (none here) and stops at its rest, cited. */
+    /* On the overland (variable 0x24 1) the lost party asks a load (b7a7): the mark is not made. */
+    cok_ecl_store(&dqk.vm, 0x24, 1);
     cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
     dq_combat(&dqk);
     CHECK(dqk.vm.status == COK_ECL_OK && cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
     CHECK(cok_dark_queen_end_state_of(&dqk).b7a7); /* no party: lost, the continue prompt answered */
+    int mark_col = 0, mark_row = 0;
+    CHECK(!cok_dark_queen_marked_for_test(&dqk, &mark_col, &mark_row));
+    cok_ecl_store(&dqk.vm, 0x24, 0);
+    /* A weapon whose owner is no record of the party is undefined (1297's record that is gone):
+     * the list stays and var 0x2e is not cleared. */
     dqk.lost_weapons = calloc(1, sizeof *dqk.lost_weapons);
     dqk.lost_weapon_count = 1;
     cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
     dq_combat(&dqk);
-    CHECK(dqk.vm.status == COK_ECL_UNPORTED && cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 1);
-    CHECK(strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 75cc:1297") != NULL);
+    CHECK(dqk.vm.status == COK_ECL_UNDEFINED && cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 1);
+    CHECK(strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 75cc:1297 gives a weapon to a record that is gone") != NULL);
     free(dqk.lost_weapons);
     dqk.lost_weapons = NULL;
     dqk.lost_weapon_count = 0;
+    dqk.vm.status = COK_ECL_OK;
 }
 
 /* Adds a party member with status and active, as the temple's test does. */
@@ -1401,6 +1440,59 @@ static cok_character *dq_member(cok_adventure *adv, uint8_t status, uint8_t acti
     cok_field_set8(L, m->record, COK_FIELD_STATUS, status);
     cok_field_set8(L, m->record, COK_FIELD_ACTIVE, active);
     return m;
+}
+
+/* The overland's mark after a fought end (dqk 5f07:0974-0982, 7065:0011; combat's tail): the treasure's end
+ * with a party leaves the party's mark at column 8 * (var 0x25 + 1), row 8 * (var 0x26 + 1) on the overland. None
+ * after an abort (the keys run out), none with a load asked (the lost party), none in a 3D area. */
+static void test_dark_queen_overland_mark(void)
+{
+    static cok_adventure fought, aborted, lost, area;
+    if (!dq_open(&fought)) {
+        puts("monster: DQKAssets not found; Dark Queen's overland mark not run");
+        return;
+    }
+    cok_adventure *all[] = {&fought, &aborted, &lost, &area};
+    int col = -1, row = -1;
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i) {
+        cok_adventure *adv = all[i];
+        if (i > 0) CHECK(dq_open(adv));
+        DQK_RUN(adv, DQK_CLEARMONSTERS);
+        cok_ecl_store(&adv->vm, 0x25, 12);
+        cok_ecl_store(&adv->vm, 0x26, 8);
+        cok_ecl_store(&adv->vm, 0x20, 0);
+        cok_ecl_store(&adv->vm, 0x22, i == 3 ? 1 : 0);
+        cok_ecl_store(&adv->vm, 0x24, 1);
+        cok_ecl_store(&adv->vm, 0x3e, 0xf0);
+        DQK_RUN(adv, 0x0e, 0, 0xf0); /* PICTURE 0xf0: the overland's big picture (its libraries) */
+        if (i != 2) {
+            dq_member(adv, 0, 1);
+            dq_member(adv, 0, 1);
+            cok_ecl_store(&adv->vm, 0x20, 2);
+        }
+        if (i == 1) {
+            dq_keys(""); /* the treasure's keys run out: an abort */
+            dq_watch = adv;
+            DQK_RUN(adv, DQK_COMBAT);
+            dq_watch = NULL;
+            /* The mode 6 while its menu waits, 3 once COMBAT has gone through its ending: what
+             * dqk_road.py's treas reads after the run. */
+            CHECK(adv->vm.abort && dq_wait_mode == 6 && adv->vm.mode == 3);
+        } else {
+            dq_combat_leave(adv);
+            CHECK(adv->vm.status == COK_ECL_OK);
+        }
+        bool marked = cok_dark_queen_marked_for_test(adv, &col, &row);
+        if (i == 0) {
+            CHECK(adv->vm.mode == 3 && marked && col == 104 && row == 72);
+        } else {
+            CHECK(!marked);
+        }
+        if (i == 2) CHECK(cok_dark_queen_end_state_of(adv).b7a7);
+        if (i == 3) CHECK(adv->vm.mode == 4);
+        adv->vm.abort = false;
+        adv->vm.status = COK_ECL_OK;
+    }
 }
 
 /* 75cc:01fb and 0427 (part 19b), with nothing past the party: the share is the pool's coins
@@ -1906,12 +1998,13 @@ static void test_dark_queen_after_combat(void)
     CHECK(dqk.vm.status == COK_ECL_OK && cok_character_find_effect(a, 0x03) == NULL);
     CHECK(cok_character_find_effect(b, 0x01) != NULL);
 
-    /* The demonstration skips 0593: the stop is at 1390 (19c), and 0593's state stays. */
+    /* The demonstration skips 0593 (1385): the mode is 6 (1390) and 11b0 removes the enemies, and 0593's
+     * state stays (test_dark_queen_demo_treasure checks the mode 6 itself). */
     st = cok_dark_queen_end_state_of(&dqk);
     dqk.demo = true;
     for (int k = 0; k < 6; ++k) dqk.vm.flags[k] = true;
     dq_combat(&dqk);
-    CHECK(strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 75cc:1390") != NULL);
+    CHECK(dqk.vm.status == COK_ECL_OK && dqk.vm.mode == 4); /* the COMBAT's ending sets the mode after 1390 (monster.c's battle) */
     CHECK(!dqk.vm.flags[0] && !dqk.vm.flags[3] && dqk.vm.flags[4] && dqk.vm.flags[5]);
     CHECK(cok_dark_queen_end_state_of(&dqk).b7a7 == st.b7a7 &&
           cok_dark_queen_end_state_of(&dqk).out == st.out);
@@ -2664,8 +2757,8 @@ static bool dq_open_keys(cok_adventure *adv)
     return true;
 }
 
-/* The temple's Heal (dqk 7825:0615): Heal picks the list's current cure, and each cure but Stone
- * to Flesh stops, cited with its routine (0045, 00b8, 0193, 0394, 02c0, 0479, 059e). Stone to Flesh
+/* The temple's Heal (dqk 7825:0615): the list for a wounded member, and Stone to Flesh from it (the other
+ * cures are test_temple_*'s). Stone to Flesh
  * (0524): a member not stoned is asked and, for No, nothing changes and the list comes back; a
  * stoned one is cured (status 0, active, 1 hit point); with a readied item of type 0x8c it stays
  * stoned. */
@@ -2684,14 +2777,8 @@ static bool cell_holds(const cok_adventure *adv, int x, int y, uint8_t c)
 static void test_dark_queen_heal(void)
 {
     static cok_adventure dqk;
-    static const struct {
-        unsigned down;
-        const char *cite;
-    } stops[] = {{0, "dqk 7825:0045"}, {1, "dqk 7825:00b8"}, {2, "dqk 7825:0193"},
-                 {6, "dqk 7825:0394"}, {7, "dqk 7825:02c0"}, {8, "dqk 7825:0479"},
-                 {10, "dqk 7825:059e"}};
-    char keys[32];
     static const char *const escape = "\x1b\x1b\x1b\x1b";
+    char keys[32];
     if (!dq_open_keys(&dqk)) {
         puts("monster: DQKAssets not found; Dark Queen's Heal not run");
         return;
@@ -2705,17 +2792,13 @@ static void test_dark_queen_heal(void)
     cok_field_set8(L, m->record, COK_FIELD_ACTIVE, 1);
     CHECK(cok_party_add(&dqk.party, &cok_rules_dark_queen, m));
     dqk.vm.character = m->record; /* the member the temple's Heal works on (the selection) */
-    for (size_t n = 0; n < sizeof stops / sizeof *stops; ++n) {
-        temple_keys(keys, sizeof keys, stops[n].down, "\r");
-        keys_to(keys);
-        cok_ecl_set_var(&dqk.vm, COK_VAR_TEMPLE, 1);
-        dq_combat(&dqk);
-        CHECK(dqk.vm.status == COK_ECL_UNPORTED);
-        CHECK(strstr(cok_adventure_why(&dqk, dqk.vm.status), stops[n].cite) != NULL);
-        /* The wounded member's hit points (3 of 9) are black on the window's grey (0x17, bg 8),
-         * as 7825:0737-074b's colour byte 0x00 is drawn: the digit's cell holds the grey. */
-        if (n == 0) CHECK(cell_holds(&dqk, 8 * 0x12, 8 * 0x13, 0x17));
-    }
+    /* The list on the wounded member with no key after the bar's Heal: the hit points are drawn in black
+     * (0x00) on the window's grey (7825:0737-074b), the digit's cell holds the grey. */
+    temple_keys(keys, sizeof keys, 0, "");
+    keys_to(keys);
+    cok_ecl_set_var(&dqk.vm, COK_VAR_TEMPLE, 1);
+    dq_combat(&dqk);
+    CHECK(cell_holds(&dqk, 8 * 0x12, 8 * 0x13, 0x17));
 
     /* Stone to Flesh, not stoned: the question, No, then Escape leaves the list and the temple. */
     temple_keys(keys, sizeof keys, 9, "\r");
@@ -2776,6 +2859,549 @@ static void test_dark_queen_heal(void)
     CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 1);
     m->items = saved;
     m->item_count = saved_count;
+    cok_adventure_close(&dqk);
+}
+
+/* The temple's cures (queen_temple.c, dqk 7825:0001-0614 and 08fa), called one at a time: RandSeed set to
+ * 0x3039, the keys typed at the cure's question (a bar's answer; "" for none), the seed after and the log's
+ * lines (dq_quiet.log: "kind: text;") given back. */
+static uint32_t temple_after(uint32_t seed, unsigned draws)
+{
+    for (unsigned k = 0; k < draws; ++k) seed = seed * 0x6D25u + 1u;
+    return seed;
+}
+
+static bool temple_cure(cok_adventure *adv, cok_character *m, uint8_t id, const char *keys, uint32_t *seed)
+{
+    dq_keys(keys);
+    dq_quiet.log[0] = '\0';
+    cok_ecl_store(&adv->vm, 0x12, 4); /* the text's speed: at 0 a letter waits for nothing and draws nothing */
+    adv->vm.seed = 0x3039;
+    adv->vm.abort = false;
+    bool ok = queen_temple_cure(adv, m, id);
+    *seed = adv->vm.seed;
+    return ok;
+}
+
+/* The draws from 0x3039 of a question after text, whatever the answer: a letter each (1a62:0311), and one more
+ * for the wait where it is said with one. */
+static bool temple_drew(uint32_t seed, const char *text, unsigned more)
+{
+    return seed == temple_after(0x3039, (unsigned)strlen(text) + more);
+}
+
+/* A member of the temple's tests: its status and hit points, its most; active where its status is 0. */
+static cok_character *temple_member(cok_adventure *adv, uint8_t status, uint8_t hp, uint8_t most)
+{
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    cok_character *m = dq_member(adv, status, status == 0);
+    cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, hp);
+    cok_field_set8(L, m->record, COK_FIELD_MAX_HIT_POINTS, most);
+    /* a cleric of 1 with constitution 10: the abilities recompute (a constitution needs a class level), and
+     * a raise needs a base constitution above 0 (raise_may_restore) */
+    cok_field_set8_at(L, m->record, COK_FIELD_CLASS_LEVEL, 0, 1);
+    cok_field_set8(L, m->record, COK_FIELD_BASE_HIT_POINTS, 30); /* the most is this plus the levels' (148f:1dfc) */
+    cok_field_set8_at(L, m->record, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION, 10);
+    cok_field_set8_at(L, m->record, COK_FIELD_SCORE, COK_SCORE_CONSTITUTION, 10);
+    return m;
+}
+
+static void temple_effect(cok_character *m, uint8_t id)
+{
+    CHECK(cok_character_add_effect(m, id, 0, 0, false) != NULL);
+}
+
+static bool temple_logged(const char *text)
+{
+    return strstr(dq_quiet.log, text) != NULL;
+}
+
+/* 1: Cure Blindness: held (gone, the empty text and one draw); not held and No (the text, the empty text,
+ * the record whole as it was); not held and Yes (gone never; the record as it was). */
+static void test_temple_blindness(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Cure Blindness not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    cok_character *m = temple_member(&adv, 0, 30, 30);
+    uint8_t before[sizeof m->record];
+    uint32_t seed;
+    temple_effect(m, 0x21);
+    CHECK(temple_cure(&adv, m, 0x25, "", &seed));
+    CHECK(cok_character_find_effect(m, 0x21) == NULL);
+    CHECK(seed == temple_after(0x3039, 1));
+    CHECK(strcmp(dq_quiet.log, "print: ;") == 0);
+
+    memcpy(before, m->record, sizeof before);
+    CHECK(temple_cure(&adv, m, 0x25, "n", &seed));
+    CHECK(memcmp(before, m->record, sizeof before) == 0);
+    CHECK(temple_drew(seed, "is not blind.", 1) && strcmp(dq_quiet.log + strlen(dq_quiet.log) - 8, "print: ;") == 0);
+    CHECK(temple_logged("print: is not blind.;"));
+
+    CHECK(temple_cure(&adv, m, 0x25, "y", &seed));
+    CHECK(memcmp(before, m->record, sizeof before) == 0);
+    CHECK(temple_drew(seed, "is not blind.", 1));
+    CHECK(temple_logged("print: is not blind.;") && temple_logged("print: ;"));
+    cok_adventure_close(&adv);
+}
+
+/* 2: Cure Disease: none held (the text, the record as it was, curing off); each of the seven removed alone,
+ * 0x24 and 0x5f kept; "is cured" said. */
+static void test_temple_disease(void)
+{
+    static cok_adventure adv;
+    static const uint8_t ids[7] = {0x22, 0x2b, 0xac, 0xd7, 0xb9, 0x2c, 0x03};
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Cure Disease not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    cok_character *m = temple_member(&adv, 0, 30, 30);
+    uint8_t before[sizeof m->record];
+    uint32_t seed;
+    memcpy(before, m->record, sizeof before);
+    CHECK(temple_cure(&adv, m, 0x27, "", &seed));
+    CHECK(memcmp(before, m->record, sizeof before) == 0 && !adv.effects.rolls.curing);
+    CHECK(temple_logged("print: is not Diseased;") && temple_drew(seed, "is not Diseased", 1));
+    for (size_t k = 0; k < 7; ++k) {
+        temple_effect(m, ids[k]);
+        temple_effect(m, 0x24);
+        temple_effect(m, 0x5f);
+        CHECK(temple_cure(&adv, m, 0x27, "", &seed));
+        CHECK(cok_character_find_effect(m, ids[k]) == NULL);
+        CHECK(cok_character_find_effect(m, 0x24) != NULL && cok_character_find_effect(m, 0x5f) != NULL);
+        CHECK(temple_logged("print: is cured;") && !adv.effects.rolls.curing);
+        CHECK(temple_drew(seed, "is cured", 1));
+        CHECK(cok_effects_remove(&adv.effects, m, NULL, 0x24) && cok_effects_remove(&adv.effects, m, NULL, 0x5f));
+    }
+    cok_adventure_close(&adv);
+}
+
+/* 3: the wounds: the amount is that of 1d8, 2d8+1 and 3d8+3 from RandSeed 0x3039 (one, two and three draws),
+ * no text, and at one below the most the most. */
+static void test_temple_wounds(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's wounds not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    static const uint8_t ids[3] = {0x03, 0x3a, 0x47};
+    static const unsigned counts[3] = {1, 2, 3};
+    for (size_t k = 0; k < 3; ++k) {
+        cok_character *m = temple_member(&adv, 0, 0, 200);
+        uint32_t seed = 0x3039, want_seed;
+        unsigned amount = cok_dice(&seed, (uint8_t)counts[k], 8) + (k == 0 ? 0u : k == 1 ? 1u : 3u);
+        want_seed = temple_after(0x3039, counts[k]);
+        CHECK(seed == want_seed);
+        uint32_t got;
+        CHECK(temple_cure(&adv, m, ids[k], "", &got));
+        CHECK(got == want_seed && dq_quiet.log[0] == '\0');
+        CHECK(cok_field_u8(cok_rules_dark_queen.character, m->record, COK_FIELD_HIT_POINTS) == amount);
+        cok_field_set8(cok_rules_dark_queen.character, m->record, COK_FIELD_HIT_POINTS, 199);
+        CHECK(temple_cure(&adv, m, ids[k], "", &got));
+        CHECK(cok_field_u8(cok_rules_dark_queen.character, m->record, COK_FIELD_HIT_POINTS) == 200);
+    }
+    cok_adventure_close(&adv);
+}
+
+/* 4: Heal: the most less the hit points and the roll (1d4, always drawn): above the roll it heals to the most
+ * less the roll; equal to the roll (hit points + roll == most) and above, nothing; at full hit points one draw;
+ * 0x21 and 0x44 gone, the record's other bytes as the abilities recompute them. */
+static void test_temple_heal_formula(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Heal not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    uint32_t probe = 0x3039;
+    unsigned roll = cok_dice(&probe, 1, 4);
+    static const unsigned most = 30;
+    /* above: hit points well below the most */
+    cok_character *m = temple_member(&adv, 0, 10, (uint8_t)most);
+    temple_effect(m, 0x21);
+    temple_effect(m, 0x44);
+    uint32_t seed;
+    CHECK(temple_cure(&adv, m, 0x24, "", &seed));
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == most - roll);
+    CHECK(seed == temple_after(0x3039, 1));
+    CHECK(cok_character_find_effect(m, 0x21) == NULL && cok_character_find_effect(m, 0x44) == NULL);
+    /* equal: hit points + roll == most heals nothing */
+    cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, (uint8_t)(most - roll));
+    CHECK(temple_cure(&adv, m, 0x24, "", &seed));
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == most - roll);
+    /* above: hit points + roll past the most heals nothing either */
+    cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, (uint8_t)(most - roll + 1));
+    CHECK(temple_cure(&adv, m, 0x24, "", &seed));
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == most - roll + 1);
+    /* at full hit points: one draw, no change */
+    cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, (uint8_t)most);
+    CHECK(temple_cure(&adv, m, 0x24, "", &seed));
+    CHECK(seed == temple_after(0x3039, 1) && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == most);
+    cok_adventure_close(&adv);
+}
+
+/* 5: Neutralize Poison: not poisoned asks and nothing changes whatever the answer (Yes: the record as it was);
+ * held at 0 hit points, status 4: hit points 1, status 0 (a word), active, the three nodes gone; held at 5: 5. */
+static void test_temple_poison(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Neutralize Poison not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    cok_character *m = temple_member(&adv, 0, 30, 30);
+    uint8_t before[sizeof m->record];
+    uint32_t seed;
+    memcpy(before, m->record, sizeof before);
+    CHECK(temple_cure(&adv, m, 0x43, "y", &seed));
+    CHECK(memcmp(before, m->record, sizeof before) == 0 && temple_logged("print: is not poisoned.;"));
+    CHECK(temple_drew(seed, "is not poisoned.", 0));
+    CHECK(temple_cure(&adv, m, 0x43, "n", &seed));
+    CHECK(temple_drew(seed, "is not poisoned.", 0));
+    CHECK(memcmp(before, m->record, sizeof before) == 0);
+
+    cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, 0);
+    cok_field_set8(L, m->record, COK_FIELD_STATUS, 4);
+    m->record[0x65] = 1; /* the status word's high byte: 7825:046f writes it too */
+    cok_field_set8(L, m->record, COK_FIELD_ACTIVE, 0);
+    temple_effect(m, 0x37);
+    temple_effect(m, 0x16);
+    temple_effect(m, 0x0f);
+    CHECK(temple_cure(&adv, m, 0x43, "", &seed));
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 1);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_STATUS) == 0 && m->record[0x65] == 0);
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_ACTIVE) == 1);
+    CHECK(cok_character_find_effect(m, 0x37) == NULL && cok_character_find_effect(m, 0x16) == NULL &&
+          cok_character_find_effect(m, 0x0f) == NULL);
+    CHECK(dq_quiet.log[0] == '\0' && !adv.effects.rolls.curing && seed == 0x3039);
+
+    cok_field_set8(L, m->record, COK_FIELD_HIT_POINTS, 5);
+    temple_effect(m, 0x37);
+    temple_effect(m, 0x16);
+    temple_effect(m, 0x0f);
+    CHECK(temple_cure(&adv, m, 0x43, "", &seed));
+    CHECK(cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 5);
+    cok_adventure_close(&adv);
+}
+
+/* 6: Raise Dead: status 6 and 1 with race 2 are raised (the status is no longer dead); race 0 and 1 dead,
+ * Yes: "cannot be raised." and nothing; status 8 (gone), Yes: "is beyond our help" and nothing; status 0, Yes:
+ * "is not dead." and nothing. */
+static void test_temple_raise(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Raise Dead not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    const cok_rules *R = &cok_rules_dark_queen;
+    uint32_t seed;
+    static const uint8_t statuses[2] = {6, 1};
+    for (size_t k = 0; k < 2; ++k) {
+        cok_character *m = temple_member(&adv, statuses[k], 0, 30);
+        cok_combat_set_field_word(R, m->record, COK_FIELD_RACE, 2);
+        CHECK(temple_cure(&adv, m, 0x4b, "", &seed));
+        CHECK(cok_combat_field_word(R, m->record, COK_FIELD_STATUS) == 0);
+        CHECK(cok_field_u8(L, m->record, COK_FIELD_ACTIVE) == 1 && cok_field_u8(L, m->record, COK_FIELD_HIT_POINTS) == 1);
+        CHECK(cok_field_u8_at(L, m->record, COK_FIELD_SCORE_BASE, COK_SCORE_CONSTITUTION) == 9);
+        CHECK(temple_logged("print: is raised;") && temple_drew(seed, "is raised", 1));
+    }
+    cok_character *r0 = temple_member(&adv, 6, 0, 30);
+    cok_combat_set_field_word(R, r0->record, COK_FIELD_RACE, 0);
+    uint8_t before0[sizeof r0->record];
+    memcpy(before0, r0->record, sizeof before0);
+    CHECK(temple_cure(&adv, r0, 0x4b, "y", &seed));
+    CHECK(memcmp(before0, r0->record, sizeof before0) == 0 && temple_logged("print: cannot be raised.;"));
+    CHECK(temple_drew(seed, "cannot be raised.", 0));
+    cok_combat_set_field_word(R, r0->record, COK_FIELD_RACE, 1);
+    memcpy(before0, r0->record, sizeof before0);
+    CHECK(temple_cure(&adv, r0, 0x4b, "y", &seed));
+    CHECK(memcmp(before0, r0->record, sizeof before0) == 0 && temple_logged("print: cannot be raised.;"));
+
+    cok_character *g = temple_member(&adv, 8, 0, 30);
+    cok_combat_set_field_word(R, g->record, COK_FIELD_RACE, 2);
+    uint8_t beforeg[sizeof g->record];
+    memcpy(beforeg, g->record, sizeof beforeg);
+    CHECK(temple_cure(&adv, g, 0x4b, "y", &seed));
+    CHECK(memcmp(beforeg, g->record, sizeof beforeg) == 0 && temple_logged("print: is beyond our help;"));
+    CHECK(temple_drew(seed, "is beyond our help", 0));
+
+    cok_character *a = temple_member(&adv, 0, 30, 30);
+    cok_combat_set_field_word(R, a->record, COK_FIELD_RACE, 2);
+    uint8_t beforea[sizeof a->record];
+    memcpy(beforea, a->record, sizeof beforea);
+    CHECK(temple_cure(&adv, a, 0x4b, "y", &seed));
+    CHECK(memcmp(beforea, a->record, sizeof beforea) == 0 && temple_logged("print: is not dead.;"));
+    CHECK(temple_drew(seed, "is not dead.", 0));
+    cok_adventure_close(&adv);
+}
+
+/* 7: Remove Curse: a cursed item (+0x34) or Bestow Curse (0x24) runs the handler with no question (a cursed
+ * readied item is unreadied; 0x24 is kept); neither, No: the question, and the handler not run (the record as
+ * it was). */
+static void test_temple_curse(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Remove Curse not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    uint32_t seed;
+    static uint8_t item[1][COK_ITEM_SIZE];
+    cok_character *c = temple_member(&adv, 0, 30, 30);
+    uint8_t (*saved)[COK_ITEM_SIZE] = c->items;
+    size_t saved_count = c->item_count;
+    memset(item, 0, sizeof item);
+    item[0][0x34] = 1;
+    item[0][0x32] = 1;
+    c->items = item;
+    c->item_count = 1;
+    CHECK(temple_cure(&adv, c, 0x2b, "", &seed));
+    CHECK(item[0][0x32] == 0 && temple_logged("has an item un-cursed"));
+    c->items = saved;
+    c->item_count = saved_count;
+
+    cok_character *k = temple_member(&adv, 0, 30, 30);
+    temple_effect(k, 0x24);
+    CHECK(temple_cure(&adv, k, 0x2b, "", &seed));
+    CHECK(cok_character_find_effect(k, 0x24) != NULL && dq_quiet.log[0] == '\0');
+
+    cok_character *n = temple_member(&adv, 0, 30, 30);
+    uint8_t beforen[sizeof n->record];
+    memcpy(beforen, n->record, sizeof beforen);
+    adv.spell_targets[1] = NULL;
+    CHECK(temple_cure(&adv, n, 0x2b, "n", &seed));
+    CHECK(adv.spell_targets[1] == NULL); /* 7825:050f: the handler's target is set on Yes alone */
+    CHECK(memcmp(beforen, n->record, sizeof beforen) == 0 && temple_logged("print: is not cursed.;"));
+    CHECK(temple_drew(seed, "is not cursed.", 0));
+    CHECK(temple_cure(&adv, n, 0x2b, "y", &seed));
+    CHECK(adv.spell_targets[1] == n && memcmp(beforen, n->record, sizeof beforen) == 0);
+    cok_adventure_close(&adv);
+}
+
+/* 8: Restoration: undrained with Yes (the text, then the spell, nothing drained after) and No (the record as
+ * it was); drained by one in class 6 (the last class, undrained one more than its level): the spell runs
+ * and nothing stays drained. */
+static void test_temple_restoration(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Restoration not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    uint32_t seed;
+    cok_character *u = temple_member(&adv, 0, 30, 30);
+    uint8_t before[sizeof u->record];
+    memcpy(before, u->record, sizeof before);
+    CHECK(temple_cure(&adv, u, 0x66, "y", &seed));
+    CHECK(temple_logged("print: has no lost levels.;") && temple_drew(seed, "has no lost levels.", 0));
+    CHECK(memcmp(before, u->record, sizeof before) == 0);
+    /* Yes runs the spell, which sets the may-train byte again whatever was lost (7fd8:2ea3); No does not. */
+    cok_field_set8(L, u->record, COK_FIELD_MAY_TRAIN, 1);
+    memcpy(before, u->record, sizeof before);
+    CHECK(temple_cure(&adv, u, 0x66, "n", &seed));
+    CHECK(memcmp(before, u->record, sizeof before) == 0);
+    CHECK(temple_cure(&adv, u, 0x66, "y", &seed));
+    CHECK(cok_field_u8(L, u->record, COK_FIELD_MAY_TRAIN) == 0);
+
+    cok_character *d = temple_member(&adv, 0, 30, 30);
+    uint8_t level = cok_field_u8_at(L, d->record, COK_FIELD_CLASS_LEVEL, 6);
+    cok_field_set8_at(L, d->record, COK_FIELD_UNDRAINED_LEVEL, 6, (uint8_t)(level + 1));
+    CHECK(temple_cure(&adv, d, 0x66, "", &seed));
+    CHECK(cok_field_u8_at(L, d->record, COK_FIELD_UNDRAINED_LEVEL, 6) <= cok_field_u8_at(L, d->record, COK_FIELD_CLASS_LEVEL, 6) &&
+          dq_quiet.log[0] == '\0');
+    cok_adventure_close(&adv);
+}
+
+/* 9: the keys run out in each question: false, and vm.abort. */
+static void test_temple_keys_out(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's keys run out not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    uint32_t seed;
+    cok_character *m = temple_member(&adv, 0, 30, 30);
+    CHECK(!temple_cure(&adv, m, 0x25, "", &seed) && adv.vm.abort); /* Blindness: not blind */
+    CHECK(!temple_cure(&adv, m, 0x43, "", &seed) && adv.vm.abort); /* Neutralize: not poisoned */
+    CHECK(!temple_cure(&adv, m, 0x4b, "", &seed) && adv.vm.abort); /* Raise: not dead */
+    CHECK(!temple_cure(&adv, m, 0x2b, "", &seed) && adv.vm.abort); /* Remove Curse: not cursed */
+    CHECK(!temple_cure(&adv, m, 0x66, "", &seed) && adv.vm.abort); /* Restoration: no lost levels */
+    CHECK(!temple_cure(&adv, m, 0x71, "", &seed) && adv.vm.abort); /* Stone to Flesh: not stoned */
+    cok_adventure_close(&adv);
+}
+
+/* 10: Repair, a party of eight: dead race 2 (raised), dead race 1 (not), stoned (cured), gone (kept gone,
+ * hit points not set), dying (4: status 0, active), poisoned at 0 (1, then the most), blind and diseased (the
+ * two gone, 0x24 kept on one), drained by two (restored). A second Repair changes nothing and draws nothing. */
+static void test_temple_repair(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Repair not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    const cok_rules *R = &cok_rules_dark_queen;
+    cok_character *dead2 = temple_member(&adv, 6, 0, 40);
+    cok_combat_set_field_word(R, dead2->record, COK_FIELD_RACE, 2);
+    cok_character *dead1 = temple_member(&adv, 6, 0, 40);
+    cok_combat_set_field_word(R, dead1->record, COK_FIELD_RACE, 1);
+    cok_character *stone = temple_member(&adv, 7, 0, 40);
+    cok_character *gone = temple_member(&adv, 8, 0, 40);
+    cok_character *dying = temple_member(&adv, 4, 0, 40);
+    cok_character *poison = temple_member(&adv, 0, 0, 40);
+    temple_effect(poison, 0x37);
+    temple_effect(poison, 0x16);
+    temple_effect(poison, 0x0f);
+    temple_effect(poison, 0x24);
+    cok_character *cured = temple_member(&adv, 0, 12, 40);
+    temple_effect(cured, 0x21);
+    temple_effect(cured, 0x22);
+    temple_effect(cured, 0x24);
+    cok_character *drained = temple_member(&adv, 0, 12, 40);
+    cok_field_set8_at(L, drained->record, COK_FIELD_UNDRAINED_LEVEL, 0,
+                      (uint8_t)(cok_field_u8_at(L, drained->record, COK_FIELD_CLASS_LEVEL, 0) + 2));
+    CHECK(queen_temple_repair(&adv));
+    CHECK(adv.vm.status == COK_ECL_OK && !adv.vm.abort);
+    CHECK(cok_combat_field_word(R, dead2->record, COK_FIELD_STATUS) == 0);
+    CHECK(cok_field_u8(L, dead2->record, COK_FIELD_HIT_POINTS) == cok_field_u8(L, dead2->record, COK_FIELD_MAX_HIT_POINTS));
+    CHECK(cok_combat_field_word(R, dead1->record, COK_FIELD_STATUS) == 6);
+    CHECK(cok_field_u8(L, dead1->record, COK_FIELD_HIT_POINTS) == 0);
+    CHECK(cok_combat_field_word(R, stone->record, COK_FIELD_STATUS) == 0);
+    CHECK(cok_field_u8(L, stone->record, COK_FIELD_ACTIVE) == 1);
+    CHECK(cok_combat_field_word(R, gone->record, COK_FIELD_STATUS) == 8);
+    CHECK(cok_field_u8(L, gone->record, COK_FIELD_HIT_POINTS) == 0);
+    CHECK(cok_combat_field_word(R, dying->record, COK_FIELD_STATUS) == 0);
+    CHECK(cok_field_u8(L, dying->record, COK_FIELD_ACTIVE) == 1);
+    CHECK(cok_field_u8(L, dying->record, COK_FIELD_HIT_POINTS) == cok_field_u8(L, dying->record, COK_FIELD_MAX_HIT_POINTS));
+    CHECK(cok_character_find_effect(poison, 0x37) == NULL && cok_character_find_effect(poison, 0x24) != NULL);
+    CHECK(cok_field_u8(L, poison->record, COK_FIELD_HIT_POINTS) == cok_field_u8(L, poison->record, COK_FIELD_MAX_HIT_POINTS));
+    CHECK(cok_character_find_effect(cured, 0x21) == NULL && cok_character_find_effect(cured, 0x22) == NULL);
+    CHECK(cok_character_find_effect(cured, 0x24) != NULL);
+    CHECK(cok_character_find_effect(drained, 0x21) == NULL);
+    CHECK(cok_field_u8_at(L, drained->record, COK_FIELD_UNDRAINED_LEVEL, 0) <=
+          cok_field_u8_at(L, drained->record, COK_FIELD_CLASS_LEVEL, 0));
+    CHECK(!adv.effects.rolls.curing);
+
+    cok_character *m[8];
+    size_t count = adv.party.count;
+    static uint8_t snapshot[8][sizeof dead2->record];
+    for (size_t i = 0; i < count && i < 8; ++i) {
+        m[i] = adv.party.members[i];
+        memcpy(snapshot[i], m[i]->record, sizeof snapshot[i]);
+    }
+    uint32_t seed = 0x3039;
+    adv.vm.seed = seed;
+    CHECK(queen_temple_repair(&adv));
+    CHECK(adv.vm.seed == seed);
+    for (size_t i = 0; i < count && i < 8; ++i) CHECK(memcmp(snapshot[i], m[i]->record, sizeof snapshot[i]) == 0);
+    cok_adventure_close(&adv);
+}
+
+/* Repair's order, each member after what the step before left: dead and poisoned (the poison's cure leaves status 0:
+ * healed, and no Resurrection), animated (status 1: no Resurrection either, still 1, the hit points the most), gone
+ * and poisoned (the cure makes it whole, 7825:09ea). One "is resurrected" (the dead one's) and its draws are all
+ * there is. The abilities bring the most down from the 99 it was, and the hit points follow it. */
+static void test_temple_repair_order(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the order of the temple's Repair not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    const cok_rules *R = &cok_rules_dark_queen;
+    static const uint8_t statuses[4] = {6, 1, 8, 6};
+    static const uint16_t after[4] = {0, 1, 0, 0};
+    cok_character *m[4];
+    for (size_t i = 0; i < 4; ++i) {
+        m[i] = temple_member(&adv, statuses[i], 0, 99);
+        cok_combat_set_field_word(R, m[i]->record, COK_FIELD_RACE, 2);
+    }
+    temple_effect(m[0], 0x37);
+    temple_effect(m[2], 0x37);
+    dq_keys("");
+    dq_quiet.log[0] = '\0';
+    cok_ecl_store(&adv.vm, 0x12, 4);
+    adv.vm.seed = 0x3039;
+    CHECK(queen_temple_repair(&adv));
+    for (size_t i = 0; i < 4; ++i) {
+        uint8_t most = cok_field_u8(L, m[i]->record, COK_FIELD_MAX_HIT_POINTS);
+        CHECK(cok_combat_field_word(R, m[i]->record, COK_FIELD_STATUS) == after[i]);
+        CHECK(cok_field_u8(L, m[i]->record, COK_FIELD_ACTIVE) == (after[i] == 0));
+        CHECK(most != 99 && cok_field_u8(L, m[i]->record, COK_FIELD_HIT_POINTS) == most);
+    }
+    CHECK(strcmp(dq_quiet.log, "print: is resurrected;") == 0);
+    CHECK(temple_drew(adv.vm.seed, "is resurrected", 1));
+    cok_adventure_close(&adv);
+}
+
+/* Repair's stop where a Restoration leaves the lost levels as many as they were: the original's loop (7825:0a34-0a87)
+ * never ends then. No record gets there: 7fd8:2ccc raises a level whenever one is lost (2e4c), whatever the class, the
+ * experience, the race or the status. So the class levels are laid here over the undrained ones, a byte on: the level
+ * given back is itself an undrained level, and the next class is as far behind. */
+static void test_temple_repair_stuck(void)
+{
+    static cok_adventure adv;
+    if (!dq_open(&adv)) {
+        puts("monster: DQKAssets not found; the temple's Repair without an end not run");
+        return;
+    }
+    DQK_RUN(&adv, DQK_CLEARMONSTERS);
+    cok_character *m = temple_member(&adv, 0, 30, 30);
+    static cok_character_layout layout;
+    static cok_rules rules;
+    layout = *cok_rules_dark_queen.character;
+    layout.field[COK_FIELD_CLASS_LEVEL].offset = (uint16_t)(layout.field[COK_FIELD_UNDRAINED_LEVEL].offset + 1);
+    rules = cok_rules_dark_queen;
+    rules.character = &layout;
+    cok_field_set8_at(cok_rules_dark_queen.character, m->record, COK_FIELD_UNDRAINED_LEVEL, 0, 1);
+    adv.rules = &rules;
+    CHECK(!queen_temple_repair(&adv));
+    CHECK(adv.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(cok_adventure_why(&adv, adv.vm.status), "dqk 7825:08fa") != NULL);
+    adv.rules = &cok_rules_dark_queen;
+    cok_adventure_close(&adv);
+}
+
+/* 11: the list's position: Heal's Down to Disease, Enter, then Enter again: the same cure (Disease) runs twice. */
+static void test_temple_list_position(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; the temple's list position not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *m = temple_member(&dqk, 0, 30, 30);
+    dqk.vm.character = m->record;
+    dq_keys("h\x01P\r\r\x1b\x1b\x1b\x1b");
+    dq_quiet.log[0] = '\0';
+    cok_dark_queen_temple(&dqk);
+    const char *said = "print: is not Diseased;";
+    size_t times = 0;
+    for (const char *p = dq_quiet.log; (p = strstr(p, said)) != NULL; p += strlen(said)) ++times;
+    CHECK(times == 2);
     cok_adventure_close(&dqk);
 }
 
@@ -2879,9 +3505,18 @@ static cok_ecl_status dq_menu(cok_adventure *adv, const char *keys)
     return DQK_RUN(adv, DQK_COMBAT);
 }
 
+/* The member's effects of id 5 (Detect Magic's) with duration minutes, value 9 and no on-remove. */
+static int dq_detect_effects(const cok_character *m, uint16_t minutes)
+{
+    int n = 0;
+    for (const cok_effect *e = m->effects; e != NULL; e = e->next)
+        if (e->id == 5 && e->duration == minutes && e->value == 9 && !e->on_remove) ++n;
+    return n;
+}
+
 /* The treasure menu's items by the pool (View; Take with money or items; Pool; Share with
- * money; Detect with a spell found; Exit), Exit's question with Yes and No, Escape, the stop of
- * Take's items (part 21) and of Detect (part 28), and the member keys (Down and Up wrap,
+ * money; Detect with a spell found; Exit), Exit's question with Yes and No, Escape,
+ * Take's items, Detect's casts (part 51d), and the member keys (Down and Up wrap,
  * 5e22:067c). Take's money, Pool and Share are test_dark_queen_treasure_take and its neighbours. */
 static void test_dark_queen_treasure_menu(void)
 {
@@ -2933,17 +3568,25 @@ static void test_dark_queen_treasure_menu(void)
     dq_menu(&dqk, "t\x1b" "en");
     CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, "item: ") == 1);
 
-    /* Detect is listed with an item and a spell found: 0x3c at +0xce+i with +0x18b set. Its stop
-     * is cited (part 28). Without +0x18b, or with the byte 0x67, it is not listed. */
+    /* Detect is listed with an item and a spell found: each of the bytes 5, 0x0b, 0x4d and 0x3c at
+     * +0xce+i with +0x18b set (part 51d), as the fifth item before Exit. A marked byte (0x85) is not
+     * found, nor is an inactive member, and the bytes out of the list are not. */
+    static const char detect_menu[] = "menu: ~View ~Take ~Pool ~Detect ~Exit;";
+    static const uint8_t found[4] = {5, 0x0b, 0x4d, 0x3c};
+    for (size_t k = 0; k < 4; ++k) {
+        a->record[0xce + 0x10] = found[k];
+        a->record[0x18b] = 1;
+        dq_clear_pool(&dqk);
+        dq_pool_item(&dqk, 3);
+        dq_menu(&dqk, "en");
+        CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, detect_menu) == 1);
+    }
+    a->record[0xce + 0x10] = 0x85;
     dq_clear_pool(&dqk);
     dq_pool_item(&dqk, 3);
-    dqk.vm.character = a->record;
-    a->record[0xce + 0x10] = 0x3c;
-    a->record[0x18b] = 1;
-    dq_menu(&dqk, "d");
-    CHECK(dqk.vm.status == COK_ECL_UNPORTED &&
-          strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 849a:145b (Detect's cast, "
-                                                          "part 28)") != NULL);
+    dq_menu(&dqk, "en");
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, items_menu) == 1);
+    a->record[0xce + 0x10] = 0x05;
     a->record[0x18b] = 0;
     dq_clear_pool(&dqk);
     dq_pool_item(&dqk, 3);
@@ -2955,6 +3598,61 @@ static void test_dark_queen_treasure_menu(void)
     dq_pool_item(&dqk, 3);
     dq_menu(&dqk, "en");
     CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, items_menu) == 1);
+
+    /* Detect casts the first byte found (queen_cast, done not looked at), then the menu comes again: bytes
+     * 03, 85, 05, 0b give 05 marked first (0x85, an effect of 10 minutes, value 9), then 0b (0x8b, 18
+     * minutes: the one effect left), and Detect is gone from the menu. The caster's levels give 9 (cleric 9
+     * for 05, mage 9 for 0b). From the seed at the menu (44bac876), at the speed 4 and with an elf's effect
+     * 0x5f as TIMASALIN's, each cast draws 13 (0x5f's d100, "is affected"'s 11 characters, the wait) and
+     * Exit's question 66: the probe's seeds (det1.log). */
+    {
+        static const uint8_t spells[4] = {0x03, 0x85, 0x05, 0x0b};
+        for (size_t k = 0; k <= 0x88; ++k) a->record[0xce + k] = k < 4 ? spells[k] : 0;
+        a->record[0x18b] = 1;
+        cok_field_set8_at(cok_rules_dark_queen.character, a->record, COK_FIELD_CLASS_LEVEL, 0, 9);
+        cok_field_set8_at(cok_rules_dark_queen.character, a->record, COK_FIELD_CLASS_LEVEL, 5, 9);
+        CHECK(cok_character_add_effect(a, 0x5f, 0, 255, false) != NULL);
+        cok_ecl_store(&dqk.vm, 0x12, 4);
+        dq_seed_slot = &dqk.vm.seed;
+        dq_seed_value = 0x44bac876u;
+        /* The first cast alone. */
+        dq_seed_key = 'd';
+        dq_clear_pool(&dqk);
+        dq_pool_item(&dqk, 3);
+        dq_menu(&dqk, "den");
+        CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, detect_menu) == 2);
+        CHECK(a->record[0xce + 1] == 0x85 && a->record[0xce + 2] == 0x85 && a->record[0xce + 3] == 0x0b);
+        CHECK(dq_detect_effects(a, 10) == 1 && dq_seeds_count == 2 && dq_seeds[0] == 0x7bb19513u);
+        /* The menu comes at once after the cast's text: no list of the party, no redraw logged. */
+        CHECK(strstr(dq_quiet.log, "choice: 4;print: is affected;menu: ~View ~Take ~Pool ~Detect ~Exit;") != NULL);
+        /* Both casts in one menu, from the start again. */
+        a->record[0xce + 2] = 0x05;
+        dq_seed_key = 'd';
+        dq_clear_pool(&dqk);
+        dq_pool_item(&dqk, 3);
+        dq_menu(&dqk, "dden");
+        CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, detect_menu) == 2);
+        CHECK(dq_count(dq_quiet.log, items_menu) == 1);
+        CHECK(a->record[0xce + 2] == 0x85 && a->record[0xce + 3] == 0x8b);
+        CHECK(dq_detect_effects(a, 18) == 1 && dq_detect_effects(a, 10) == 0);
+        CHECK(dq_seeds_count == 3 && dq_seeds[0] == 0x7bb19513u && dq_seeds[1] == 0xe7dcb994u &&
+              dq_seeds[2] == 0x1fd2f75au);
+        dq_seed_slot = NULL;
+        /* Each of the four bytes is cast, by an NPC too (no test of +0x9b), and marked; the menu goes on. */
+        for (size_t k = 0; k < 4; ++k) {
+            for (size_t i = 0; i < 4; ++i) a->record[0xce + i] = 0;
+            a->record[0xce + 0x88] = found[k]; /* the last byte looked at */
+            a->record[0x9b] = 0x80;
+            dq_clear_pool(&dqk);
+            dq_pool_item(&dqk, 3);
+            dq_menu(&dqk, "den");
+            CHECK(dqk.vm.status == COK_ECL_OK && a->record[0xce + 0x88] == (found[k] | 0x80));
+            CHECK(dq_count(dq_quiet.log, detect_menu) == 1 && dq_count(dq_quiet.log, items_menu) == 1);
+        }
+        a->record[0xce + 0x88] = a->record[0x9b] = 0;
+        cok_ecl_store(&dqk.vm, 0x12, 0);
+        for (size_t k = 0; k < 4; ++k) a->record[0xce + k] = 0;
+    }
     a->record[0xce + 0x10] = 0;
     a->record[0x18b] = 0;
 
@@ -4101,6 +4799,382 @@ static void test_dark_queen_temple_no_animation(void)
     dq_frames = NULL;
 }
 
+/* View's Lay, Cure and the former paladin (part 51c: 86b8:314e, 31af, 3200, 3319, 177e:21bd). */
+
+/* 177e:21bd: a former paladin is human (+0x58 6) with a level (the first class slot of +0xa5-+0xaa that
+ * is not 0, else +0xab) above +0x92. */
+static void test_lay_former_paladin(void)
+{
+    uint8_t c[0x100];
+    memset(c, 0, sizeof c);
+    c[0x58] = 6;
+    c[0xa5 + 2] = 5;
+    c[0x92] = 4;
+    CHECK(queen_former_paladin(c));
+    c[0x92] = 5;
+    CHECK(!queen_former_paladin(c));
+    c[0x92] = 6;
+    CHECK(!queen_former_paladin(c));
+    /* The first class held, not the highest. */
+    c[0xa5 + 3] = 9;
+    c[0xab] = 9;
+    CHECK(!queen_former_paladin(c));
+    memset(c, 0, sizeof c);
+    c[0x58] = 6;
+    c[0xab] = 7;
+    c[0x92] = 4;
+    CHECK(queen_former_paladin(c));
+    c[0x58] = 5;
+    CHECK(!queen_former_paladin(c));
+}
+
+/* A party of one (or of the given members): a paladin of 11 with 2 cures left and 50 steel, holding a sword
+ * (Items on View's bar). The member is the one viewed. */
+static cok_character *lay_alone(cok_adventure *dqk, uint8_t status)
+{
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    while (dqk->party.count > 0) cok_party_remove(&dqk->party, 0);
+    cok_character *m = dq_member(dqk, status, 1);
+    m->record[0x5a] = 3;
+    m->record[0xa8] = 11;
+    m->record[0x88] = 2;
+    cok_field_set16_at(L, m->record, COK_FIELD_COINS, 4, 50);
+    uint8_t item[COK_ITEM_SIZE];
+    dq_item_hex(item, dq_sword_hex);
+    dq_hold(m, item);
+    dqk->vm.character = m->record;
+    return m;
+}
+
+/* The View menu's line for the member (Escape leaves it), as logged. */
+static void lay_view(cok_adventure *dqk, cok_character *m, const char *keys)
+{
+    dqk->vm.mode = 4;
+    dqk->vm.character = m->record;
+    dq_keys(keys);
+    dq_quiet.log[0] = '\0';
+}
+
+/* The pixel column where the picker's Select starts on the bar last shown (dq_shown): its white S. */
+static int lay_select_column(void)
+{
+    for (int x = 96; x < 200; ++x)
+        for (int y = 189; y < 197; ++y)
+            if (dq_shown[y * 320 + x] == 15) return x & ~7;
+    return -1;
+}
+
+/* Lay on hands, and the cures (86b8:3200, 3319): the words on View's bar, the heals, the effects, the
+ * picker's first member and the keys running out. */
+static void test_lay_view(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's Lay and Cure not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+
+    /* The bar's words: a paladin with cures left has Lay and Cure; a former paladin (human, a level
+     * 5 over +0x92 4, +0xaf 9) has them too; status 1, an 0x8c, no cures left, mode 10 and mode 5 do not. */
+    cok_character *m = lay_alone(&dqk, 0);
+    lay_view(&dqk, m, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay Cure Exit") != NULL);
+    m->record[0x88] = 0;
+    lay_view(&dqk, m, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay Exit") != NULL);
+    m->record[0x88] = 2;
+    m->record[0x5a] = 0;
+    m->record[0x58] = 6;
+    m->record[0xa5 + 2] = 5;
+    m->record[0x92] = 4;
+    m->record[0xaf] = 9;
+    lay_view(&dqk, m, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay Cure Exit") != NULL);
+    m->record[0xaf] = 0; /* never a paladin */
+    lay_view(&dqk, m, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay") == NULL && strstr(dq_quiet.log, "Cure") == NULL);
+    m->record[0x58] = 0;
+    m->record[0x5a] = 3;
+    m->record[0xaf] = 0;
+    CHECK(queen_add_raw(&dqk, m, 0x8c, 1440, 0, false));
+    lay_view(&dqk, m, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay") == NULL && strstr(dq_quiet.log, "Cure Exit") != NULL);
+    cok_effects_remove(&dqk.effects, m, NULL, 0x8c);
+    cok_character *s1 = lay_alone(&dqk, 1);
+    lay_view(&dqk, s1, "\x1b");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay") == NULL && strstr(dq_quiet.log, "Cure") == NULL);
+    cok_character *v = lay_alone(&dqk, 0);
+    lay_view(&dqk, v, "\x1b");
+    dqk.vm.mode = 10;
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay") == NULL && strstr(dq_quiet.log, "Cure") == NULL);
+    lay_view(&dqk, v, "\x1b");
+    dqk.vm.mode = 5;
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "Lay") == NULL && strstr(dq_quiet.log, "Cure") == NULL);
+    dqk.vm.mode = 4;
+
+    /* Lay at 30 of 61 with +0xa8 11: 2 times 11 more, 52, "feels better", and 0x8c (1440 minutes, value 0,
+     * flag 0) on the paladin. */
+    cok_character *p = lay_alone(&dqk, 0);
+    cok_field_set8(L, p->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, p->record, COK_FIELD_HIT_POINTS, 30);
+    lay_view(&dqk, p, "lse");
+    CHECK(queen_view_member(&dqk) && dq_quiet.at == 3);
+    CHECK(cok_field_u8(L, p->record, COK_FIELD_HIT_POINTS) == 52);
+    CHECK(strstr(dq_quiet.log, "feels better") != NULL);
+    cok_effect *e = cok_character_find_effect(p, 0x8c);
+    CHECK(e != NULL && e->duration == 1440 && e->value == 0 && !e->on_remove);
+
+    /* The picker's bar: the prompt has two blanks, its own (DS:909d, 90c8) and the picker's (8d8a), so Select
+     * starts at pixel 104. */
+    cok_effects_remove(&dqk.effects, p, NULL, 0x8c);
+    dq_watch = &dqk;
+    lay_view(&dqk, p, "l");
+    CHECK(!queen_view_member(&dqk) && lay_select_column() == 104);
+    lay_view(&dqk, p, "c");
+    CHECK(!queen_view_member(&dqk) && lay_select_column() == 104);
+    dq_watch = NULL;
+
+    /* The amount is a byte (86b8:324d): twice 130 is 4. The message is one draw. */
+    p->record[0xa8] = 130;
+    cok_field_set8(L, p->record, COK_FIELD_HIT_POINTS, 30);
+    uint32_t before = dqk.vm.seed;
+    lay_view(&dqk, p, "lse");
+    CHECK(queen_view_member(&dqk) && cok_field_u8(L, p->record, COK_FIELD_HIT_POINTS) == 34);
+    CHECK(dqk.vm.seed == before * 0x6d25 + 1);
+    p->record[0xa8] = 11;
+
+    /* At the most: "feels better", nothing gained, 0x8c still added. */
+    cok_field_set8(L, p->record, COK_FIELD_HIT_POINTS, 61);
+    cok_effects_remove(&dqk.effects, p, NULL, 0x8c);
+    lay_view(&dqk, p, "lse");
+    CHECK(queen_view_member(&dqk) && cok_field_u8(L, p->record, COK_FIELD_HIT_POINTS) == 61);
+    CHECK(strstr(dq_quiet.log, "feels better") != NULL && cok_character_find_effect(p, 0x8c) != NULL);
+
+    /* The picker starts on the first member whoever is viewed: the first (30 of 61) is healed, the paladin
+     * viewed (10 of 61) is not, and gets 0x8c. */
+    cok_character *first = lay_alone(&dqk, 0);
+    cok_field_set8(L, first->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, first->record, COK_FIELD_HIT_POINTS, 30);
+    cok_character *viewed = dq_member(&dqk, 0, 1);
+    viewed->record[0x5a] = 3;
+    viewed->record[0xa8] = 11;
+    viewed->record[0x88] = 2;
+    cok_field_set8(L, viewed->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, viewed->record, COK_FIELD_HIT_POINTS, 10);
+    lay_view(&dqk, viewed, "lse");
+    CHECK(queen_view_member(&dqk));
+    CHECK(cok_field_u8(L, first->record, COK_FIELD_HIT_POINTS) == 52);
+    CHECK(cok_field_u8(L, viewed->record, COK_FIELD_HIT_POINTS) == 10);
+    CHECK(cok_character_find_effect(viewed, 0x8c) != NULL);
+    CHECK(cok_character_find_effect(first, 0x8c) == NULL);
+
+    /* A dead member (status 6, first): "is unaffected", and 0x8c still added on the paladin. With 0xb9 held
+     * (the heal guard): "feels better" and 0xb9 gone. */
+    while (dqk.party.count > 0) cok_party_remove(&dqk.party, 0);
+    cok_character *dead = dq_member(&dqk, 6, 1);
+    cok_character *paladin = dq_member(&dqk, 0, 1);
+    paladin->record[0x5a] = 3;
+    paladin->record[0x88] = 2;
+    lay_view(&dqk, paladin, "lse");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "is unaffected") != NULL);
+    CHECK(cok_character_find_effect(paladin, 0x8c) != NULL);
+    CHECK(queen_add_raw(&dqk, dead, 0xb9, 10, 255, false));
+    cok_effects_remove(&dqk.effects, paladin, NULL, 0x8c);
+    lay_view(&dqk, paladin, "lse");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "feels better") != NULL);
+    CHECK(cok_character_find_effect(dead, 0xb9) == NULL);
+
+    /* A former paladin gains 0 (its +0xa8 is 0) and "feels better". */
+    cok_character *former = lay_alone(&dqk, 0);
+    former->record[0x5a] = 0;
+    former->record[0xa8] = 0;
+    former->record[0x58] = 6;
+    former->record[0xa5 + 2] = 5;
+    former->record[0x92] = 4;
+    former->record[0xaf] = 9;
+    cok_field_set8(L, former->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, former->record, COK_FIELD_HIT_POINTS, 30);
+    lay_view(&dqk, former, "lse");
+    CHECK(queen_view_member(&dqk) && cok_field_u8(L, former->record, COK_FIELD_HIT_POINTS) == 30);
+    CHECK(strstr(dq_quiet.log, "feels better") != NULL && cok_character_find_effect(former, 0x8c) != NULL);
+
+    /* Escape at the picker: no 0x8c, no heal, and no draw (the seed kept). */
+    cok_character *esc = lay_alone(&dqk, 0);
+    cok_field_set8(L, esc->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, esc->record, COK_FIELD_HIT_POINTS, 30);
+    uint32_t seed = dqk.vm.seed;
+    lay_view(&dqk, esc, "l\x1b" "e");
+    CHECK(queen_view_member(&dqk) && dq_quiet.at == 3);
+    CHECK(cok_field_u8(L, esc->record, COK_FIELD_HIT_POINTS) == 30 && cok_character_find_effect(esc, 0x8c) == NULL);
+    CHECK(dqk.vm.seed == seed);
+
+    /* Cure: No changes nothing; Yes takes +0x88 from 2 to 1 and gives 0x6e (10080 minutes, value 0, flag 1)
+     * and the paladin's name on the bar; with 0x6e held there is still one. The keys running out at the
+     * picker or at the question end it with nothing changed. */
+    cok_character *c = lay_alone(&dqk, 0);
+    char name[17];
+    cok_field_name(L, c->record, name);
+    char said[64];
+    snprintf(said, sizeof said, "%s cures the healthy", name);
+    lay_view(&dqk, c, "csne");
+    CHECK(queen_view_member(&dqk) && c->record[0x88] == 2 && cok_character_find_effect(c, 0x6e) == NULL);
+    CHECK(strstr(dq_quiet.log, "is not diseased") != NULL && strstr(dq_quiet.log, "cures the healthy") == NULL);
+    lay_view(&dqk, c, "csye");
+    CHECK(queen_view_member(&dqk) && c->record[0x88] == 1);
+    cok_effect *cure = cok_character_find_effect(c, 0x6e);
+    CHECK(cure != NULL && cure->duration == 10080 && cure->value == 0 && cure->on_remove);
+    CHECK(strstr(dq_quiet.log, said) != NULL);
+    lay_view(&dqk, c, "csye");
+    CHECK(queen_view_member(&dqk) && c->record[0x88] == 0);
+    int held = 0;
+    for (cok_effect *f = c->effects; f != NULL; f = f->next) held += f->id == 0x6e;
+    CHECK(held == 1);
+    /* The one picked is not diseased, the paladin cures: two members with names of their own. */
+    cok_character *sick = lay_alone(&dqk, 0);
+    memcpy(sick->record + 0x68, "SICK", 5);
+    cok_character *healer = dq_member(&dqk, 0, 1);
+    healer->record[0x5a] = 3;
+    healer->record[0x88] = 1;
+    memcpy(healer->record + 0x68, "HEALER", 7);
+    lay_view(&dqk, healer, "csye");
+    CHECK(queen_view_member(&dqk) && strstr(dq_quiet.log, "HEALER cures the healthy") != NULL);
+    CHECK(healer->record[0x88] == 0 && sick->record[0x88] == 2 && cok_character_find_effect(sick, 0x6e) == NULL);
+    CHECK(cok_character_find_effect(healer, 0x6e) != NULL);
+    /* The keys run out at Lay's picker (nothing healed, no 0x8c), at Cure's and at its question (+0x88 kept). */
+    cok_character *k = lay_alone(&dqk, 0);
+    cok_field_set8(L, k->record, COK_FIELD_MAX_HIT_POINTS, 61);
+    cok_field_set8(L, k->record, COK_FIELD_HIT_POINTS, 30);
+    lay_view(&dqk, k, "l");
+    CHECK(!queen_view_member(&dqk) && cok_field_u8(L, k->record, COK_FIELD_HIT_POINTS) == 30);
+    CHECK(cok_character_find_effect(k, 0x8c) == NULL);
+    lay_view(&dqk, k, "c");
+    CHECK(!queen_view_member(&dqk) && k->record[0x88] == 2);
+    lay_view(&dqk, k, "cs");
+    CHECK(!queen_view_member(&dqk) && k->record[0x88] == 2 && cok_character_find_effect(k, 0x6e) == NULL);
+    dqk.vm.mode = 4;
+}
+
+/* The temple's View ends on a filtered key (7825:0bb5, DS:c2f5): Escape at Items, Trade's picker, Lay's
+ * picker and Drop's coins ends View and the temple's menu is the temple's (the Repair count: its menu drawn
+ * again); a pad key at View's bar is not filtered (its bar's flags are 0), so View keeps waiting; the
+ * adventure's View (mode 4) comes back to the sheet after Items' Escape. */
+static void test_lay_temple_view(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's temple View ends not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    lay_alone(&dqk, 0);
+    /* v i Escape: Items ends with the temple's View, the temple's menu again, then Exit. */
+    dq_keys("vi\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4 && dq_count(dq_quiet.log, "Repair") == 2);
+    CHECK(dq_count(dq_quiet.log, "Lay") == 1);
+
+    /* v i e e e: Items' Exit gives View's menu again (Lay twice), then View's Exit, the temple's Exit. */
+    lay_alone(&dqk, 0);
+    dq_keys("vieee");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 5 && dq_count(dq_quiet.log, "Lay") == 2);
+    CHECK(dq_count(dq_quiet.log, "Repair") == 2);
+
+    /* v, a pad key (Down: 0 then P) at View's bar is not a filtered key: nothing happens, then Exit, the temple's Exit. */
+    lay_alone(&dqk, 0);
+    dq_keys("v\x01Pee");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 5 && dq_count(dq_quiet.log, "Repair") == 2);
+
+    /* v t Escape: Trade's picker ends View; the temple's Exit after it. */
+    lay_alone(&dqk, 0);
+    dq_keys("vt\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4 && dq_count(dq_quiet.log, "Repair") == 2);
+
+    /* v l Escape: Lay's picker ends View: no 0x8c. */
+    cok_character *l = lay_alone(&dqk, 0);
+    dq_keys("vl\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4 && dq_count(dq_quiet.log, "Repair") == 2);
+    CHECK(cok_character_find_effect(l, 0x8c) == NULL);
+
+    /* v d Escape: the coins' list's Escape ends View. */
+    lay_alone(&dqk, 0);
+    dq_keys("vd\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4 && dq_count(dq_quiet.log, "Repair") == 2);
+
+    /* v d s Escape: an amount (86b8:2586) is no bar, so its Escape is 0 and Drop's coins are listed again
+     * (nothing dropped); Escape there ends View. */
+    cok_character *d = lay_alone(&dqk, 0);
+    dq_keys("vds\x1b\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 6 && dq_count(dq_quiet.log, "Repair") == 2);
+    CHECK(dq_count(dq_quiet.log, "Select Exit") == 2 && dq_count(dq_quiet.log, "Lay") == 1);
+    CHECK(cok_field_u16_at(cok_rules_dark_queen.character, d->record, COK_FIELD_COINS, 4) == 50);
+
+    /* v t s s Escape: Trade's amount likewise: the coins again, Escape the picker again, Escape ends View. */
+    lay_alone(&dqk, 0);
+    dq_keys("vtss\x1b\x1b\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 8 && dq_count(dq_quiet.log, "Repair") == 2);
+    CHECK(dq_count(dq_quiet.log, "Select Exit") == 4 && dq_count(dq_quiet.log, "Lay") == 1);
+
+    /* The questions are bars: Escape at Cure's (No) and at Items' "Lose it?" (No) ends View; n does not. */
+    cok_character *q = lay_alone(&dqk, 0);
+    dq_keys("vcs\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    dqk.vm.mode = 4;
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 5 && dq_count(dq_quiet.log, "Repair") == 2);
+    CHECK(q->record[0x88] == 2 && dq_count(dq_quiet.log, "Lay") == 1);
+    dq_keys("vcsnee");
+    dq_quiet.log[0] = '\0';
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 6 && dq_count(dq_quiet.log, "Lay") == 2);
+    q = lay_alone(&dqk, 0);
+    dq_keys("vid\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 5 && dq_count(dq_quiet.log, "Repair") == 2);
+    CHECK(q->item_count == 1);
+
+    /* Spells' list: Escape ends View. */
+    cok_character *priest = lay_alone(&dqk, 0);
+    priest->record[0xa5] = 9;
+    priest->record[0x7d] = 9; /* wisdom */
+    priest->record[0xce] = 3;
+    dq_keys("vs\x1b" "e");
+    dq_quiet.log[0] = '\0';
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4 && dq_count(dq_quiet.log, "Repair") == 2);
+    CHECK(dq_count(dq_quiet.log, "Items Spells") == 1 && strstr(dq_quiet.log, "Cure Light Wounds") != NULL);
+
+    /* The adventure's View (mode 4): Items' Escape is the sheet again, View's menu (Lay twice), then Exit. */
+    lay_alone(&dqk, 0);
+    lay_view(&dqk, dqk.party.members[0], "i\x1b" "e");
+    CHECK(queen_view_member(&dqk) && dq_quiet.at == 3 && dq_count(dq_quiet.log, "Lay") == 2);
+}
+
 #undef DQK_PICTURE
 #undef DQK_SETUP
 #undef DQK_APPROACH
@@ -4585,6 +5659,192 @@ static void test_dark_queen_vault_screen(void)
     vault_close(&dqk);
 }
 
+/* 75cc:0427's award to a monster standing at the results: a record past the party (status 0,
+ * active 1) of race 7 with class 2 at level 12. Its may-train (177e:1fe5) reads DS:17dc + race * 7
+ * + class, the eighth row of the race table (bytes 49-55, read from the executable); before that
+ * row was in the port's table the award ended the program (signal 6). The party's experience is
+ * the same as with no such monster (the first run has none). */
+static void test_dark_queen_standing_race7(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's standing race 7 monster not run");
+        return;
+    }
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1), *b = dq_member(&dqk, 0, 1);
+    dqk.pool.coins[4] = dqk.pool.coins[5] = dqk.pool.coins[6] = 1;
+    cok_ecl_store(&dqk.vm, 0x20, 2);
+    dq_combat_leave(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4);
+    uint32_t base_a = cok_field_u32(L, a->record, COK_FIELD_EXPERIENCE);
+    uint32_t base_b = cok_field_u32(L, b->record, COK_FIELD_EXPERIENCE);
+    CHECK(base_a == 1226 && base_b == 1226);
+
+    /* The standing monster: race 7, class 2 at level 12, no coins (so the share is the same). */
+    cok_character *m = dq_past_party(&dqk, 0);
+    cok_field_set8(L, m->record, COK_FIELD_RACE, 7);
+    cok_field_set8(L, m->record, COK_FIELD_CLASS, 2);
+    cok_field_set8_at(L, m->record, COK_FIELD_CLASS_LEVEL, 2, 12);
+    for (int k = 4; k < 7; ++k) cok_field_set16_at(L, m->record, COK_FIELD_COINS, k, 0);
+    cok_field_set32(L, a->record, COK_FIELD_EXPERIENCE, 0);
+    cok_field_set32(L, b->record, COK_FIELD_EXPERIENCE, 0);
+    dqk.pool.coins[4] = dqk.pool.coins[5] = dqk.pool.coins[6] = 1;
+    cok_ecl_store(&dqk.vm, 0x20, 2);
+    dq_combat_leave(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4);
+    CHECK(cok_field_u32(L, a->record, COK_FIELD_EXPERIENCE) == base_a);
+    CHECK(cok_field_u32(L, b->record, COK_FIELD_EXPERIENCE) == base_b);
+}
+
+/* The demonstration's treasure (75cc:135c's 1385, dark_queen.c's cok_dark_queen_no_monsters_treasure):
+ * the weapons lost in combat come back first (1297, the demonstration's too), var 0x2e and the
+ * flags are cleared, then the mode is 6 and 11b0 removes the enemies, and nothing else: no
+ * experience, no statuses (0593 is skipped), no results, no key read, no treasure_end (its
+ * variables stay). The key test is not run here (the battle's turn tail has it). */
+static void test_dark_queen_demo_treasure(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's demonstration treasure not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1);
+    /* Two enemies, one of them down; the member dying (status 5), with experience. */
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    for (uint8_t active = 0; active < 2; ++active) {
+        cok_character *m = dq_member(&dqk, 0, active);
+        cok_field_set8(L, m->record, COK_FIELD_HOSTILE, 1);
+        m->combat = calloc(1, sizeof *m->combat);
+        CHECK(m->combat != NULL);
+    }
+    cok_field_set8(L, a->record, COK_FIELD_STATUS, 5);
+    cok_field_set32(L, a->record, COK_FIELD_EXPERIENCE, 77);
+    uint8_t sword[COK_ITEM_SIZE];
+    dq_item_hex(sword, dq_sword_hex);
+    cok_lost_weapon *lost = calloc(1, sizeof *lost);
+    CHECK(lost != NULL);
+    memcpy(lost[0].item, sword, COK_ITEM_SIZE);
+    lost[0].owner = a->record;
+    dqk.lost_weapons = lost;
+    dqk.lost_weapon_count = 1;
+    dqk.demo = true;
+    dqk.vm.mode = 5;
+    dqk.vm.status = COK_ECL_OK;
+    dqk.vm.abort = false;
+    dqk.vm.halt = false;
+    dqk.vm.seed = 1;
+    cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
+    for (int k = 0; k < 4; ++k) dqk.vm.flags[k] = true;
+    cok_dark_queen_end_state st = cok_dark_queen_end_state_of(&dqk);
+    int32_t experience = dqk.experience;
+    uint32_t seed = dqk.vm.seed;
+
+    cok_dark_queen_no_monsters_treasure(&dqk);
+    /* 1297 first: the weapon is back in the owner's items (last, as the lost list has it), the list emptied. */
+    CHECK(dqk.lost_weapons == NULL && dqk.lost_weapon_count == 0);
+    CHECK(a->item_count == 1 && memcmp(a->items[0], sword, COK_ITEM_SIZE) == 0);
+    /* Then the rest: 1385's clears and the mode 6, with 11b0 run (the enemies removed; the status OK). */
+    CHECK(cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
+    CHECK(!dqk.vm.flags[0] && !dqk.vm.flags[1] && !dqk.vm.flags[2] && !dqk.vm.flags[3]);
+    CHECK(dqk.vm.status == COK_ECL_OK && !dqk.vm.abort && dqk.vm.mode == 6);
+    /* 11b0: the enemies are gone, the one down counted in variable 0x15; the member is selected. */
+    CHECK(dqk.party.count == 1 && dqk.party.members[0] == a && dqk.vm.character == a->record);
+    CHECK(cok_ecl_load_var(&dqk.vm, 0x15) == 1);
+    CHECK(cok_field_u8(L, a->record, COK_FIELD_STATUS) == 5);
+    CHECK(cok_field_u32(L, a->record, COK_FIELD_EXPERIENCE) == 77);
+    /* No experience, no statuses, no DS:b7a7: the end state and the experience are as they were. */
+    cok_dark_queen_end_state after = cok_dark_queen_end_state_of(&dqk);
+    CHECK(after.b7a7 == st.b7a7 && after.out == st.out && dqk.experience == experience);
+    CHECK(dqk.vm.seed == seed);
+    dqk.demo = false;
+    cok_party_free(&dqk.party);
+}
+
+/* 75cc:1297 (dark_queen.c's spoils_weapons_back): each weapon lost in combat goes last to its
+ * owner, selected for it, and the list is emptied; an owner over his load has "OverLoaded" on the
+ * bar and the weapon is lost, and the run goes on. Var 0x2e is cleared after them. */
+static void test_dark_queen_spoils_weapons(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's lost weapons not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1), *b = dq_member(&dqk, 0, 1);
+    uint8_t wand[COK_ITEM_SIZE], sword[COK_ITEM_SIZE], trident[COK_ITEM_SIZE];
+    dq_item_hex(wand, dq_wand_hex);
+    dq_item_hex(sword, dq_sword_hex);
+    dq_item_hex(trident, dq_trident_hex);
+    dq_hold(a, wand);
+
+    /* Two weapons of two owners: each goes last in its owner's items, the second owner is the
+     * selected member, and the list is emptied. */
+    cok_lost_weapon *lost = calloc(2, sizeof *lost);
+    CHECK(lost != NULL);
+    memcpy(lost[0].item, sword, COK_ITEM_SIZE);
+    lost[0].owner = a->record;
+    memcpy(lost[1].item, trident, COK_ITEM_SIZE);
+    lost[1].owner = b->record;
+    dqk.lost_weapons = lost;
+    dqk.lost_weapon_count = 2;
+    cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
+    dq_combat(&dqk);
+    CHECK(dqk.lost_weapons == NULL && dqk.lost_weapon_count == 0);
+    CHECK(a->item_count == 2 && memcmp(a->items[0], wand, COK_ITEM_SIZE) == 0);
+    CHECK(memcmp(a->items[1], sword, COK_ITEM_SIZE) == 0);
+    CHECK(b->item_count == 1 && memcmp(b->items[0], trident, COK_ITEM_SIZE) == 0);
+    /* The run went on past 11b0, which selects the first record (75cc:1287), not the last owner. */
+    CHECK(dqk.vm.character == a->record);
+    CHECK(cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    while (b->item_count > 0) cok_character_remove_item(b, 0);
+
+    /* The second owner is gone: the first one's weapon is back and he is the selected member, then
+     * the run stops (undefined) with var 0x2e as it was. */
+    lost = calloc(2, sizeof *lost);
+    CHECK(lost != NULL);
+    memcpy(lost[0].item, trident, COK_ITEM_SIZE);
+    lost[0].owner = b->record;
+    dqk.lost_weapons = lost;
+    dqk.lost_weapon_count = 2;
+    dqk.vm.character = a->record;
+    cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
+    dq_combat(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_UNDEFINED && cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 1);
+    CHECK(dqk.vm.character == b->record && a->item_count == 0);
+    CHECK(b->item_count == 1 && memcmp(b->items[0], trident, COK_ITEM_SIZE) == 0);
+    free(dqk.lost_weapons);
+    dqk.lost_weapons = NULL;
+    dqk.lost_weapon_count = 0;
+    while (b->item_count > 0) cok_character_remove_item(b, 0);
+
+    /* An owner over his load (sixteen items): OverLoaded on the bar, the sword is lost, and the
+     * trident still goes back to its owner. */
+    while (a->item_count < 16) dq_hold(a, wand);
+    lost = calloc(2, sizeof *lost);
+    CHECK(lost != NULL);
+    memcpy(lost[0].item, sword, COK_ITEM_SIZE);
+    lost[0].owner = a->record;
+    memcpy(lost[1].item, trident, COK_ITEM_SIZE);
+    lost[1].owner = b->record;
+    dqk.lost_weapons = lost;
+    dqk.lost_weapon_count = 2;
+    dq_quiet.log[0] = '\0';
+    cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
+    dq_combat(&dqk);
+    CHECK(strstr(dq_quiet.log, "OverLoaded") != NULL);
+    CHECK(dqk.lost_weapons == NULL && dqk.lost_weapon_count == 0);
+    CHECK(a->item_count == 16);
+    CHECK(b->item_count == 1 && memcmp(b->items[0], trident, COK_ITEM_SIZE) == 0);
+    CHECK(cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    while (b->item_count > 0) cok_character_remove_item(b, 0);
+}
+
 #undef DQK_CLEARMONSTERS
 #undef DQK_COMBAT
 
@@ -4612,11 +5872,15 @@ int main(void)
     test_dark_queen_monsters();
     test_dark_queen_appends();
     test_dark_queen_no_monsters();
+    test_dark_queen_overland_mark();
     test_dark_queen_after_combat();
     test_dark_queen_enemies();
     test_dark_queen_results();
     test_dark_queen_rest();
     test_dark_queen_experience();
+    test_dark_queen_standing_race7();
+    test_dark_queen_spoils_weapons();
+    test_dark_queen_demo_treasure();
     test_dark_queen_pool_and_past_party();
     test_dark_queen_treasure_menu();
     test_dark_queen_vault_bar();
@@ -4649,9 +5913,25 @@ int main(void)
     test_dark_queen_picture_frame_kept();
     test_dark_queen_temple_member_keys();
     test_dark_queen_temple_no_animation();
+    test_lay_former_paladin();
+    test_lay_view();
+    test_lay_temple_view();
     test_dark_queen_treasure_items();
     test_dark_queen_random_scroll();
     test_dark_queen_heal();
+    test_temple_blindness();
+    test_temple_disease();
+    test_temple_wounds();
+    test_temple_heal_formula();
+    test_temple_poison();
+    test_temple_raise();
+    test_temple_curse();
+    test_temple_restoration();
+    test_temple_keys_out();
+    test_temple_repair();
+    test_temple_repair_order();
+    test_temple_repair_stuck();
+    test_temple_list_position();
     test_dark_queen_jump_table();
     test_dark_queen_ambush_gorgons();
     test_dark_queen_clear_between();

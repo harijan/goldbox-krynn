@@ -1238,10 +1238,9 @@ typedef struct {
      * 0x16) and clears its block's turning byte (+0x12), not turns (+0x11); and 1dd7 clears Move
      * mode (DS:af3d) and leaves the cursors (DS:71a5, 71a6) as they are: setup_effect_8_only,
      * setup_clears_turning and setup_keeps_aim.
-     * The tail also clears combatant 0's x (DS:c3f1, its first byte) and DS:b2ea (the spell
-     * that magic resistance 148f:02ed reads; its level is 177e:1900's). The port does not model
-     * either yet: nothing before the first turn reads them, and a part that writes combatant 0 or
-     * casts (10b on) must clear them here. */
+     * The tail also clears DS:b2ea (1ef9: the spell that magic resistance 148f:02ed reads; its
+     * level is 177e:1900's), as cok_combat_setup does, and combatant 0's x (DS:c3f1, its first
+     * byte), which the port never writes; a part that does must clear it there. */
     bool setup_effect_8_only, setup_clears_turning, setup_keeps_aim;
     /* The movement is Dark Queen's (dqk 177e:0a5f and 01ef: the base movement at +0x90, the readied
      * items' weights, the effects 0x27, 0x2a, 0x4a, 0x96 and 0xb2, and the party's var 0x1c; no
@@ -1283,20 +1282,19 @@ typedef struct {
     const char *computer_unported, *spell_unported;
     /* Dark Queen's turn tail (5045:059d's, cok_combat_turn_tail): the pending lists run through
      * the drawing's pending_lists (queen_lists.c); with no drawing, a list that is not empty stops
-     * here, cited. The demonstration's key test (5045:06cf-070e) stops here too (demo_key_unported).
+     * here, cited. The demonstration's key test is the drawing's demo_key (part 51f).
      * The colour cycles step after them (cok_drawing's turn_tail_cycles). */
-    const char *pending_unported, *demo_key_unported;
+    const char *pending_unported;
     /* Dark Queen's round end (5045:0f6c; the drawing's hooks round_clock, teammate_dying and
      * continue_battle where set): the clouds and the square test are the drawing's round_clouds
      * and square; with no drawing, the clouds stop at round_clouds_unported when one exists, and
      * the square test (148f:12ab) stops at square_unported for a cloud kind 0x1b or 0x1c, or
      * acid (0x46: cok_combat_marks). */
     const char *round_clouds_unported, *square_unported;
-    /* Dark Queen's battle's end (5045:0001, the shared cok_combat_end): each record holding one
-     * of the two effect ids (0 for none) stops at battle_end_unported (148f:017d, part 27b)
-     * before its charm test; the drawing's battle_icons empties the combat icons (204c:004d).
-     * The aging report (5045:012f) is the drawing's aging_report, run by rounds(). */
-    const char *battle_end_unported;
+    /* Dark Queen's battle's end (5045:0001, the shared cok_combat_end): each record loses the
+     * first effect of each of the two ids (0 for none; 148f:017d, no node) before its charm
+     * test; the drawing's battle_icons empties the combat icons (204c:004d). The aging report
+     * (5045:012f) is the drawing's aging_report, run by rounds(). */
     uint8_t battle_end_effects[2];
     /* The placement (3cb2:17f7; dkk 410b:1aa4 and 18c2): the entries whose
      * sizes it clears first, 1 to placement_clears (255, into the screen
@@ -1374,12 +1372,13 @@ typedef struct {
     const char *battle_unported;
     /* Where the mode after COMBAT is 3 only on the overland: with no 3D area (var COK_VAR_3D 0)
      * and this address 1 (dqk 5f07:0917-0949 read 0x24; the mode is 4 otherwise), or 0 where it
-     * is 3 with no 3D area (Champions', Death Knights'). The overland's mark after a fight (dqk
-     * 5f07:0964-0982, 7065:0011) is not ported: its text, or NULL. */
+     * is 3 with no 3D area (Champions', Death Knights'). Where it is not 0 the screen after a
+     * fight is redrawn and the overland's mark made by dark_queen.c (cok_dark_queen_redraw,
+     * cok_dark_queen_mark: dqk 177e:1ad1, 5f07:0974-0982, 7065:0011). */
     uint8_t overland_var;
-    const char *overland_mark_unported;
     /* Whether a load is asked (Dark Queen's DS:b7a7, 5f07:0974): the mark is not made while it is
-     * set (adventure.c's cok_adventure_load_asked); the mark is also not made after an abort. */
+     * set (adventure.c's cok_adventure_load_asked, which asks cok_dark_queen_load_asked); the mark
+     * is also not made after an abort. */
     cok_load_asked load_asked;
     /* Whether the temple's variable COK_VAR_TEMPLE is cleared after the temple runs (dqk
      * 5f07:0861-0871: it reads 1 meanwhile); Champions' and Death Knights' clear it first. */
@@ -1690,10 +1689,6 @@ typedef struct {
     /* The stop for an item a strike took and then removes (use_up_freed): the removal writes
      * through NULL for an item not in the list (dqk 177e:13d2). NULL: the port's alert. */
     const char *freed_remove_unported;
-    /* A computer's surrender (ai.c's morale, cok_combat_leave with status 4; dqk 148f:1a69 from
-     * 5bb8:1117, part 16). The flight (52db:0e26) calls the same routine and is ported, so the
-     * stop is here and not in cok_combat_leave. NULL: the port's own. */
-    const char *surrender_unported;
     /* Whether the sweep's list is not swapped for one yelled at (dqk 52db:54b5 has no swap;
      * Champions' 432f:0fce does). */
     bool sweep_no_yell;

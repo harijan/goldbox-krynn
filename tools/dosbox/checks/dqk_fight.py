@@ -2859,6 +2859,11 @@ def end_state(box):
                 records=[raw.hex() for _, raw in L.records(box)], variables=block_vars(box))
 
 
+def combat_state(lines):
+    """--state's LINES without the selected member's place, which state_lines and WON_STATE do not hold."""
+    return [line for line in lines if not line.startswith("selected ")]
+
+
 def state_lines(e):
     """eclplay's --state lines (eclplay.c's save_state) for the original's end_state E."""
     return [f"mode {e['mode']}", f"seed {e['seed']:08x}", "flags " + " ".join(str(b) for b in e["flags"]),
@@ -2945,7 +2950,7 @@ def auto(v, work, opts):
     end_base = work / "auto-end"
     state_file = end_base.with_suffix(".state")
     state = state_file.read_text().splitlines() if state_file.exists() else []
-    v.check(state == state_lines(e), "eclplay's --state at the results' wait is the original's (the WON_STATE "
+    v.check(combat_state(state) == state_lines(e), "eclplay's --state at the results' wait is the original's (the WON_STATE "
             "format, the pool's coins too)", f"eclplay {state}, the original {state_lines(e)}")
     ported = ported_records(dict(base=end_base))
     differ = [i for i in range(min(len(ported), len(e["records"]))) if masked(ported[i]) != masked(e["records"][i])]
@@ -3495,7 +3500,8 @@ def won_original(work, patched, verbose):
                         monsters=box.ds_byte(0xC7DF), out=box.ds_byte(0xB1DA),
                         b7a7=box.ds_byte(0xB7A7), share=int.from_bytes(box.ds_read(0xAE4F, 4), "little"),
                         pool=tuple(int.from_bytes(box.ds_read(at, 4), "little") for at in (0xB1DB, 0xB1DF, 0xB1E3)),
-                        flags=list(box.ds_read(0xB2F5, 6)), chains=sorted_chains(box))
+                        flags=list(box.ds_read(0xB2F5, 6)), chains=sorted_chains(box),
+                        name=box.read(box.far(box.ds * 16 + 0xAD67) + 0x68, 16).hex())  # DS:ad67's name
         # the menu's key wait, after the trap is given back (part 20a: the menu draws past 0e93)
         L.untrap(box, hold)
         t0 = time.monotonic()
@@ -3564,7 +3570,7 @@ def won(v, work, opts):
     v.check(COMBAT_END.fullmatch(end_last or "") is not None,
             "eclplay waits at the treasure menu (75cc:0e93, part 20a) after the results' key", end_last)
     got = base.with_suffix(".state").read_text().splitlines() if base.with_suffix(".state").exists() else []
-    v.check(got == WON_STATE, "eclplay's --state at the treasure menu is the original's", got)
+    v.check(combat_state(got) == WON_STATE, "eclplay's --state at the treasure menu is the original's", got)
     data = base.with_suffix(".records").read_bytes() if base.with_suffix(".records").exists() else b""
     ported = [data[i:i + L.RECORD].hex() for i in range(0, len(data) - 3, L.RECORD)]
     differ = [i for i in range(min(len(ported), len(e["records"])))
@@ -3572,6 +3578,10 @@ def won(v, work, opts):
     v.check(not differ and len(ported) == len(e["records"]),
             "every record agrees at the treasure menu (pointers masked)",
             f"{len(ported)} against {len(e['records'])}; differ: {' '.join(map(str, differ))}")
+    at = next((int(line.split()[1]) for line in got if line.startswith("selected ")), -1)
+    name = ported[at][2 * 0x68:2 * 0x78] if 0 <= at < len(ported) else None
+    v.check(name == e["name"], "the selected member (DS:ad67) at the treasure menu is the original's, by name",
+            f"eclplay {name}, the original {e['name']}")
     v.check(end_v == e["variables"], "the variables agree at the treasure menu (the 1 KB)")
     command_screen(v, "at the results' key wait", o["wait_screen"], work / "port-won-wait.bmp",
                    WON_WAIT_MASKS)

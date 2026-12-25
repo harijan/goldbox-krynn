@@ -22,6 +22,20 @@ extern const cok_drawing cok_dark_queen_drawing;
  * (dqk 5f07:0974; rules.h's combat load_asked). */
 bool cok_dark_queen_load_asked(cok_adventure *game);
 
+/* COMBAT's redraw after a fight on the overland (dqk 177e:1ad1, screen_as_it_was) and the party's
+ * mark there after it (dqk 7065:0011, the marker); monster.c's combat calls them for Dark Queen. */
+bool cok_dark_queen_redraw(cok_adventure *game);
+void cok_dark_queen_mark(cok_adventure *game);
+
+/* The overhead map of Area (dqk 6fea:0427, 8a8b:000d), for the tests: its origin (x0, y0), the party's record
+ * (0x11 + facing / 2) and a square's record (1 plus 1 << d for each wall on side d). */
+void cok_dark_queen_area_origin_for_test(cok_adventure *game, int *x0, int *y0, unsigned *party);
+unsigned cok_dark_queen_area_id_for_test(const cok_adventure *game, int x, int y);
+/* Inv's list (6fea:0241) for the tests: the names of the items held, in order (shown, at least 40 entries); the count. */
+size_t cok_dark_queen_inventory_items_for_test(cok_adventure *game, const char **shown);
+/* The adventure's 'again' flag (main starts over after a lost party), for the tests. */
+bool cok_dark_queen_again_for_test(const cok_adventure *game);
+
 /* A wait of ms as the game's 1df9:052a does it (one random(1000) first for ms != 0): the wait of
  * ADD EP (1a62:0949 -> 1df9:052a, var 0x12's 100 ms times). */
 void cok_dark_queen_wait(cok_adventure *game, unsigned ms);
@@ -73,6 +87,15 @@ void cok_dark_queen_set_monsters_present_for_test(cok_adventure *game, bool pres
 void cok_dark_queen_member_say_for_test(cok_adventure *game, const uint8_t *c, const char *text);
 /* The adventure's Cast command on the selected member (6fea:048c-049a; part 46c's refusal test). */
 bool cok_dark_queen_command_cast_for_test(cok_adventure *game);
+/* The adventure's command (6fea:0365's any_commands: the overland's menu in mode 3, 3D's in 4) and the
+ * view again (5e22:0000), and the party's mark as the port keeps it (col, row; true where marked). */
+int cok_dark_queen_any_commands_for_test(cok_adventure *game);
+/* A bar of items with the party's list as an area (list: 1 LIST_PICK, 2 LIST_MOVE, 3 LIST_END), and the camp's
+ * menu with its flags (the item picked, or CAMP_SELECTED, CAMP_VIEW's code), for the tests. */
+int cok_dark_queen_bar_list_for_test(cok_adventure *game, const char *const *items, size_t count, int list);
+int cok_dark_queen_camp_for_test(cok_adventure *game);
+void cok_dark_queen_view_for_test(cok_adventure *game);
+bool cok_dark_queen_marked_for_test(cok_adventure *game, int *col, int *row);
 
 /* A burst's spark (51c2:00be, 19a4:04e1): the missile frame (0-3, built by cok_arena_missile_frame) drawn
  * masked at the sub-cell place of x, y (0-18 across the view), nothing saved under it. False, with

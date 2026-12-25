@@ -170,6 +170,14 @@ static bool overloads(cok_adventure *game, cok_character *who, const uint8_t *it
 cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_character *to,
                                   bool *failed)
 {
+    return queen_pick_member(game, prompt, to, true, failed);
+}
+
+/* queen_which_member with the bar's Exit (exit_item) or without it: "Select" alone, and Escape takes the
+ * member shown (WHO's, measured). A click on a member's row makes it the current one in both. */
+cok_character *queen_pick_member(cok_adventure *game, const char *prompt, cok_character *to,
+                                  bool exit_item, bool *failed)
+{
     static const char *const items[] = {"Select", "Exit"};
     cok_party *party = &game->party;
     cok_ecl *vm = &game->vm;
@@ -179,15 +187,15 @@ cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_c
     snprintf(line, sizeof line, "%s ", prompt);
     for (;;) {
         queen_party_list(game, party->members[at]->record);
-        cok_adventure_log(game, "menu", "Select Exit");
+        cok_adventure_log(game, "menu", exit_item ? "Select Exit" : "Select");
         /* Each member's row of the list is a mouse area (1bdb:0c00, mode 7:
          * the rows from pixel 32, 8 a member): a click makes that member
          * the current one. */
-        queen_rect rows[16];
-        size_t n = party->count < 16 ? party->count : 16;
+        queen_rect rows[9];
+        size_t n = party->count < 9 ? party->count : 9; /* 0c38 */
         for (size_t i = 0; i < n; ++i)
-            rows[i] = (queen_rect){32 + 8 * (int)i, 0, 40 + 8 * (int)i, 320};
-        int choice = queen_bar_menu_areas(game, line, items, 2, true, rows, n);
+            rows[i] = (queen_rect){32 + 8 * (int)i, vm->mode == 0 ? 8 : 136, 40 + 8 * (int)i, 320};
+        int choice = queen_bar_menu_areas(game, line, items, exit_item ? 2 : 1, true, rows, n);
         if (choice >= QUEEN_AREA && choice < QUEEN_AREA + (int)n) {
             at = (size_t)(choice - QUEEN_AREA);
             continue;
@@ -198,7 +206,8 @@ cok_character *queen_which_member(cok_adventure *game, const char *prompt, cok_c
             return NULL;
         }
         if (choice == 0) return party->members[at];
-        if (choice == 1 || choice == 0x1b) return NULL;
+        if (exit_item && (choice == 1 || choice == 0x1b)) return NULL;
+        if (choice == 0x1b) return party->members[at];
         if (choice == 0x84 || choice == 0x85) /* Down, End */
             at = at + 1 < party->count ? at + 1 : 0;
         else if (choice == 0x87 || choice == 0x88) /* Home, Up */
@@ -922,7 +931,7 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
             if (done != NULL) *done = true;
             break;
         }
-    } while (choice != B_EXIT);
+    } while (choice != B_EXIT && !queen_view_ended(game));
     return true;
 }
 
@@ -945,7 +954,9 @@ static void set_coin(cok_character *character, unsigned k, unsigned value)
  * row 24: the prompt white on the window's grey from cell 1, the digits
  * after it in light cyan, boxed): digits add one, but past max the number
  * is max's own; Backspace takes one off (a blank over its cell);
- * Return gives the number, Escape (or '`') 0. -1 where the keys ran out. */
+ * Return gives the number, Escape (or '`') 0: it is no bar's and leaves DS:c2f5 as it was (0 from the
+ * coins' Select), so an Escape here asks for the coin again and never ends the temple's View. -1 where
+ * the keys ran out. */
 long queen_amount_input(cok_adventure *game, const char *prompt, long max)
 {
     char text[32], max_text[16], buf[16] = "";
@@ -1010,12 +1021,13 @@ static int coin_menu(cok_adventure *game, const cok_character *character, int x1
         shown[n] = rows[n];
         ++n;
     }
+    if (n == 0) return 0; /* 1bdb:1f2d: no list gives Escape at once (the vault's Money after a click on the party's list) */
     size_t at = 0;
     cok_adventure_log(game, "menu", "Select Exit");
     int picked = queen_list_menu(game, "select type of coin ", bar, 2, shown, n, &at, x1, y1,
                                  y2, 0x26);
     if (picked < 0) return -1;
-    if (picked == 1 || picked == 0x1b || n == 0) return 0;
+    if (picked == 1 || picked == 0x1b) return 0;
     *coin = which[at < n ? at : 0];
     return 1;
 }
@@ -1060,6 +1072,101 @@ static bool vault_coins(cok_adventure *game, cok_character *character, bool shee
         if (coin_of(character, 0) + coin_of(character, 1) + coin_of(character, 2) == 0)
             return true;
     }
+}
+
+/* A little-endian word of a record. */
+static unsigned lay_word(const uint8_t *c, size_t at)
+{
+    return (unsigned)(c[at] | c[at + 1] << 8);
+}
+
+/* Whether a record's former paladin may lay hands and cure (177e:21bd with 21eb): human (the race
+ * word +0x58 is 6), the first of its class levels (+0xa5-+0xaa) that is not 0, else +0xab, above
+ * +0x92 (unsigned bytes). View's Lay and Cure take a former paladin (86b8:314e, 31af) with +0xaf above 0. */
+bool queen_former_paladin(const uint8_t *c)
+{
+    if (lay_word(c, 0x58) != 6) return false;
+    size_t k = 0;
+    while (k < 6 && c[0xa5 + k] == 0) ++k;
+    uint8_t level = c[0xa5 + k];
+    return level > c[0x92];
+}
+
+/* cok_effects_remove with no node (148f:017d), a failed removal ending the run: queen_temple.c's. */
+static bool lay_remove(cok_adventure *game, cok_character *c, uint8_t id)
+{
+    return cok_effects_remove(&game->effects, c, NULL, id) || cok_adventure_effect_failed(game);
+}
+
+/* View's Lay (86b8:3200, menu item 5): the screen as it was, then "Heal whom? " (its own blank, 909d, and
+ * the picker's, 8d8a: two before Select) with the party's first member first. cok_effects_heal by twice the paladin's +0xa8: "<name> is unaffected" where the member
+ * is not healed and holds no 0xb9; else 0xb9 goes and "<name> feels better". Effect 0x8c (1440
+ * minutes) goes on the paladin always. Then the sheet again. Escape or Exit at the picker gives the sheet
+ * alone. False where the run stopped. */
+bool queen_view_lay(cok_adventure *game, cok_character *character)
+{
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    if (!queen_screen_as_it_was(game)) return false;
+    cok_party *party = &game->party;
+    cok_character *to = party->count > 0 ? party->members[0] : NULL;
+    bool failed = false;
+    to = queen_which_member(game, "Heal whom? ", to, &failed);
+    if (failed) return false;
+    if (to == NULL) return queen_sheet(game, character);
+    bool healed = false;
+    bool ok = cok_effects_heal(&game->effects, to, (uint8_t)(2 * character->record[0xa8]), false,
+                               &healed) ||
+              cok_adventure_effect_failed(game);
+    if (!ok) return false;
+    char name[17], text[48];
+    cok_field_name(L, to->record, name);
+    bool held = cok_character_find_effect(to, 0xb9) != NULL;
+    if (!healed && !held) {
+        snprintf(text, sizeof text, "%s is unaffected", name);
+        queen_bar_message(game, text);
+    } else {
+        if (held && !lay_remove(game, to, 0xb9)) return false;
+        snprintf(text, sizeof text, "%s feels better", name);
+        queen_bar_message(game, text);
+    }
+    if (!queen_add_raw(game, character, 0x8c, 0x5a0, 0, false)) return false;
+    return queen_sheet(game, character);
+}
+
+/* View's Cure (86b8:3319, menu item 6): the screen as it was, then "Cure whom?" from the party's first
+ * member. "<name> is not diseased" of the one picked, and "cure anyway: " Yes or No. Yes: the paladin's
+ * +0x88 goes down by one, and effect 0x6e (10080 minutes, on remove) goes on him unless he holds
+ * it; "<paladin> cures the healthy" on the bar. The local that says diseased is never set (3351), so "is cured"
+ * is out of reach. Escape or Exit at the picker, or No, gives the sheet. False where the run stopped. */
+bool queen_view_cure(cok_adventure *game, cok_character *character)
+{
+    if (!queen_screen_as_it_was(game)) return false;
+    cok_party *party = &game->party;
+    cok_character *to = party->count > 0 ? party->members[0] : NULL;
+    bool failed = false;
+    to = queen_which_member(game, "Cure whom? ", to, &failed);
+    if (failed) return false;
+    if (to == NULL) return queen_sheet(game, character);
+    cok_dark_queen_camp_say(game, to->record, "is not diseased", false);
+    int answer = queen_camp_yes_no(game, "cure anyway: ", false);
+    if (answer < 0) return false;
+    queen_camp_clear(game, 1, 0x12, 0x26, 0x16);
+    if (answer == 0) return queen_sheet(game, character);
+    /* 3399-339e: the curing flag (DS:b184) set and cleared with nothing between, so nothing is cured. The
+     * member's own flag, a local, is 0 from 3351 and never set: "is cured" (33ee) is never said. */
+    game->effects.rolls.curing = true;
+    game->effects.rolls.curing = false;
+    uint8_t *c = character->record;
+    if (c[0x88] > 0) --c[0x88];
+    if (cok_character_find_effect(character, 0x6e) == NULL &&
+        !queen_add_raw(game, character, 0x6e, 0x2760, 0, true))
+        return false;
+    const cok_character_layout *L = cok_game_rules(game)->character;
+    char name[17], text[48];
+    cok_field_name(L, character->record, name);
+    snprintf(text, sizeof text, "%s cures the healthy", name);
+    queen_bar_message(game, text);
+    return queen_sheet(game, character);
 }
 
 /* View's Drop (86b8:2c32 in the camp, a shop, the treasure: part 43a's shape). Its Deposit in the vault

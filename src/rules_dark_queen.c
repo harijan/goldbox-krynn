@@ -83,7 +83,7 @@ static const cok_rules_opcode dark_queen_opcodes[COK_ECL_OPCODES] = {
     LISTED(COK_ECL_HORIZONTAL_MENU, 2), /* 6c70:1ff7 with 0 */
     OP(0x2c, COK_ECL_MUSIC, 1),      /* 5f07:1420 */
     SAME(COK_ECL_CALL, 1),           /* 5f07:0aba */
-    NOT(0x2e, COK_ECL_DAMAGE, 5, "dqk 6c70:22ac"),
+    OP(0x2e, COK_ECL_DAMAGE, 5),     /* 6c70:22ac: queen_script.c */
     SAME(COK_ECL_AND, 3),
     SAME(COK_ECL_OR, 3),
     [0x31] = {.meaning = COK_ECL_ASK_MENU, .operands = COK_ECL_LIST, .header = 2,
@@ -92,12 +92,12 @@ static const cok_rules_opcode dark_queen_opcodes[COK_ECL_OPCODES] = {
     SAME(COK_ECL_PRINT_RETURN, 0),   /* 5f07:0a68 */
     OP(0x34, COK_ECL_ECL_CLOCK, 2),  /* 5f07:0a35 */
     SAME(COK_ECL_SAVE_TABLE, 3),
-    NOT(0x36, COK_ECL_ADD_NPC, 2, "dqk 6c70:307b"),
+    OP(0x36, COK_ECL_ADD_NPC, 2),    /* 6c70:307b: the shared add_npc */
     OP(0x37, COK_ECL_FIND_NPC, 2),   /* 6c70:31e8 */
     OP(0x38, COK_ECL_PROGRAM, 1),      /* 5f07:0baf: dark_queen.c's program() */
     SAME(COK_ECL_WHO, 1),            /* 6c70:2fe0 */
     SAME(COK_ECL_DELAY, 0),          /* 5f07:0a26 */
-    NOT(0x3b, COK_ECL_SPELL, 3, "dqk 6c70:260f"),
+    OP(0x3b, COK_ECL_SPELL, 3),      /* 6c70:260f: queen_script.c */
     OP(0x3c, COK_ECL_STOCK_TREASURE, 1), /* 6c70:335e: queen_shop.c */
     SAME(COK_ECL_CLEAR_BOX, 0),      /* 5f07:0a8d */
     OP(0x3e, COK_ECL_DUMP, 0),       /* 5f07:0c9b */
@@ -719,7 +719,6 @@ const cok_rules cok_rules_dark_queen = {
             .no_monsters_treasure = COK_NO_MONSTERS_TREASURE_DARK_QUEEN,
             /* The mode after COMBAT (5f07:0917) and the overland's mark (5f07:0964). */
             .overland_var = 0x24,
-            .overland_mark_unported = "dqk 7065:0011 (the party's place on the overland)",
             .load_asked = COK_LOAD_ASKED_DARK_QUEEN,
             .temple_var_after = true, /* 5f07:0861-0871 clears var 0x14 after the temple's call */
             /* The open ground (59c7:0e3b: floor, river, trees, scatter, the
@@ -768,11 +767,10 @@ const cok_rules cok_rules_dark_queen = {
             .spell_unported = NULL,
             /* After each turn (5045:059d's tail, round.c): the pending lists (148f:2ab8, 2c4f,
              * 2d9b, the guard 849a:000c: queen_lists.c through the drawing's pending_lists, part 39),
-             * the demonstration's key test (5045:06cf-070e, cited) and the colour cycles (261b:05be,
+             * the demonstration's key test (5045:06cf-070e, the drawing's demo_key) and the colour cycles (261b:05be,
              * the port's palette). pending_unported is the stop a run with no drawing takes at a
              * list that is not empty (round.c's counts); the drawing's guard has none. */
             .pending_unported = "dqk 148f:2ab8, 2c4f, 2d9b (the pending lists, with no drawing's hook)",
-            .demo_key_unported = "dqk 5045:06cf-070e (the demonstration's key test)",
             /* The round's end (5045:0f6c): the clock 1396:044d(1, 1) (dark_queen.c's pass_time),
              * the clouds 148f:2817 and the square test 148f:12ab (queen_cloud.c through the drawing's
              * round_clouds and square, part 39), "Your Teammate is Dying" (177e:153c) and the Continue
@@ -781,9 +779,8 @@ const cok_rules cok_rules_dark_queen = {
             .round_clouds_unported = "dqk 148f:2817 (the round's clouds, part 39)",
             .square_unported = "dqk 148f:12ab (a cloud or a pool's terrain at the square, part 39)",
             /* The battle's end (5045:0001): the clouds (round_clouds_unported), each record's
-             * effects 0xb0 and 0xd0 (148f:017d, part 27b), the icons (204c:004d). The aging
-             * report (5045:012f) is the drawing's aging_report, before it (rounds()). */
-            .battle_end_unported = "dqk 148f:017d (an effect's end, part 27b)",
+             * effects 0xb0 and 0xd0 (148f:017d, no node: the first of each), the icons (204c:004d).
+             * The aging report (5045:012f) is the drawing's aging_report, before it (rounds()). */
             .battle_end_effects = {0xb0, 0xd0},
             .combat_block = &dark_queen_combat_block,
         },
@@ -863,13 +860,13 @@ const cok_rules cok_rules_dark_queen = {
              * and the turning 52db:1117, both in queen_ai.c) is not set here (turn_limit stays 0);
              * its paladin levels above 2 turn undead (5bb8:0268, read by queen_computer). Morale
              * (5bb8:1117): a signed 100 less var 0x1b, the roll not capped at 0x66, and no effects
-             * removed on a flight (none for Dark Queen). The surrender is 148f:1a69 (part 16). */
+             * removed on a flight (none for Dark Queen). The surrender is 148f:1a69 (cok_combat_leave,
+             * status 4). */
             .computer_routine = COK_COMPUTER_DARK_QUEEN,
             .paladin_turns = 2,
             .morale_signed = true,
             .morale_uncapped = true,
             .flee_removes = false,
-            .surrender_unported = "dqk 148f:1a69 (a computer's surrender: part 16)",
             /* 52db:3d9e: tries the number listed, after one draw unused. */
             .pick_tries_listed = true,
             /* 148f:1771: the party's var 0x2f and the monsters' 0x01, the difficulty's adjustment

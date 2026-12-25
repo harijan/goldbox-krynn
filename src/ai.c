@@ -286,8 +286,6 @@ static bool morale(cok_adventure *game, cok_character *c, bool *over, uint8_t *s
         return false;
     if (fastest > mine >> 1) {
         if (cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_INTELLIGENCE) <= 5) return true;
-        if (F->surrender_unported != NULL)
-            return cok_adventure_not_yet(game, "a computer's surrender", F->surrender_unported);
         if (!cok_combat_leave(game, c, 4, F->words.surrenders)) return false;
         cok_combat_end_turn(c);
         *over = true;

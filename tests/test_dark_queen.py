@@ -16,7 +16,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import dqkecl  # noqa: E402
 import hlib  # noqa: E402
+dqkecl.OPCODES["PRINTCLEAR"] = 0x12
 BUILD = ROOT / "build"
 ASSETS = ROOT / "DQKAssets"
 ECL = ASSETS / "DISK3" / "ECL.GLB"
@@ -158,11 +160,12 @@ class DarkQueenTests(unittest.TestCase):
         self.assertIn("print: This is recorded as journal entry 54.", lines)
 
     def test_unported(self):
-        # Opcodes that need characters stop the run, citing the handler.
+        # ADD NPC is carried out (part 52c): block 7 goes on past it to its
+        # battle, and the keys run out there.
         result = self.play("--set", "22=1", ASSETS, 7)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, "not yet ported: The Dark Queen of Krynn's opcode 0x36, "
-                         "ADD NPC (dqk 6c70:307b)\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.stdout.splitlines()[-1], "(out of keys in block 7 at 8501)")
 
     def test_characters(self):
         # --character adds .QCH characters (dqk 604b:05fd): block 5's patrol
@@ -335,14 +338,53 @@ class DarkQueenTests(unittest.TestCase):
         self.assertIn("message: No characters to delete.", result.stdout)
 
     def test_demonstration(self):
-        # Demo (or the menu's 70 seconds with no key) runs block 7 to its
-        # ADD NPC; Escape typed in it ends it, back to the menu.
-        for keys in (r"\k\eD", r"\k\e\t"):
-            result = self.play("--start-menu", "--keys", keys, ASSETS)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn("music: 36", result.stdout.splitlines())
-            self.assertEqual(result.stderr, "not yet ported: The Dark Queen of Krynn's opcode "
-                             "0x36, ADD NPC (dqk 6c70:307b)\n")
+        # Demo runs block 7 past its ADD NPC (part 52c) into the demonstration's battle (part 51f): the
+        # computer plays both sides, nothing stops it, and with no key the party is lost, the script goes
+        # on to main's menu, and the keys run out there.
+        result = self.play("--start-menu", "--keys", r"\k\eD", ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        lines = result.stdout.splitlines()
+        self.assertIn("print: A battle begins...", lines)
+        self.assertIn("menu: Play Demo Quit", lines)
+        self.assertEqual(lines[-1], "(out of keys in block 7 at 86ab)")
+        # From RandSeed 0x3039 at main's menu (7 draws before it) the original's numbers, measured
+        # (dqk_demo): as the battle begins (three DELAYs' draws before it), its first turn's end, its end, main's
+        # menu after it; and with Escape waiting as the battle is set up, and in round 1's turn 7.
+        state, polls = self.folder / "state", self.folder / "polls"
+        for args, end, seed in (((), 0x575CD785, "bcec6959"),
+                                (("--escape-at", "0,0"), 0xDC07F310, "b0715db6"),
+                                (("--escape-at", "1,7"), None, "5316621b")):
+            result = self.play("--start-menu", "--seed", 105927430, "--state", state, "--battle-polls",
+                               polls, *args, "--keys", r"\k\eD", ASSETS)
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            self.assertIn(f"seed {seed}", state.read_text().splitlines())
+            self.assertIn("mode 4", state.read_text().splitlines())
+            self.assertEqual(polls.read_text().splitlines()[0], "0 0 3fa12640")
+            if end is not None:
+                self.assertIn(f"combat: seed {end}", result.stdout.splitlines())
+            if not args:
+                self.assertIn("0 1 fa176eab", polls.read_text().splitlines())
+        # An Escape for a turn the battle does not reach is said.
+        result = self.play("--start-menu", "--escape-at", "50,1", "--keys", r"\k\eD", ASSETS)
+        self.assertEqual(result.stderr, "(--escape-at 50,1: the Escape was not read)\n")
+        # The state after a demonstration is a new game's (5ebd:039b), as measured at main's menu
+        # (dqk_demo): variables 0x12, 0x22 and 0x27, the rest 0 (startup's lamps, 0x1fa-0x1fc, too).
+        variables = self.folder / "vars"
+        self.play("--start-menu", "--vars", variables, "--keys", r"\k\eD", ASSETS)
+        self.assertEqual({k + 1: b for k, b in enumerate(variables.read_bytes()) if b},
+                         {0x12: 4, 0x22: 1, 0x27: 3})
+        # Before the first one, startup's (64b2:0131): the lamps 2.
+        self.play("--start-menu", "--vars", variables, "--keys", r"\k\e", ASSETS)
+        self.assertEqual({k + 1: b for k, b in enumerate(variables.read_bytes()) if b},
+                         {0x12: 4, 0x22: 1, 0x27: 3, 0x1FA: 2, 0x1FB: 2, 0x1FC: 2})
+        # A key typed behind the Escape is dropped before the menu (5ebd:040f).
+        result = self.play("--start-menu", "--keys", r"\k\eD\[\eQ\]", ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("(quit to DOS)", result.stdout)
+        self.assertEqual(result.stdout.splitlines().count("menu: Play Demo Quit"), 2)
+        # Escape typed in the demonstration (its first instruction's key test) ends it: back to the
+        # menu, where Q quits.
         result = self.play("--start-menu", "--keys", r"\k\eD\k\eQ", ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
@@ -580,6 +622,278 @@ class DarkQueenTests(unittest.TestCase):
         self.assertEqual(digest(shots / "007.bmp"), "d0577b581dae6c184f892c088927a6a7")
         self.assertEqual(digest(shots / "009.bmp"), "3b674649f17f2d0b8e5eaa1fe11117ca")
 
+    # The adventure's menu (part 52b): a saved game in 3D, block 1 replaced by a test block that shows the view
+    # and ends; Return is its PRESS KEY's.
+    CAMP = ("menu: Create Character Delete Character Modify Character View Character Remove Character "
+            "Load Saved Game Save Current Game Begin Adventuring Exit From Game")
+    NO_PARTY = "menu: Create Character Delete Character Add Character Load Saved Game Exit From Game"
+
+    def menu52(self, name, keys, body=None, start_menu=True, block=1, fallen=False, variables=(),
+               loaded=True, members=None):
+        """eclplay's run from saved game A changed: its block, 3D, the variables; body adds the test block's ops
+        (None: the shipped block). loaded False: the block entered by a new game's lone member instead. members:
+        the characters' bytes changed, {index: {offset: byte}}."""
+        folder = self.folder / name
+        assets = folder / "assets"
+        (assets / "DISK3").mkdir(parents=True)
+        for entry in ASSETS.iterdir():
+            if entry.name == "DISK3":
+                for x in entry.iterdir():
+                    if x.name != "ECL.GLB":
+                        (assets / "DISK3" / x.name).symlink_to(x.resolve())
+            elif entry.name != "SAVE":
+                (assets / entry.name).symlink_to(entry.resolve())
+        glb = ECL.read_bytes()
+        if body is not None:
+            b = dqkecl.Block()
+            b.op("PRESS_KEY")
+            b.op("LOAD_FILES", dqkecl.imm(2), dqkecl.imm(1))
+            body(b)
+            b.op("EXIT")
+            glb = hlib.replace(glb, block, dqkecl.assemble(b))
+        (assets / "DISK3" / "ECL.GLB").write_bytes(glb)
+        saves = folder / "saves"
+        saves.mkdir()
+        data = bytearray((ASSETS / "SAVE" / "SAVGAMA.QSV").read_bytes())
+        changes = {0x16: block, 0x1A: 0, 0x22: 1, 0x24: 1}
+        changes.update(variables)
+        for address, value in changes.items():
+            data[address - 1] = value
+        if fallen:  # no member stands: the status 2, not active
+            for at, _ in characters(data):
+                data[at + 0x64], data[at + 0x65], data[at + 0x18B] = 2, 0, 0
+        for index, changed in (members or {}).items():
+            for offset, value in changed.items():
+                data[characters(data)[index][0] + offset] = value
+        (saves / "SAVGAMA.QSV").write_bytes(bytes(data))
+        (saves / "BALTHIRN.QCH").write_bytes((ASSETS / "SAVE" / "BALTHIRN.QCH").read_bytes())
+        start = ["--start-menu"] if start_menu else ["--load", saves / "SAVGAMA.QSV", "--play"]
+        if not loaded:
+            start = ["--character", saves / "BALTHIRN.QCH", "--play", "--set", "22=1", "--set", "24=1"]
+        result = self.play(*start, "--saves", saves, "--keys", (r"\k\ePLTAB" if start_menu else "") + keys,
+                           "--screen", folder / "end.bmp", "--vars", folder / "vars", "--state",
+                           folder / "state", "--records", folder / "records", assets,
+                           *([] if loaded else [block]))
+        return result, folder
+
+    @staticmethod
+    def view_of(bmp):
+        data = pixels(bmp)
+        return b"".join(data[3 * (320 * y + 24):3 * (320 * y + 112)] for y in range(24, 112))
+
+    @staticmethod
+    def colours_of(view):
+        return {view[k:k + 3] for k in range(0, len(view), 3)}
+
+    @staticmethod
+    def lost_battle(b):
+        b.op("CLEARMONSTERS")
+        b.op("COMBAT")
+        b.op("PRINTCLEAR", dqkecl.text("NOT REACHED"))
+        b.op("PRESS_KEY")
+
+    def test_menu52_loaded(self):
+        # A game loaded in 3D (block 10 at 5, 5; the bytes past the variables: the place, the modes 4, the wall
+        # set) whose entry draws no view has it drawn all the same (5f07:11bb-11da; dqk_area's loaded): the view
+        # that turning around and back draws. With mode 3 there (the overland) it is not.
+        place = {0x15: 10, 0x13: 10, 0xC6: 10, 0x401: 5, 0x402: 5, 0x403: 0, 0x404: 0, 0x405: 0,
+                 0x407: 0, 0x409: 0, 0x40A: 2, 0x40B: 0, 0x40C: 2, 0x40D: 0}
+        views = {}
+        for name, mode, keys in (("entry", 4, ""), ("turned", 4, r"\v\v"), ("overland", 3, "")):
+            result, folder = self.menu52(name, keys, block=10, start_menu=False,
+                                         variables={**place, 0x406: mode, 0x408: mode,
+                                                    **({0x22: 0, 0x3E: 0xF0} if mode == 3 else {})})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"mode {mode}", (folder / "state").read_text().splitlines())
+            views[name] = self.view_of(folder / "end.bmp")
+        self.assertGreater(len(self.colours_of(views["entry"])), 4)
+        self.assertEqual(views["entry"], views["turned"])
+        self.assertNotEqual(views["entry"], views["overland"])
+        # A block entered with no game loaded: as before, no view but the script's.
+        for name, loaded in (("saved", True), ("new", False)):
+            result, folder = self.menu52(name, r"\r", lambda b: None, start_menu=False, loaded=loaded)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("mode 4", (folder / "state").read_text().splitlines())
+            views[name] = self.view_of(folder / "end.bmp")
+        self.assertEqual(self.colours_of(views["new"]), {bytes(3)})
+        self.assertNotEqual(self.colours_of(views["saved"]), {bytes(3)})
+
+    def test_menu52_lost_battle(self):
+        # A battle lost in the block's entry ends the script (5f07:0fcb) and the adventure's menu waits once more
+        # over the empty list (5f07:11f3). Inv, Area, Cast, View, Search and a turn stay in it; the keys out
+        # there, the run ends without main's new game.
+        result, _ = self.menu52("stays", r"\r\riaacvss\v\>", self.lost_battle, fallen=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("NOT REACHED", result.stdout)
+        self.assertIn("message: Empty!", result.stdout.splitlines())
+        self.assertEqual(result.stdout.splitlines().count(self.NO_PARTY), 1)  # the start menu's, before Load
+        self.assertTrue(result.stdout.splitlines()[-1].startswith("(out of keys in block 1"), result.stdout)
+        # Encamp, a step (Up) and Look end it: main makes a new game and takes the camp from main
+        # (5ebd:039b, 64b2:04ec), which has no party.
+        for name, key in (("encamp", "e"), ("step", r"\^"), ("look", "l")):
+            result, folder = self.menu52(name, r"\r\r" + key, self.lost_battle, fallen=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines().count(self.NO_PARTY), 2, name)
+            self.assertNotIn("NOT REACHED", result.stdout)
+            variables = (folder / "vars").read_bytes()
+            self.assertEqual((variables[0x20 - 1], variables[0x16 - 1]), (0, 0))
+            self.assertIn("b7a7 0", (folder / "state").read_text().splitlines())
+        # Lost in Look's script (the location vector), the loop ends with no menu more (5f07:126c, 132e).
+        def look(b):
+            b.op("EXIT")
+            b.label("vector1")
+            self.lost_battle(b)
+        result, _ = self.menu52("in-look", r"\rl\r", look, fallen=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines.count(self.NO_PARTY), 2, lines)
+        self.assertEqual(sum(line.startswith("menu: Area Cast") for line in lines), 1, lines)
+        # A member added there and Begin: the copy protection is asked again (5ebd:00ef) and the new game's
+        # block 4 begins.
+        result, _ = self.menu52("begun", r"\r\re" + r"ATA\eB", self.lost_battle, fallen=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(sum(line.startswith("protection:") for line in lines), 2, lines)
+        self.assertTrue(any(line.startswith("print: YOU ARRIVE IN PALANTHAS") for line in lines), lines)
+
+    def test_menu52_area_off(self):
+        # Area's map goes off with a script's store to variable 0x1a that is not 0, the view drawn at once
+        # (6c70:0740-0758: Look's location vector stores it and waits) and with a load (604b:2a10).
+        def look(b):
+            b.op("EXIT")
+            b.label("vector1")
+            b.op("SAVE", dqkecl.imm(1), dqkecl.var(0x1A))
+            b.op("PRESS_KEY")
+            b.op("SAVE", dqkecl.imm(0), dqkecl.var(0x1A))
+        views = {}
+        for name, keys in (("view", r"\r"), ("map", r"\ra"), ("stored", r"\ral"),
+                           ("loaded", r"\ra" + "ely" + "TAB" + r"\r")):
+            result, folder = self.menu52(name, keys, look)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            views[name] = self.view_of(folder / "end.bmp")
+        self.assertNotEqual(views["map"], views["view"])
+        self.assertEqual(views["stored"], views["view"])
+        self.assertEqual(views["loaded"], views["view"])
+
+    # Part 51d: the camp's Icon, an NPC's Remove and the party emptied in PROGRAM 0's camp.
+    NPC = {0x9B: 0x80, 0xBD: 117}  # fixtures51.py's npc1
+    ALL_NPC = dict.fromkeys(range(6), NPC)
+
+    @staticmethod
+    def hall(b):
+        b.op("PROGRAM", dqkecl.imm(0))
+        b.op("PRINTCLEAR", dqkecl.text("AFTER THE HALL"))
+        b.op("PRESS_KEY")
+
+    @staticmethod
+    def party_of(folder):
+        """Each member's (name, record) in the run's --records."""
+        data = (folder / "records").read_bytes()
+        records = [data[k:k + 0x19E] for k in range(0, len(data) - 3, 0x19E)]
+        return [(r[0x68:0x78].split(b"\0")[0].decode(), r) for r in records]
+
+    @staticmethod
+    def files_of(folder):
+        return {p.name: p.read_bytes() for p in (folder / "saves").iterdir()}
+
+    def test_roster_npc_removed(self):
+        # Remove Character of an NPC (7368:06b2) is Alt's Drop (0ee9): two questions, no file written.
+        names = ["ROLAND OF DUST", "TIMASALIN", "'CINDER'", "BALTHIR NOMOON", "ROARK 'CROAKER'", "WALKER KEYS"]
+        shipped = (ASSETS / "SAVE" / "SAVGAMA.QSV").stat().st_size
+        out = {**self.NPC, 0x18B: 0}
+        for name, keys, member, message, left in (
+                ("gone", "Ryy", self.NPC, "ROLAND OF DUST bids you farewell.", names[1:]),
+                ("dumped", "Ryy", out, "You dump ROLAND OF DUST out back.", names[1:]),
+                ("no", "Rn", self.NPC, "ROLAND OF DUST breathes a sigh of relief.", names),
+                ("unsure", "Ryn", self.NPC, "ROLAND OF DUST breathes a sigh of relief.", names)):
+            result, folder = self.menu52(name, r"\r" + keys, self.hall, start_menu=False, members={0: member})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            self.assertEqual([x for x in lines if x.startswith("message: ")], ["message: " + message], name)
+            self.assertEqual([n for n, _ in self.party_of(folder)], left, name)
+            self.assertEqual((folder / "vars").read_bytes()[0x20 - 1], len(left), name)
+            self.assertFalse([x for x in lines if x.startswith("save: ")], name)
+            files = self.files_of(folder)
+            self.assertEqual(sorted(files), ["BALTHIRN.QCH", "SAVGAMA.QSV"], name)
+            self.assertEqual(len(files["SAVGAMA.QSV"]), shipped, name)
+            self.assertEqual(files["BALTHIRN.QCH"], (ASSETS / "SAVE" / "BALTHIRN.QCH").read_bytes(), name)
+            self.assertEqual(lines.count(self.NO_PARTY), 0, name)
+
+    def test_roster_emptied(self):
+        # The party emptied in PROGRAM 0's camp (7368:06dc sets DS:b7a7), from the start menu: the camp's menu
+        # goes on with no party.
+        def run(name, keys):
+            result, folder = self.menu52(name, r"\r" + "Ryy" * 6 + keys, self.hall, members=self.ALL_NPC)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("not yet", result.stdout + result.stderr)
+            self.assertNotIn("AFTER THE HALL", result.stdout)  # the script goes no further (5f07:0fc4)
+            state = dict(x.split(" ", 1) for x in (folder / "state").read_text().splitlines() if " " in x)
+            return result.stdout.splitlines(), folder, state
+
+        def protections(lines):
+            return sum(x.startswith("protection:") for x in lines)
+        lines, folder, state = run("empty", "")
+        emptied = state["seed"]
+        self.assertEqual((lines.count(self.NO_PARTY), state["mode"]), (2, "0"))  # the start menu's, and the hall's
+        self.assertEqual(self.party_of(folder), [])
+        # A member added and Begin: the adventure's menu waits once (5f07:11f3); Look ends it, the member is
+        # freed (5f07:1338) and main makes a new game and takes the camp from main (5ebd:039b), no draw.
+        lines, folder, state = run("waits", r"ATA\eB")
+        self.assertEqual((lines.count(self.NO_PARTY), state["mode"]), (2, "4"))
+        self.assertTrue(lines[-2].startswith("menu: Area Cast"), lines[-3:])
+        lines, folder, state = run("again", r"ATA\eBl")
+        self.assertEqual((lines.count(self.NO_PARTY), lines[-2]), (3, self.NO_PARTY))
+        self.assertEqual((state["mode"], state["b7a7"], state["seed"]), ("0", "0", emptied))
+        self.assertEqual(self.party_of(folder), [])
+        variables = (folder / "vars").read_bytes()
+        self.assertEqual((variables[0x20 - 1], variables[0x16 - 1]), (0, 0))
+        self.assertEqual(protections(lines), 1)
+        # Begin there with a new member asks the copy protection again (5ebd:00ef), and block 4 begins.
+        lines, folder, state = run("begun", r"ATA\eBl" + r"ATA\eB")
+        self.assertEqual(protections(lines), 2)
+        self.assertTrue(any(x.startswith("print: YOU ARRIVE IN PALANTHAS") for x in lines), lines[-5:])
+        # Exit From Game in the hall quits, with the party empty or with a member again (asked twice).
+        for name, keys in (("quit", "EY"), ("quit-with", r"ATA\eEYY")):
+            lines, folder, state = run(name, keys)
+            self.assertTrue(lines[-1].startswith("(quit to DOS"), lines[-3:])
+            self.assertEqual(protections(lines), 1)
+        lines, folder, state = run("stays", r"ATA\eEN")
+        self.assertTrue(lines[-1].startswith("(out of keys"), lines[-3:])
+        # A load asked after the party was emptied (no question: nobody is selected), or with a member again
+        # ("Game not saved. Load anyway? "): saved game A in the camp from main, and Begin asks nothing.
+        for name, keys in (("load", "LTA"), ("load-with", r"ATA\eLYTA")):
+            lines, folder, state = run(name, keys)
+            self.assertEqual((lines.count(self.NO_PARTY), len(self.party_of(folder))), (2, 6), name)
+            self.assertTrue(lines[-2].startswith("menu: Create Character Delete Character Modify"), lines[-3:])
+            lines, folder, state = run(name + "-begun", keys + "B")
+            self.assertEqual((protections(lines), state["b7a7"]), (1, "0"), name)
+
+    def test_roster_icon(self):
+        # Alt's Icon (7070:1da5) in the camp of PROGRAM 9: Done keeps the picked icon and the colour, Exit and
+        # Escape the record; an NPC is asked nothing (the same e leaves Alt).
+        def camp(b):
+            b.op("PROGRAM", dqkecl.imm(9))
+        alt = "menu: ~Order ~Drop ~Speed ~Icon ~Level ~Exit"
+
+        def run(name, keys, members=None):
+            result, folder = self.menu52(name, r"\ra" + keys, camp, start_menu=False, members=members)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.splitlines(), self.party_of(folder)[0][1]
+        _, before = run("before", "")
+        self.assertEqual((before[0xC4], before[0xC5]), (0, 0))
+        for name, keys, icon in (("done", r"i\>d", 1), ("exit", r"i\ve", 0), ("escape", r"i\v\e", 0)):
+            lines, after = run(name, keys)
+            want = bytearray(before)
+            want[0xC4] = icon
+            self.assertEqual(after, bytes(want), name)
+            self.assertEqual(lines.count(alt), 2, name)
+        lines, after = run("npc", "ie", {0: self.NPC})
+        self.assertEqual(lines.count(alt), 2)
+        self.assertTrue(lines[-2].startswith("menu: View Magic Rest"), lines[-3:])
+        self.assertEqual(after[0xC4:0xC6], before[0xC4:0xC6])
+        lines, after = run("out", r"i\>")  # the keys out in the picker
+        self.assertTrue(lines[-1].startswith("(out of keys"), lines)
+
     def test_camp_load_from_adventure(self):
         # Encamp's Load (7070:2efe) asks "Game not saved. Load anyway? " (Yes); the run
         # ends (DS:acc4, DS:b7a7) and main takes the camp from main again (5ebd:0331, 1d99:1175
@@ -643,6 +957,27 @@ class DarkQueenTests(unittest.TestCase):
             camp, "choice: 7"])
         variables = varfile.read_bytes()
         self.assertEqual((variables[0x11], variables[0x1F], variables[0x26]), (5, 5, 5))
+
+    def test_camp_alt_icon(self):
+        # The same camp (Encamp, then Alt, 7070:1ce2): Icon (i, 7070:1da5) picks the icon of
+        # the selected member, ROLAND: Right (\>) and Done (d); Icon again, Down (\v) and Exit
+        # (e), both leaving the picker with the menu again; then Alt's Exit and the camp's Exit.
+        # No stop: "not yet" is not in stderr.
+        start = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r\^\^\^"
+        keys = start + r"Ea" + r"i\>d" + r"i\ve" + r"e" + r"\e"
+        saves = self.folder / "icon"
+        shutil.copytree(ASSETS / "SAVE", saves)
+        result = self.play("--start-menu", "--mouse", "--saves", saves, "--keys", keys, ASSETS)
+        self.assertNotIn("not yet", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        camp = "menu: View Magic Rest Alt Fix Load Save Exit"
+        alt = "menu: ~Order ~Drop ~Speed ~Icon ~Level ~Exit"
+        at = lines.index(camp)
+        # Encamp's Alt, Icon (Done), Icon (Exit), Alt's Exit (5), the camp's Exit (7). The picker's
+        # screens are not logged; its record is checked by the DOSBox flow (dqk_roster icon).
+        self.assertEqual(lines[at:at + 10], [camp, "choice: 3", alt, "choice: 3", alt,
+                                             "choice: 3", alt, "choice: 5", camp, "choice: 7"])
 
     def camp_alt_saves(self, name="alt", speed=None):
         """SAVE copied, saved game A's variable 0x12 set to speed when given."""
@@ -734,22 +1069,24 @@ class DarkQueenTests(unittest.TestCase):
             camp, "choice: 7", "save: BALTHIRN.QCH",
             "menu: Create Character Delete Character Add Character Load Saved Game Exit From Game",
             "choice: 11", "(quit to DOS in block 39)"])
-        # Remove the only member (DS:b7a7 set), Add her back (the roster's list
-        # is the saves folder's as it was at the start, so the file is there
-        # first) and Begin: the ECL run halts at the camp's end (5f07:0fc4), the
-        # adventure's loop frees the party (5f07:1338) and main's new game and
-        # menu (5ebd:039b) is not ported, so it stops there.
+        # Remove the only member (DS:b7a7 set; the file is written first, "save:"),
+        # the camp's menu is then the one with no party (Add, Load and Exit lit), Add
+        # her back (the roster's list is the saves folder's as it was at the start, so
+        # the file is there first) and Begin: the ECL run halts at the camp's end
+        # (5f07:0fc4), the adventure's loop frees the party (5f07:1338) and the block
+        # ends. Under --start there is no main, so the new game and the camp from main
+        # (5ebd:039b, the adventure's again) are not run: the run ends where it did.
         saves = self.folder / "removed"
         saves.mkdir()
         (saves / "BALTHIRN.QCH").write_bytes((ASSETS / "SAVE" / "BALTHIRN.QCH").read_bytes())
         result = self.play("--character", ASSETS / "SAVE" / "BALTHIRN.QCH", "--start", "92f2",
                            "--saves", saves, "--keys", "REYATAEB", ASSETS, 39)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertEqual(result.stdout.splitlines()[-2:], [
-            "choice: 10",
-            "error: not yet ported: The Dark Queen of Krynn's the party emptied in the "
-            "adventure's camp: main's new game and menu (dqk 5ebd:039b)"])
-        self.assertNotIn("(done in block 39)", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertIn("save: BALTHIRN.QCH", lines)
+        self.assertIn("menu: Create Character Delete Character Add Character Load Saved Game "
+                      "Exit From Game", lines)
+        self.assertEqual(lines[-2:], ["choice: 10", "(done in block 39)"])
 
     def test_items(self):
         # View's Items (86b8:0f41) of Roland of Dust: the list with its
@@ -1410,6 +1747,55 @@ class DarkQueenTests(unittest.TestCase):
             # The whole walk from "protection:" on agrees, the turn order and the rounds included.
             outs.append(result.stdout[result.stdout.index("protection:"):].splitlines(True))
         self.assertEqual(outs[0], outs[1])
+
+    def test_overland_walk(self):
+        # The overland (block 5, mode 3) from saved game A with dqk_road.py's fixture (variables 16=5 22=0
+        # 24=1 3e=f0 25=c 26=8 111=c 112=8 10f=1 9e=1 11=2 97=6) and the keys of its walk flow: the seed
+        # RandSeed has after each step (the original's measured values, the table of dqk_road.py), and the
+        # mode. The seed the --play run starts from is the one that gives 3039 at the first menu (the
+        # copy protection's two draws and the entry's seven, back from 12345).
+        def back(x, n):
+            inverse = pow(0x6D25, -1, 1 << 32)
+            for _ in range(n):
+                x = (x - 1) * inverse % (1 << 32)
+            return x
+        data = bytearray((ASSETS / "SAVE" / "SAVGAMA.QSV").read_bytes())
+        for address, value in {0x16: 5, 0x22: 0, 0x24: 1, 0x3E: 0xF0, 0x25: 0x0C, 0x26: 8, 0x111: 0x0C,
+                               0x112: 8, 0x10F: 1, 0x9E: 1, 0x11: 2, 0x97: 6}.items():
+            data[address - 1] = value
+        saved = self.folder / "SAVGAMA.QSV"
+        saved.write_bytes(data)
+        start = str(back(12345, 9))
+        # The pad keys' codes: up 0x88 (facing 0), right 0x82 (2), down 0x84 (4), left 0x86 (6), Home 0x87 (7),
+        # PgUp 0x81 (1), End 0x85 (5); the log's last turn line is the facing.
+        steps = [(r"\^", "f5c73ff7", 3, 0), (r"\>", "e238eb05", 3, 2), (r"\v", "6a61c4e3", 3, 4),
+                 (r"\<", "ed699511", 3, 6), (r"\#47", "7659370f", 3, 7), ("e", "7659370f", 2, None),
+                 (r"\e", "3d79d4ae", 3, None), (r"\#49", "def31fa4", 3, 1), (r"\#4f", "ff55e92a", 3, 5)]
+        typed, screens = "", []
+        for i, (keys, seed, mode, facing) in enumerate([("", "00003039", 3, None)] + steps):
+            typed += keys
+            state, shots = self.folder / f"walk-{i}.txt", self.folder / f"walk-{i}"
+            result = self.play("--load", saved, "--play", "--seed", start, "--keys", typed,
+                               "--state", state, "--shots", shots, ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("(out of keys in block 5", result.stdout.splitlines()[-1])
+            lines = dict(line.split(" ", 1) for line in state.read_text().splitlines() if " " in line)
+            self.assertEqual(lines["seed"], seed, f"RandSeed after {keys or 'the start'}")
+            self.assertEqual(int(lines["mode"]), mode, f"the mode after {keys or 'the start'}")
+            if facing is not None:
+                turns = [line for line in result.stdout.splitlines() if line.startswith("turn: ")]
+                self.assertTrue(turns and turns[-1].endswith(f" facing {facing}"), f"the facing after {keys}")
+            screens.append(pixels(max(shots.glob("*.bmp"), key=lambda p: int(p.stem))))
+        # A step does not set DS:ae27 (6fea:0753-07b9): the picture stays and only the mark moves. The first
+        # step, north from 12, 8 (column 104, row 72) to 12, 7 (row 64), changes those two cells alone, in the
+        # picture (8-311 by 8-127), and both of them.
+        def cells(a, b):
+            return {(x // 8, y // 8) for y in range(8, 128) for x in range(8, 312)
+                    for at in [3 * (320 * y + x)] if a[at:at + 3] != b[at:at + 3]}
+        self.assertEqual(cells(screens[0], screens[1]), {(13, 9), (13, 8)})
+        # Encamp's end sets it (5f07:0b85): the picture and the mark are back as they were before the camp.
+        self.assertNotEqual(cells(screens[5], screens[6]), set())
+        self.assertEqual(cells(screens[5], screens[7]), set())
 
     def test_view_clicks(self):
         # The view's areas of the commands' bar (1bdb:1aef, with the mouse on):

@@ -11,7 +11,7 @@ answered), with the seed set after the block's entry PRESS KEY:
     = <> < > <= >= become 01 00 00 00 01 01); SAVE 1 -> var 0x2e; PRESS KEY; COMBAT; EXIT
 
 COMBAT with no monsters, no vault and no temple wanted runs 75cc:135c: its treasure start walks the
-lost weapons (1297, none here), clears var 0x2e, the flags = <> < > (2093:0015), and DS:c7df, then
+lost weapons (1297: given back to their owners, none here), clears var 0x2e, the flags = <> < > (2093:0015), and DS:c7df, then
 0593 (the party's after combat) sets the party's flags and removes the effects that end with the
 battle. When a member stands, 0593 runs 01fb (the experience: the pool's coins over the party) and
 0427 (the award), then its rest from 75cc:0736: a member standing walks the party (revives, fled
@@ -22,9 +22,9 @@ line, the bar's key), then the pool (63ee:0002), the variables, the monsters (75
 to COMBAT's ending (monster.c). Where the pool has money or items the treasure menu (75cc:0e93) runs:
 its waits are read one at a time (POOL_STEPS and the others: the screen, the variables, the records,
 the pool's coins, and the selected record by name), and its last keys lead to COMBAT's return
-(5f07:0987), the end. Detect's cast (part 28) is not typed: a cited stop. Take, Pool and Share are typed in the flows
-below. A lost party runs on to COMBAT's return (5f07:0987), and the adventure's menu after it (5f07:11f3, no
-b7a7 test) is the stop.
+(5f07:0987), the end. Take, Pool, Share and Detect (part 51d: the cast is typed, its effects compared) are typed in
+the flows below. A lost party runs on to COMBAT's return (5f07:0987), and the adventure's menu after it (5f07:11f3, once,
+the list empty: part 52b) waits there as the original's does; the run is not taken on from it.
 
 The menu's animation is frozen in the original only (freeze_frame: 1bdb:1168's incb DS:b20e is four
 nops), so the menu's screens are compared exactly, the treasure picture included (eclplay never
@@ -208,6 +208,22 @@ TAKEBOTH_STEPS = [("the treasure menu after the results", ""), ("Take's bar", "t
                   ("the item list again", "i"), ("id 80 taken", "\\r"), ("Take's bar", "\\e"),
                   ("the menu after Exit", "e"), ("Exit's question", "e"),
                   ("the adventure after No", "n")]
+# Detect (part 51d): TIMASALIN's memorised spells 3, 0x85, 5 and 0x0b (the 0x89 bytes at +0xce, the rest 0 as
+# fixtures51's MEMO gives), CINDER's 3 alone; the menu's Detect casts the first byte of 5, 0x0b, 0x4d or 0x3c.
+def memorised(ids):
+    return {0xCE + i: b for i, b in enumerate(bytes(ids) + bytes(0x89 - len(ids)))}
+DETECT_TIMASALIN = memorised([0x03, 0x85, 0x05, 0x0B])
+DETECT_CINDER = memorised([0x03])
+# Down to TIMASALIN and Detect (the cast of 5: 0x85, 10 minutes), Down to CINDER (no Detect), Detect's key there
+# (nothing), Up to TIMASALIN, Detect again (0x0b: 0x8b, 18 minutes; Detect is gone), Take's list (t), the list
+# with the star (i), Escape twice (the menu), Exit's question (e), No (n).
+DETECT_STEPS = [("the treasure menu after the results", ""), ("Down: TIMASALIN, Detect listed", "\\v"),
+                ("Detect: the byte 5 cast (0x85)", "d"), ("Down: CINDER, no Detect", "\\v"),
+                ("Detect's key with no Detect (nothing)", "d"), ("Up: TIMASALIN", "\\^"),
+                ("Detect: the byte 0x0b cast (0x8b)", "d"), ("Take's list", "t"),
+                ("the list with the star", "i"), ("Escape: Take's bar", "\\e"),
+                ("Escape: the menu", "\\e"), ("Exit's question", "e"),
+                ("No: the adventure", "n")]
 ITEMS_POOL = ["1e00701e0200dc0502000006000a000000", "276627880100b80b0100001000002e5b0f",
               "276627890100b80b0100002000005c540a", "1e00001e0100000000000000000a000000"]
 FLOWS = {
@@ -299,6 +315,18 @@ FLOWS = {
                                    "276627890100b80b0100002000005c540a"],
                      seeds={**{i: "44bac876" for i in range(3)},
                             **{i: "7659370f" for i in range(4, 10)}, 10: "a392891d"}),
+    # detect: the treasure menu's Detect casts the spell found (part 51d: queen_cast). mouse: the list's cursor is
+    # drawn (its rows are compared whole, the pointer included).
+    # The pool is takeboth's (ITEMS_TWO, the same results' seed 44bac876); the cast's seeds are the probe's (det1.log).
+    "detect": dict(changes=[{}, DETECT_TIMASALIN, DETECT_CINDER, {}, {}, {}], extra=[ITEMS_TWO],
+                   end="end", steps=DETECT_STEPS, items=True, mouse=True,
+                   expect=(True, False, False, 0),
+                   share=1025, pool=NO_POOL, gained=[1025, 341, 341, 512, 512, 512],
+                   may=[0, 0, 0, 0, 1, 0], rearm=True,
+                   pool_at_menu=["1e00701e0200dc0502000006000a000000",
+                                 "276627890100b80b0100002000005c540a"],
+                   seeds={0: "44bac876", 2: "7bb19513", 3: "7bb19513", 4: "7bb19513", 6: "e7dcb994",
+                          11: "1fd2f75a"}),
     "lost9": dict(changes=[{0x64: 2, 0x65: 0, 0x18b: 0}] * MEMBERS,
                   extra=[("SAVE", (imm(9), var(0x20)))], end="lost",
                   expect=(False, False, True, MEMBERS), share=None, pool=NO_POOL, gained=[],
@@ -500,7 +528,7 @@ TYPED_TO_RESULTS = "\\r\\r"      # the PRESS KEY and the results' key: the treas
 
 
 def original(work, name, changes, patched, verbose, end, steps=None, frame_check=False,
-             items=False):
+             items=False, rearm=False):
     """The original's run of the block from its entry to the end's stop (END_STOPS): stage 1 at
     2093:0015 (the flags' clear), the end's trap set while it spins, then the game waits at its
     first key (the results' bar, or the continue prompt): its screen there is read, the key is
@@ -548,6 +576,9 @@ def original(work, name, changes, patched, verbose, end, steps=None, frame_check
                 found.append(step_state(box, what, items))
                 if i == 1 and frame_check:
                     box.ds_write(FRAME, b"\x02")  # the sheet: DS:b20e poked (frame 2)
+            if rearm:  # a spell's cast reloads the overlay buffer: the end's spin is set again
+                L.untrap(box, h_end)
+                h_end = L.trap(box, seg, off, seconds=10)
             box.keys(steps[-1][1])
         hold = L.Trap(list(h_end), seg, off)
         t0 = time.monotonic()
@@ -559,9 +590,10 @@ def original(work, name, changes, patched, verbose, end, steps=None, frame_check
         state["waiting"] = waiting
         state["steps"] = found
         state["frame"] = frame
-        if end == "end":  # 5f07:0987 is before the adventure loop draws its bar: its next wait
-            L.untrap(box, hold)
-            box.wait_input()
+        # 5f07:0987 is before the adventure loop draws its bar (and the lost party's menu, 5f07:11f3): both
+        # ends go on to the next wait, so that the end's screen is taken there.
+        L.untrap(box, hold)
+        box.wait_input()
         end_shot = box.settled()
         return state, qsv, wait_shot, end_shot
 
@@ -694,7 +726,7 @@ def run_flow(v, work, patched, name, verbose):
     items = spec.get("items", False)
     mouse = spec.get("mouse", False)
     orig, qsv, wait_shot, end_shot = original(work, name, spec["changes"], patched, verbose, end,
-                                              steps, spec.get("frame", False), items)
+                                              steps, spec.get("frame", False), items, spec.get("rearm", False))
     v.check(orig["waiting"], f"the original waits at the PRESS KEY before COMBAT ({name})")
     v.check(orig["stage1_surprise"] == 0, f"var 0x2e is 0 at 2093:0015's spin: 135c's start ran "
             f"({name})", f"{orig['stage1_surprise']}")
@@ -757,13 +789,8 @@ def run_flow(v, work, patched, name, verbose):
     # The end keeps MASKS: there the original shows no cursor at the corner (after CLEAR EXIT).
     variables, ported, lines, transcript, end_screen = port(work, name, patched, qsv,
                                                            typed=typed_end, mouse=mouse)
-    stop = {"lost": "dqk 5f07:11f3", "end": None}[end]
-    if stop is not None:
-        v.check(stop in transcript and "error:" in transcript,
-                f"eclplay stops at {stop}, cited ({name})", transcript.strip()[-200:])
-    else:
-        v.check("error:" not in transcript, f"eclplay runs the block to its end ({name})",
-                transcript.strip()[-200:])
+    v.check("error:" not in transcript, f"eclplay runs the block to its end ({name})",
+            transcript.strip()[-200:])
     v.check(len(variables) == VARIABLES, f"eclplay runs the block to the stop ({name})")
     differing = [a for a in range(1, VARIABLES + 1) if orig["vars"][a - 1] != variables[a - 1]]
     v.check(not differing, f"the 1 KB of variables agree, var 0x2e included ({name})",

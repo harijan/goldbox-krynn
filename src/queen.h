@@ -74,6 +74,10 @@ void queen_prompt_box(cok_adventure *game, int x, const char *s, unsigned fg, un
  * code (Escape; with dirs the extended keys and Alt's), or -1. */
 int queen_bar_menu(cok_adventure *game, const char *prompt, const char *const *items,
                    size_t count, bool dirs);
+/* queen_bar_menu with the party's list as an area: a click on a member's row selects that member (the
+ * bar waits on), as the shop's and the vault's menus take it (1bdb:1a1b, 0c00). */
+int queen_bar_menu_list(cok_adventure *game, const char *prompt, const char *const *items,
+                        size_t count, bool dirs);
 /* The command menu of a Dark Queen party member's turn (dqk 5045:0cd7, 1bdb:1595): the items on
  * the bottom bar in one row (BAR_ROW) when split < 0, else in two, the items up to split (the index
  * of the '@' item) on row 178 and the rest from column 8 on row 190; no prompt, the extended keys,
@@ -89,6 +93,11 @@ int queen_combat_menu(cok_adventure *game, const char *prompt, const char *const
                       size_t count, int split, int p, int q, uint8_t pressed);
 /* The command menu taken off (1bdb:03d7): the bottom bar, then FRAME 6 over the whole window. */
 void queen_combat_menu_close(cok_adventure *game);
+/* Aim's Manual menu (dqk 1bdb:1862, read by 1bdb:1206's mode 5): the buttons of items on the bottom bar, and with
+ * the mouse on the map's areas after them (dark_queen.c: the strips and the 7 by 7 cells). A click on an area gives
+ * QUEEN_AREA + its area (1 to 5) with row and col set to the cell's (y - 8) / 24 and (x - 8) / 24. Else the item's
+ * index, a filtered key's code, or -1 where the keys ran out, as queen_bar_menu (which it is with no mouse). */
+int queen_manual_menu(cok_adventure *game, const char *const *items, size_t count, int *row, int *col);
 /* The command menu's Speed (dqk 5045:166c): "game speed: (N) " on the bar over Faster, Slower and
  * Exit, until Exit or Escape. False where the keys ran out. */
 bool queen_speed(cok_adventure *game);
@@ -131,6 +140,9 @@ bool queen_write_character(cok_adventure *game, const cok_character *character);
 /* Add Character's icons for the member just joined (7368:0af4, 0ba7: 604b:05d7): CBODY into its
  * slot (+0xc5, set by the join: cok_party_add), with no NPC test. False where the run stopped. */
 bool queen_added_icons(cok_adventure *game, const uint8_t *record);
+/* The adventure's camp Icon (7070:1da5, queen_create.c, part 51d): the icon picker on ch, Exit puts
+ * its record back. True after Done or Exit; false where the run stopped. */
+bool queen_pick_icon(cok_adventure *game, cok_character *ch);
 /* A member removed (177e:1e31's flag 1, 204c:004d): its slot's icons emptied. */
 void queen_remove_icons(cok_adventure *game, const uint8_t *record);
 /* The combat icon of slot (0-0x25) and image (0 ready, 1 attacking) as the table holds it
@@ -313,6 +325,10 @@ bool queen_burst(cok_adventure *game, uint8_t radius, uint8_t slot, uint8_t soun
 /* The caster level of spell for the selected character (177e:1900) and the combatants listed round the spell's
  * cell with radius (5d71:07d7, the targets 1 to the count), for queen_area.c. False where the run stopped. */
 bool queen_spell_level(cok_adventure *game, uint8_t spell, bool capped, uint8_t *level);
+/* The level magic resistance (effect.h's spell_level, 02ed) rolls at for spell, for the selected character: queen_spell_level
+ * uncapped, but 44 where that would stop for a kind above 4 with no item giving 6 (177e:1900's [bp-2] is unset then). False
+ * where the run stopped (no character selected). */
+bool queen_resist_level(cok_adventure *game, uint8_t spell, uint8_t *level);
 bool queen_area_targets(cok_adventure *game, uint16_t radius);
 /* The band b and c2 handlers (queen_area.c's switch: Fireball, Flame Strike, Ice Storm, the bolts, Cone of Cold, Meteor
  * Swarm, Sleep, Entangle, Confusion, Fear): the handler of a spell id it carries out, NULL for any other. The cast takes
@@ -429,6 +445,12 @@ bool queen_targets(cok_adventure *game, cok_character *c, uint8_t spell, bool ai
  * VAMPIREs' gaze (7e76:11d6, queen_effect.c). */
 bool queen_spell_dispatch(cok_adventure *game, uint8_t spell);
 
+/* The temple (queen_temple.c, dqk 7825:0001-0614 and 08fa): queen_temple_cure runs the cure id of the
+ * list (Heal's member m) and queen_temple_repair the temple's Repair for every party member. Both return
+ * false where the run stopped (the keys ran out, an effect or a dispatch failed). */
+bool queen_temple_cure(cok_adventure *game, cok_character *m, uint8_t id);
+bool queen_temple_repair(cok_adventure *game);
+
 /* part 39a, the pending lists (queen_lists.c). queen_pending_lists is the guard 849a:000c, the drawing's
  * pending_lists: each of 148f:2ab8 (BOZAK, 0x9a), 2c4f (ENCHANTED BOZAK, 0xbc) and 2d9b (ENCHANTED SIVAK,
  * 0xbd) runs unless its flag is set. queen_throes_add is the adder of 0x9a, 0xbc and 0xbd (78e4:2b1e,
@@ -454,5 +476,19 @@ bool queen_clouds_age(cok_adventure *game, bool dispelled);
  * kind 0x46 first in the list, 1d6 rounds, the arena centred on c). queen_effect.c's 0x9c lays nine of them. False where
  * the run stopped. */
 bool queen_acid_pool(cok_adventure *game, cok_character *c, int x, int y);
+
+/* part 52c, the script's DAMAGE (6c70:22ac-260e, queen_script.c: the dice, the saves, the blows and the lost party's
+ * tail) and SPELL (6c70:260f-2718: the memorized spell's place in the party). Each returns with the run stopped where
+ * the keys ran out or an effect failed, the variables set otherwise. */
+void queen_script_damage(cok_adventure *game);
+void queen_script_spell(cok_adventure *game);
+
+/* part 52c, dark_queen.c's exports for them: the continue prompt (1bdb:0511, the bar's Return: false where the keys ran
+ * out), the party's list drawn again after a member is hurt (1a62:09a1 on the window's rows 1-10 unless mode 3, then
+ * 5e22:023b), and DS:b7a7 (6c70:2536), set while no member is left and the run is halted with it. */
+bool queen_continue(cok_adventure *game);
+void queen_party_redraw(cok_adventure *game);
+void queen_set_lost(cok_adventure *game, bool lost);
+bool queen_lost(cok_adventure *game);
 
 #endif

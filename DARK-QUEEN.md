@@ -163,7 +163,7 @@ start.
    blocks run in the original and the port, `dqk_ecl*.py`; left for step 4:
    LOAD MONSTER, SETUP MONSTERS, APPROACH, COMBAT, DAMAGE, SPELL, TREASURE
    ITEMS, STOCK TREASURE, ADD NPC, PROGRAM 3 and 9, PROGRAM 0's redraw in
-   modes 1, 2, 6 and 10, the party list's mouse control and the mouse
+   modes 1, 2, 6 and 10, the party list's mouse control (part 52e) and the mouse
    branches of YES NO and the bar menus): each handler of `dqk 5f07:0d34`
    checked against the port's, the 52 IF-skip differences explained, changed
    handlers ported.
@@ -202,7 +202,7 @@ of the missing ids. 71 of those are carried by the 83 monsters a script loads.
 0x6c and 0xca are carried only by monsters that no script loads (73
 SALAMANDER, 84 BALDRIC). 0x61 is carried by 115 TASSLEHOFF and 119 DAWNSHINE,
 whom no LOAD MONSTER loads: they join the party by ADD NPC (five and one in
-ECL.GLB), which still stops in the port (`dqk 6c70:307b`). The other 56 ids are
+ECL.GLB), which the port runs since part 52c. The other 56 ids are
 added during play, by spells, attacks, items or other effects.
 
 | Part | Holders | Ids | Routines, bytes |
@@ -396,7 +396,7 @@ From part 37f (the GAS SPORE, 2026-12-06):
 From part 36d (the draconians' grip and venom, 2026-12-06):
 
 - **The grip's loss is unmeasured in DOSBox-X.** The repo tests (`test_draconians_grip_lose`) cover it, and the flow `draconians` measures the keep (the d20 below dex - 3, TIMASALIN's weapon kept). A fixture for a real loss (ROARK's dexterity unchanged, another attacker, or the real ENCHANTED BAAZ 87 struck by BALTHIR on the open ground) was not tried.
-- **A won battle after a loss stops at `75cc:1297`** (`dark_queen.c`: "dqk 75cc:1297 (a weapon lost in combat goes back)", part 16's list). A grip that takes a weapon leaves it in `game->lost_weapons`, and the battle's end then stops; no flow reaches that end, so the stop is only seen in the repo tests (`test_monster.c`). Part 39g's disarm (0x99, `78e4:2949`, `acid_disarm` in `queen_effect.c`) is a second way in: it takes the weapon through `draconian_lose` too. Its flow `acid` measures a loss (`lost`, `checks.md`) but not the won battle's end, so the stop stays seen only in the repo tests.
+- **The lost weapons go back at `75cc:1297`** (part 51a: `dark_queen.c`'s `spoils_weapons_back`, the treasure's start, before var 0x2e). Measured by `dqk_spoils-weapons` (the ENCHANTED BAAZ's grip in a won battle: the three weapons back to their owners in order, the hoopak last and unreadied, the list empty). The disarm's loss (0x99, `78e4:2949`, `acid_disarm` in `queen_effect.c`, which takes the weapon through `draconian_lose` too) and the owner-gone and over-his-load cases are in the repo tests (`test_monster.c`) only. The flow `acid` measures a loss (`lost`, `checks.md`); the battle's end after it is in the repo tests only.
 - **The venom's failed save** (3d6 drawn and never read, then the holder's paralysis on its target) is in the repo tests only: the shipped fixtures' save is made.
 
 ### Step 4's camp: parts 45 and 46
@@ -405,7 +405,7 @@ Scoped in December 2026 from the disassembly and about a dozen DOSBox-X runs of 
 original. Part 45 is the camp's Rest, part 46 its Magic menu (Cast, Memorize,
 Scribe, Display, Rest). They share code: Memorize and Scribe only mark spells
 (bit 7), and Rest turns the marks into time and learns them. Neither needs
-`5f07:01ae` (PROGRAM 9 on the overland, part 52). The member keys
+`5f07:01ae` (PROGRAM 9 on the overland, part 52a). The member keys
 (`5e22:067c`) are ported already as `member_key`; 45a calls it where the camp's
 menu, Alt, Order and the commands stop today.
 
@@ -443,13 +443,13 @@ menu, Alt, Order and the commands stop today.
   The potions (0x7f, 0x80, 0x83, 0x84, 0x86, 0x89) are ported in part 50a (an item's
   Use, `queen_band_c.c`'s `use_*`); the ids with no routine in the original (0x41, 0x5f,
   0x61, 0x63) stay stops.
-- **The temple's cures and Repair (open, a later part).** 46d's routines are
-  ported, but the temple's own code is not: Raise Dead (`7825:02c0`) and
-  Restoration (`059e`) need a question and then a dispatch of 0x4b or 0x66
-  (these handlers, once the question is ported); Neutralize Poison (`7825:0394`) is its own copy of
-  the cure with no text at the end; Repair (`7825:08fa`) needs 0x69 and 0x66
-  and more of its own. Stone to Flesh (`0524`) shares nothing with them. Fix
-  (`7070:2664`, part 47) dispatches 0x66 only, Repair (`7825:0a18`, `0a7d`) 0x69 and 0x66.
+- **The temple's cures and Repair (part 51b, done 2026-12-25).** The temple's ten other cures
+  (`7825:0001`-`0614`) and Repair (`7825:08fa`) are in `queen_temple.c` (`queen_temple_cure`,
+  `queen_temple_repair`); Heal calls the cure of each pick, and the list keeps its position. Each
+  question is "cast cure anyway? " after its text, and the cures with a question that the keys
+  answer (No or Yes) change nothing unless their dispatch runs (Raise Dead 0x4b, Restoration 0x66,
+  Resurrection 0x69 in Repair). Stone to Flesh moved there unchanged. Fix (`7070:2664`, part 47) is
+  not changed: the camp's Fix dispatches 0x66 only, the temple's Repair 0x69 (`7825:0a18`) and 0x66 (`0a7d`).
 - **Fix** (`7070:2ad0`) is part 47's, below.
 - **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
   contents; a bundle's contents stop Scribe, the marks forgotten and the scroll lists at `7070:0e63`, `0218` and
@@ -512,7 +512,7 @@ contents stay, as cited and unreachable.
   21 or more (`7fd8:1cdd`, an unset local); an item gone after its own cast; the levels'
   put-by of a power when a character joins from the roster.
 - `6fea:0241`, the adventure's Inv, lists the party's plot items, not the members': not
-  part of 50.
+  part of 50; part 52b (dqk-52b-menu) ports it.
 
 The notes and the briefs are in `.claude/scope/dqk-50/`.
 
@@ -568,8 +568,8 @@ of the original.
 - **A known difference** (decision 1, left as it is): Items' Trade in the vault when nobody has been
   viewed since the program started lights the first member; the original lights no name.
 - **Stays a stop**: a marked bundle of scrolls and a filled one in the file (not in play). The
-  camp's Load asked in PROGRAM 0 (`5f07:11f3`, DS:b7a7 set after the entry's run) also stays a cited
-  stop, for part 52 (PROGRAM's tails); `load` compares Load B by a second run instead.
+  camp's Load asked in PROGRAM 0 (`5f07:11f3`, DS:b7a7 set after the entry's run) was a cited
+  stop until part 52b, which takes it on (the load, then main's camp); `load` still compares Load B by a second run.
 
 The notes and the brief are in `.claude/scope/dqk-43/`.
 
@@ -593,6 +593,35 @@ list's machinery (46a) and the drain with its words, pause and deaths (35b, 45a,
 
 The notes and the brief are in `.claude/scope/dqk-48-49/`.
 
+### Step 4's last leftovers: part 51 (View, the temple, the treasure, the camp, the roster, the battle's end)
+
+Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/51`. Order: a, e, b, c, d, f.
+
+| Part | What | State |
+| --- | --- | --- |
+| 51a `dqk-51a-spoils` | The battle's end: a computer's surrender (`148f:1a69`), effects 0xb0 and 0xd0 removed (`5045:0051`), a crash with a monster of race 7 standing at the results (`177e:1fe5`), the lost weapons back (`75cc:1297`). Golden gate | done (branch `dqk-51a-spoils`: code 0143f5b, 1931842, 471642f; `dqk_spoils` ab710c1 with 28765b1; docs f8edfb7, 4af09ec). Golden at 471642f: 506 eclplay runs identical; krynn runs: none seeded differing (the 12 that differ are unseeded or real-time); `dqk_spoils` (4 flows) and the flows that reach the removed stops agree |
+| 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free | done 2026-12-25: `queen_temple.c`; repo tests `test_temple_*`; `dqk_shops`' `temple`, `wounded`, `stoned`, `cures`, `cures2`, `cures3`, `repair` and `repair2`, and `dqk_rest`'s `fix`, agree with the original |
+| 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | code and repo tests done: `queen_view_lay`, `queen_view_cure` and `queen_former_paladin` (`queen_view.c`); the temple's View ends on a filtered key (`bar_key` and `temple_view` in `dark_queen.c`, `queen_view_ended`); repo tests `test_lay_former_paladin`, `test_lay_view` and `test_lay_temple_view` (`test_monster.c`); `dqk_lay.py`'s flows `lay`, `lay2` and `temple` agree with the original |
+| 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | done (2026-12-25, branch `dqk-51d-roster`): tests `test_dark_queen_treasure_menu` (Detect), `test_roster_icon` (C and Python) and `test_camp_alt_icon` (the Icon), `test_roster_npc_removed`, `test_roster_emptied` and `test_program_0` (Python); `dqk_treasure` `detect` and `dqk_roster` `icon`, `npc` and `emptied` agree with the original and the measured seeds |
+| 51e `dqk-51e-pointer` | Aim's Manual with the mouse (`52db:40a7`, `40d6`) | done: `queen_manual_menu` and `manual_walk` (`queen_aim.c`); `dqk_pointer` walk, strips, own, own_away and own_foe, and `dqk_fight` aim and mouse, agree with the original |
+| 51f `dqk-51f-demo` | The demonstration's battle (`5045:06cf`, `75cc:1390`). Golden gate; after 52's ADD NPC | done (2026-12-25): `demo_key`, `demo_halt` and `startup_state` (`dark_queen.c`), `demo_ended` (`round.c`), `drop_key` (`combat.c`); DELAY's draw (`5f07:0a26`); tests `test_demo_key`, `test_demo_battle`, `test_dark_queen_demo_treasure`, `test_demo_rounds` (Death Knights') and `test_demonstration` (Python); `dqk_demo`'s `whole`, `won`, `escape` and `begin` agree with the original. Left: about 1 demonstration in 500 stops at an older part's stop (8 of 3,999 seeds: 5 at the FIRESHADOW's immolation over more than 9 combatants, `78e4:2f61`, where the original, run from two of the five, hangs in the same turn; 3 at a timer's kept node removed with an AURAK's effects, `1396:019f`) |
+
+Closed without code: movement under water in View (46c's finding) is invisible, as View computes it again before it prints (measured 2 becomes 6; only the record's +0x199 differs, and the battle computes its own). The stops that stay, each with its reason, are listed in `scope.md`.
+
+### Step 4's last leftovers: part 52 (the script's commands, the overland, the adventure's menu)
+
+Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; d beside b or c, after 51a.
+
+| Part | What | State |
+| --- | --- | --- |
+| 52a `dqk-52a-overland` | The overland: its commands and mouse (`6fea:0605`), when its picture is drawn (`5e22:0000`), Encamp there (`5f07:01ae`), the mark after a fight (`7065:0011`). Golden gate | done 2026-12-25: `dqk_road`'s five flows agree with the original; golden gate clean |
+| 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | done (2026-12-25, branch `dqk-52b-menu`): tests `test_menu52_*`, `dqk_area` (`area`, `area2`, `hall`, `loaded`, `off`, `battle`) |
+| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | done (2026-12-25, branch `dqk-52c-script`): tests `test_script_*`; `dqk_script`'s nine flows agree with the original, `lost` and `lost2` (after 52b's merge) too |
+| 52d `dqk-52d-fallen` | A battle with a fallen member (`59c7:1c0d`), magic resistance before the first spell (`177e:1900`), the armour a BLACK PUDDING dissolves (`78e4:3f30`). Golden gate | done 2026-12-25: `dqk_fallen`'s `bodies` agrees with the original; the body table and the spell being cast cleared at each battle's setup; golden gate clean |
+| 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | done (branch `dqk-52e-list`): the bars that show the list take a click on a row (`bar_menu_list`: Encamp, Alt, Order with its move, the commands in 3D, Magic, Take, the treasure's end, the temple, the shop and the vault); the camp's list too (a click on the one selected is View); WHO picks with Select alone, Escape taking the member shown (`queen_pick_member`). `dqk_list`'s eleven flows agree with the original; `test_list_area_*` in `test_dark_queen.c`. No shared code, so no golden gate |
+
+Closed without code: the party's list takes no click in YES NO (`1bdb:0424`), View, Speed, Rest, Appraise (`74b9:0b2b`) and on the overland, as in the original. The stops that stay are listed in `scope.md`; what part 53 runs is in `53-gate.md`.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
@@ -615,28 +644,28 @@ The user chose on 2026-10-26:
 
 From part 48a (dqk-48a-levels, 2026-12-25):
 
-- **The 3D view is black after a test block's EXIT** where the block runs LOAD FILES and no CALL 1 (measured with PRESS KEY, LOAD FILES 2 1, EXIT: 7178 pixels, (24, 24)-(111, 111)); the original draws the view. Older than 48a. The cause was not looked for, nor whether a script of the game gets there; for part 52.
+- **The 3D view was black after a test block's EXIT** where the block runs LOAD FILES and no CALL 1 (measured with PRESS KEY, LOAD FILES 2 1, EXIT: 7178 pixels, (24, 24)-(111, 111)). Closed in part 52b: the original draws the view of a loaded game after its entry (`5f07:11bb`), and every test block runs from one. At least 28 shipped blocks need it too (a game saved in 3D there and loaded): `dqk_area`'s `area` and `loaded` compare it.
 
 From part 41a (dqk-41a-sell, 2026-12-25):
 
-- **PRINT and PRINTCLEAR of a number are signed in the original** (`6c70:1d18` calls `2093:01c3`, which is "%d" of a word, as the sheet's coins are); the port prints a number from 32768 up unsigned (`dark_queen.c`, `COK_ECL_PRINT`). From the code; whether a script of the game prints such a number was not looked for.
+- **PRINT and PRINTCLEAR of a number are signed in the original** (`6c70:1d18` calls `2093:01c3`, which is "%d" of a word, as the sheet's coins are); the port prints a number from 32768 up unsigned (`dark_queen.c`, `COK_ECL_PRINT`). Closed in part 52b: the port prints it signed (`test_menu52_print`). From the code; whether a script of the game prints such a number was not looked for.
 - **The picture over the sheet** (measured with a picture of 128, the only one of more than one frame: the debug room's shop): after Sell's and Id's questions the original draws it over the sheet; the port does not. No flow checks it.
 - **Id of a scroll bundle (0x49)**: "Fool! You must remove them from the bundle first!" stays on rows 21 and 22 in the original, which then draws only the cursor's row; the port draws the whole list, rows 5 to 21, and clears the text's first line. From the code. No other text of Sell or Id is left there, so nothing else shows.
 
 From part 40a (dqk-40a-shop, 2026-12-25):
 
-- **The temple's View ends one Escape late** (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). c2f5 is 1 when the last menu ended by a special key, so in the temple only, Escape out of Items ends View at once (`86b8:0d66`-`0d8b`) and the original is back at the temple's menu; the port shows the sheet again. Measured (`v`, `i`, Escape); leaving Items by its Exit (`e`) keeps the sheet in both. Older than 40a. The shop, the adventure, the camp and the battle pass a local, so they are not affected. Part 51 should port it: a flag in `queen` set where `bar_menu_areas` and `list_menu_rows` return a key's code and cleared where they return an item, and a View that tests it after each choice, for the temple only. First trace the other writers of c2f5 (`1bdb:08f7`, `1bdb:1206`, `86b8:3488`) for Trade and Drop; that is why it is not in 40a. No flow takes this path (`scrolls` leaves the temple's sheet by Escape, which agrees).
+- **Closed in part 51c (dqk-51c-lay): the temple's View ends one Escape late** (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). Ported: the flag is `bar_key` (set by `bar_menu_areas` and `list_menu_rows` as they end, cleared as a bar is drawn) and the temple sets `temple_view` while it runs View; Items' loop and View leave on it (after Items, Spells, Trade, Drop, Lay and Cure), a question's Escape inside them too. An amount (`86b8:2586`) is no bar: its Escape leaves the flag at 0 and the coins are listed again, in Drop and in Trade (measured). The finding as it was first written: (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). c2f5 is 1 when the last menu ended by a special key, so in the temple only, Escape out of Items ends View at once (`86b8:0d66`-`0d8b`) and the original is back at the temple's menu; the port shows the sheet again. Measured (`v`, `i`, Escape); leaving Items by its Exit (`e`) keeps the sheet in both. Older than 40a. The shop, the adventure, the camp and the battle pass a local, so they are not affected. Part 51 should port it: a flag in `queen` set where `bar_menu_areas` and `list_menu_rows` return a key's code and cleared where they return an item, and a View that tests it after each choice, for the temple only. First trace the other writers of c2f5 (`1bdb:08f7`, `1bdb:1206`, `86b8:3488`) for Trade and Drop; that is why it is not in 40a. No flow takes this path (`scrolls` leaves the temple's sheet by Escape, which agrees).
 
 From part 50 (2026-12-24):
 
 - **Known difference, decided by the user (2026-12-24): a death from age crashes the original.** The aging report (`5045:012f`, part 50c) puts a member over its race's age limit to death, and the witnesses' text is copied into a 42-byte buffer it never fits (`5045:035c-03db`, `10d7:2564`): it overwrites the return address, so in six measured runs the game hung or stopped with "Error: 17" after the last key press. The port goes on: the member stays dead (status 8) and the battle ends normally with its results and treasure. Up to the last key press the port matches the original (`dqk_fight`: `aging`).
 - **ROB of a readied Spiritual Hammer also takes the item after it** (`monster.c`, `rob_one`). The original writes through NULL there, so it should be a stop, as in DESTROY ITEMS. Read, not measured.
-- **The adventure's Inv (`6fea:0241`), a list of the party's plot items, belongs to no part yet.**
+- **The adventure's Inv (`6fea:0241`), a list of the party's plot items, belongs to no part yet.** Closed in part 52b (`dqk_area`'s `area` and `area2` agree).
 - **No repo test covers a new game clearing `effects.aging`** (`6478:0a01`, `new_game` in `dark_queen.c`). The tests set the flag themselves; the line is right by reading.
 
 From part 46c (dqk-46c-cast, 2026-12-23):
 
-- **Movement under water with variable 0x3c set is divided by 3 outside a battle too** (`177e:0be2` to `177e:0a5f`: +0x199 / 3 unless effect 0x96, and it also adds variable 0x1c and effect 0xb2). The port divides only in a battle: with 0x3c = 1 the original gives 2/4/3/4/4/3 and the port 6/12/9/12/12/9 at the command bar, before any cast (View prints the value, `86b8:0830`). Needs a part of its own.
+- **Movement under water with variable 0x3c set is divided by 3 outside a battle too** (`177e:0be2` to `177e:0a5f`: +0x199 / 3 unless effect 0x96, and it also adds variable 0x1c and effect 0xb2). The port divides only in a battle: with 0x3c = 1 the original gives 2/4/3/4/4/3 and the port 6/12/9/12/12/9 at the command bar, before any cast (View prints the value, `86b8:0830`). Closed in part 51 without code: View computes it again undivided before it prints (measured, 2 becomes 6), so only the record's byte +0x199 differs, and the battle computes its own.
 
 From part 39e (dqk-39e-qsquare):
 
@@ -799,9 +828,10 @@ From part 33 (spell band d, 2026-11-24):
 
 - **Flesh to Stone never adds 0x41** (`7e76:069f`, part 38; confirmed in
   part 38's scoping: nothing in the shipped data adds 0x41, so 38f ported it
-  with repo tests only, `3043226`, and it is still unreachable); a member who
-  starts a battle as stone hits the placement's body stop `59c7:1c0d`, so a
-  Stone to Flesh flow needs a stone made during the fight.
+  with repo tests only, `3043226`, and it is still unreachable). A member who
+  starts a battle not active is a body now: the placement's stop `59c7:1c0d`
+  is ported (part 52d, `dqk_fallen`), so that stop no longer stands in a
+  Stone to Flesh flow.
 - **Monster Summoning searches around the first list record, not the
   caster**; an off-map neighbour cell hangs the original (cited stop `40aa`).
   A summoned size past the footprints (size 11) is unmeasured.
@@ -882,13 +912,14 @@ From part 35 (the undead, 2026-12-05):
 - 35c: **`0d35`'s other callers**: 0x3c (`0d8c`, need 3) and 0x7d (`210a`, need 2)
   are rows of `COK_FX_QUEEN_NEEDS_BONUS` with their value (part 37a ported them);
   0xc1 (`4223`, part 37g) calls `0d35(0xff)` and then looks up the struck item again.
-- 37g: **The dissolve's freed read** (`78e4:3f30`): after 0xba removes an
-  armour (`177e:13d2`), the original reads the next item from the freed one.
-  The port stops there as undefined. A play-through that meets it should be
-  measured in the original before the stop changes. 0xba's "Disolving" and
-  "Dissolves" texts are taken from the image, as printed.
+- 37g: **The dissolve's freed read** (`78e4:3f30`): settled in part 52d, from the
+  disassembly (read, not measured in DOSBox-X): `177e:13d2` writes 0 in the
+  freed armour's link, so the walk ends there, the damage is 0, and a readied
+  armour after it is not touched (repo tests `test_pudding_dissolve`). 0xba's
+  "Disolving" and "Dissolves" texts are taken from the image, as printed.
 - 37g: **0x61 (TASSLEHOFF, DAWNSHINE) is repo-tested only:** they join the
-  party by ADD NPC, which still stops (`dqk 6c70:307b`), so no flow holds it.
+  party by ADD NPC (part 52c: the shared `add_npc`); `dqk_script`'s spell flow asks for 115
+  (TASSLEHOFF) with the party full, so no flow holds it.
 - 37g: **0xcf is not reached at the DISIRs' menu after 12 E:** the original
   has nobody crippled there: the DISIRs' four swings by then all miss
   BALTHIR (eclplay's log), so 0xce (events 2 and 3, on a hit) never runs and

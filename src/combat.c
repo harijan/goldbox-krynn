@@ -1057,12 +1057,20 @@ static void log_text(cok_adventure *game, const char *kind, const char *text)
     cok_adventure_log(game, kind, text);
 }
 
-/* 1614:0479: read and drop a key if one is waiting. */
+/* 1614:0479: read and drop a key if one is waiting. Dark Queen's (2093:0136, at 59c7:1985, 1e47,
+ * 1e50 and 1e59) reads through 2093:0078, which takes every key waiting (0114) and tests the
+ * demonstration's: Escape or '`' typed while its battle is set up ends it before the first turn
+ * (round.c). */
 static void drop_key(cok_adventure *game)
 {
-    if (!cok_adventure_key_pending(game)) return;
+    const cok_drawing *D = cok_adventure_drawing(game);
+    bool every = D != NULL && D->demo_key != NULL;
     cok_keyboard keys = cok_adventure_keyboard(game);
-    keys.read(keys.context);
+    while (cok_adventure_key_pending(game)) {
+        if (every && game->demo) D->demo_key(game);
+        else if (keys.read(keys.context) < 0) return;
+        if (!every || game->input_ended || game->vm.abort) return;
+    }
 }
 
 bool cok_combat_place_all(cok_adventure *game)
@@ -1234,7 +1242,8 @@ bool cok_combat_place_all(cok_adventure *game)
  * other's is the party's (1a00). A hostile one while DS:c2e7 is 0x20 takes its place from
  * the jump table at 1abf (cases 0-5 set the position alone, then 6 and up place nothing);
  * any other is placed by find_place (128e). A placed record that is not active (+0x18b) is
- * a body (59c7:1c0d, stopped: 5837:137a's cell under it and the body list are not ported);
+ * a body (59c7:1c0d: for a party member (not_party 0) and not status 8, a body list entry with
+ * the cell under it (5837:137a), the cell 0x1e if it is a stone (status 7), else 0x1f);
  * one of status 9 is taken off (1cfb); the occupants are rebuilt (5837:0330 is
  * cok_combat_occupy here). An unplaced record that is not_party is taken off the list
  * (1d57: 177e:1e31 with (1, 0), cok_treasure_remove_record keeping the party size), else it
@@ -1336,10 +1345,22 @@ static bool place_dark_queen(cok_adventure *game)
             if (cok_field_u8(L, r, COK_FIELD_ACTIVE) == 0) {
                 e->size = 0; /* 1bd8 */
                 if (block->not_party == 0 && cok_field_u8(L, r, COK_FIELD_STATUS) != 8) {
-                    /* 1c0d-1d22: the body's cell (5837:137a) and the body list. */
-                    return cok_adventure_not_yet(
-                        game, "placement's body",
-                        "dqk 59c7:1c0d (5837:137a, the cell under a body)");
+                    /* 1c0d-1d22: the body's cell (5837:137a) and the body list. The original
+                     * raises the count before 137a runs (1c3e), so its search sees the new entry,
+                     * which the setup cleared (1e29): it lies at 0, 0 and gives nothing. */
+                    if (combat->bodies >= COK_COMBAT_BODIES) {
+                        cok_adventure_fail(game, COK_ECL_UNDEFINED,
+                                           "a ninth body overruns the table (DS:c526, dqk 59c7:1c0d)");
+                        return false;
+                    }
+                    uint8_t cell = combat->cells[e->y][e->x];
+                    cok_combat_body *b = &combat->body[combat->bodies++];
+                    b->cell = cok_cloud_under(game, e->x, e->y, cell);
+                    b->character = c;
+                    b->x = e->x;
+                    b->y = e->y;
+                    combat->cells[e->y][e->x] = cok_field_u8(L, r, COK_FIELD_STATUS) == 7 ? 0x1e
+                                                                                          : COK_COMBAT_BODY;
                 }
             }
             if (cok_field_u8(L, r, COK_FIELD_STATUS) == 9) { /* 1cfb */
@@ -1525,6 +1546,10 @@ bool cok_combat_setup(cok_adventure *game)
     combat->round_limit = 15;
     game->effects.rolls.attack_roll = 0;
     combat->bodies = 0; /* the entries are kept (6beb:0e08 can read them) */
+    bool dark = cok_game_rules(game)->combat.placement == COK_PLACEMENT_DARK_QUEEN;
+    /* Dark Queen's 1dd7 clears them (1e29: 0x48 bytes from DS:c52f), so its kill (5837:0d74, which
+     * searches all eight) finds no body of an earlier battle. */
+    if (dark) memset(combat->body, 0, sizeof combat->body);
     combat->yelled = NULL;
     memset(combat->exploding, 0, sizeof combat->exploding);
     combat->exploding_count = 0;
@@ -1544,7 +1569,7 @@ bool cok_combat_setup(cok_adventure *game)
         return false;
     }
     drop_key(game); /* dqk 1e50, after the records (1e4d): the placement's entry is 1e56 */
-    if (cok_game_rules(game)->combat.placement == COK_PLACEMENT_DARK_QUEEN) {
+    if (dark) {
         if (!place_dark_queen(game)) return false;
     } else if (!cok_combat_place_all(game)) {
         return false;
@@ -1586,6 +1611,7 @@ bool cok_combat_setup(cok_adventure *game)
     if (!R->setup_keeps_aim) game->combat_moving = game->aiming = false;
     vm->mode = 5;
     game->moving = false;
+    if (dark) game->effects.rolls.spell = 0; /* 1ef9: DS:b2ea, no spell being cast */
     /* 3cb2:1e13: the debug trace of each record, its name, status (+0x188)
      * and whether it can act (+0x189). */
     for (size_t i = 0; i < game->party.count && game->debug; ++i) {
@@ -1611,18 +1637,19 @@ bool cok_combat_end(cok_adventure *game)
 {
     const cok_rules *rules = cok_game_rules(game);
     const cok_rules_combat *R = &rules->combat;
-    /* Dark Queen's battle's end (5045:0001): the clouds are freed as here; each record's effects
-     * 0xb0 and 0xd0 (148f:017d, part 27b) stop before its charm test, cited, and the icons'
-     * slots are emptied after the records (204c:004d, a drawing hook). */
-    if (R->battle_end_unported != NULL && game->vm.abort) return true; /* the keys ran out */
+    /* Dark Queen's battle's end (5045:0001): the clouds are freed as here; each record loses the
+     * first effect of each of its two ids (148f:017d, no node; a record without one is left
+     * alone) before its charm test, and the icons' slots are emptied after the records (204c:004d,
+     * a drawing hook). */
+    if (R->battle_end_effects[0] != 0 && game->vm.abort) return true; /* the keys ran out */
     cok_cloud_free(&game->combat);
     for (size_t i = 0; i < game->party.count; ++i) {
         cok_character *c = game->party.members[i];
         uint8_t *r = c->record;
         for (size_t k = 0; k < 2; ++k)
             if (R->battle_end_effects[k] != 0 &&
-                cok_character_find_effect(c, R->battle_end_effects[k]) != NULL)
-                return cok_adventure_not_yet(game, "battle's end", R->battle_end_unported);
+                !cok_effects_remove(&game->effects, c, NULL, R->battle_end_effects[k]))
+                return cok_adventure_effect_failed(game);
         if (cok_character_find_named(c, rules, COK_EFFECT_CHARMED) != NULL &&
             cok_combat_field_word(rules, r, COK_FIELD_STATUS) == 0)
             cok_combat_set_field_word(rules, r, COK_FIELD_STATUS, game->combat.sides[1] > 1 ? 3 : 0);

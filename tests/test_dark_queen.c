@@ -10,6 +10,7 @@
 #include "arena.h"
 #include "camp.h"
 #include "cast.h"
+#include "cloud.h"
 #include "combat.h"
 #include "ecl.h"
 #include "dark_queen.h"
@@ -25,8 +26,10 @@
 #include "queen_items.h"
 #include "queen_levels.h"
 #include "queen_modify.h"
+#include "queen_shop.h"
 #include "round.h"
 #include "rules.h"
+#include "step.h"
 #include "rules_dark_queen_magic.h"
 #include "test_temp.h"
 #include "vga.h"
@@ -544,11 +547,7 @@ static void test_round_end(void)
     game.effects.rolls.damage_type = 8;
     CHECK(cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_OK);
     CHECK(game.effects.rolls.damage_type == 0);
-    /* The demonstration's key test is a cited stop. */
-    game.demo = true;
-    CHECK(!cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "5045:06cf-070e") != NULL);
-    game.demo = false;
+    /* The demonstration's key test (demo_key) reads no key here: test_demo_key. */
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
 
@@ -607,13 +606,35 @@ static void test_round_end(void)
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
 
-    /* The battle's end: effect 0xb0 stops it (148f:017d), before the charm test. */
+    /* The battle's end (148f:017d, no node): the record loses the first effect 0xb0 before the
+     * charm test. */
     es.keys = "";
     es.length = 0;
     es.at = 0;
     CHECK(cok_character_add_effect(c, 0xb0, 0, 0x10, false) != NULL);
-    CHECK(!cok_combat_end(&game) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "148f:017d") != NULL);
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c, 0xb0) == NULL);
+    /* 0xd0 likewise, alone; both together are both gone, 0xb1 (neither) is kept. */
+    CHECK(cok_character_add_effect(c, 0xd0, 0, 0x10, false) != NULL);
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c, 0xd0) == NULL);
+    CHECK(cok_character_add_effect(c, 0xb1, 0, 0x10, false) != NULL);
+    CHECK(cok_character_add_effect(c, 0xb0, 0, 0x10, false) != NULL);
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c, 0xb0) == NULL && cok_character_find_effect(c, 0xd0) == NULL);
+    CHECK(cok_character_find_effect(c, 0xb1) != NULL);
+    CHECK(cok_effects_remove(&game.effects, c, NULL, 0xb1));
+    /* A second record holding 0xb0 loses it too. */
+    cok_character *d = dqk_member(&game, "BALTHIRN");
+    CHECK(cok_party_add(&game.party, R, d));
+    CHECK(cok_character_add_effect(d, 0xb0, 0, 0x10, false) != NULL);
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(d, 0xb0) == NULL);
+    /* The keys ran out (vm.abort): the battle's end returns at once and removes nothing. */
+    CHECK(cok_character_add_effect(c, 0xb0, 0, 0x10, false) != NULL);
+    game.vm.abort = true;
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c, 0xb0) != NULL);
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
     CHECK(cok_effects_remove(&game.effects, c, NULL, 0xb0));
@@ -633,6 +654,291 @@ static void test_round_end(void)
     CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
     CHECK(cok_combat_field_word(R, r, COK_FIELD_STATUS) == 0x100);
     cok_adventure_close(&game);
+}
+
+/* The demonstration's key test (demo_key: 5045:06cf-070e after a turn's pending lists, and the
+ * opcode's test, 5f07:0f46) and the battle it ends (round.c's rounds, 5045:0734-0765). The keys
+ * are read where the test is: '~' is the extended key 0 before its scan code (Alt-S is 0x1f). */
+static int demo_read(void *context)
+{
+    end_script *e = context;
+    if (e->at == e->length) return -1;
+    char c = e->keys[e->at++];
+    return c == '~' ? 0 : (unsigned char)c;
+}
+
+static cok_character *demo_gone[2]; /* no longer active from the first poll with a key waiting on */
+
+static bool demo_pending(cok_adventure *game, void *context)
+{
+    (void)game;
+    end_script *e = context;
+    if (e->at == e->length) return false;
+    for (int i = 0; i < 2; ++i)
+        if (demo_gone[i] != NULL) cok_field_set8(R->character, demo_gone[i]->record, COK_FIELD_ACTIVE, 0);
+    return true;
+}
+
+static void demo_keys(const char *keys)
+{
+    es.keys = keys;
+    es.length = strlen(keys);
+    es.at = 0;
+}
+
+static void test_demo_key(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the demonstration's key test not checked");
+        return;
+    }
+    static cok_rules rules;
+    rules = *R;
+    static cok_adventure game;
+    cok_keyboard keys = {demo_read, &es, NULL, NULL};
+    cok_adventure_hooks hooks = {.log = end_log, .context = &es, .key_pending = demo_pending};
+    CHECK(cok_adventure_open(&game, &rules, "DQKAssets", &keys, &hooks));
+    const cok_drawing *D = cok_adventure_drawing(&game);
+    CHECK(D != NULL && D->demo_key != NULL);
+    game.demo = true;
+    /* No key: nothing read, the run goes on. Escape and '`' halt the run; any other key is read and
+     * dropped; Alt-S (the sound's toggle) is read and dropped too. */
+    static const struct { const char *keys; bool halt; size_t read; } cases[] = {
+        {"", false, 0}, {"\x1b", true, 1}, {"`", true, 1}, {"x", false, 1}, {"~\x1f", false, 2},
+        {"~\x1f\x1b", false, 2}, {"x\x1b", false, 1}};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        demo_keys(cases[i].keys);
+        game.vm.halt = false;
+        D->demo_key(&game);
+        CHECK(game.vm.halt == cases[i].halt && es.at == cases[i].read);
+    }
+    /* One key a test: the next test reads the Escape that followed 'x' (and the run halts there). */
+    demo_keys("x\x1b");
+    game.vm.halt = false;
+    D->demo_key(&game);
+    D->demo_key(&game);
+    CHECK(game.vm.halt && es.at == 2);
+    /* Keys read in the turn's tail: Escape there ends the run; the tail is no error (the status is OK). */
+    demo_keys("\x1b");
+    game.vm.halt = false;
+    game.vm.status = COK_ECL_OK;
+    game.vm.abort = false;
+    game.combat_targets = true;
+    CHECK(cok_combat_turn_tail(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.halt && es.at == 1);
+    /* The keyboard's read and its loop (2093:0078: 00ad, 0110) test each key; a menu's read (251e:00e7
+     * alone) tests none: Escape answers the question and the demonstration goes on. */
+    demo_keys("\x1bx");
+    game.vm.halt = false;
+    CHECK(queen_read_code(&game) != 0x1b && game.vm.halt && es.at == 2);
+    demo_keys("x`");
+    game.vm.halt = false;
+    (void)queen_read_code(&game);
+    CHECK(game.vm.halt && es.at == 2);
+    demo_keys("\x1b");
+    game.vm.halt = false;
+    (void)queen_yes_no(&game, "?");
+    CHECK(!game.vm.halt && es.at == 1);
+    /* Outside the demonstration no reader halts the game. */
+    game.demo = false;
+    demo_keys("\x1b`");
+    (void)queen_read_code(&game);
+    CHECK(!game.vm.halt && es.at == 2);
+    /* DELAY (5f07:0a26) draws one RandSeed for its wait (1df9:058a), nothing more. */
+    game.vm.seed = 1;
+    uint32_t want = 1;
+    cok_tp_random(&want, 1000);
+    memset(game.vm.code, 0, 4);
+    game.vm.code[0] = 0x3a;
+    game.vm.size = 2;
+    game.vm.depth = 0;
+    CHECK(cok_ecl_run(&game.vm, COK_ECL_BASE) == COK_ECL_OK && game.vm.seed == want);
+    game.vm.status = COK_ECL_OK;
+    /* With the demonstration off, the tail reads no key even with Escape pending. */
+    game.demo = false;
+    game.vm.halt = false;
+    demo_keys("\x1b");
+    CHECK(cok_combat_turn_tail(&game) && !game.vm.halt && es.at == 0);
+    game.combat_targets = false;
+    game.demo = false;
+    game.vm.status = COK_ECL_OK;
+    game.vm.abort = false;
+    game.vm.halt = false;
+    cok_adventure_close(&game);
+}
+
+/* A battle of two computer-played sides, CINDER and TIMASALIN (party, hostile 0) against BALTHIRN and
+ * DAWNSHINE (hostile 1), with the keys as given and the demonstration on or off: true where the
+ * battle's routine returned OK. Two a side, so one turn's kill leaves both sides standing: the first
+ * turn's end is not the battle's end. Escape typed in that turn ends the battle after the round
+ * (one turn taken, the round counted, the battle's end run: CINDER's 0xb0 removed, and no "Continue
+ * Battle?" question). */
+static cok_adventure demo_game;
+static cok_character *demo_c, *demo_d, *demo_e, *demo_f;
+
+/* The keys given to a battle are read from the battle's start on: its setup drops the keys waiting
+ * (1614:0479), so they are put in place by the battlefield hook, which rounds() calls after the setup. */
+static const char *demo_wanted;
+static bool demo_early; /* they wait from the setup on */
+
+static void demo_arm(cok_adventure *game, void *context)
+{
+    (void)game;
+    (void)context;
+    /* The four are computer-played (the setup leaves the party's turns to the player): no menu reads a key. */
+    const cok_character_layout *L = R->character;
+    cok_character *all[] = {demo_c, demo_d, demo_e, demo_f};
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i)
+        cok_field_set8(L, all[i]->record, COK_FIELD_COMPUTER, 1);
+    if (!demo_early) demo_keys(demo_wanted);
+}
+
+/* A record of the battle: active, hostile or not, computer-played, its hit points high. */
+static void demo_setup(cok_character *c, uint8_t hostile)
+{
+    const cok_character_layout *L = R->character;
+    uint8_t *r = c->record;
+    cok_field_set8(L, r, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(L, r, COK_FIELD_HOSTILE, hostile);
+    cok_field_set8(L, r, COK_FIELD_COMPUTER, 1);
+    cok_field_set8(L, r, COK_FIELD_STATUS, 0);
+    cok_field_set8(L, r, COK_FIELD_HIT_POINTS, 200);
+    c->combat = calloc(1, sizeof *c->combat);
+    CHECK(c->combat != NULL);
+}
+
+/* TIMASALIN hurt and with 0xb5 (demo_heal), the points it healed (demo_healed); the enemies gone in the
+ * first turn (demo_leave). */
+static bool demo_heal, demo_leave;
+static int demo_healed;
+
+static bool demo_battle(const char *keys, bool demo)
+{
+    static cok_rules rules;
+    rules = *R;
+    static bool open;
+    if (!open) {
+        cok_keyboard kb = {demo_read, &es, NULL, NULL};
+        cok_adventure_hooks hooks = {.log = end_log, .context = &es, .key_pending = demo_pending};
+        CHECK(cok_adventure_open(&demo_game, &rules, "DQKAssets", &kb, &hooks));
+        demo_game.hooks.battlefield = demo_arm;
+        open = true;
+    }
+    cok_adventure *game = &demo_game;
+    cok_party_free(&game->party);
+    demo_c = dqk_member(game, "'CINDER'");
+    demo_e = dqk_member(game, "TIMASALI");
+    demo_d = dqk_member(game, "BALTHIRN");
+    demo_f = dqk_member(game, "ROLANDOF");
+    demo_setup(demo_c, 0);
+    demo_setup(demo_e, 0);
+    demo_setup(demo_d, 1);
+    demo_setup(demo_f, 1);
+    CHECK(cok_character_add_effect(demo_c, 0xb0, 0, 0x10, false) != NULL);
+    demo_gone[0] = demo_leave ? demo_d : NULL;
+    demo_gone[1] = demo_leave ? demo_f : NULL;
+    if (demo_heal) {
+        CHECK(cok_character_add_effect(demo_e, 0xb5, 0, 0, false) != NULL);
+        cok_field_set8(R->character, demo_e->record, COK_FIELD_MAX_HIT_POINTS, 250);
+    }
+    /* The party's list holds the monsters too, as the original's. */
+    CHECK(cok_party_add(&game->party, R, demo_c));
+    CHECK(cok_party_add(&game->party, R, demo_e));
+    CHECK(cok_party_add(&game->party, R, demo_d));
+    CHECK(cok_party_add(&game->party, R, demo_f));
+    cok_combat *k = &game->combat;
+    memset(k->cells, COK_COMBAT_FLOOR, sizeof k->cells);
+    k->count = 0;
+    place(game, demo_c, 5, 5);
+    place(game, demo_d, 6, 5);
+    place(game, demo_e, 5, 6);
+    place(game, demo_f, 6, 6);
+    /* The battle's pictures (as test_queen_fight's battle_ground): the missiles' and cursor's icons
+     * and each record's own icon, so that a combatant facing 4 or more (the hostile side's) draws. */
+    const cok_drawing *D = cok_adventure_drawing(game);
+    CHECK(D != NULL && D->arena_tiles(game, false, 1));
+    cok_character *all[] = {demo_c, demo_d, demo_e, demo_f};
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i)
+        CHECK(D->arena_load_icon(game, "CPIC.TLB", 64, cok_field_u8(R->character, all[i]->record, COK_FIELD_ICON)));
+    game->wall_ids[0] = 4;
+    game->combat_stub = COK_COMBAT_UNPORTED;
+    game->demo = demo;
+    game->vm.seed = 1;
+    game->vm.status = COK_ECL_OK;
+    game->vm.abort = false;
+    game->vm.halt = false;
+    game->input_ended = false;
+    game->effects.rolls.round = 0;
+    demo_wanted = keys;
+    demo_keys(demo_early ? keys : "");
+    es.log[0] = '\0';
+    bool ok = cok_combat_battle(game);
+    game->demo = false;
+    demo_healed = cok_field_u8(R->character, demo_e->record, COK_FIELD_HIT_POINTS) - 200;
+    return ok;
+}
+
+static void test_demo_battle(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the demonstration's battle not checked");
+        return;
+    }
+    /* Escape in the first turn: the tail ends the run after that turn; the round is finished (the
+     * count is one more), the battle's end runs (CINDER's 0xb0 goes), no question, no key left. */
+    CHECK(demo_battle("\x1b", true) && demo_game.vm.status == COK_ECL_OK);
+    CHECK(es.at == 1 && demo_game.vm.halt && !demo_game.vm.abort);
+    CHECK(demo_game.effects.rolls.round == 1);
+    CHECK(demo_game.combat.sides[0] == 2 && demo_game.combat.sides[1] == 2);
+    CHECK(cok_character_find_effect(demo_c, 0xb0) == NULL);
+    CHECK(!demo_game.combat_targets);
+    demo_game.vm.halt = false;
+
+    /* Escape typed while the battle is set up: 2093:0136 (59c7:1985 ...) drops the key, but its read
+     * ends the demonstration: the round has no turn (065b's jump to 0734's test) and is finished. In a
+     * game it is dropped and the battle is fought. */
+    demo_early = true;
+    CHECK(demo_battle("\x1b", true) && demo_game.vm.status == COK_ECL_OK);
+    CHECK(es.at == 1 && demo_game.vm.halt && demo_game.effects.rolls.round == 1);
+    CHECK(demo_game.combat.turn_index == 1 && !demo_game.combat_targets);
+    demo_game.vm.halt = false;
+    CHECK(demo_battle("\x1b", false) && !demo_game.vm.halt && es.at == 1);
+    CHECK(demo_game.combat.turn_index > 1);
+    /* Every key waiting is read (2093:0114), each tested: the Escape behind more others than the
+     * setup has places that drop one. */
+    CHECK(demo_battle("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\x1b", true));
+    CHECK(demo_game.vm.halt && es.at == 53);
+    CHECK(demo_game.combat.turn_index == 1);
+    demo_game.vm.halt = false;
+    demo_early = false;
+
+    /* The sides are counted (06a5) in the turn the key ends the battle after, before the round's end:
+     * with the enemies gone in it, TIMASALIN's 0xb5 (78e4:3baa: enemies up at the round's end) does
+     * not heal. */
+    demo_heal = true;
+    CHECK(demo_battle("\x1b", true) && demo_game.vm.halt && demo_game.effects.rolls.round == 1);
+    CHECK(demo_healed == 1); /* the enemies stand: healed */
+    demo_game.vm.halt = false;
+    demo_leave = true;
+    CHECK(demo_battle("\x1b", true) && demo_game.vm.halt && demo_game.effects.rolls.round == 1);
+    CHECK(demo_game.combat.sides[1] == 0 && demo_healed == 0);
+    demo_leave = demo_heal = false;
+    demo_gone[0] = demo_gone[1] = NULL;
+    demo_game.vm.halt = false;
+
+    /* Without a key the battle runs to a side's end (or the round limit), and the run is not halted. */
+    CHECK(demo_battle("", true) && demo_game.vm.status == COK_ECL_OK);
+    CHECK(!demo_game.vm.halt && es.at == 0);
+    CHECK(demo_game.combat.sides[0] == 0 || demo_game.combat.sides[1] == 0 ||
+          demo_game.effects.rolls.round >= demo_game.combat.round_limit);
+    demo_game.vm.halt = false;
+
+    /* Not a demonstration: no halt, and the battle runs to its end (the computer's key poll takes
+     * the Escape as any reader does, and nothing ends the run). */
+    CHECK(demo_battle("\x1b", false) && demo_game.vm.status == COK_ECL_OK);
+    CHECK(!demo_game.vm.halt && es.at <= 1);
+    cok_party_free(&demo_game.party);
+    cok_adventure_close(&demo_game);
 }
 
 /* The "combat: seed N" line that round.c's rounds logs after its loop for --combat auto (eclplay
@@ -1538,6 +1844,154 @@ static void test_relayout_side(void)
     CHECK(x[0] == 27 && y[0] == 13 && x[1] == 27 && y[1] == 12);
 }
 
+/* Part 52d (59c7:1c0d, combat.c's place_dark_queen): a battle's setup of n party members, each placed on its side (0).
+ * Member i with off[i] is not active (+0x18b 0) and has status[i]; the others are active. The game is left open for
+ * the checks (the caller closes it). Returns the setup's result. */
+static bool fallen_setup(cok_adventure *game, unsigned n, const bool *off, const uint8_t *status, uint32_t seed)
+{
+    cok_keyboard keys = {NULL, NULL, NULL, NULL};
+    if (!cok_adventure_open(game, R, "DQKAssets", &keys, NULL)) return false;
+    game->vm.mode = 5;
+    game->vm.map_x = game->vm.map_y = 7;
+    game->vm.direction = 0;
+    game->wall_ids[0] = 1; /* the battlefield's set (WILDCOM's record 1; the 3D map's set, 1 in the game's maps) */
+    cok_ecl_set_var(&game->vm, COK_VAR_DISTANCE, 0);
+    cok_ecl_set_var(&game->vm, COK_VAR_PARTY_SIZE, (uint16_t)n); /* the records past it are not_party (cok_combat_records) */
+    for (unsigned i = 0; i < n; ++i) {
+        cok_character *c = placed(game, 0);
+        /* The party's combat icons, loaded as a game's load does (member_icon: CBODY record 1, slot 1 + i). */
+        cok_field_set8(R->character, c->record, COK_FIELD_ICON_BODY, 1);
+        cok_field_set8(R->character, c->record, COK_FIELD_ICON, (uint8_t)(1 + i));
+        CHECK(queen_added_icons(game, c->record));
+        if (off[i]) {
+            cok_field_set8(R->character, c->record, COK_FIELD_ACTIVE, 0);
+            cok_field_set8(R->character, c->record, COK_FIELD_STATUS, status[i]);
+        }
+    }
+    game->vm.seed = seed;
+    return cok_combat_setup(game);
+}
+
+/* Part 52d (59c7:1c0d): a battle's setup of the six with members 1, 4 and 5 not active (status 6, 7 and 8). Members
+ * 1 and 4 are bodies, each with an entry (the character, x, y, the cell that was there), the map's cells 0x1f and 0x1e
+ * there, and their footprints 0; member 5 (status 8) is not a body and its cell is unchanged (the floor). The seed after
+ * the setup is the one with the same three at status 8, who leave no body: the body path draws nothing. A cell under a cloud's tile gives the
+ * saved one (cok_cloud_under, checked directly: the setup frees the clouds before the placement, so the placement
+ * itself never sees one). Skipped without DQKAssets/. */
+static void test_fallen_bodies(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK2", &st) != 0) {
+        puts("dark queen: no DQKAssets/; the fallen bodies not checked");
+        return;
+    }
+    static cok_adventure game;
+    static const bool off[6] = {true, false, false, true, true, false};
+    static const uint8_t status[6] = {6, 0, 0, 7, 8, 0};
+    /* The same three not active, but at status 8 (not a body): the placement's cells, positions and seed. */
+    static const uint8_t no_body[6] = {8, 0, 0, 8, 8, 0};
+    CHECK(fallen_setup(&game, 6, off, no_body, 0x3039));
+    CHECK(game.combat.bodies == 0);
+    uint32_t plain_seed = game.vm.seed;
+    int xy[6][2];
+    uint8_t plain[6];
+    for (unsigned j = 0; j < 6; ++j) {
+        xy[j][0] = game.combat.combatant[j + 1].x;
+        xy[j][1] = game.combat.combatant[j + 1].y;
+        plain[j] = game.combat.cells[xy[j][1]][xy[j][0]];
+    }
+    cok_adventure_close(&game);
+    /* Members 1, 4 and 5 not active (status 6, 7 and 8): bodies. */
+    CHECK(fallen_setup(&game, 6, off, status, 0x3039));
+    cok_combat *k = &game.combat;
+    CHECK(k->bodies == 2);
+    CHECK(k->body[0].character == game.party.members[0] && k->body[1].character == game.party.members[3]);
+    CHECK(k->combatant[1].x == xy[0][0] && k->combatant[1].y == xy[0][1]);
+    CHECK(k->combatant[4].x == xy[3][0] && k->combatant[4].y == xy[3][1]);
+    CHECK(k->body[0].x == xy[0][0] && k->body[0].y == xy[0][1]);
+    CHECK(k->body[1].x == xy[3][0] && k->body[1].y == xy[3][1]);
+    CHECK(k->body[0].cell == plain[0] && k->body[1].cell == plain[3]);
+    CHECK(k->cells[xy[0][1]][xy[0][0]] == COK_COMBAT_BODY && k->cells[xy[3][1]][xy[3][0]] == 0x1e);
+    CHECK(k->combatant[1].size == 0 && k->combatant[4].size == 0 && k->combatant[5].size == 0);
+    CHECK(k->combatant[5].character == game.party.members[4]);
+    CHECK(k->cells[xy[4][1]][xy[4][0]] == plain[4]);
+    CHECK(game.vm.seed == plain_seed);
+    /* A cloud's tile (0x1d, under Dark Queen's list) at cell 1 of a cloud gives its saved terrain. */
+    static cok_combat_cloud node;
+    memset(&node, 0, sizeof node);
+    node.x = 10;
+    node.y = 10;
+    node.covered[1] = 1;
+    node.saved[1] = 0x2a;
+    int8_t x1 = (int8_t)(10 + cok_step_x[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, 1)]);
+    int8_t y1 = (int8_t)(10 + cok_step_y[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, 1)]);
+    k->clouds = &node;
+    CHECK(cok_cloud_under(&game, x1, y1, 0x1d) == 0x2a);
+    k->clouds = NULL;
+    cok_adventure_close(&game);
+}
+
+/* Part 52d (59c7:1e29 and 1ef9): the next battle's setup starts with an empty body table and no spell being cast. Members
+ * 1 and 4 are bodies in the first battle; member 4 is well again in the second, where member 1 alone is one, and then
+ * falls there: a body like any other (5837:0d74 searches all eight entries, so one left from the first battle would end
+ * the kill before it). Members are counted from 1 here. Mutants: the table kept; the spell kept. Skipped without
+ * DQKAssets/. */
+static void test_fallen_again(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK2", &st) != 0) {
+        puts("dark queen: no DQKAssets/; the second battle's bodies not checked");
+        return;
+    }
+    static cok_adventure game;
+    static const bool off[6] = {true, false, false, true, false, false};
+    static const uint8_t status[6] = {6, 0, 0, 7, 0, 0};
+    CHECK(fallen_setup(&game, 6, off, status, 0x3039));
+    cok_combat *k = &game.combat;
+    cok_character *first = game.party.members[0], *fourth = game.party.members[3];
+    CHECK(k->bodies == 2 && k->body[0].character == first && k->body[1].character == fourth);
+    CHECK(cok_combat_end(&game));
+    cok_field_set8(R->character, fourth->record, COK_FIELD_ACTIVE, 1);
+    cok_field_set8(R->character, fourth->record, COK_FIELD_STATUS, 0);
+    game.effects.rolls.spell = 0x5b; /* a cloud's, left set (queen_cloud.c) */
+    CHECK(cok_combat_setup(&game));
+    CHECK(game.effects.rolls.spell == 0);
+    CHECK(k->bodies == 1 && k->body[0].character == first);
+    for (unsigned i = 1; i < COK_COMBAT_BODIES; ++i) CHECK(k->body[i].character == NULL);
+    CHECK(k->combatant[4].character == fourth && k->combatant[4].size == 1);
+    cok_field_set8(R->character, fourth->record, COK_FIELD_ACTIVE, 0);
+    cok_field_set8(R->character, fourth->record, COK_FIELD_STATUS, 6);
+    CHECK(cok_arena_kill(&game, fourth, 0, NULL));
+    CHECK(k->bodies == 2 && k->body[1].character == fourth && k->combatant[4].size == 0);
+    CHECK(k->cells[k->combatant[4].y][k->combatant[4].x] == COK_COMBAT_BODY);
+    cok_adventure_close(&game);
+}
+
+/* Part 52d (59c7:1c0d's ninth body): nine party members, all not active with status 6, make eight bodies, and the
+ * ninth (bodies at 8 before it) is the cited stop, with no entry written past the table. Nine is more than Dark
+ * Queen's party can be (eight at most): a model of the original's table, which the setup reaches only this way.
+ * Skipped without DQKAssets/. */
+static void test_fallen_nine(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK2", &st) != 0) {
+        puts("dark queen: no DQKAssets/; the ninth body not checked");
+        return;
+    }
+    static cok_adventure game;
+    static bool off[9];
+    static uint8_t status[9];
+    for (unsigned i = 0; i < 9; ++i) {
+        off[i] = true;
+        status[i] = 6;
+    }
+    CHECK(!fallen_setup(&game, 9, off, status, 0x3039) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "DS:c526") != NULL);
+    CHECK(game.combat.bodies == 8);
+    game.vm.status = COK_ECL_OK;
+    cok_adventure_close(&game);
+}
+
 /* Whether queen_icon's slot and image hold record id of the library, byte for byte. */
 static bool icon_is(const cok_adventure *game, unsigned slot, unsigned image,
                     const hlib_library *lib, unsigned id)
@@ -1923,8 +2377,9 @@ typedef struct {
     char all[512];      /* every "menu" line, each ended with ';' */
     char messages[256]; /* the messages logged, each ended with ';' */
     char codes[64];     /* the codes logged ("code: 0x87" lines), each ended with ';' */
+    char whos[64];      /* the names logged by WHO ("who" lines), each ended with ';' */
     char rows[1024];    /* the list's rows logged ("item", "heading"), each ended with ';' (all nine levels: 40 rows) */
-    char prints[128];   /* the texts said (the "print" lines), each ended with ';' */
+    char prints[512];   /* the texts said (the "print" lines), each ended with ';' */
     char sounds[64];    /* the sounds (the "sound" lines), each ended with ';' */
     bool pending;       /* a key waits while keys are left (the computer's keys' test only) */
     bool once;          /* a key read clears pending: the next waits only once the test sets it */
@@ -2017,6 +2472,9 @@ static void menu_log(cok_adventure *game, const char *kind, const char *text, vo
     } else if (strcmp(kind, "code") == 0) {
         size_t used = strlen(s->codes);
         snprintf(s->codes + used, sizeof s->codes - used, "%s;", text);
+    } else if (strcmp(kind, "who") == 0) {
+        size_t used = strlen(s->whos);
+        snprintf(s->whos + used, sizeof s->whos - used, "%s;", text);
     } else if (strcmp(kind, "item") == 0 || strcmp(kind, "heading") == 0) {
         size_t used = strlen(s->rows);
         snprintf(s->rows + used, sizeof s->rows - used, "%s;", text);
@@ -2922,7 +3380,7 @@ static void test_command_aim(void)
 }
 
 /* Aim's Manual (dqk 52db:2e9c, queen_aim.c's manual; part 25): the cursor from the target's cell, stepped by
- * the direction keys (keys only: the mouse's map areas are the stop "dqk 52db:40d6"), Center centres it at
+ * the direction keys (the mouse's map areas: test_command_aim_manual_mouse), Center centres it at
  * margin 0, Target picks (the strike, as Aim's), Exit and Escape leave to Aim. The party's side is picked
  * here (Aim lists none): Target asks "attack ally? " (queen_attack_ally): No leaves the turn kept, Yes attacks.
  * Skipped without DQKAssets/. */
@@ -2999,12 +3457,6 @@ static void test_command_aim_manual(void)
     CHECK(strstr(script.all, "Target") == NULL && strstr(script.all, "Center Exit;Center Exit;") != NULL);
     k->bodies = 0;
     k->cells[5][6] = COK_COMBAT_FLOOR;
-    /* The mouse on: Manual stops before its first menu (1bdb:1862's map areas: "dqk 52db:40d6"). */
-    aim_open();
-    menu_game.mouse.on = true;
-    CHECK(!menu_run("AM") && menu_game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(menu_game.error, "dqk 52db:40d6") != NULL);
-    menu_game.mouse.on = false;
     /* The carry-over (dqk-aim-b's F3): Manual's pick of an ally, Target, asks "attack ally? ". Manual's
      * cursor is on (6, 5) at its menu with "Target Center Exit". No: not done, the turn kept, the command
      * menu again, no attack (the cursor off, the cell centred at margin 0). */
@@ -3132,6 +3584,384 @@ static void test_command_aim_manual(void)
     script.all[0] = '\0';
     CHECK(!aim_direct("ME", 1, 1, 0, 1, &done, &res) && menu_game.vm.status == COK_ECL_UNPORTED);
     CHECK(strstr(menu_game.error, "dqk 177e:085f") != NULL);
+}
+
+/* Manual's bar with the mouse on (dqk 1bdb:1862's map areas, 1bdb:12f1's mode 5 and 52db:40d6's walk; queen_aim.c's
+ * manual_walk, dark_queen.c's queen_manual_menu). Her cell is at offset 3, 3 in the view after Manual's first pass
+ * (the centre at margin 3), so the 7 by 7 map's cells are read from there. A click gives the cell's cursor as the walk
+ * leaves it; Center (margin 0) then centres on the cursor, which is how these tests read the cursor. The view's
+ * corner before a click is read after the keys that lead to it. Skipped without DQKAssets/. */
+
+/* The pixel at the middle of a map cell (col, row) of the 7 by 7 shown (cells of 24 pixels from 8, 8). */
+static void cell_pixel(int col, int row, int16_t *x, int16_t *y)
+{
+    *x = (int16_t)(8 + 24 * col + 12);
+    *y = (int16_t)(8 + 24 * row + 12);
+}
+
+/* Her at 12, 12 with the battle fresh: the view's middle, so the 7 by 7 map is round her (Manual's first pass centres
+ * her at margin 3, the view at 9, 9). */
+static void aim_centre(void)
+{
+    aim_open();
+    menu_game.combat.combatant[1].x = 12;
+    menu_game.combat.combatant[1].y = 12;
+    CHECK(cok_combat_occupy(&menu_game.combat, R));
+}
+
+/* Aim's Manual from her cell (keys "AM", the mouse on): the view's corner, her cell and the seed it stands at. */
+static void manual_at(int *vx, int *vy, int *cx, int *cy, uint32_t *seed)
+{
+    cok_combat *k = &menu_game.combat;
+    aim_centre();
+    menu_game.mouse.on = true;
+    CHECK(menu_run("AM") && menu_game.vm.status == COK_ECL_OK);
+    *vx = k->view_x;
+    *vy = k->view_y;
+    *cx = cok_combat_x(k, menu_c->record);
+    *cy = cok_combat_y(k, menu_c->record);
+    *seed = menu_game.vm.seed;
+}
+
+/* The view a click at x, y in Manual leaves (her at 12, 12) is the view the keys of its steps leave: 52db:40a7's
+ * step is a pass's centre (margin 3, in dir) and step (2f11-2f3e), one key each. No draw either way. */
+static void walk_view(int16_t x, int16_t y, const char *keys)
+{
+    cok_combat *k = &menu_game.combat;
+    aim_centre();
+    CHECK(menu_run(keys) && menu_game.vm.status == COK_ECL_OK);
+    int vx = k->view_x, vy = k->view_y;
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = x;
+    click_y = y;
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(menu_run("AM\x01") && menu_game.vm.status == COK_ECL_OK && strcmp(script.menu, "Center Exit") == 0);
+    CHECK(k->view_x == vx && k->view_y == vy && menu_game.vm.seed == seed);
+}
+
+/* A click on a strip with her at x, y, near the map's edge: Target (a spell's, any cell) then gives the cursor. */
+static void strip_edge(int x, int y, int16_t px, int16_t py, int want_x, int want_y)
+{
+    cok_combat *k = &menu_game.combat;
+    aim_open();
+    k->combatant[1].x = (int8_t)x;
+    k->combatant[1].y = (int8_t)y;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    bool done = false;
+    cok_combat_aimed res = {NULL, 0, 0};
+    CHECK(aim_direct("M\x01T", 0xfe, 0, 1, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+    CHECK(done && res.x == want_x && res.y == want_y);
+}
+
+static void test_command_aim_manual_mouse(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Aim's Manual with the mouse not checked");
+        return;
+    }
+    cok_combat *k = &menu_game.combat;
+    int vx, vy, cx, cy;
+    uint32_t seed;
+    int16_t px, py;
+    /* Keys only: the same menus, log, view and seed with the mouse on as off (the bar's areas are no key). */
+    aim_centre();
+    menu_game.mouse.on = false;
+    CHECK(menu_run("AM~M~MC") && menu_game.vm.status == COK_ECL_OK);
+    static char all_off[sizeof script.all], menu_off[sizeof script.menu];
+    memcpy(all_off, script.all, sizeof all_off);
+    memcpy(menu_off, script.menu, sizeof menu_off);
+    int menus_off = script.menus;
+    uint32_t seed_off = menu_game.vm.seed;
+    int vx_off = k->view_x, vy_off = k->view_y;
+    aim_centre();
+    menu_game.mouse.on = true;
+    CHECK(menu_run("AM~M~MC") && menu_game.vm.status == COK_ECL_OK);
+    CHECK(strcmp(all_off, script.all) == 0 && strcmp(menu_off, script.menu) == 0 && menus_off == script.menus);
+    CHECK(seed_off == menu_game.vm.seed && vx_off == k->view_x && vy_off == k->view_y);
+    /* The eight neighbours of her cell and two uneven cells (dx 2, dy 1; dx 1, dy 3): one click each, from the same
+     * start. The cursor lands on the cell clicked (Center then centres on it) and no draw is made (the seed holds). */
+    static const struct { int dx, dy; } clicks[] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0},
+                                                    {-1, 1}, {0, 1}, {1, 1}, {2, 1}, {1, 3}};
+    for (size_t i = 0; i < sizeof clicks / sizeof clicks[0]; ++i) {
+        manual_at(&vx, &vy, &cx, &cy, &seed);
+        int col = cx - vx + clicks[i].dx, row = cy - vy + clicks[i].dy;
+        cell_pixel(col, row, &px, &py);
+        aim_centre();
+        menu_game.mouse.on = true;
+        click_x = px;
+        click_y = py;
+        CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && menu_game.vm.seed == seed);
+        CHECK(centred_on(vx + col, vy + row) && k->cursor == 1 && strncmp(script.menu, "Center Exit", 11) == 0);
+    }
+    /* The strips (1bdb:1206's areas; the walk's last step is one cell past the old view): left, x = view_x - 1 (y
+     * kept); top, y = view_y - 1 (x kept); right, x = view_x + 8; bottom, y = view_y + 8. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    cell_pixel(3, 3, &px, &py);
+    px = 4;
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && centred_on(vx - 1, cy));
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 92;
+    click_y = 4;
+    CHECK(menu_run("AM\x01" "C") && centred_on(cx, vy - 1));
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 184;
+    click_y = 92;
+    CHECK(menu_run("AM\x01" "C") && centred_on(vx + 8, cy));
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 92;
+    click_y = 184;
+    CHECK(menu_run("AM\x01" "C") && centred_on(cx, vy + 8));
+    /* The view as after the same steps by keys (her cell is 3, 3 of the view, at pixel 80-104): the eight
+     * directions, the two uneven cells (diagonal first), and the four strips. */
+    walk_view(92, 68, "AM~H");
+    walk_view(116, 68, "AM~I");
+    walk_view(116, 92, "AM~M");
+    walk_view(116, 116, "AM~Q");
+    walk_view(92, 116, "AM~P");
+    walk_view(68, 116, "AM~O");
+    walk_view(68, 92, "AM~K");
+    walk_view(68, 68, "AM~G");
+    walk_view(140, 116, "AM~Q~M");
+    walk_view(116, 164, "AM~Q~P~P");
+    walk_view(4, 92, "AM~K~K~K~K");
+    walk_view(92, 4, "AM~H~H~H~H");
+    walk_view(184, 92, "AM~M~M~M~M~M");
+    walk_view(92, 184, "AM~P~P~P~P~P");
+    /* The areas' first and last pixels (1bdb:1895-1941: left 0-7, top 0-7, right 176-191, bottom 176-199). */
+    walk_view(0, 8, "AM~K~K~K~K");
+    walk_view(7, 175, "AM~K~K~K~K");
+    walk_view(8, 0, "AM~H~H~H~H");
+    walk_view(175, 7, "AM~H~H~H~H");
+    walk_view(176, 8, "AM~M~M~M~M~M");
+    walk_view(191, 175, "AM~M~M~M~M~M");
+    walk_view(8, 176, "AM~P~P~P~P~P");
+    walk_view(175, 199, "AM~P~P~P~P~P");
+    walk_view(8, 8, "AM~G~G~G");
+    walk_view(175, 175, "AM~Q~Q~Q");
+    /* Each strip clamped at its edge of the map, the other coordinate kept (4294-42bb). */
+    strip_edge(0, 12, 4, 92, 0, 12);
+    strip_edge(12, 0, 92, 4, 12, 0);
+    strip_edge(0x31, 12, 184, 92, 0x31, 12);
+    strip_edge(12, 0x18, 92, 184, 12, 0x18);
+    /* The strips at the map's corners: the walk's clamp (0..0x31 by 0..0x18) keeps the cursor on the map, so the view
+     * stays on it. Her at 0, 0 (left, then top: the cursor's x and y at -1 clamp to 0) and at 0x31, 0x18 (right, then
+     * bottom). The clamped cell itself is not read here (the view's own clamp hides it). */
+    aim_open();
+    k->combatant[1].x = 0;
+    k->combatant[1].y = 0;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = 4;
+    click_y = 92;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && k->view_x == 0 && k->view_y == 0);
+    aim_open();
+    k->combatant[1].x = 0;
+    k->combatant[1].y = 0;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = 92;
+    click_y = 4;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && k->view_x == 0 && k->view_y == 0);
+    aim_open();
+    k->combatant[1].x = 0x31;
+    k->combatant[1].y = 0x18;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = 184;
+    click_y = 92;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && k->view_x >= 0 && k->view_x <= 0x31);
+    aim_open();
+    k->combatant[1].x = 0x31;
+    k->combatant[1].y = 0x18;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = 92;
+    click_y = 184;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && k->view_y >= 0 && k->view_y <= 0x18);
+    /* The button wins over the bottom strip where both hold the pixel (90, 190): Exit (the bar's, 64-96 by 188)
+     * leaves to Aim's menu, and the view stays. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 90;
+    click_y = 190;
+    CHECK(menu_run("AM\x01") && menu_game.vm.status == COK_ECL_OK && strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+    CHECK(k->view_x == vx && k->view_y == vy);
+    /* Pad then click, and click then pad: one step each, no step twice. Right first (the cursor one cell east, the
+     * view with it), then a click on the cell (2, 3) of that view: centred on it. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    CHECK(menu_run("AM~M") && menu_game.vm.status == COK_ECL_OK);
+    int vx1 = k->view_x, vy1 = k->view_y;
+    cell_pixel(5, 3, &px, &py);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    CHECK(menu_run("AM~M\x01" "C") && menu_game.vm.status == COK_ECL_OK && centred_on(vx1 + 5, vy1 + 3));
+    /* A click on the cell east of her (4, 3 of the view at her start), then Right: the walk's cursor, then one step. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    cell_pixel(4, 3, &px, &py);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    CHECK(menu_run("AM\x01~MC") && menu_game.vm.status == COK_ECL_OK && centred_on(vx + 5, vy + 3));
+    /* A click outside every area (4, 4: the bar's corner) does nothing: the beep, the cursor where it was (Center
+     * centres on her cell), no draw. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = 4;
+    click_y = 4;
+    CHECK(menu_run("AM\x01" "C") && menu_game.vm.status == COK_ECL_OK && centred_on(cx, cy));
+    CHECK(menu_game.vm.seed == seed);
+    /* Her own cell with Target offered: the cursor starts on the foe, and a click on it is Target (picked, the strike
+     * as "ANMT"). The foe's cell is read from the view after "ANM". */
+    aim_open();
+    cok_character *beside = aim_foe(6, 5, 1);
+    CHECK(menu_run("ANM") && menu_game.vm.status == COK_ECL_OK);
+    cell_pixel(6 - k->view_x, 5 - k->view_y, &px, &py);
+    aim_open();
+    beside = aim_foe(6, 5, 1);
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    uint32_t before = menu_game.vm.seed;
+    CHECK(menu_run("ANM\x01") && menu_game.vm.status == COK_ECL_OK && script.menus == 4);
+    CHECK(beside->combat->hits == 1 && menu_game.vm.seed != before && menu_c->combat->initiative == 0);
+    /* Her own cell, Target not offered (self): the click is Target all the same, the turn is kept and Aim's menu
+     * comes back. */
+    manual_at(&vx, &vy, &cx, &cy, &seed);
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(cx - vx, cy - vy, &px, &py);
+    click_x = px;
+    click_y = py;
+    CHECK(menu_run("AM\x01") && menu_game.vm.status == COK_ECL_OK && strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+    CHECK(menu_c->combat->initiative == 5 && k->cursor == 0);
+    /* The own cell where Target is not offered, attacking (37dd 3a1d -> 3d05: picked with valid clear): no strike,
+     * whatever the cell holds, and Aim's menu comes back. Measured (dqk_pointer own_away, own_foe). The empty cell
+     * east of her: Center in Aim is on the clicked cell, the turn kept, res the cell with no record. */
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(4, 3, &click_x, &click_y);
+    seed = menu_game.vm.seed;
+    CHECK(menu_run("AM~M\x01" "C") && menu_game.vm.status == COK_ECL_OK && menu_game.vm.seed == seed);
+    CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0 && centred_on(13, 12));
+    CHECK(menu_c->combat->initiative == 5 && k->cursor == 0);
+    bool done = true;
+    cok_combat_aimed res = {menu_c->record, 0, 0};
+    aim_centre();
+    menu_game.mouse.on = true;
+    CHECK(aim_direct("M~M\x01" "E", 1, 1, 0, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+    CHECK(!done && res.target == NULL && res.x == 13 && res.y == 12);
+    /* A foe beside her (Target offered in Aim), then the click on an empty cell: Target is not offered until Next
+     * (or Manual's Exit) sets valid again. */
+    for (int i = 0; i < 2; ++i) {
+        aim_centre();
+        beside = aim_foe(13, 12, 1);
+        menu_game.mouse.on = true;
+        cell_pixel(3, 4, &click_x, &click_y);
+        CHECK(menu_run("ANM~O\x01") && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strstr(script.all, "Next Prev Manual Target Center Exit;") != NULL);
+        CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0 && beside->combat->hits == 0);
+        aim_centre();
+        beside = aim_foe(13, 12, 1);
+        menu_game.mouse.on = true;
+        CHECK(menu_run(i == 0 ? "ANM~O\x01" "C" : "ANM~O\x01M~O\x01" "C") && centred_on(12, 13));
+        aim_centre();
+        beside = aim_foe(13, 12, 1);
+        menu_game.mouse.on = true;
+        CHECK(menu_run(i == 0 ? "ANM~O\x01N" : "ANM~O\x01ME") && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strcmp(script.menu, "Next Prev Manual Target Center Exit") == 0);
+    }
+    /* Manual left by Exit on a cell that may not be picked: valid is set (3a19), Target offered as before. */
+    aim_centre();
+    beside = aim_foe(13, 12, 1);
+    menu_game.mouse.on = true;
+    CHECK(menu_run("ANM~OE") && strcmp(script.menu, "Next Prev Manual Target Center Exit") == 0);
+    /* A foe out of reach under the cursor (and an ally: 0): res is its record and cell, no strike and no question.
+     * Behind a wall it is not looked up (3049): no record. */
+    for (int i = 0; i < 3; ++i) {
+        aim_centre();
+        if (i == 2) k->cells[12][13] = 1;
+        beside = aim_foe(14, 12, i == 1 ? 0 : 1);
+        menu_game.mouse.on = true;
+        cell_pixel(5, 3, &click_x, &click_y);
+        done = true;
+        CHECK(aim_direct("M~M~M\x01" "E", 1, 1, 0, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+        CHECK(!done && res.target == (i == 2 ? NULL : beside->record) && res.x == 14 && res.y == 12);
+        CHECK(beside->combat->hits == 0);
+        k->cells[12][13] = COK_COMBAT_FLOOR;
+    }
+    /* The same after a direction key at Aim's menu (3c63 -> 3d05). */
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(4, 3, &click_x, &click_y);
+    CHECK(menu_run("A~M\x01" "C") && menu_game.vm.status == COK_ECL_OK && centred_on(13, 12));
+    CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+    /* An empty cell that may be picked (empty 1, a spell's): picked with its cell. With attack 1 as well (no caller
+     * gives both: Aim's empty is 0) the strike would read a NULL record: undefined (52db:2d46). */
+    cell_pixel(4, 3, &px, &py);
+    click_x = px;
+    click_y = py;
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(4, 3, &px, &py); /* the cell east of her: the cursor's, after Right (the view stays: 9, 9) */
+    click_x = px;
+    click_y = py;
+    done = false;
+    CHECK(!aim_direct("M~M\x01", 1, 1, 1, 1, &done, &res) && menu_game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(menu_game.error, "no creature") != NULL);
+    menu_game.vm.status = COK_ECL_OK;
+    aim_centre();
+    menu_game.mouse.on = true;
+    done = false;
+    res = (cok_combat_aimed){NULL, 0, 0};
+    CHECK(aim_direct("M~M\x01", 1, 0, 1, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+    CHECK(res.target == NULL && res.x == cx + 1 && res.y == cy);
+    menu_game.mouse.on = false;
+    menu_close();
+}
+
+/* Manual's 77 areas do not fit the controls' list with 20 buttons (97 > CONTROLS): the overflow fails with a status,
+ * and writes nothing (dark_queen.c's control_add_cursor). Skipped without DQKAssets/. */
+static void test_manual_controls_full(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the controls' overflow not checked");
+        return;
+    }
+    static const char *const items[20] = {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J",
+                                          "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T"};
+    queen_rect areas[77];
+    for (size_t i = 0; i < 77; ++i) areas[i] = (queen_rect){0, 0, 1, 1};
+    aim_open();
+    menu_game.mouse.on = true;
+    script.keys = "";
+    script.at = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    (void)queen_bar_menu_areas(&menu_game, "", items, 20, true, areas, 77);
+    CHECK(menu_game.vm.status == COK_ECL_UNPORTED);
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.mouse.on = false;
 }
 
 /* Quick, Alt-Q and Alt-M, Speed (dqk 5045:0a2c, 0c0f, 0bd7, 166c): the state each leaves, the
@@ -3413,6 +4243,65 @@ static void test_alt_x(void)
     CHECK(menu_game.combat.combatant[n].size == 0);
     CHECK(menu_c->combat->initiative == 0 && monster->combat->initiative == 0);
     CHECK(strcmp(script.messages, "The Gods intervene!;") == 0 && script.menus == 1);
+    menu_close();
+}
+
+/* Alt's Icon (queen_pick_icon, part 51d) on CINDER: Right then Done ('~' the extended key's 0 and its
+ * scan 'M', then 'd') moves the icon to 1 and keeps the rest of the record; Down ('~P') then Exit ('e')
+ * and Escape put the record back whole; the keys run out in the picker: false. The picker's Done
+ * and Exit both return true (its answer is the caller's). Skipped without DQKAssets/. */
+static bool icon_run(const char *keys)
+{
+    script.keys = keys;
+    script.at = 0;
+    script.menus = 0;
+    script.menu[0] = '\0';
+    script.all[0] = '\0';
+    script.messages[0] = '\0';
+    script.prints[0] = '\0';
+    script.codes[0] = '\0';
+    script.delays = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    return queen_pick_icon(&menu_game, menu_c);
+}
+
+static void test_roster_icon(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Alt's Icon not checked");
+        return;
+    }
+    menu_open();
+    uint8_t *r = menu_c->record;
+    uint8_t before[0x19e];
+    r[0xc4] = 0;
+    memcpy(before, r, sizeof before);
+    CHECK(icon_run("~Md") && menu_game.vm.status == COK_ECL_OK);
+    before[0xc4] = 1;
+    CHECK(r[0xc4] == 1 && memcmp(r, before, sizeof before) == 0);
+    /* The member's combat icon is the picked body's (604b:05d7), in her slot (+0xc5). */
+    {
+        static uint8_t old[4096];
+        const uint8_t *bytes = NULL;
+        size_t size = 0, old_size;
+        CHECK(queen_icon(&menu_game, r[0xc5], 0, &bytes, &size) && size > 0 && size <= sizeof old);
+        memcpy(old, bytes, old_size = size);
+        r[0xc4] = 0;
+        CHECK(queen_added_icons(&menu_game, r) && queen_icon(&menu_game, r[0xc5], 0, &bytes, &size));
+        CHECK(size != old_size || memcmp(old, bytes, size) != 0);
+        r[0xc4] = 1;
+        CHECK(queen_added_icons(&menu_game, r) && queen_icon(&menu_game, r[0xc5], 0, &bytes, &size));
+        CHECK(size == old_size && memcmp(old, bytes, size) == 0);
+    }
+
+    memcpy(before, r, sizeof before);
+    CHECK(icon_run("~Pe") && menu_game.vm.status == COK_ECL_OK);
+    CHECK(memcmp(r, before, sizeof before) == 0 && r[0xc4] == 1);
+
+    CHECK(icon_run("\x1b") && memcmp(r, before, sizeof before) == 0);
+
+    CHECK(!icon_run("")); /* the keys ran out: false, the record's colour is left as the picker set it (0x0f) */
     menu_close();
 }
 
@@ -10406,11 +11295,1503 @@ static void test_vault_drop_modes(void)
     }
 }
 
+/* ---- Part 52a: the overland (6fea:0605): its menu (any_commands, overland_commands), the view
+ * again (5e22:0000), PROGRAM 9 on the overland (5f07:01ae). The game is CINDER's menu game
+ * (menu_open) in mode 3 with variables 0x22 0, 0x24 1 and the party at 12, 8. ---- */
+
+/* The overland's state: mode 3, variables 0x22 0 and 0x24 1, the party at 12, 8, the mouse off. */
+static void overland_open(void)
+{
+    menu_open();
+    menu_game.vm.mode = 3;
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    cok_ecl_store(&menu_game.vm, 0x24, 1);
+    cok_ecl_store(&menu_game.vm, 0x25, 12);
+    cok_ecl_store(&menu_game.vm, 0x26, 8);
+    cok_ecl_store(&menu_game.vm, 0x3e, 0xf0);
+    menu_game.mouse.on = false;
+    menu_game.text_shown = false;
+    menu_game.redraw = false;
+}
+
+/* The adventure's command with keys (any_commands, mode 3): the command's code, -1 where the keys run out. */
+static int overland_run(const char *keys)
+{
+    script.keys = keys;
+    script.at = 0;
+    script.menus = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    int key = cok_dark_queen_any_commands_for_test(&menu_game);
+    script.keys = "";
+    return key;
+}
+
+/* One click at x, y (the pointer read with the '\x01' key), then the keys. */
+static int overland_click(int x, int y, const char *keys)
+{
+    click_x = (int16_t)x;
+    click_y = (int16_t)y;
+    return overland_run(keys);
+}
+
+/* The eight pad keys give their codes 0x81-0x88 (the facing code & 7 into the direction) and e gives
+ * 4; Escape and Alt+J stay in the menu, and the next key, e, ends it; no key left: -1. */
+static void test_overland_keys(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's keys not checked");
+        return;
+    }
+    static const struct { const char *keys; int code; } pad[] = {
+        {"~H", 0x88}, {"~I", 0x81}, {"~M", 0x82}, {"~Q", 0x83},
+        {"~P", 0x84}, {"~O", 0x85}, {"~K", 0x86}, {"~G", 0x87},
+    };
+    overland_open();
+    for (size_t i = 0; i < sizeof pad / sizeof pad[0]; ++i) {
+        menu_game.vm.direction = 5;
+        cok_ecl_store(&menu_game.vm, 3, 5); /* cleared at the start (036f) */
+        CHECK(overland_run(pad[i].keys) == pad[i].code);
+        CHECK(menu_game.vm.direction == (pad[i].code & 7));
+        CHECK(cok_ecl_load_var(&menu_game.vm, 3) == 0);
+    }
+    menu_game.vm.direction = 5;
+    CHECK(overland_run("e") == 4 && menu_game.vm.direction == 5);
+    CHECK(overland_run("\x1b" "e") == 4);
+    CHECK(overland_run("~\x24" "e") == 4);
+    CHECK(overland_run("") == -1);
+    CHECK(overland_run("\x1b") == -1);
+    /* The text window is cleared on the way out where text was shown (0726), else left. */
+    for (int shown = 0; shown < 2; ++shown) {
+        menu_game.text_shown = shown != 0;
+        menu_game.screen.pixels[150 * 320 + 100] = 0x77;
+        CHECK(overland_run("~H") == 0x88 && !menu_game.text_shown);
+        CHECK(menu_game.screen.pixels[150 * 320 + 100] == (shown ? 0x17 : 0x77));
+    }
+    menu_close();
+}
+
+/* The nine areas with the mouse on (the table of dark_queen.c's overland_commands): one click in each
+ * gives its code; the pixels on each side of x+4 (100), x+16 (112), y+4 (68) and y+16 (80): left and
+ * top belong to the area, right and bottom do not. The centre (0x20) waits on, so e gives 4 there. The
+ * bar's Encamp gives 4 (its button, 4-60 by 186-198, before the areas); with the mouse off nothing. */
+static void test_overland_areas(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's mouse areas not checked");
+        return;
+    }
+    static const struct { int16_t x, y; int code; } at[] = {
+        {50, 74, 0x86}, {106, 30, 0x88}, {200, 74, 0x82}, {106, 150, 0x84}, {50, 30, 0x87},
+        {250, 20, 0x81}, {250, 150, 0x83}, {20, 150, 0x85},
+        {99, 67, 0x87}, {100, 67, 0x88}, {111, 67, 0x88}, {112, 67, 0x81},
+        {99, 74, 0x86}, {99, 79, 0x86}, {99, 80, 0x85}, {100, 80, 0x84}, {111, 80, 0x84},
+        {112, 80, 0x83}, {112, 79, 0x82},
+        {3, 190, 0x85}, {30, 185, 0x85},
+    };
+    overland_open();
+    menu_game.mouse.on = true;
+    for (size_t i = 0; i < sizeof at / sizeof at[0]; ++i)
+        CHECK(overland_click(at[i].x, at[i].y, "\x01") == at[i].code);
+    /* The centre (100-111, 68-79): the menu waits on (shown again: two menu lines), so e gives 4 there. */
+    CHECK(overland_click(100, 74, "\x01" "e") == 4 && script.menus == 2);
+    CHECK(overland_click(111, 74, "\x01" "e") == 4 && script.menus == 2);
+    CHECK(overland_click(106, 68, "\x01" "e") == 4 && script.menus == 2);
+    CHECK(overland_click(106, 79, "\x01" "e") == 4 && script.menus == 2);
+    CHECK(overland_click(106, 74, "\x01") == -1 && script.menus == 2);
+    CHECK(overland_click(112, 74, "\x01") == 0x82 && script.menus == 1);
+    /* The bar's Encamp: its button at 4-60, 186-198 (the centre of the button, and its edges). */
+    CHECK(overland_click(30, 190, "\x01") == 4);
+    CHECK(overland_click(4, 186, "\x01") == 4);
+    CHECK(overland_click(59, 197, "\x01") == 4);
+    CHECK(overland_click(60, 190, "\x01") == 0x85);
+    /* The mouse off: no area answers, and the clicks give nothing. */
+    menu_game.mouse.on = false;
+    CHECK(overland_click(106, 30, "\x01") == -1);
+    CHECK(overland_click(50, 74, "\x01") == -1);
+    CHECK(overland_click(30, 190, "\x01") == 4);
+    menu_close();
+}
+
+/* Mode 0 and mode 2: any_commands returns 0, reads no key, and variable 3 is 0; with text shown
+ * the window is cleared (its flag). */
+static void test_overland_modes(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's other modes not checked");
+        return;
+    }
+    overland_open();
+    static const uint8_t modes[] = {0, 2};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
+        menu_game.vm.mode = modes[i];
+        cok_ecl_store(&menu_game.vm, 3, 5);
+        script.keys = "e";
+        script.at = 0;
+        menu_game.vm.status = COK_ECL_OK;
+        CHECK(cok_dark_queen_any_commands_for_test(&menu_game) == 0);
+        CHECK(script.at == 0 && cok_ecl_load_var(&menu_game.vm, 3) == 0 && menu_game.vm.status == COK_ECL_OK);
+        menu_game.text_shown = true;
+        memset(menu_game.screen.pixels, 0x77, 320 * 200);
+        CHECK(cok_dark_queen_any_commands_for_test(&menu_game) == 0);
+        CHECK(!menu_game.text_shown && script.at == 0);
+        /* Cells 1-38 by 17-22 and no more (0726: 1a62:09a1). */
+        for (int y = 0; y < 200; ++y)
+            for (int x = 0; x < 320; ++x) {
+                bool in = x >= 8 && x < 312 && y >= 136 && y < 184;
+                CHECK(menu_game.screen.pixels[y * 320 + x] == (in ? 0x17 : 0x77)); /* the window's grey */
+            }
+    }
+    menu_game.vm.mode = 3;
+    script.keys = "";
+    menu_close();
+}
+
+/* Mode 3 with variable 0x24 0 (6fea:0613): the cited stop, no menu. */
+static void test_overland_unset(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's unset variable not checked");
+        return;
+    }
+    overland_open();
+    cok_ecl_store(&menu_game.vm, 0x24, 0);
+    CHECK(overland_run("e") == -1 && menu_game.vm.status == COK_ECL_UNPORTED);
+    CHECK(strstr(cok_adventure_why(&menu_game, menu_game.vm.status), "dqk 6fea:0613") != NULL);
+    CHECK(script.at == 0);
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    menu_close();
+}
+
+/* The view again (5e22:0000): with DS:ae27 (redraw) false on the overland the big picture is not drawn
+ * (the pixel put under it stays); with it true the picture is drawn and redraw is false after. Mode 1
+ * with variable 0x24 0 draws nothing and keeps redraw true. */
+static void test_overland_redraw(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's view not checked");
+        return;
+    }
+    overland_open();
+    menu_game.screen.pixels[100 * 320 + 100] = 0x77;
+    menu_game.redraw = false;
+    cok_dark_queen_view_for_test(&menu_game);
+    CHECK(menu_game.screen.pixels[100 * 320 + 100] == 0x77 && !menu_game.redraw);
+    menu_game.redraw = true;
+    cok_dark_queen_view_for_test(&menu_game);
+    CHECK(menu_game.vm.status == COK_ECL_OK && !menu_game.redraw);
+    CHECK(menu_game.screen.pixels[100 * 320 + 100] != 0x77);
+    /* Mode 1 with variable 0x24 0: nothing drawn, redraw kept. */
+    menu_game.vm.mode = 1;
+    cok_ecl_store(&menu_game.vm, 0x24, 0);
+    memset(menu_game.screen.pixels, 0x77, 320 * 200);
+    menu_game.redraw = true;
+    cok_dark_queen_view_for_test(&menu_game);
+    CHECK(menu_game.screen.pixels[100 * 320 + 100] == 0x77 && menu_game.redraw);
+    menu_game.redraw = false;
+    menu_close();
+}
+
+/* PICTURE on the overland (5f07:04a0) and DS:ae27: a big picture (0xf0) clears it once it is shown
+ * (04df), on both ways, in mode 3 with the party's mark and in another without; 255 sets it before its
+ * view (0532), so that the overland's picture comes back over a small one though it was clear. */
+static void test_overland_picture(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the overland's PICTURE not checked");
+        return;
+    }
+    static const uint8_t modes[] = {3, 4};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; ++i) {
+        overland_open();
+        menu_game.vm.mode = modes[i];
+        static const uint8_t code[] = {0x0e, 0, 0xf0, 0x00}; /* PICTURE 240; EXIT */
+        memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+        memcpy(menu_game.vm.code, code, sizeof code);
+        menu_game.redraw = true;
+        CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK && !menu_game.redraw);
+        int col, row;
+        CHECK(cok_dark_queen_marked_for_test(&menu_game, &col, &row) == (modes[i] == 3));
+    }
+    overland_open();
+    static const uint8_t code[] = {0x0e, 0, 0xf0, 0x0e, 0, 131, 0x0e, 0, 0xff, 0x00};
+    memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+    memcpy(menu_game.vm.code, code, sizeof code);
+    static uint8_t big[320 * 200];
+    static const uint8_t first[] = {0x0e, 0, 0xf0, 0x00};
+    memcpy(menu_game.vm.code + 16, first, sizeof first);
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE + 16) == COK_ECL_OK);
+    memcpy(big, menu_game.screen.pixels, sizeof big);
+    /* The small picture and 255: the overland's again, but for the mark (12, 8: 104-111 by 72-79). */
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK && !menu_game.redraw);
+    for (int y = 8; y < 128; ++y)
+        for (int x = 8; x < 312; ++x)
+            if (x < 104 || x >= 112 || y < 72 || y >= 80)
+                CHECK(menu_game.screen.pixels[y * 320 + x] == big[y * 320 + x]);
+    menu_close();
+}
+
+/* The instruction addresses a run passes (its trace hook; the last run's list). */
+static uint16_t passed[16];
+static size_t passed_count;
+
+static void record_passed(cok_ecl *vm, void *context)
+{
+    (void)context;
+    if (passed_count < sizeof passed / sizeof passed[0]) passed[passed_count++] = vm->ip;
+}
+
+/* PROGRAM 9 on the overland (5f07:01ae): Encamp, then the script's run ends there (what follows
+ * PROGRAM 9 is not run: the SAVE at +3 is not passed), status OK, the picture flags false. With
+ * variable 0x24 0 the script passes the SAVE on and ends at its EXIT. (A variable set before an EXIT
+ * is read back from the EXIT's reset of the locals, so the passes are what the test reads.) */
+static void test_overland_program9(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; PROGRAM 9 on the overland not checked");
+        return;
+    }
+    rest_open();
+    menu_game.vm.mode = 3;
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    cok_ecl_store(&menu_game.vm, 0x3e, 0xf0);
+    /* PROGRAM 9; SAVE 5 to var 0x30 (type 1 and its address, two bytes); EXIT; at +10 the camp
+     * vector: a bare EXIT. */
+    static const uint8_t code[] = {0x38, 0, 9, 0x09, 0, 5, 1, 0x30, 0, 0x00, 0x00};
+    memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+    memcpy(menu_game.vm.code, code, sizeof code);
+    menu_game.vm.vectors[2] = COK_ECL_BASE + 10;
+    cok_ecl_store(&menu_game.vm, 0x24, 1);
+    menu_game.picture_shown = true;
+    menu_game.sprite_loaded = true;
+    menu_game.closeup_shown = true;
+    script.keys = "\x1b";
+    script.at = 0;
+    passed_count = 0;
+    menu_game.vm.hooks.trace = record_passed;
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK);
+    menu_game.vm.hooks.trace = NULL;
+    /* PROGRAM 9, then the camp vector's EXIT (+10); the run ends there: no SAVE (+3) passed. */
+    CHECK(passed_count == 2 && passed[0] == COK_ECL_BASE && passed[1] == COK_ECL_BASE + 10);
+    CHECK(!menu_game.picture_shown && !menu_game.sprite_loaded && !menu_game.closeup_shown);
+    /* With variable 0x24 0 the script runs on: the SAVE is passed, and the run ends at its EXIT. */
+    menu_game.vm.mode = 3;
+    cok_ecl_store(&menu_game.vm, 0x24, 0);
+    script.keys = "\x1b";
+    script.at = 0;
+    passed_count = 0;
+    menu_game.vm.hooks.trace = record_passed;
+    CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK);
+    menu_game.vm.hooks.trace = NULL;
+    CHECK(passed_count == 4 && passed[2] == COK_ECL_BASE + 3 && passed[3] == COK_ECL_BASE + 9);
+    script.keys = "";
+    menu_close();
+}
+
+/* Part 52c: the script's DAMAGE, SPELL and ADD NPC (queen_script.c, the shared add_npc) on the menu's party: count
+ * copies of CINDER, each active with hit points hp of 60 most, the first selected, variable 0x20 the count. The seeds
+ * are k * 0x9e3779b1 (the first die of d10 from them is small, so the draws vary): script_seed(7) gives 7 from
+ * d10, with one of CINDER's saves failed and four made. */
+static uint32_t script_seed(uint32_t k)
+{
+    return k * 0x9e3779b1u;
+}
+
+static void script_party(unsigned hp, size_t count)
+{
+    menu_open();
+    while (menu_game.party.count < count) fix_second();
+    for (size_t i = 0; i < menu_game.party.count; ++i) fix_member(menu_game.party.members[i], hp, 60);
+    menu_game.vm.character = menu_game.party.members[0]->record;
+    menu_game.vm.cursor = (cok_text_cursor){1, 0x11};
+    menu_game.vm.abort = menu_game.vm.halt = false;
+    queen_set_lost(&menu_game, false);
+    cok_ecl_store(&menu_game.vm, 0x20, (uint16_t)count);
+    script.prints[0] = '\0';
+    script.all[0] = '\0';
+}
+
+static unsigned script_hp(size_t i)
+{
+    return cok_field_u8(R->character, menu_game.party.members[i]->record, COK_FIELD_HIT_POINTS);
+}
+
+/* Hit points lost by each member of a party of six from 60. */
+static void script_lost(unsigned lost[6])
+{
+    for (size_t i = 0; i < 6; ++i) lost[i] = 60 - script_hp(i);
+}
+
+/* Enough Returns for the continue prompts of a run that hurts a party of six. */
+static const char script_returns[] = "\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r";
+
+/* Runs the ECL code of size bytes from COK_ECL_BASE with the keys given (EXIT ends it). */
+static cok_ecl_status script_run(const uint8_t *code, size_t size, const char *keys)
+{
+    cok_ecl *vm = &menu_game.vm;
+    memset(vm->code, 0, sizeof vm->code);
+    memcpy(vm->code, code, size);
+    script.keys = keys;
+    script.at = 0;
+    cok_ecl_status status = cok_ecl_run(vm, COK_ECL_BASE);
+    script.keys = "";
+    return status;
+}
+
+/* DAMAGE with its five operands as immediates (type 0, a byte each), the keys given. */
+static void script_damage_keys(const char *keys, uint8_t flags, uint8_t dice, uint8_t sides, uint8_t plus,
+                               uint8_t op5)
+{
+    const uint8_t code[] = {0x2e, 0, flags, 0, dice, 0, sides, 0, plus, 0, op5, 0x00};
+    script_run(code, sizeof code, keys);
+}
+
+static void script_damage(uint8_t flags, uint8_t dice, uint8_t sides, uint8_t plus, uint8_t op5)
+{
+    script_damage_keys(script_returns, flags, dice, sides, plus, op5);
+}
+
+/* The draw of one die of sides from seed, as the script takes it (148f:1968 with count 1). */
+static unsigned script_draw(uint32_t *seed, unsigned sides)
+{
+    return cok_tp_random(seed, (uint16_t)sides) + 1;
+}
+
+/* The save a member makes of type and bonus on the menu's game, in its state now (queen_save). */
+static bool script_made(cok_character *m, uint8_t type, uint8_t bonus)
+{
+    bool made = false;
+    CHECK(queen_save(&menu_game, m, type, bonus, &made));
+    return made;
+}
+
+static void test_script_damage_all(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's DAMAGE to all not checked");
+        return;
+    }
+    /* 0xe0: every member, no save and no target draw: one die of 10 to all six. */
+    uint32_t seed = script_seed(7), s = seed;
+    unsigned amount = script_draw(&s, 10);
+    script_party(60, 6);
+    menu_game.vm.seed = seed;
+    script_damage(0xe0, 1, 10, 0, 0);
+    unsigned lost[6];
+    script_lost(lost);
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == amount);
+    CHECK(menu_game.vm.seed == s);
+    /* 0xc0: a save each; a failed one takes half (7 gives 3), a made one nothing. Seed 7's saves: members 1 and 4
+     * fail. */
+    script_party(60, 6);
+    menu_game.vm.seed = seed;
+    script_damage(0xc0, 1, 10, 0, 0);
+    script_lost(lost);
+    static const unsigned half[6] = {0, 3, 0, 0, 3, 0};
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == half[i]);
+    /* 0xd0: the made save takes all (7), the failed one half (3). */
+    script_party(60, 6);
+    menu_game.vm.seed = seed;
+    script_damage(0xd0, 1, 10, 0, 0);
+    script_lost(lost);
+    static const unsigned all[6] = {7, 3, 7, 7, 3, 7};
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == all[i]);
+}
+
+/* A save of the selected member: the first draw is the amount, the second the member the d(6) would pick (unused where
+ * 0x80 of op5 selects the member), then the save of type op5 & 7 - 1 for op5 0x80 with type 1 and up, else the type,
+ * with bonus; the halves of the script's form (6c70:23d4-2460). */
+static void test_script_damage_selected(void)
+{
+    /* The saving throws (+0x8b) by type: type 1, op5 0x82's, is hard and its neighbours easy. */
+    static const uint8_t throws[5] = {2, 18, 2, 18, 2};
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's DAMAGE to the selected member not checked");
+        return;
+    }
+    static const struct {
+        uint8_t flags, op5;
+    } cases[] = {{0x80, 0x80}, {0x80, 0x82}, {0x90, 0x82}, {0x8f, 0x82}};
+    unsigned seen[4][2] = {{0}}; /* the failed and the made saves of each case, over the seeds */
+    for (size_t n = 0; n < 4 * 80; ++n) {
+        size_t c = n % 4;
+        const uint32_t seed = script_seed((uint32_t)(7 + n / 4));
+        uint8_t flags = cases[c].flags, op5 = cases[c].op5;
+        uint8_t bonus = flags & 15, type = op5 & 7;
+        bool always = flags & 0x10;
+        /* The expected loss from a replay on a fresh party: the draws (amount, the unused target) and then the save. */
+        script_party(60, 6);
+        cok_character *sel = menu_game.party.members[2];
+        memcpy(sel->record + 0x8b, throws, sizeof throws);
+        menu_game.vm.character = sel->record;
+        menu_game.vm.seed = seed;
+        uint32_t s = seed;
+        unsigned amount = script_draw(&s, 10);
+        (void)script_draw(&s, 6);
+        unsigned expect = 0;
+        if ((op5 & 0x80) && type == 0) {
+            expect = amount;
+        } else {
+            menu_game.vm.seed = s;
+            bool made = script_made(sel, (uint8_t)(type - 1), bonus);
+            expect = !made ? amount : always ? amount >> 1 : 0;
+            ++seen[c][made];
+        }
+        script_party(60, 6);
+        menu_game.vm.character = menu_game.party.members[2]->record;
+        memcpy(menu_game.vm.character + 0x8b, throws, sizeof throws);
+        menu_game.vm.seed = seed;
+        script_damage(flags, 1, 10, 0, op5);
+        unsigned lost[6];
+        script_lost(lost);
+        for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == (i == 2 ? expect : 0));
+        CHECK(menu_game.vm.character == menu_game.party.members[2]->record);
+    }
+    for (size_t c = 1; c < 4; ++c) CHECK(seen[c][0] != 0 && seen[c][1] != 0);
+}
+
+static void test_script_damage_random(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's DAMAGE to a random member not checked");
+        return;
+    }
+    unsigned seen[2][2] = {{0}}; /* without and with 0x10: the failed and the made saves, over the seeds */
+    for (uint32_t n = 0; n < 2 * 24; ++n) {
+        const uint32_t seed = script_seed(7 + n / 2);
+        const uint8_t flags = n % 2 != 0 ? 0x90 : 0x80;
+        uint32_t s = seed;
+        unsigned amount = script_draw(&s, 10);
+        unsigned target = script_draw(&s, 6);
+        script_party(60, 6);
+        cok_character *m = menu_game.party.members[target - 1];
+        menu_game.vm.seed = s;
+        bool made = script_made(m, 0, flags & 15);
+        unsigned expect = !made ? amount >> 1 : flags & 0x10 ? amount : 0;
+        ++seen[n % 2][made];
+        script_party(60, 6);
+        menu_game.vm.seed = seed;
+        script_damage(flags, 1, 10, 0, 0);
+        unsigned lost[6];
+        script_lost(lost);
+        for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == (i == target - 1 ? expect : 0));
+    }
+    for (size_t c = 0; c < 2; ++c) CHECK(seen[c][0] != 0 && seen[c][1] != 0);
+}
+
+static void test_script_damage_blows(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's DAMAGE blows not checked");
+        return;
+    }
+    const uint32_t seed = script_seed(7);
+    /* op1 0: no blow; the dice and the unused target are drawn, and the run goes on to the continue prompt. */
+    script_party(60, 6);
+    menu_game.vm.seed = seed;
+    uint32_t s = seed;
+    (void)script_draw(&s, 10);
+    (void)script_draw(&s, 6);
+    script_damage(0x00, 1, 10, 0, 0);
+    CHECK(menu_game.vm.seed == s);
+    unsigned lost[6];
+    script_lost(lost);
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == 0);
+    /* op1 6 with a to-hit bonus of 30: the dice, the unused target, then for each blow the target, the attack and, on
+     * a hit, the damage, the dice again after each. The hits come from a replay on a fresh party; the first seed (from
+     * 7 on) whose six blows hit twice or more is used, so that a later blow's dice count. */
+    unsigned found = 0;
+    for (uint32_t k = 7; k < 80 && found == 0; ++k) {
+        uint32_t start = script_seed(k);
+        script_party(60, 6);
+        menu_game.vm.seed = start;
+        unsigned expect[6] = {0}, hits = 0;
+        s = start;
+        unsigned amount = script_draw(&s, 10);
+        (void)script_draw(&s, 6);
+        menu_game.vm.seed = s;
+        for (unsigned blow = 0; blow < 6; ++blow) {
+            cok_character *m = menu_game.party.members[script_draw(&menu_game.vm.seed, 6) - 1];
+            bool hit = false;
+            CHECK(cok_effects_attack(&menu_game.effects, m, 30, &hit));
+            if (hit) {
+                expect[cok_party_index(&menu_game.party, m->record)] += amount;
+                ++hits;
+            }
+            amount = script_draw(&menu_game.vm.seed, 10);
+        }
+        if (hits < 2) continue;
+        s = menu_game.vm.seed; /* the dice after the last blow too */
+        found = (unsigned)k;
+        script_party(60, 6);
+        menu_game.vm.seed = start;
+        script_damage(0x06, 1, 10, 0, 30);
+        unsigned got[6];
+        script_lost(got);
+        for (size_t i = 0; i < 6; ++i) CHECK(got[i] == expect[i]);
+        CHECK(menu_game.vm.seed == s);
+    }
+    CHECK(found != 0);
+}
+
+/* How many times needle occurs in text. */
+static size_t count_of(const char *text, const char *needle)
+{
+    size_t n = 0, len = strlen(needle);
+    for (const char *p = strstr(text, needle); p != NULL; p = strstr(p + len, needle)) ++n;
+    return n;
+}
+
+static void test_script_hurt(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's hurt not checked");
+        return;
+    }
+    /* Hit points 20 and 30 damage: "is hit FOR 30"; 31: "dies." Name cut at 15 (its 16th byte is no character). */
+    script_party(20, 6);
+    cok_character *m = menu_game.party.members[0];
+    memcpy(m->record + 0x68, "ABCDEFGHIJKLMNOP", 16);
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(strstr(script.prints, "  ABCDEFGHIJKLMNO is hit FOR 30 points of Damage.;") != NULL);
+    CHECK(strstr(script.prints, "ABCDEFGHIJKLMNOP") == NULL);
+    CHECK(script_hp(0) == 0 && script_hp(1) == 0);
+    script_party(20, 6);
+    script_damage(0xe0, 0, 0, 31, 0);
+    CHECK(strstr(script.prints, "  'CINDER' dies. ") != NULL);
+    CHECK(script_hp(0) == 0);
+    /* The amount is a word, compared and printed signed ("%d", 1df9:0057), and the damage takes it unsigned: from 0x8000
+     * up the text is "is hit FOR -n", and the member dies (254 dice of 255 reach it from about half the seeds). */
+    uint32_t big = 1, after;
+    unsigned sum;
+    do {
+        after = script_seed(++big);
+        sum = 0;
+        for (unsigned i = 0; i < 254; ++i) sum += script_draw(&after, 255);
+    } while (sum < 0x8000 && big < 200);
+    CHECK(sum >= 0x8000);
+    script_party(60, 1);
+    menu_game.vm.seed = script_seed(big);
+    script_damage(0xe0, 254, 255, 0, 0);
+    char negative[64];
+    snprintf(negative, sizeof negative, "'CINDER' is hit FOR %d points of Damage.;", (int)sum - 0x10000);
+    CHECK(strstr(script.prints, negative) != NULL);
+    CHECK(script_hp(0) == 0 && queen_lost(&menu_game));
+    /* An inactive member: no text and no change; status 5 becomes 4. */
+    script_party(60, 6);
+    cok_field_set8(R->character, menu_game.party.members[1]->record, COK_FIELD_ACTIVE, 0);
+    cok_field_set8(R->character, menu_game.party.members[0]->record, COK_FIELD_STATUS, 5);
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(strstr(script.prints, "'CINDER' is hit FOR 30") != NULL);
+    CHECK(script_hp(1) == 60 && script_hp(2) == 30);
+    CHECK(cok_field_s8(R->character, menu_game.party.members[0]->record, COK_FIELD_STATUS) == 4);
+    /* The continue prompt is logged ("~Press button or enter to continue"): the tail's only at row 0x16 (the hurt's
+     * window is not cleared there), and the hurt's before its window at row 0x17 too (the window cleared from 0x11). */
+    script_party(60, 6);
+    menu_game.vm.cursor = (cok_text_cursor){1, 0x16};
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(count_of(script.all, "~Press") == 1);
+    script_party(60, 6);
+    menu_game.vm.cursor = (cok_text_cursor){1, 0x17};
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(count_of(script.all, "~Press") == 2 && strncmp(script.all, "~Press", 6) == 0);
+}
+
+static void test_script_lost(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's lost party not checked");
+        return;
+    }
+    /* All six dead: the three lines, DS:b7a7 set (queen_lost) and the run halted, the selection as it was. */
+    script_party(2, 6);
+    cok_character *sel = menu_game.party.members[3];
+    menu_game.vm.character = sel->record;
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(strstr(script.prints, "The Dark Queen sneers with pleasure;") != NULL);
+    CHECK(strstr(script.prints, "at your meaningless demise.;") != NULL);
+    CHECK(strstr(script.prints, "Nothing can stop her now... NOTHING!;") != NULL);
+    CHECK(queen_lost(&menu_game) && menu_game.vm.halt);
+    CHECK(menu_game.vm.character == sel->record);
+    /* One left standing: none of it, DS:b7a7 cleared. */
+    script_party(2, 6);
+    menu_game.vm.halt = false;
+    cok_field_set8(R->character, menu_game.party.members[3]->record, COK_FIELD_HIT_POINTS, 60);
+    script_damage(0xe0, 0, 0, 30, 0);
+    CHECK(strstr(script.prints, "sneers") == NULL);
+    CHECK(!queen_lost(&menu_game) && !menu_game.vm.halt);
+    /* Lost in a GOSUB: neither its SAVE after the DAMAGE nor the script's after the GOSUB is run (5f07:0fc4). */
+    script_party(2, 6);
+    const uint16_t sub = COK_ECL_BASE + 11;
+    const uint8_t code[] = {0x02, 2, (uint8_t)(sub & 0xff), (uint8_t)(sub >> 8), 0x09, 0, 9, 1, 0x00, 0x01, 0x00,
+                            0x2e, 0, 0xe0, 0, 0, 0, 0, 0, 30, 0, 0, 0x09, 0, 9, 1, 0x01, 0x01, 0x13};
+    cok_ecl_store(&menu_game.vm, 0x100, 5);
+    cok_ecl_store(&menu_game.vm, 0x101, 5);
+    CHECK(script_run(code, sizeof code, script_returns) == COK_ECL_OK && queen_lost(&menu_game));
+    CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == 5 && cok_ecl_load_var(&menu_game.vm, 0x101) == 5);
+    script_party(60, 6);
+    CHECK(script_run(code, sizeof code, script_returns) == COK_ECL_OK && !queen_lost(&menu_game));
+    CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == 9 && cok_ecl_load_var(&menu_game.vm, 0x101) == 9);
+}
+
+static void test_script_keys_out(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's keys out not checked");
+        return;
+    }
+    /* The hurt's prompt with no key: the run ends, no text, no damage. */
+    script_party(60, 6);
+    menu_game.vm.cursor = (cok_text_cursor){1, 0x17};
+    script_damage_keys("", 0xe0, 0, 0, 30, 0);
+    CHECK(menu_game.vm.abort && script.prints[0] == '\0');
+    unsigned lost[6];
+    script_lost(lost);
+    for (size_t i = 0; i < 6; ++i) CHECK(lost[i] == 0);
+    /* The lost party's last prompt with no key: one member, whose hurt needs no key; the three lines wait for none,
+     * and the run ends at the continue prompt, no crash. */
+    script_party(2, 1);
+    script_damage_keys("", 0xe0, 0, 0, 30, 0);
+    CHECK(menu_game.vm.abort && queen_lost(&menu_game) && script.prints[0] != '\0');
+}
+
+static void test_script_spell(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's SPELL not checked");
+        return;
+    }
+    /* SPELL with op1 the wanted byte, its index stored in var 0x100 and its position in var 0x101. */
+    static const struct {
+        unsigned wanted;
+        size_t holder, at;
+        uint8_t value;
+        unsigned index, position;
+    } cases[] = {
+        {0x21, 0, 0, 0x21, 0, 0},   /* index 0 of member 0 */
+        {0x77, 0, 0x88, 0x77, 0x88, 0}, /* index 0x88 */
+        {0x55, 0, 0x89, 0x55, 0xff, 5}, /* past 0x88 (at +0x157): not found, the last member's position */
+        {0x99, 1, 5, 0x99, 5, 1},   /* a marked byte, found by its value */
+        {0x19, 1, 5, 0x99, 0xff, 5}, /* and 0x19 is not 0x99 */
+        {0x21, 1, 2, 0x21, 2, 1},   /* the first holder is member 1 (member 0 has none) */
+        {0x30, 2, 7, 0x30, 7, 2},   /* two holders (2 and 4): the first */
+    };
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; ++c) {
+        script_party(60, 6);
+        menu_game.party.members[cases[c].holder]->record[0xce + cases[c].at] = cases[c].value;
+        if (c == 6) menu_game.party.members[4]->record[0xce + 1] = 0x30;
+        uint8_t code[] = {0x3b, 0, (uint8_t)cases[c].wanted, 1, 0x00, 0x01, 1, 0x01, 0x01, 0x00};
+        CHECK(script_run(code, sizeof code, "") == COK_ECL_OK);
+        CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == cases[c].index);
+        CHECK(cok_ecl_load_var(&menu_game.vm, 0x101) == cases[c].position);
+    }
+}
+
+static void test_script_spell_inactive(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's SPELL inactive holder not checked");
+        return;
+    }
+    /* An inactive holder is passed over, its position counted: member 0 (inactive) holds 0x21, member 1 holds it at 2. */
+    script_party(60, 6);
+    cok_field_set8(R->character, menu_game.party.members[0]->record, COK_FIELD_ACTIVE, 0);
+    menu_game.party.members[0]->record[0xce] = 0x21;
+    menu_game.party.members[1]->record[0xce + 2] = 0x21;
+    uint8_t code[] = {0x3b, 0, 0x21, 1, 0x00, 0x01, 1, 0x01, 0x01, 0x00};
+    CHECK(script_run(code, sizeof code, "") == COK_ECL_OK);
+    CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == 2 && cok_ecl_load_var(&menu_game.vm, 0x101) == 1);
+    /* Not found: 0xff and the last member's position (5). */
+    script_party(60, 6);
+    uint8_t none[] = {0x3b, 0, 0x55, 1, 0x00, 0x01, 1, 0x01, 0x01, 0x00};
+    CHECK(script_run(none, sizeof none, "") == COK_ECL_OK);
+    CHECK(cok_ecl_load_var(&menu_game.vm, 0x100) == 0xff && cok_ecl_load_var(&menu_game.vm, 0x101) == 5);
+}
+
+/* ADD NPC (the shared add_npc): 112 with 100 joins slot 6 (+0xbd 112, +0xc5 6, +0x9b 0xb2: half of it, with 0x80),
+ * 113 with 100 slot 7 (0xb2 too); with 8 in the party 114 is not added, but +0x9b is written all the same, to the
+ * selected member (6c70:30c4): 113's becomes 0xaa with 85. */
+static void test_script_add_npc(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the script's ADD NPC not checked");
+        return;
+    }
+    script_party(60, 6);
+    uint8_t add112[] = {0x36, 0, 112, 0, 100, 0x00};
+    CHECK(script_run(add112, sizeof add112, "") == COK_ECL_OK);
+    CHECK(menu_game.party.count == 7);
+    const uint8_t *n = menu_game.party.members[6]->record;
+    CHECK(n[0xbd] == 112 && n[0xc5] == 6 && n[0x9b] == 0xb2);
+    uint8_t add113[] = {0x36, 0, 113, 0, 100, 0x00};
+    CHECK(script_run(add113, sizeof add113, "") == COK_ECL_OK);
+    CHECK(menu_game.party.count == 8);
+    n = menu_game.party.members[7]->record;
+    CHECK(n[0xbd] == 113 && n[0xc5] == 7 && n[0x9b] == 0xb2);
+    uint8_t add114[] = {0x36, 0, 114, 0, 85, 0x00};
+    CHECK(script_run(add114, sizeof add114, "") == COK_ECL_OK);
+    CHECK(menu_game.party.count == 8 && menu_game.party.members[7]->record == n && n[0xbd] == 113 && n[0x9b] == 0xaa);
+    /* An id missing from MONCHA (140): the shared add_npc's join stops the run with the missing record (the
+     * original's NPC 140 is C as far as read: see part 52's scope), the party unchanged. */
+    script_party(60, 6);
+    uint8_t add140[] = {0x36, 0, 140, 0, 100, 0x00};
+    CHECK(script_run(add140, sizeof add140, "") != COK_ECL_OK);
+    CHECK(menu_game.party.count == 6 && menu_game.vm.abort);
+    CHECK(strstr(menu_game.error, "has no record 140") != NULL);
+}
+
+/* ---- Part 52b: the adventure's menu (Area, Inv, the view of a loaded game, the menu after a lost party),
+ * and PRINT of a number. The menu is mode 4's command (any_commands). ---- */
+
+/* The adventure's command in mode 4 with keys: its code, -1 where the keys run out. The menu's logged
+ * lines are kept in script.all (script.menus counts them). */
+static int menu52_run(const char *keys)
+{
+    script.messages[0] = '\0';
+    script.keys = keys;
+    script.at = 0;
+    script.menus = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    int key = cok_dark_queen_any_commands_for_test(&menu_game);
+    script.keys = "";
+    return key;
+}
+
+/* Mode 4, variables 0x1a 0, 0x22 0 and 0x24 1, the mouse off, Area off, no Helm. */
+static void menu52_open(void)
+{
+    menu_open();
+    menu_game.vm.mode = 4;
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    cok_ecl_store(&menu_game.vm, 0x24, 1);
+    menu_game.mouse.on = false;
+    menu_game.text_shown = false;
+    menu_game.redraw = false;
+    menu_game.overhead = false;
+    menu_game.helm = false;
+    script.all[0] = '\0';
+}
+
+/* A map of its own size (the GEO record: height, width, 6 bytes, four planes of width * height bytes), all
+ * squares without walls; the planes are written by the caller into record_bytes before menu52_map_set. */
+static uint8_t menu52_record[16 * 16 * 4 + 8];
+
+static void menu52_map(unsigned height, unsigned width)
+{
+    memset(menu52_record, 0, sizeof menu52_record);
+    menu52_record[0] = (uint8_t)height;
+    menu52_record[1] = (uint8_t)width;
+    CHECK(cok_view_set_geo(&menu_game.view, menu52_record, (size_t)height * width * 4 + 8));
+}
+
+/* Area (6fea:0427): on, off, on with variable 0x1a 0; with 0x1a set and no Helm "not here" and the flag kept; with
+ * the Helm on. The overhead map's origin (8a8b:000d) on a 16 by 16 map, the party's record by facing, and each
+ * square's record for each wall side alone (one bit at a time). The one draw of "not here" is one random step. */
+static void test_menu52_area(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Area not checked");
+        return;
+    }
+    menu52_open();
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    CHECK(menu52_run("a") == -1 && !menu_game.overhead);
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    /* Variable 0x1a 1 with no Helm: "not here", one draw, the flag unchanged. */
+    cok_ecl_store(&menu_game.vm, 0x1a, 1);
+    menu_game.overhead = true;
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    CHECK(menu_game.vm.seed == (uint32_t)(seed * 0x6d25u + 1u));
+    CHECK(script.menus == 2); /* the bar again after the message */
+    CHECK(strcmp(script.messages, "not here;") == 0);
+    /* With the Helm, Area goes on. */
+    menu_game.overhead = false;
+    menu_game.helm = true;
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    CHECK(script.messages[0] == '\0');
+    menu_game.helm = false;
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    CHECK(menu_game.overhead); /* a store of 0 keeps the map (6c70:074a) */
+
+    /* The map goes off with a store to 0x1a that is not 0 (6c70:0758) and with one that changes 0x22
+     * (6c70:07cd); a store of 0x22's own value keeps it. */
+    cok_ecl_store(&menu_game.vm, 0x1a, 1);
+    CHECK(!menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    CHECK(menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 1);
+    CHECK(!menu_game.overhead);
+    CHECK(menu52_run("a") == -1 && menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 1);
+    CHECK(menu_game.overhead);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    CHECK(!menu_game.overhead);
+
+    /* The origin on a 16 by 16 map, the party's y 8: x 0, 5, 6, 10, 15 give x0 0, 0, 1, 5, 5 (y0 3). */
+    menu52_map(16, 16);
+    static const struct { int x, x0; } origin[] = {{0, 0}, {5, 0}, {6, 1}, {10, 5}, {15, 5}};
+    for (size_t i = 0; i < sizeof origin / sizeof origin[0]; ++i) {
+        menu_game.vm.map_x = (int8_t)origin[i].x;
+        menu_game.vm.map_y = 8;
+        int x0 = -1, y0 = -1;
+        unsigned party = 0;
+        cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
+        CHECK(x0 == origin[i].x0 && y0 == 3);
+        /* The same down the map, the party's x 8. */
+        menu_game.vm.map_x = 8;
+        menu_game.vm.map_y = (int8_t)origin[i].x;
+        cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
+        CHECK(x0 == 3 && y0 == origin[i].x0);
+    }
+    /* On a map 11 wide and 11 high every origin is 0. */
+    menu52_map(11, 11);
+    for (size_t i = 0; i < sizeof origin / sizeof origin[0]; ++i) {
+        menu_game.vm.map_x = (int8_t)origin[i].x;
+        menu_game.vm.map_y = (int8_t)origin[i].x;
+        int x0 = -1, y0 = -1;
+        unsigned party = 0;
+        cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
+        CHECK(x0 == 0 && y0 == 0);
+    }
+    /* The party's record: 0x11, 0x12, 0x13, 0x14 for facings 0, 2, 4, 6. */
+    menu52_map(16, 16);
+    menu_game.vm.map_x = 6;
+    menu_game.vm.map_y = 8;
+    for (unsigned facing = 0; facing < 8; facing += 2) {
+        menu_game.vm.direction = (uint8_t)facing;
+        int x0, y0;
+        unsigned party = 0;
+        cok_dark_queen_area_origin_for_test(&menu_game, &x0, &y0, &party);
+        CHECK(party == 0x11u + facing / 2);
+    }
+    /* Each wall side alone at square (5, 5): the record 1 + (1 << d) for side d (north 2, south 3 (dir 2),
+     * east 5 (dir 4), west 9 (dir 6)), the square's neighbour (5, 6) left at 1. The walls' planes: 0 and 1, the
+     * north and south nibbles of plane 0 and the east and west nibbles of plane 1. */
+    static const struct { unsigned plane; uint8_t value; unsigned id; } walls[] = {
+        {0, 0x10, 2}, {0, 0x01, 3}, {1, 0x10, 5}, {1, 0x01, 9},
+    };
+    for (size_t i = 0; i < sizeof walls / sizeof walls[0]; ++i) {
+        menu52_map(16, 16);
+        menu52_record[8 + walls[i].plane * 16 * 16 + 5 * 16 + 5] = walls[i].value;
+        CHECK(cok_view_set_geo(&menu_game.view, menu52_record, 16 * 16 * 4 + 8));
+        CHECK(cok_dark_queen_area_id_for_test(&menu_game, 5, 5) == walls[i].id);
+        CHECK(cok_dark_queen_area_id_for_test(&menu_game, 5, 6) == 1);
+    }
+    menu52_map(16, 16);
+    CHECK(cok_dark_queen_area_id_for_test(&menu_game, 5, 5) == 1);
+    menu_close();
+}
+
+/* Inv (6fea:0241): "Empty!" with no item, the menu waiting on after it (e gives 4); the list of the items whose
+ * variable is not 0, in order (0x6f: Crylokon, 0x71: Rusty Key, 0x8d: Item 30, 0x96: Item 39), with Escape out of
+ * it; each of 0x6e and 0x97 alone gives "Empty!"; all 40: the list's last is "Item 39"; with keys out in the list
+ * the run is not resumed (the list gives false: the menu logs once more only if it went on). */
+static void test_menu52_inv(void)
+{
+    static const char *const names[40] = {
+        "Crylokon", "Golden Key", "Rusty Key", "Ring of Deception", "Iron Dragon Scale", "Book of Amrocar",
+        "A Piece of the Oracle", "Two pieces of the Oracle", "Three pieces of the Oracle",
+        "Four pieces of the Oracle", "The Oracle of Tengur", "Circlet of Gold", "Heart Shaped Key",
+        "Clay Pass", "Keyhole Pass", "Lantern Pass", "Sword Pass", "Quill Pass", "Swamp Pass", "Baton Pass",
+        "Incense Pass", "Ziggurat Pass", "Davik Release", "Prison Keys", "Signet Ring", "Odd Contraption",
+        "Thenol Army Uniforms", "Thenol Palace Uniforms", "Big Grey Cat", "Mislaxa Talisman", "Item 30",
+        "Item 31", "Item 32", "Item 33", "Item 34", "Item 35", "Item 36", "Item 37", "Item 38", "Item 39",
+    };
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; Inv not checked");
+        return;
+    }
+    menu52_open();
+    CHECK(menu52_run("ie") == 4 && strcmp(script.messages, "Empty!;") == 0 && script.menus == 2);
+    cok_ecl_store(&menu_game.vm, 0x6e, 1);
+    CHECK(menu52_run("ie") == 4 && strcmp(script.messages, "Empty!;") == 0);
+    cok_ecl_store(&menu_game.vm, 0x6e, 0);
+    cok_ecl_store(&menu_game.vm, 0x97, 1);
+    CHECK(menu52_run("ie") == 4 && strcmp(script.messages, "Empty!;") == 0);
+    cok_ecl_store(&menu_game.vm, 0x97, 0);
+    cok_ecl_store(&menu_game.vm, 0x6f, 1);
+    cok_ecl_store(&menu_game.vm, 0x71, 1);
+    cok_ecl_store(&menu_game.vm, 0x8d, 1);
+    cok_ecl_store(&menu_game.vm, 0x96, 1);
+    script.all[0] = '\0';
+    CHECK(menu52_run("i\x1b" "e") == 4 && script.messages[0] == '\0');
+    const char *shown[40];
+    CHECK(cok_dark_queen_inventory_items_for_test(&menu_game, shown) == 4);
+    CHECK(strcmp(shown[0], "Crylokon") == 0 && strcmp(shown[1], "Rusty Key") == 0);
+    CHECK(strcmp(shown[2], "Item 30") == 0 && strcmp(shown[3], "Item 39") == 0);
+    /* With keys out in the list the run stops (-1): the menu is not logged again. */
+    script.all[0] = '\0';
+    CHECK(menu52_run("i") == -1 && script.menus == 1);
+    /* All 40: the list's last is "Item 39", and Item 30 before it. */
+    for (unsigned i = 0; i < 40; ++i) cok_ecl_store(&menu_game.vm, (uint16_t)(0x6f + i), 1);
+    script.all[0] = '\0';
+    CHECK(menu52_run("i\x1b" "e") == 4);
+    CHECK(cok_dark_queen_inventory_items_for_test(&menu_game, shown) == 40);
+    for (unsigned i = 0; i < 40; ++i) CHECK(strcmp(shown[i], names[i]) == 0); /* DS:78c8's */
+    menu_close();
+}
+
+/* PRINT and PRINTCLEAR of a word (6c70:1d18: "%d", signed): 32767 is "32767", 32768 "-32768", 65535 "-1". The
+ * code is PRINT (or PRINTCLEAR) of the word, then EXIT. */
+static int menu52_opcode(unsigned meaning)
+{
+    for (unsigned op = 0; op < 256; ++op)
+        if (cok_ecl_meaning_of(R, op) == meaning) return (int)op;
+    return -1;
+}
+
+static void test_menu52_print(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; PRINT of a number not checked");
+        return;
+    }
+    menu52_open();
+    int print = menu52_opcode(COK_ECL_PRINT), clear = menu52_opcode(COK_ECL_PRINTCLEAR);
+    CHECK(print >= 0 && clear >= 0);
+    static const struct { uint16_t value; const char *text; } cases[] = {
+        {32767, "32767"}, {32768, "-32768"}, {65535, "-1"},
+    };
+    for (int k = 0; k < 2; ++k)
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+            /* The operand is a word (type 2, low byte first). */
+            uint8_t code[] = {(uint8_t)(k == 0 ? print : clear), 2, (uint8_t)(cases[i].value & 0xff),
+                              (uint8_t)(cases[i].value >> 8), 0x00};
+            memset(menu_game.vm.code, 0, sizeof menu_game.vm.code);
+            memcpy(menu_game.vm.code, code, sizeof code);
+            script.keys = "\x1b";
+            script.at = 0;
+            CHECK(cok_ecl_run(&menu_game.vm, COK_ECL_BASE) == COK_ECL_OK);
+            CHECK(strcmp(menu_game.vm.string[0], cases[i].text) == 0);
+        }
+    script.keys = "";
+    menu_close();
+}
+
+/* The menu after a lost battle (5f07:11f3) has nobody selected: Cast does nothing (6fea:0490) and the menu waits on;
+ * in mode 0 no key is read (6fea:0365: the overland and 3D menus only). The adventure's run after the menu is checked
+ * in test_dark_queen.py (test_menu52_lost_battle) and, against the original, by dqk_area's battle. */
+static void test_menu52_lost(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the menu after a lost party not checked");
+        return;
+    }
+    menu52_open();
+    menu_game.vm.mode = 0;
+    CHECK(menu52_run("ie") == 0 && script.at == 0 && script.menus == 0);
+    CHECK(!cok_dark_queen_again_for_test(&menu_game));
+    menu_game.vm.mode = 4;
+    uint8_t *selected = menu_game.vm.character;
+    menu_game.vm.character = NULL;
+    CHECK(menu52_run("ce") == 4 && script.menus == 2 && script.prints[0] == '\0' && script.messages[0] == '\0');
+    menu_game.vm.character = selected;
+    menu_close();
+}
+
+/* ---- Part 52e: the party's list as a mouse area of a bar (1bdb:0c00), the camp's list, and WHO's Escape and
+ * mouse (6c70:2fe0). The list kinds are cok_dark_queen_bar_list_for_test's: 1 LIST_PICK, 2 LIST_MOVE, 3 LIST_END. ---- */
+
+enum { LIST52_PICK = 1, LIST52_MOVE = 2, LIST52_END = 3 };
+
+/* The party of count members (script_party's six, then fix_second's, or the last ones removed). */
+static void list52_party(size_t count)
+{
+    script_party(60, 6);
+    while (menu_game.party.count < count) fix_second();
+    while (menu_game.party.count > count) cok_party_remove(&menu_game.party, menu_game.party.count - 1);
+    CHECK(menu_game.party.count == count);
+}
+
+/* A bar of Select and Exit with the party's list (list), the mouse on, the member first selected, and the keys
+ * given: the click at x, y among them ("\x01": the click is read there). Returns the bar's result; *picked is
+ * the selected member's index afterwards (the party's count if none). */
+static int list52_bar(int list, size_t first, int16_t x, int16_t y, const char *keys, size_t *picked)
+{
+    static const char *const items[] = {"Select", "Exit"};
+    menu_game.mouse.on = true;
+    menu_game.vm.character = menu_game.party.members[first]->record;
+    click_x = x;
+    click_y = y;
+    script.keys = keys;
+    script.at = 0;
+    menu_game.vm.abort = false;
+    int result = cok_dark_queen_bar_list_for_test(&menu_game, items, 2, list);
+    script.keys = "";
+    menu_game.mouse.on = false;
+    *picked = cok_party_index(&menu_game.party, menu_game.vm.character);
+    return result;
+}
+
+/* The rectangle (1bdb:0c00): top 32, bottom 32 + 8 * min(members, 9), left 136, right 320, the ends excluded.
+ * Six members: the first row takes at 136 and 319, the sixth at 136 and 79; outside it nothing (the bar
+ * waits on, beeps). Ten members: the ninth's row takes, the tenth's does not. */
+static void test_list_area_edges(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the party's list's edges not checked");
+        return;
+    }
+    size_t picked;
+    list52_party(6);
+    CHECK(list52_bar(LIST52_PICK, 3, 136, 32, "\x01\x1b", &picked) == 0x1b && picked == 0);
+    CHECK(list52_bar(LIST52_PICK, 3, 319, 32, "\x01\x1b", &picked) == 0x1b && picked == 0);
+    CHECK(list52_bar(LIST52_PICK, 3, 136, 79, "\x01\x1b", &picked) == 0x1b && picked == 5);
+    static const struct { int x, y; } outside[] = {{135, 40}, {320, 40}, {200, 31}, {200, 80}};
+    for (size_t i = 0; i < sizeof outside / sizeof outside[0]; ++i)
+        CHECK(list52_bar(LIST52_PICK, 3, (int16_t)outside[i].x, (int16_t)outside[i].y, "\x01\x1b", &picked) == 0x1b &&
+              picked == 3);
+    list52_party(10);
+    CHECK(list52_bar(LIST52_PICK, 3, 200, 32 + 8 * 8 + 3, "\x01\x1b", &picked) == 0x1b && picked == 8);
+    CHECK(list52_bar(LIST52_PICK, 3, 200, 32 + 8 * 9 + 3, "\x01\x1b", &picked) == 0x1b && picked == 3);
+    /* No member: no area at all (the party lost, 5f07:11f3): a click on the list does nothing. */
+    list52_party(0);
+    CHECK(list52_bar(LIST52_PICK, 0, 200, 35, "\x01\x1b", &picked) == 0x1b && picked == 0);
+    menu_game.vm.character = NULL;
+    menu_game.mouse.on = false;
+}
+
+/* The bars alone (dark_queen.c's bar_menu_party; the menus themselves are test_list_area_tables'): one click on member 3 selects it and the bar waits; a click
+ * on the member already selected changes nothing. The commands in 3D take the same click. Yes No takes none. */
+static void test_list_area_menus(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the list's menus not checked");
+        return;
+    }
+    size_t picked;
+    list52_party(6);
+    CHECK(list52_bar(LIST52_PICK, 0, 200, 58, "\x01\x1b", &picked) == 0x1b && picked == 3); /* Encamp, Alt, ... */
+    CHECK(list52_bar(LIST52_PICK, 3, 200, 58, "\x01\x1b", &picked) == 0x1b && picked == 3); /* the same: nothing */
+    /* The treasure's (LIST_END): a click on a member's row ends the bar with LIST_PICKED (0x200), on the member
+     * selected already too (1bdb:0afd, 11f5). */
+    CHECK(list52_bar(LIST52_END, 0, 200, 58, "\x01\x1b", &picked) == 0x200 && picked == 3);
+    CHECK(list52_bar(LIST52_END, 3, 200, 58, "\x01\x1b", &picked) == 0x200 && picked == 3);
+    /* Magic (queen_camp_bar_menu's bar with the list). */
+    menu_game.mouse.on = true;
+    menu_game.vm.character = menu_game.party.members[0]->record;
+    click_x = 200;
+    click_y = 58;
+    script.keys = "\x01\x1b";
+    script.at = 0;
+    static const char *const magic[] = {"Cast", "Memo"};
+    CHECK(queen_camp_bar_menu(&menu_game, "", magic, 2) == 0x1b);
+    CHECK(cok_party_index(&menu_game.party, menu_game.vm.character) == 3);
+    script.keys = "";
+    menu_game.mouse.on = false;
+    /* The commands in 3D (any_commands): a click on member 3's row, then Escape. menu52_open would reopen the game,
+     * so mode 4 and the variables it sets are set here. */
+    list52_party(6);
+    menu_game.vm.mode = 4;
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    cok_ecl_store(&menu_game.vm, 0x24, 1);
+    menu_game.overhead = menu_game.helm = menu_game.text_shown = menu_game.redraw = false;
+    menu_game.mouse.on = true;
+    menu_game.vm.character = menu_game.party.members[0]->record;
+    click_x = 200;
+    click_y = 58;
+    CHECK(menu52_run("\x01\x1b") == -1 && cok_party_index(&menu_game.party, menu_game.vm.character) == 3);
+    menu_game.mouse.on = false;
+    /* Yes No's bar (no list): one click on a row changes nothing. */
+    list52_party(6);
+    static const char *const yn[] = {"Yes", "No"};
+    menu_game.mouse.on = true;
+    menu_game.vm.character = menu_game.party.members[0]->record;
+    click_x = 200;
+    click_y = 58;
+    script.keys = "\x01\x1b";
+    script.at = 0;
+    CHECK(queen_bar_menu(&menu_game, "", yn, 2, true) == 0x1b);
+    CHECK(cok_party_index(&menu_game.party, menu_game.vm.character) == 0);
+    script.keys = "";
+    menu_game.mouse.on = false;
+}
+
+/* The menus with the list and those without it (1bdb:1a1b's and 1aef's callers against 1e29's), each run as the game
+ * runs it: member 0 selected, one click on member 3's row at its bar, then the keys that leave it. picked: the member
+ * selected after; menu, lines: a "menu" line and how often it is logged (the bar waits on after a click: once; the
+ * treasure's comes again: twice). */
+enum { LIST52_CAMP, LIST52_TREASURE, LIST52_SHOP, LIST52_VAULT, LIST52_TEMPLE, LIST52_ROAD };
+
+static unsigned list52_lines(const char *line)
+{
+    unsigned n = 0;
+    size_t length = strlen(line);
+    for (const char *at = script.all; *at != '\0'; at += strcspn(at, ";") + 1)
+        if (strncmp(at, line, length) == 0 && at[length] == ';') ++n;
+    return n;
+}
+
+/* The party of six for a menu, in 3D: member 0 with an item, a gem and no other coin, the others with nothing. */
+static void list52_ready(void)
+{
+    list52_party(6);
+    for (size_t i = 0; i < 6; ++i) {
+        cok_character *m = menu_game.party.members[i];
+        while (m->item_count > 0) cok_character_remove_item(m, 0);
+        for (int k = 4; k < 7; ++k) cok_field_set16_at(R->character, m->record, COK_FIELD_COINS, k, 0);
+    }
+    uint8_t item[COK_ITEM_SIZE] = {0};
+    item[0x28] = 0x40;
+    item[0x2c] = item[0x2e] = item[0x35] = 1;
+    cok_character *first = menu_game.party.members[0];
+    CHECK(cok_character_insert_item(first, 0, item));
+    cok_field_set16_at(R->character, first->record, COK_FIELD_COINS, 5, 1);
+    cok_pool_free_items(&menu_game.pool);
+    memset(menu_game.pool.coins, 0, sizeof menu_game.pool.coins);
+    menu_game.vm.mode = 4;
+    cok_ecl_store(&menu_game.vm, 0x12, 0);
+    cok_ecl_store(&menu_game.vm, 0x14, 0);
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    cok_ecl_store(&menu_game.vm, 0x24, 0);
+    cok_ecl_store(&menu_game.vm, 0x31, 0);
+    script.all[0] = '\0';
+    script.menus = 0;
+    click_x = 200;
+    click_y = 58;
+    menu_game.mouse.on = true;
+}
+
+static void test_list_area_tables(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the menus with the party's list not checked");
+        return;
+    }
+    static const struct {
+        int where;
+        const char *keys;
+        size_t picked;
+        const char *menu;
+        unsigned lines;
+    } rows[] = {
+        {LIST52_CAMP, "\x01\x1b", 3, "View Magic Rest Alt Fix Load Save Exit", 1},
+        {LIST52_CAMP, "m\x01\x1b\x1b", 3, "Cast Memorize Scribe Display Rest Exit", 1},
+        {LIST52_CAMP, "a\x01\x1b\x1b", 3, "~Order ~Drop ~Speed ~Icon ~Level ~Exit", 1},
+        {LIST52_CAMP, "ao\x01\x1b\x1b\x1b", 3, "~Select ~Exit", 1},
+        {LIST52_TREASURE, "\r\x01\x1bn", 3, "~View ~Take ~Pool ~Share ~Exit", 2},
+        {LIST52_TREASURE, "\rt\x01\x1b\x1bn", 3, "~Money ~Items ~Exit", 1},
+        {LIST52_SHOP, "\x01\x1b", 3, "~Buy ~View ~Pool ~Appraise ~Exit", 1},
+        {LIST52_VAULT, "\x01\x1b", 3, "~View ~Pool ~Money ~Items ~Exit", 1},
+        {LIST52_TEMPLE, "\x01\x1b", 3, "~Heal ~View ~Repair ~Exit", 1},
+        /* No list: 1e29's bars, and the overland's Encamp. */
+        {LIST52_CAMP, "as\x01\x1b\x1b\x1b", 0, "~Order ~Drop ~Speed ~Icon ~Level ~Exit", 2},
+        {LIST52_CAMP, "al\x01\x1b\x1b\x1b", 0, "~Order ~Drop ~Speed ~Icon ~Level ~Exit", 2},
+        {LIST52_CAMP, "r\x01\x1b\x1b", 0, "View Magic Rest Alt Fix Load Save Exit", 2},
+        {LIST52_SHOP, "a\x01\x1b\x1b", 0, "~Gems ~Exit", 1},
+        {LIST52_ROAD, "\x01", 0, "Encamp", 1},
+    };
+    char folder[300];
+    CHECK(test_temp_dir(folder, sizeof folder, "cok_dqk_list") != NULL);
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
+        list52_ready();
+        snprintf(menu_game.save_dir, sizeof menu_game.save_dir, "%s", folder);
+        static const uint8_t camp[] = {0x38, 0, 9, 0x00, 0x00}; /* PROGRAM 9, EXIT; at +4 the camp vector's EXIT */
+        static const uint8_t combat[] = {0x24, 0x00};           /* COMBAT with no monsters, EXIT */
+        menu_game.vm.vectors[2] = COK_ECL_BASE + 4;
+        uint8_t item[COK_ITEM_SIZE] = {0};
+        item[0x28] = 0x40;
+        item[0x2c] = item[0x2e] = item[0x35] = 1;
+        switch (rows[i].where) {
+        case LIST52_CAMP: CHECK(script_run(camp, sizeof camp, rows[i].keys) == COK_ECL_OK); break;
+        case LIST52_TREASURE:
+            menu_game.pool.coins[4] = 10;
+            CHECK(cok_adventure_pool_insert(&menu_game, 0, item));
+            CHECK(script_run(combat, sizeof combat, rows[i].keys) == COK_ECL_OK);
+            break;
+        case LIST52_SHOP:
+            script.keys = rows[i].keys;
+            script.at = 0;
+            CHECK(queen_shop_for_test(&menu_game));
+            break;
+        case LIST52_VAULT:
+            menu_game.vault_letter = 'Z';
+            cok_ecl_store(&menu_game.vm, 0x31, 1);
+            CHECK(script_run(combat, sizeof combat, rows[i].keys) == COK_ECL_OK);
+            break;
+        case LIST52_TEMPLE:
+            cok_ecl_store(&menu_game.vm, 0x14, 1);
+            CHECK(script_run(combat, sizeof combat, rows[i].keys) == COK_ECL_OK);
+            break;
+        default:
+            menu_game.vm.mode = 3;
+            cok_ecl_store(&menu_game.vm, 0x24, 1);
+            CHECK(menu52_run(rows[i].keys) >= 0x81); /* the overland's own area: a step */
+            break;
+        }
+        size_t picked = cok_party_index(&menu_game.party, menu_game.vm.character);
+        if (picked != rows[i].picked || list52_lines(rows[i].menu) != rows[i].lines) {
+            fprintf(stderr, "list menu %zu: member %zu, lines %s\n", i, picked, script.all);
+            exit(1);
+        }
+    }
+    /* The vault's bar stays as it was for member 0 when a click picks member 3, who has neither coins nor items: Money
+     * and Items are 3's then (86b8:2c32, 0f41 read DS:ad67) and give nothing up; the bar comes again without them. */
+    static const char *const vault_keys[] = {"\x01m\x1b", "\x01i\x1b"};
+    for (size_t i = 0; i < 2; ++i) {
+        list52_ready();
+        snprintf(menu_game.save_dir, sizeof menu_game.save_dir, "%s", folder);
+        menu_game.vault_letter = 'Z';
+        cok_ecl_store(&menu_game.vm, 0x31, 1);
+        static const uint8_t combat[] = {0x24, 0x00};
+        CHECK(script_run(combat, sizeof combat, vault_keys[i]) == COK_ECL_OK);
+        cok_character *first = menu_game.party.members[0];
+        CHECK(first->item_count == 1 && cok_field_u16_at(R->character, first->record, COK_FIELD_COINS, 5) == 1);
+        CHECK(list52_lines("~View ~Pool ~Money ~Items ~Exit") == 1 && list52_lines("~View ~Pool ~Exit") == 1);
+        CHECK(list52_lines("Select Exit") == 0);
+    }
+    menu_game.mouse.on = false;
+    char path[400];
+    snprintf(path, sizeof path, "%s/VAULTT.DAT", folder);
+    remove(path);
+    CHECK(rmdir(folder) == 0);
+    menu_close();
+}
+
+/* A click draws the whole list, each row cleared first (1bdb:0b14: 5e22:023b, not the list keys' 5e22:0065): the digit
+ * a list key leaves of a longer number (100 to 99: "199") goes, with a click on the member selected already too. */
+static void test_list_area_redraw(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the list's drawing after a click not checked");
+        return;
+    }
+    size_t picked;
+    for (size_t row = 0; row < 2; ++row) {
+        list52_party(6);
+        menu_game.vm.mode = 4;
+        cok_character *first = menu_game.party.members[0];
+        cok_field_set8(R->character, first->record, COK_FIELD_HIT_POINTS, 99);
+        queen_camp_party_list(&menu_game);
+        CHECK(list52_bar(LIST52_PICK, 0, 200, (int16_t)(36 + 8 * row), "\x01\x1b", &picked) == 0x1b && picked == row);
+        static uint8_t want[320 * 200];
+        memcpy(want, menu_game.screen.pixels, sizeof want);
+        /* The list with 100, then the row alone with 99: its old 1 stands. Then the click. */
+        menu_game.vm.character = first->record;
+        cok_field_set8(R->character, first->record, COK_FIELD_HIT_POINTS, 100);
+        queen_camp_party_list(&menu_game);
+        cok_field_set8(R->character, first->record, COK_FIELD_HIT_POINTS, 99);
+        queen_party_row(&menu_game, first->record, true);
+        bool left = false;
+        for (size_t y = 32; y < 40; ++y)
+            for (size_t x = 136; x < 320; ++x)
+                left = left || menu_game.screen.pixels[320 * y + x] != want[320 * y + x];
+        CHECK(left || row == 1);
+        CHECK(list52_bar(LIST52_PICK, 0, 200, (int16_t)(36 + 8 * row), "\x01\x1b", &picked) == 0x1b && picked == row);
+        for (size_t y = 16; y < 88; ++y)
+            for (size_t x = 136; x < 320; ++x)
+                CHECK(menu_game.screen.pixels[320 * y + x] == want[320 * y + x]);
+    }
+    menu_close();
+}
+
+/* Alt's Order (1bdb:21ce): Select, then a click on row 4 from row 1: the order 0 2 3 4 1 5. From row 4 to row 1
+ * the moved member goes down, wrapping, as three Downs do (the expected order is cok_party_move's). Place ends the
+ * moving; a click then only selects. */
+static void test_list_area_order(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the list's order not checked");
+        return;
+    }
+    size_t picked;
+    list52_party(6);
+    cok_party start = menu_game.party;
+    CHECK(list52_bar(LIST52_MOVE, 1, 200, 32 + 8 * 4 + 3, "\x01\x1b", &picked) == 0x1b && picked == 4);
+    static const size_t want[] = {0, 2, 3, 4, 1, 5};
+    for (size_t i = 0; i < 6; ++i) CHECK(menu_game.party.members[i] == start.members[want[i]]);
+    /* From row 4 to row 1. */
+    list52_party(6);
+    start = menu_game.party;
+    cok_party expect = start;
+    size_t at = 4;
+    for (int k = 0; k < 3; ++k, at = (at + 1) % 6) cok_party_move(&expect, at, true);
+    CHECK(list52_bar(LIST52_MOVE, 4, 200, 32 + 8 * 1 + 3, "\x01\x1b", &picked) == 0x1b && picked == 1);
+    for (size_t i = 0; i < 6; ++i) CHECK(menu_game.party.members[i] == expect.members[i]);
+    /* From row 2 to row 0: four Downs, the last wrapping (2 0 1 3 4 5). The others keep their order whichever way
+     * a move goes, so the order is that of the row alone. */
+    list52_party(6);
+    start = menu_game.party;
+    expect = start;
+    at = 2;
+    for (int k = 0; k < 4; ++k, at = (at + 1) % 6) cok_party_move(&expect, at, true);
+    CHECK(list52_bar(LIST52_MOVE, 2, 200, 32 + 8 * 0 + 3, "\x01\x1b", &picked) == 0x1b && picked == 0);
+    for (size_t i = 0; i < 6; ++i) CHECK(menu_game.party.members[i] == expect.members[i]);
+    /* Place (the bar's Exit is not clicked here): a pick then only selects, the order kept. */
+    cok_party after = menu_game.party;
+    CHECK(list52_bar(LIST52_PICK, 1, 200, 32 + 8 * 0 + 3, "\x01\x1b", &picked) == 0x1b && picked == 0);
+    for (size_t i = 0; i < 6; ++i) CHECK(menu_game.party.members[i] == after.members[i]);
+    menu_game.mouse.on = false;
+}
+
+/* The camp from main (camp_menu, 7368:03e4): the list's rectangle at left 8, every member, after the first
+ * button. A click on another member selects it (CAMP_SELECTED, as Up and Down do); on the one selected it is
+ * View Character (CAMP_VIEW, 5). With none in the party there is no area. */
+static void test_list_area_camp(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the camp's list not checked");
+        return;
+    }
+    enum { CAMP_SELECTED = 0x10, CAMP_VIEW = 5 };
+    list52_party(6);
+    menu_game.mouse.on = true;
+    /* Left 7: no area (a click there waits on, the keys run out). */
+    menu_game.vm.character = menu_game.party.members[0]->record;
+    click_x = 7;
+    click_y = 40;
+    script.keys = "\x01";
+    script.at = 0;
+    CHECK(cok_dark_queen_camp_for_test(&menu_game) == -1);
+    CHECK(cok_party_index(&menu_game.party, menu_game.vm.character) == 0);
+    /* Left 8, row 1: selected. */
+    click_x = 8;
+    click_y = 40;
+    script.keys = "\x01";
+    script.at = 0;
+    CHECK(cok_dark_queen_camp_for_test(&menu_game) == CAMP_SELECTED);
+    CHECK(cok_party_index(&menu_game.party, menu_game.vm.character) == 1);
+    /* Row 1 again, the one selected: View Character. */
+    script.keys = "\x01";
+    script.at = 0;
+    CHECK(cok_dark_queen_camp_for_test(&menu_game) == CAMP_VIEW);
+    /* Nine rows at most (1bdb:0c38): of ten members the ninth's takes a click, the tenth's does not. */
+    list52_party(10);
+    menu_game.mouse.on = true;
+    for (int row = 8; row < 10; ++row) {
+        menu_game.vm.character = menu_game.party.members[0]->record;
+        click_x = 8;
+        click_y = (int16_t)(36 + 8 * row);
+        script.keys = "\x01";
+        script.at = 0;
+        CHECK(cok_dark_queen_camp_for_test(&menu_game) == (row == 8 ? CAMP_SELECTED : -1));
+        CHECK(cok_party_index(&menu_game.party, menu_game.vm.character) == (row == 8 ? 8u : 0u));
+    }
+    list52_party(6);
+    menu_game.mouse.on = true;
+    click_x = 8;
+    click_y = 40;
+    /* No member selected but the party's: the list is still an area (the click selects). */
+    menu_game.vm.character = NULL;
+    script.keys = "\x01";
+    script.at = 0;
+    CHECK(cok_dark_queen_camp_for_test(&menu_game) == CAMP_SELECTED);
+    /* The party empty: no area. */
+    list52_party(0);
+    menu_game.vm.character = NULL;
+    click_x = 8;
+    click_y = 40;
+    script.keys = "\x01";
+    script.at = 0;
+    CHECK(cok_dark_queen_camp_for_test(&menu_game) == -1);
+    menu_game.mouse.on = false;
+    script.keys = "";
+}
+
+/* WHO (6c70:2fe0; queen_pick_member with Select alone): Escape takes the member shown, Select (its S) and the
+ * clicks and the list keys pick, the "who" line gives the name, moving is kept, and the run's keys out stop it.
+ * The ECL run is the opcode's, its operand the prompt given (packed, dqk 6c70:1f13) or an empty one. Down is "~P" and Up "~H" (the extended key's 0 and
+ * its scan code). */
+static cok_ecl_status who52_prompt(size_t first, const char *keys, const uint8_t *prompt, uint8_t length);
+
+static cok_ecl_status who52_run(size_t first, const char *keys)
+{
+    return who52_prompt(first, keys, NULL, 0);
+}
+
+static cok_ecl_status who52_prompt(size_t first, const char *keys, const uint8_t *prompt, uint8_t length)
+{
+    uint8_t code[32] = {COK_ECL_WHO, COK_ECL_STRING, length};
+    if (length > 0) memcpy(code + 3, prompt, length);
+    menu_game.vm.character = menu_game.party.members[first]->record;
+    script.whos[0] = '\0';
+    script.keys = keys;
+    script.at = 0;
+    menu_game.vm.abort = menu_game.vm.halt = false;
+    cok_ecl *vm = &menu_game.vm;
+    memset(vm->code, 0, sizeof vm->code);
+    memcpy(vm->code, code, sizeof code);
+    cok_ecl_status status = cok_ecl_run(vm, COK_ECL_BASE);
+    script.keys = "";
+    return status;
+}
+
+static void test_list_area_who(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; WHO's Escape and the mouse not checked");
+        return;
+    }
+    list52_party(6);
+    menu_game.mouse.on = true;
+    char name[16];
+    /* Escape takes the member shown (2), its name logged, moving kept. */
+    menu_game.moving = true;
+    CHECK(who52_run(2, "\x1b") == COK_ECL_OK);
+    cok_field_name(R->character, menu_game.party.members[2]->record, name);
+    CHECK(menu_game.vm.character == menu_game.party.members[2]->record && menu_game.moving);
+    char said[24];
+    snprintf(said, sizeof said, "%s;", name);
+    CHECK(strcmp(script.whos, said) == 0);
+    /* Down (member 3) and Select: 's'. */
+    CHECK(who52_run(2, "~Ps") == COK_ECL_OK && menu_game.vm.character == menu_game.party.members[3]->record);
+    /* Up from 2 to 1, then Select. */
+    CHECK(who52_run(2, "~Hs") == COK_ECL_OK && menu_game.vm.character == menu_game.party.members[1]->record);
+    /* A click on row 4 (y 35 + 8 * 4), then Select. */
+    click_x = 200;
+    click_y = 32 + 8 * 4 + 3;
+    CHECK(who52_run(2, "\x01s") == COK_ECL_OK && menu_game.vm.character == menu_game.party.members[4]->record);
+    /* The rows' left edge (1bdb:1997): 136, and 8 in mode 0 (a pixel left of it: Select keeps member 2). */
+    uint8_t mode = menu_game.vm.mode;
+    for (int from_main = 0; from_main < 2; ++from_main)
+        for (int in = 0; in < 2; ++in) {
+            menu_game.vm.mode = from_main ? 0 : 4;
+            click_x = (int16_t)((from_main ? 7 : 135) + in);
+            CHECK(who52_run(2, "\x01s") == COK_ECL_OK);
+            CHECK(menu_game.vm.character == menu_game.party.members[in ? 4 : 2]->record);
+        }
+    menu_game.vm.mode = mode;
+    /* A prompt ("HI") is on the bar before Select, which starts at column 1 + the prompt with its blank: a click at
+     * x 72 is on Select after "HI " (32-80) and past it after the empty one's blank (16-64), at x 20 the other way
+     * round; what is not Select picks nothing and the keys run out. */
+    static const uint8_t hi[] = {0x20, 0x90, 0x00};
+    click_y = 190;
+    for (int given = 0; given < 2; ++given)
+        for (int right = 0; right < 2; ++right) {
+            click_x = right ? 72 : 20;
+            script.prints[0] = '\0';
+            CHECK(who52_prompt(2, "~P\x01", hi, given ? sizeof hi : 0) == COK_ECL_OK);
+            bool taken = given == right;
+            CHECK(menu_game.vm.abort == !taken && (script.whos[0] != '\0') == taken);
+            CHECK(menu_game.vm.character == menu_game.party.members[taken ? 3 : 2]->record);
+        }
+    /* The keys out: the run stops there, the member selected and moving as they were, no "who" line. */
+    menu_game.moving = true;
+    who52_run(2, "");
+    CHECK(menu_game.vm.abort && menu_game.moving && script.whos[0] == '\0');
+    CHECK(menu_game.vm.character == menu_game.party.members[2]->record);
+    menu_game.moving = false;
+    menu_game.mouse.on = false;
+    script.keys = "";
+    script.at = 0;
+}
+
 int main(void)
 {
     test_wilderness();
     test_layout_distance();
     test_relayout_side();
+    test_fallen_bodies();
+    test_fallen_again();
+    test_fallen_nine();
     test_tables();
     test_combat_tables();
     test_magic_ids();
@@ -10427,6 +12808,8 @@ int main(void)
     test_round_start_queen();
     test_turn_dispatch();
     test_round_end();
+    test_demo_key();
+    test_demo_battle();
     test_auto_seed_line();
     test_timer_walk();
     test_tails_timers_camp();
@@ -10439,12 +12822,15 @@ int main(void)
     test_command_move();
     test_command_aim();
     test_command_aim_manual();
+    test_command_aim_manual_mouse();
+    test_manual_controls_full();
     test_command_menu_quick_speed();
     test_command_menu_auto();
     test_arena_say();
     test_member_say();
     test_bandage();
     test_alt_x();
+    test_roster_icon();
     test_yell();
     test_racial_effects();
     test_view_combat();
@@ -10596,6 +12982,35 @@ int main(void)
     test_fix_healed_no_sight();
     test_fix_second_green_fire();
     test_fix_encamp_key();
+    test_overland_keys();
+    test_overland_areas();
+    test_overland_modes();
+    test_overland_unset();
+    test_overland_redraw();
+    test_overland_picture();
+    test_overland_program9();
+    test_script_damage_all();
+    test_script_damage_selected();
+    test_script_damage_random();
+    test_script_damage_blows();
+    test_script_hurt();
+    test_script_lost();
+    test_script_keys_out();
+    test_script_spell();
+    test_script_spell_inactive();
+    test_script_add_npc();
+    /* Part 52b. */
+    test_menu52_area();
+    test_list_area_edges();
+    test_list_area_menus();
+    test_list_area_tables();
+    test_list_area_redraw();
+    test_list_area_order();
+    test_list_area_camp();
+    test_list_area_who();
+    test_menu52_inv();
+    test_menu52_print();
+    test_menu52_lost();
     puts("dark queen tests passed");
     return 0;
 }
