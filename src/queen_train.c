@@ -181,9 +181,18 @@ bool queen_train(cok_adventure *game, cok_character *character, bool silent, boo
     }
     if (!queen_levels(game, character)) return false;
     if (!silent) {
+        /* 6be8:05fb-06a6: a mage's level up, or a ranger's above 8 and up, one new spell (part 48a): the list of the
+         * mages' spells to learn, its index set once, until a spell is picked. Escape and Exit ask again (0 with a
+         * list that has rows); a list with no rows (every spell known) asks nothing. */
         if (c[0xaa] > old_mage || (c[0xa9] > 8 && c[0xa9] > old_ranger)) {
-            cok_adventure_not_yet(game, "a new spell of the training's", "dqk 849a:2080");
-            return false;
+            int index = -1, spell;
+            bool nonempty = false;
+            do {
+                spell = queen_spell_list(game, character, QUEEN_LIST_TO_CHOOSE, QUEEN_MODE_LEARN, &index, &nonempty);
+                if (spell < 0) return false;
+            } while (spell == 0 && nonempty);
+            if (spell > 0)
+                c[0x157 + (spell - 1) / 8] |= ds(game, 0x68bc + (long)((spell - 1) % 8));
         }
     } else {
         silent_spells(c);

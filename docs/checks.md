@@ -298,7 +298,7 @@ minutes, in real time).
 
 The Dark Queen of Krynn (see [The Dark Queen](games.md#the-dark-queen)) is
 checked by `tools/dosbox/checks/dqk_views.py`, `dqk_boot.py`,
-`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
+`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_levels.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
 (`run_all.py --set dqk`; about a minute each), in RGB
 (the original in VGA, `RGBScreen`; the title's scenes taken as the
 original waits in each, by its loop's scene number, `dqk_lib.title_scene`,
@@ -569,6 +569,18 @@ and `identify` pays 20 steel (TIMASALIN's 15: "Not Enough Money"), clears the un
 refuses BALTHIR's 3 steel and pays from the pool. The steps stop at the offers and questions too, so their texts are compared.
 Numbers from 32768 up are signed words: BALTHIR's 40000 gems in Appraise (-25536), CINDER's 63000 steel and her encumbrance on the
 sheet and in Drop's list of coins (-2536).
+
+`dqk_levels.py` (flows `learn`, `grimoire`, `robes`, `drain`, `drained`, `moons` and `loadchar`; in `make dqk-checks`, rows
+`dqk_levels-<flow>`) is part 48a's check, from saved game A with some members' bytes changed. The first three are the training's
+new spell: `learn` (two mages, and a ranger who is asked nothing; Escape and Exit ask again), `grimoire` (nothing known: 34 rows
+and the scroll bar, two trainings; a mage who knows every spell is asked nothing) and `robes` (intelligence 11, order 3, a
+ranger of 15). Each step is typed in the original and in eclplay and compared: the screen whole, the variables, RandSeed, the
+mode, the records and the effect chains. The others run a test block with PROGRAM 3 in place of block 1: `drain` (the shipped
+script's shape, WHO, the words and PROGRAM 3 twice, on each of the six members), `drained` (one dead already, orders 0 and 7, one
+drained before), `moons` (order 0 keeps two spells more and order 7 one more, by the variables 0x1f9 and 0x200; ROARK dies and is
+drained again with no level left) and `loadchar` (LOAD CHARACTER 5, then PROGRAM 3: ROLAND, selected before it, is drained). They
+compare the screen whole, the variables, the records, the pool, the items and RandSeed. RandSeed is also compared with the values
+measured in the original when the part was scoped.
 
 `dqk_vault.py` (flows `coins`, `signed`, `items`, `full`, `take`, `save` and `load`; in `make dqk-checks`) runs
 the bank's vault (part 43a) from a saved game: the members' items and coins replaced (`bank_save`, as

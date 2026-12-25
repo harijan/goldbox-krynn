@@ -22,7 +22,7 @@ effects' next ones, the heap's). In a second run with the hall's variable
 0x40 (knights only): Roark's "we don't train that class here", and the
 file unchanged but the variable. A third run patches Walker's cleric level
 from 10 to 6 in the file (the same in both) so that a cleric, a caster
-that needs no new-spell picker (849a:2080, a mage's or ranger's), trains.
+that asks no new spell (the picker, 849a:2080, is a mage's or ranger's: dqk_levels.py), trains.
 About three minutes.
 
     python3 tools/dosbox/checks/dqk_train.py [--workdir DIR] [--verbose]
@@ -194,7 +194,7 @@ def main():
     play(work, "b", source, 0x40, {0: 1200001, 4: 1000001, 5: 700000}, steps2, verdict,
          opts.verbose)
     # A caster that trains without the new-spell picker (849a:2080, a mage's
-    # or ranger's): Walker's cleric (a kender cleric and thief, the level 10
+    # or ranger's; its flows are dqk_levels.py's): Walker's cleric (a kender cleric and thief, the level 10
     # made 6 here by the file: the same in both) takes levels, its spells a day
     # and known recomputed (8bcc:01e7).
     steps3 = steps[:4] + [("down 1", "v", None)] * 5 + [

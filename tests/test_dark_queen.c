@@ -1923,7 +1923,7 @@ typedef struct {
     char all[512];      /* every "menu" line, each ended with ';' */
     char messages[256]; /* the messages logged, each ended with ';' */
     char codes[64];     /* the codes logged ("code: 0x87" lines), each ended with ';' */
-    char rows[256];     /* the list's rows logged ("item", "heading"), each ended with ';' */
+    char rows[1024];    /* the list's rows logged ("item", "heading"), each ended with ';' (all nine levels: 40 rows) */
     char prints[128];   /* the texts said (the "print" lines), each ended with ';' */
     char sounds[64];    /* the sounds (the "sound" lines), each ended with ';' */
     bool pending;       /* a key waits while keys are left (the computer's keys' test only) */
@@ -9845,6 +9845,142 @@ static bool sheet_reads(int x, int y, const char *text)
     return sale_same(sheet_draw, 320);
 }
 
+/* The mages' spells to learn (part 48a, 849a:2080's kind 4 and mode 4, queen_spells.c's memo_rows): the list of a member
+ * with no class level, wisdom and intelligence 3 (nothing of those is tested): the order's list (2 for order 1, else 3),
+ * the levels with a spell a day in list 2 (level bits), the spells not known. */
+static void learn_member(uint8_t order, unsigned level_bits)
+{
+    memo_open();
+    uint8_t *r = menu_c->record;
+    static const uint8_t none[7] = {0};
+    spell_stats(3, 3, 0, none);
+    r[0x19d] = order;
+    memset(r + 0x166, 0, 0x24);
+    for (unsigned l = 1; l <= 9; ++l)
+        if ((level_bits >> (l - 1)) & 1) r[0x166 + 2 * 9 + l] = 1;
+    memset(r + 0x157, 0, 0x10);
+}
+
+/* The learn list with keys: its result, index and nonempty, the rows logged (script.rows) and the bar (script.menu). */
+static int learn_keys(const char *keys, int *index, bool *nonempty)
+{
+    script.keys = keys;
+    script.at = 0;
+    script.menus = 0;
+    script.rows[0] = '\0';
+    script.menu[0] = '\0';
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    return queen_spell_list(&menu_game, menu_c, QUEEN_LIST_TO_CHOOSE, QUEEN_MODE_LEARN, index, nonempty);
+}
+
+/* Whether the bar is "Choose Spell:" with first and Exit: the menu drawn again with these words leaves the bar's rows as they are. */
+static bool learn_bar_reads(const char *first)
+{
+    enum { BAR = 184 * 320, SIZE = 16 * 320 };
+    static uint8_t bar[SIZE];
+    memcpy(bar, menu_game.screen.pixels + BAR, SIZE);
+    const char *const words[] = {first, "Exit"}, *const items[] = {"\tKnock"};
+    size_t at = 0;
+    script.keys = "";
+    script.at = 0;
+    menu_game.vm.status = COK_ECL_OK;
+    menu_game.vm.abort = false;
+    CHECK(queen_list_menu_rows(&menu_game, "Choose Spell:", words, 2, items, NULL, 1, &at, 1, 5, 0x16, 0x26) == -1);
+    return memcmp(bar, menu_game.screen.pixels + BAR, SIZE) == 0;
+}
+
+static void test_memo_learn(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the mages' spells to learn not checked");
+        return;
+    }
+    int index = -1;
+    bool nonempty = false;
+    /* Order 1 (list 2), one spell a day at level 2 only: the heading and the three, in table order, and the bar. */
+    learn_member(1, 1u << 1);
+    CHECK(learn_keys("", &index, &nonempty) == -1 && nonempty);
+    CHECK(strcmp(script.rows, "2nd Level;\tDetect Invisibility;\tStinking Cloud;\tRay of Enfeeblement;") == 0);
+    {
+        char name[17];
+        cok_field_name(R->character, menu_c->record, name);
+        CHECK(sheet_reads((int)strlen(name) + 4, 1, "Spells to Choose"));
+    }
+    CHECK(learn_bar_reads("Learn") && !learn_bar_reads("Scribe"));
+    /* Orders 2, 3 and 0 (list 3) the same level: six. */
+    static const uint8_t others[] = {2, 3, 0};
+    for (size_t i = 0; i < sizeof others; ++i) {
+        index = -1;
+        learn_member(others[i], 1u << 1);
+        CHECK(learn_keys("", &index, &nonempty) == -1 && nonempty);
+        CHECK(strcmp(script.rows, "2nd Level;\tDetect Invisibility;\tInvisibility;\tKnock;\tMirror Image;"
+                                  "\tStinking Cloud;\tStrength;") == 0);
+    }
+    /* Level 5: order 1 and order 2 (Fire Touch, Iron Skin, Cone of Cold: the table's order). */
+    index = -1;
+    learn_member(1, 1u << 4);
+    CHECK(learn_keys("", &index, &nonempty) == -1);
+    CHECK(strcmp(script.rows, "5th Level;\tCloud Kill;\tCone of Cold;\tFeeblemind;\tHold Monsters;") == 0);
+    index = -1;
+    learn_member(2, 1u << 4);
+    CHECK(learn_keys("", &index, &nonempty) == -1);
+    CHECK(strcmp(script.rows, "5th Level;\tFire Touch;\tIron Skin;\tCone of Cold;") == 0);
+    /* Level 1 alone: eight; level 9 (order 1): 124, 126, 125. All nine levels: 40 spells, nine headings. */
+    learn_member(1, 1u << 0);
+    CHECK(learn_keys("", &index, &nonempty) == -1);
+    CHECK(strcmp(script.rows, "1st Level;\tCharm Person;\tDetect Magic;\tFriends;\tMagic Missile;\tProtection From Evil;"
+                              "\tRead Magic;\tShield;\tSleep;") == 0);
+    learn_member(1, 1u << 8);
+    CHECK(learn_keys("", &index, &nonempty) == -1);
+    CHECK(strcmp(script.rows, "9th Level;\tMeteor Swarm;\tMonster Summoning;\tPower Word Kill;") == 0);
+    learn_member(1, 0x1ff);
+    CHECK(learn_keys("", &index, &nonempty) == -1);
+    unsigned tabs = 0, headings = 0;
+    for (const char *at = script.rows; *at; ++at) {
+        if (*at == '\t') ++tabs;
+        if (strncmp(at, "Level;", 6) == 0) ++headings;
+    }
+    CHECK(tabs == 40 && headings == 9);
+    /* Known spells are left out; all known, nothing drawn (0, not nonempty); a memorised one not known is listed. */
+    learn_member(1, 1u << 1);
+    menu_c->record[0x157 + 3] |= 1 << 4; /* id 0x1d known */
+    CHECK(learn_keys("", &index, &nonempty) == -1);
+    CHECK(strstr(script.rows, "Detect Invisibility") == NULL && strstr(script.rows, "Stinking Cloud") != NULL);
+    learn_member(1, 1u << 1);
+    memset(menu_c->record + 0x157, 0xff, 0x10);
+    index = -1;
+    nonempty = true;
+    CHECK(learn_keys("", &index, &nonempty) == 0 && !nonempty && script.rows[0] == '\0');
+    learn_member(1, 1u << 1);
+    menu_c->record[0xce] = 0x1d;
+    CHECK(learn_keys("", &index, &nonempty) == -1 && strstr(script.rows, "Detect Invisibility") != NULL);
+    /* Spells a day in list 0 or 1 alone: an empty list. */
+    learn_member(1, 0);
+    menu_c->record[0x166 + 1] = 2;
+    menu_c->record[0x166 + 9 + 1] = 2;
+    CHECK(learn_keys("", &index, &nonempty) == 0 && !nonempty);
+    /* Escape and E give 0 and keep the row; Return gives the row's spell (row 1 is the first spell after the heading). */
+    learn_member(1, 1u << 1);
+    index = -1;
+    CHECK(learn_keys("\x1b", &index, &nonempty) == 0 && index == 1 && nonempty); /* the heading skipped: row 1 */
+    CHECK(learn_keys("E", &index, &nonempty) == 0 && index == 1);
+    CHECK(learn_keys("~P\x1b", &index, &nonempty) == 0 && index == 2);
+    CHECK(learn_keys("~PE", &index, &nonempty) == 0 && index == 3);
+    CHECK(learn_keys("\r", &index, &nonempty) == 0x21 && index == 3); /* Ray of Enfeeblement */
+    index = 1;
+    CHECK(learn_keys("\r", &index, &nonempty) == 0x1d);
+    CHECK(learn_keys("L", &index, &nonempty) == 0x1d);
+    /* Kind 7 and mode 6 still stop. */
+    menu_game.vm.status = COK_ECL_OK;
+    CHECK(queen_spell_list(&menu_game, menu_c, 7, QUEEN_MODE_LEARN, &index, &nonempty) == -1 &&
+          menu_game.vm.status == COK_ECL_UNPORTED && strstr(menu_game.error, "849a:2080") != NULL);
+    menu_game.vm.status = COK_ECL_OK;
+    CHECK(queen_spell_list(&menu_game, menu_c, QUEEN_LIST_TO_CHOOSE, 6, &index, &nonempty) == -1 &&
+          menu_game.vm.status == COK_ECL_UNPORTED);
+    menu_close();
+}
+
 static bool coins_signed;
 static void coins_look(void)
 {
@@ -10332,6 +10468,7 @@ int main(void)
     test_campcast_disease();
     test_campcast_every_id();
     test_memo_list();
+    test_memo_learn();
     /* part 50a: Use an item (the potions, the charges, the map, Nothing Happens, the combat-only item, the refusals, the scrolls) */
     test_use_potions();
     test_use_charges();

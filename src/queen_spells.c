@@ -110,7 +110,7 @@ enum { MEMO_LIST_MEMORIZED = 0, MEMO_LIST_KNOWN = 1, MEMO_LIST_MARKED = 5 };
 /* The modes (849a:2080's second argument): 0 View's Spells, 1 the battle's Cast, 2 Memorize's
  * choice, 5 the marks' list with none, 8 "spells OK?". */
 enum { MEMO_MODE_VIEW = 0, MEMO_MODE_CAST = 1, MEMO_MODE_CHOOSE = 2, MEMO_MODE_NONE = 5, MEMO_MODE_KEEP = 8 };
-enum { MEMO_KNOWN_BITS = 0x157, MEMO_KNOWN_LAST = 0x7e, MEMO_CLASS_SPECIAL = 3 };
+enum { MEMO_KNOWN_BITS = 0x157, MEMO_KNOWN_LAST = 0x7e, MEMO_CLASS_SPECIAL = 3, SPELLS_A_DAY = 0x166, MAGIC_ORDER = 0x19d };
 
 /* 849a:0b39: whether the spell is known (the bit of id - 1 in the known bits, DS:68bc). */
 static bool memo_known(const cok_character *character, unsigned id)
@@ -218,6 +218,21 @@ static bool memo_rows(cok_adventure *game, cok_character *character, int kind, u
     if (kind == QUEEN_LIST_SCROLLS || kind == QUEEN_LIST_TO_SCRIBE)
         return scroll_list(game, character, kind == QUEEN_LIST_TO_SCRIBE, rows, n);
     if (kind == QUEEN_LIST_SCROLL) return use_scroll_rows(game, character, item, rows, n);
+    if (kind == QUEEN_LIST_TO_CHOOSE) {
+        /* 849a:0cf9 (part 48a, the training's new spell): list 2 for order 1, else list 3; the levels with spells a
+         * day in list 2 (+0x166 + 2 * 9 + level), each level's ids from DS:16ce (a 0 ends a level), those not known.
+         * No test of the class, wisdom or intelligence. */
+        unsigned list = character->record[MAGIC_ORDER] == 1 ? 2 : 3;
+        for (unsigned l = 1; l <= 9; ++l) {
+            if (character->record[SPELLS_A_DAY + 2 * 9 + l] == 0) continue;
+            for (unsigned k = 0; k < 10; ++k) {
+                unsigned id = cok_data_held(rules->data, 0x16ce + (long)(list - 1) * 0x5a + (long)(l - 1) * 10 + k);
+                if (id == 0) break;
+                if (!memo_known(character, id)) add_spell(rules, rows, n, (uint8_t)id, 0);
+            }
+        }
+        return true;
+    }
     if (kind == MEMO_LIST_KNOWN) {
         for (unsigned id = 1; id <= MEMO_KNOWN_LAST; ++id) {
             if (!memo_known(character, id)) continue;
@@ -285,6 +300,7 @@ static const char *memo_heading(int kind)
     case QUEEN_LIST_SCROLL: return "on Scroll";
     case QUEEN_LIST_SCROLLS: return "on Scrolls";
     case QUEEN_LIST_TO_SCRIBE: return "to Scribe";
+    case QUEEN_LIST_TO_CHOOSE: return "to Choose";
     default: return "in Memory";
     }
 }
@@ -294,11 +310,11 @@ static int spell_list(cok_adventure *game, cok_character *character, int kind, i
 {
     *nonempty = false;
     bool kind_ok = kind == MEMO_LIST_MEMORIZED || kind == MEMO_LIST_KNOWN || kind == MEMO_LIST_MARKED ||
-                   kind == QUEEN_LIST_SCROLLS || kind == QUEEN_LIST_TO_SCRIBE ||
+                   kind == QUEEN_LIST_SCROLLS || kind == QUEEN_LIST_TO_SCRIBE || kind == QUEEN_LIST_TO_CHOOSE ||
                    (kind == QUEEN_LIST_SCROLL && item != NULL);
     bool mode_ok = mode == MEMO_MODE_VIEW || mode == MEMO_MODE_CAST || mode == MEMO_MODE_CHOOSE ||
                    mode == MEMO_MODE_NONE || mode == MEMO_MODE_KEEP || mode == QUEEN_MODE_SCRIBE ||
-                   mode == QUEEN_MODE_SCRIBE_KEEP;
+                   mode == QUEEN_MODE_SCRIBE_KEEP || mode == QUEEN_MODE_LEARN;
     if (!kind_ok || !mode_ok) {
         char what[64];
         snprintf(what, sizeof what, "a spell list (kind %d, mode %d)", kind, mode);
@@ -339,6 +355,7 @@ static int spell_list(cok_adventure *game, cok_character *character, int kind, i
     static const char *const memorize_bar[] = {"Memorize", "Exit"};
     static const char *const keep_bar[] = {"Keep", "Exit"};
     static const char *const scribe_bar[] = {"Scribe", "Exit"};
+    static const char *const learn_bar[] = {"Learn", "Exit"};
     static const char *const exit_bar[] = {"Exit"};
     const char *prompt = "";
     const char *const *bar = exit_bar;
@@ -352,6 +369,7 @@ static int spell_list(cok_adventure *game, cok_character *character, int kind, i
     case MEMO_MODE_KEEP: prompt = "spells OK? "; bar = keep_bar; bar_count = 2; break;
     case QUEEN_MODE_SCRIBE: prompt = "Choose Spell:"; bar = scribe_bar; bar_count = 2; break;
     case QUEEN_MODE_SCRIBE_KEEP: prompt = "scribe these spells? "; bar = keep_bar; bar_count = 2; break;
+    case QUEEN_MODE_LEARN: prompt = "Choose Spell:"; bar = learn_bar; bar_count = 2; break;
     default: break;
     }
     size_t at = *index < 0 ? 0 : (size_t)*index;

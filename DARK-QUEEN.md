@@ -573,6 +573,26 @@ of the original.
 
 The notes and the brief are in `.claude/scope/dqk-43/`.
 
+### Step 4's levels: parts 48 and 49
+
+The spell a mage chooses when training, and the level drain a script calls (PROGRAM 3), scoped in
+December 2026 from the disassembly and eleven DOSBox-X runs of the original. Most of both is there: the
+list's machinery (46a) and the drain with its words, pause and deaths (35b, 45a, 45c).
+
+| Sub-part, branch | Routines and stops | Size | Flow's fixture |
+| --- | --- | --- | --- |
+| 48a `dqk-48a-levels`: Learn a spell after training, and PROGRAM 3 (done) | the picker `849a:2080` kind 4, mode 4 (Train, `6be8:05fb`-`06a6`) and PROGRAM 3's drain (`78e4:15bc`, `78e4:18ac`) ported, with PROGRAM 3 itself (`5f07:0c58`) | 180 bytes of data (DS:1728, the mages' lists), about 100 lines of code in `src/` (the picker's kind and mode included) | a new `dqk_levels`: `learn` (two mages and a ranger), `grimoire` (nothing known, two trainings; all known), `robes` (intelligence 11, order 3); `drain` (the shipped script's shape on all six members), `drained`, `moons` (orders 0 and 7, one with no level left), `loadchar` (LOAD CHARACTER's selection undone first) |
+
+- **One spell a training, and it cannot be refused**: Escape and Exit ask again (measured). The list is
+  the order's spells (order 1, or any other) of the levels with spells a day, those not known.
+- **A ranger is never asked**, though the original tests for one: training has just made known every
+  mage spell of the levels a ranger can cast (measured at 9 and 15, computed for 8 to 40).
+- **PROGRAM 3 is in play once**: block 61's vampires (`a1df`, `a1e2`), twice in a row on the member
+  who looks into the coffer. One of a single level dies at the first and is drained again.
+- **Stays a stop**: the drain in a battle of one with no class level, and `849a:2080`'s kind 7.
+
+The notes and the brief are in `.claude/scope/dqk-48-49/`.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
@@ -592,6 +612,10 @@ The user chose on 2026-10-26:
    DOSBox-X box answers or patches it.
 
 ## Open findings
+
+From part 48a (dqk-48a-levels, 2026-12-25):
+
+- **The 3D view is black after a test block's EXIT** where the block runs LOAD FILES and no CALL 1 (measured with PRESS KEY, LOAD FILES 2 1, EXIT: 7178 pixels, (24, 24)-(111, 111)); the original draws the view. Older than 48a. The cause was not looked for, nor whether a script of the game gets there; for part 52.
 
 From part 41a (dqk-41a-sell, 2026-12-25):
 
@@ -840,12 +864,12 @@ From part 35 (the undead, 2026-12-05):
   0xed699511): 177e:156e's camp shape draws one random(1000) per character of "Rots..." while the text is slow (1a62:0311's
   1df9:052a) and one for the speed's wait (1a62:0960); the port said it through `cok_arena_say`, which outside a battle is COK's
   camp say (no draws). The rot says it with `cok_arena_say`, the camp's say outside a battle (part 45a's hooks). Its death outside a battle is `cok_combat_kill` as in a battle (part 45c): measured two draws, the say with no wait, and flow `deaths`; any Dark Queen death in camp (0xb9's "dies from disease" too) takes the same path.
-- **35b: PROGRAM 3 still cites the drain** (`dark_queen.c`'s
-  `program_cite`, `78e4:17dd`). The drain is ported for battles; outside
-  one its say takes the camp's shape (177e:156e), as the strength drain's
-  stop notes, and 148f:00d4's kill outside combat redraws the party list.
-- **35b: a drained mage of order 0 or past 6** reads var 0x1f9 + order past
-  the named moons (`78e4:15bc`, a cited stop). Party mages have orders 1-3.
+- **35b: PROGRAM 3 cites the drain** (`dark_queen.c`'s `program_cite`): settled in part 48a. PROGRAM 3
+  drains the selected member a level (`queen_level_drain`); the cite is gone. The drain outside a battle
+  says the camp's shape (177e:156e), and 148f:00d4's kill outside combat redraws the party list.
+- **35b: a drained mage of order 0 or past 6**: settled in part 48a. The moon is var 0x1f9 + order with no
+  clamp (`queen_effect.c`'s `drain_forget`, measured in the `moons` flow: order 0 keeps five, order 7 keeps four).
+  Party mages have orders 1-3.
 - 35c: **The real MUMMY flow** (MONCHA 38: 0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9
   0xaa 0xab) waits for parts 35a (0x62, event 6) and 35d (0xab, the battle's
   setup). `undead_c` puts 0xa8 and 0xa9 on party members with `dqk_modify`

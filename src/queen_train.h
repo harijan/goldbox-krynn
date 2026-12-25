@@ -18,8 +18,10 @@
  * "Congratulations...", and holds the experience below the next
  * level's after; silent, it asks nothing and a mage's new spells are
  * those the original gives the creation (by its order and level). *nothing is
- * set where nothing could train (DS:b183) and the may-train state is 0. A
- * mage's or ranger's new spell of the training stops cited (849a:2080). */
+ * set where nothing could train (DS:b183) and the may-train state is 0. Not
+ * silent, a mage's new spell (a level up, or a ranger's above 8) is picked
+ * from the mages' spells to learn (849a:2080's kind 4, mode 4, one a training);
+ * false where the keys ran out or the run stopped. */
 bool queen_train(cok_adventure *game, cok_character *character, bool silent, bool *nothing);
 
 /* 66e5:1a90's loop: variable 0x30 0xff, DS:bd92 0, silent, Train again

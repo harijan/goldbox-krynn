@@ -11180,13 +11180,29 @@ static void test_undead_b_drain_forget(void)
     CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 0) == 4);
     for (unsigned i = 0; i < a_day; ++i) CHECK(t->record[memo + i] == 0x01);
     CHECK(t->record[memo + a_day] == 0);
-    /* An order past the moons' days (7): stopped, cited. */
-    b_drain_duel(&a, &t, 0x65, 0);
-    b_set_level(t, 5, 4);
-    cok_field_set8(L, t->record, COK_FIELD_MAGIC_ORDER, 7);
-    b_reset();
-    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "78e4:15bc") != NULL);
+    /* An order past the moons (part 48a): the moon is var 0x1f9 + order whatever the order (order 7 at 0x200, 0 at 0x1f9,
+     * 255 at 0x2f8, the last with 1 only). The extra of 0, 1 and 2 keeps that many more than the day's of list 2. */
+    static const struct { uint8_t order; uint16_t var, value; } past[] = {
+        {7, 0x200, 0}, {7, 0x200, 1}, {7, 0x200, 2}, {0, 0x1f9, 0}, {0, 0x1f9, 1}, {0, 0x1f9, 2}, {255, 0x2f8, 1}};
+    for (size_t i = 0; i < sizeof past / sizeof *past; ++i) {
+        b_drain_duel(&a, &t, 0x65, 0);
+        b_set_level(t, 5, 4);
+        cok_field_set8(L, t->record, COK_FIELD_MAGIC_ORDER, past[i].order);
+        cok_ecl_store(&game.vm, past[i].var, past[i].value);
+        cok_character past_model = *t;
+        b_set_level(&past_model, 5, 3);
+        char past_error[300];
+        CHECK(cok_queen_levels(&past_model, R, &game.item_types, past_error, sizeof past_error));
+        uint8_t past_day = cok_field_u8_at2(L, past_model.record, COK_FIELD_SPELLS_A_DAY, 2, 1);
+        CHECK(past_day > 0 && past_day < 0x40);
+        for (unsigned j = 0; j < past_day + 2u; ++j) t->record[memo + j] = 0x0f;
+        t->record[memo + past_day + 2] = 0x8f;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 5) == 3);
+        unsigned kept = past_day + past[i].value;
+        for (unsigned j = 0; j < past_day + 2u; ++j) CHECK(t->record[memo + j] == (j < kept ? 0x0f : 0));
+        CHECK(t->record[memo + past_day + 2] == 0);
+    }
     battle_clear();
 }
 
