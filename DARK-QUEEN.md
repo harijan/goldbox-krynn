@@ -642,6 +642,12 @@ The user chose on 2026-10-26:
 
 ## Open findings
 
+From part 53a (dqk-53a-stops, 2026-12-25), the stops random play reached:
+
+- **Cause Blindness's and Bestow Curse's effect level is a byte of the address DOS loads the game at** (`177e:1900`'s unset `[bp-2]`: the overlay manager's segment; `dqk_fight`'s `reversed` checks it against the box's). The port marks those nodes (`QUEEN_STALE_LEVEL`) and stops where Dispel Magic reads one (`7fd8:114e`). No random run reached that stop. To have no stop, take 31 in `stale_apply_level` (`queen_cast.c`): DOSBox-X's own value, and that of 97 of the 256 bytes.
+- **Magic resistance for these spells rolls at 44** (`queen_resist_level`, part 52d's value for spell 0), but the original's byte differs by the spell (the party given a resistance of 1 and the calls logged): 0 for 0x26, 0x28 and 0x2c cast by a THENOL PRIEST at event 9, 0x20 for the damage of 0x42 and 0x4c, 245 for 0x44's own event 9, 10 for 0x4c's, and no fixed value for 0x02 (0x24, 0x2c, 0xb0, 0xdc). It matters only where a holder of magic resistance is the target of a monster's reversed spell; no member of the saved party has any.
+- **An ENCHANTED BOZAK left in its pending list past the battle** (`148f:2c4f`) is a freed record in the next one: a cited stop (block 36, seed 268 of random play; one run in some 12000). Before part 53a the port read freed memory there.
+
 From part 48a (dqk-48a-levels, 2026-12-25):
 
 - **The 3D view was black after a test block's EXIT** where the block runs LOAD FILES and no CALL 1 (measured with PRESS KEY, LOAD FILES 2 1, EXIT: 7178 pixels, (24, 24)-(111, 111)). Closed in part 52b: the original draws the view of a loaded game after its entry (`5f07:11bb`), and every test block runs from one. At least 28 shipped blocks need it too (a game saved in 3D there and loaded): `dqk_area`'s `area` and `loaded` compare it.
@@ -741,11 +747,8 @@ From part 37e (the FIRESHADOW's skin, green touch and green fire, 2026-12-06):
   every menu): one burn a round for a member whose 0xc4 is its only node, two
   for one with a node after it; eclplay agrees on RandSeed, records, blocks,
   turn list and chains at the menus after 5, 6 and 12 E (round 1 and 2), and
-  the old walk does not (every 0xc4 member at 0 after round 1). A handler that
-  removes the next node is still followed from the kept node's link (the
-  original reads the freed node, whose bytes `1df9:03c1` leaves, and goes on to
-  its next: the same place unless that freed node's own handler would run
-  again).
+  the old walk does not (every 0xc4 member at 0 after round 1). Since part 53a
+  the walk goes on from the next node itself, a freed one by its bytes.
 - **The FIRESHADOW's melee** (0xc9 the touch, 0xc4 on the victim): flow
   `greenfire`'s melee case, after the 37d+37e merge, measures it: FIRESHADOW x2,
   E at every menu, the first member struck at 12 E (record 5 gets 0xc4, one
