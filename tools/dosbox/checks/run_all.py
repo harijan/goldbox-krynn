@@ -290,7 +290,9 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 50b (dqk-50b-powers): its flows (measured alone: 0.8, 0.5 and 0.6 minutes)
         "dqk_magic-powers": 1, "dqk_fight-useitem": 1, "dqk_fight-eyes": 1,
         # part 50c (dqk-50c-aging): its five cases (measured alone: 1.0 minute)
-        "dqk_fight-aging": 1}
+        "dqk_fight-aging": 1,
+        # part 51e (dqk-51e-pointer): measured in its run, 0.3 to 0.4 minutes each
+        "dqk_pointer-walk": 1, "dqk_pointer-strips": 1, "dqk_pointer-own": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
