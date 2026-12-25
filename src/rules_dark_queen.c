@@ -781,9 +781,8 @@ const cok_rules cok_rules_dark_queen = {
             .round_clouds_unported = "dqk 148f:2817 (the round's clouds, part 39)",
             .square_unported = "dqk 148f:12ab (a cloud or a pool's terrain at the square, part 39)",
             /* The battle's end (5045:0001): the clouds (round_clouds_unported), each record's
-             * effects 0xb0 and 0xd0 (148f:017d, part 27b), the icons (204c:004d). The aging
-             * report (5045:012f) is the drawing's aging_report, before it (rounds()). */
-            .battle_end_unported = "dqk 148f:017d (an effect's end, part 27b)",
+             * effects 0xb0 and 0xd0 (148f:017d, no node: the first of each), the icons (204c:004d).
+             * The aging report (5045:012f) is the drawing's aging_report, before it (rounds()). */
             .battle_end_effects = {0xb0, 0xd0},
             .combat_block = &dark_queen_combat_block,
         },
@@ -863,13 +862,13 @@ const cok_rules cok_rules_dark_queen = {
              * and the turning 52db:1117, both in queen_ai.c) is not set here (turn_limit stays 0);
              * its paladin levels above 2 turn undead (5bb8:0268, read by queen_computer). Morale
              * (5bb8:1117): a signed 100 less var 0x1b, the roll not capped at 0x66, and no effects
-             * removed on a flight (none for Dark Queen). The surrender is 148f:1a69 (part 16). */
+             * removed on a flight (none for Dark Queen). The surrender is 148f:1a69 (cok_combat_leave,
+             * status 4). */
             .computer_routine = COK_COMPUTER_DARK_QUEEN,
             .paladin_turns = 2,
             .morale_signed = true,
             .morale_uncapped = true,
             .flee_removes = false,
-            .surrender_unported = "dqk 148f:1a69 (a computer's surrender: part 16)",
             /* 52db:3d9e: tries the number listed, after one draw unused. */
             .pick_tries_listed = true,
             /* 148f:1771: the party's var 0x2f and the monsters' 0x01, the difficulty's adjustment

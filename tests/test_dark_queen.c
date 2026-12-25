@@ -607,13 +607,33 @@ static void test_round_end(void)
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
 
-    /* The battle's end: effect 0xb0 stops it (148f:017d), before the charm test. */
+    /* The battle's end (148f:017d, no node): the record loses the first effect 0xb0 before the
+     * charm test. */
     es.keys = "";
     es.length = 0;
     es.at = 0;
     CHECK(cok_character_add_effect(c, 0xb0, 0, 0x10, false) != NULL);
-    CHECK(!cok_combat_end(&game) && game.vm.status == COK_ECL_UNPORTED);
-    CHECK(strstr(game.error, "148f:017d") != NULL);
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c, 0xb0) == NULL);
+    /* 0xd0 likewise; both together are both gone, 0xb1 (neither) is kept. */
+    CHECK(cok_character_add_effect(c, 0xd0, 0, 0x10, false) != NULL);
+    CHECK(cok_character_add_effect(c, 0xb1, 0, 0x10, false) != NULL);
+    CHECK(cok_character_add_effect(c, 0xb0, 0, 0x10, false) != NULL);
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c, 0xb0) == NULL && cok_character_find_effect(c, 0xd0) == NULL);
+    CHECK(cok_character_find_effect(c, 0xb1) != NULL);
+    CHECK(cok_effects_remove(&game.effects, c, NULL, 0xb1));
+    /* A second record holding 0xb0 loses it too. */
+    cok_character *d = dqk_member(&game, "BALTHIRN");
+    CHECK(cok_party_add(&game.party, R, d));
+    CHECK(cok_character_add_effect(d, 0xb0, 0, 0x10, false) != NULL);
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(d, 0xb0) == NULL);
+    /* The keys ran out (vm.abort): the battle's end returns at once and removes nothing. */
+    CHECK(cok_character_add_effect(c, 0xb0, 0, 0x10, false) != NULL);
+    game.vm.abort = true;
+    CHECK(cok_combat_end(&game) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(c, 0xb0) != NULL);
     game.vm.status = COK_ECL_OK;
     game.vm.abort = false;
     CHECK(cok_effects_remove(&game.effects, c, NULL, 0xb0));

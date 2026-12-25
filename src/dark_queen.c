@@ -7070,20 +7070,41 @@ static bool treasure_end(cok_adventure *game)
     return true;           /* 1517: back to COMBAT's ending (monster.c) */
 }
 
+/* 75cc:1297: each weapon lost in combat (DS:b415, in list order) goes back to its owner, who is
+ * selected for it (DS:ad67; the last owner stays selected until 0427 or 11b0 changes it): a copy
+ * goes last in the owner's items through queen_take_item (771f:0295). A weapon that would
+ * overload its owner is lost, with "OverLoaded" on the bar, and the run goes on. An owner no
+ * longer in the party is undefined. The list is emptied when all are given back. False where the
+ * run stopped. */
+static bool spoils_weapons_back(cok_adventure *game)
+{
+    for (size_t i = 0; i < game->lost_weapon_count; ++i) {
+        const cok_lost_weapon *lost = &game->lost_weapons[i];
+        if (cok_party_index(&game->party, lost->owner) >= game->party.count) {
+            cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 75cc:1297 gives a weapon to a record "
+                                                        "that is gone");
+            return false;
+        }
+        game->vm.character = lost->owner;
+        bool failed = false;
+        if (!queen_take_item(game, lost->item, &failed)) return false;
+    }
+    free(game->lost_weapons);
+    game->lost_weapons = NULL;
+    game->lost_weapon_count = 0;
+    return true;
+}
+
 /* 75cc:135c's treasure branch with no monsters (5f07:081b's last): the weapons lost in combat
- * come back (1297; none here, a list that is not empty stops), var 0x2e is cleared (136a), the
- * flags = <> < > are cleared (2093:0015 with DS:b2f5 and 4: 136f), DS:c7df is cleared (1380),
+ * come back first (spoils_weapons_back, 1297; the demonstration's too), var 0x2e is cleared
+ * (136a), the flags = <> < > are cleared (2093:0015 with DS:b2f5 and 4: 136f), DS:c7df is cleared (1380),
  * then 0593 unless the demonstration runs (1385; then 1390 on, part 19d, cited). After 0593 the
  * mode is 6 (1390), 11b0 removes the enemies, and treasure_end (13ae-1517) finishes the branch,
  * then COMBAT's ending (monster.c) runs. */
 void cok_dark_queen_no_monsters_treasure(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
-    if (game->lost_weapon_count != 0) {
-        cok_adventure_not_yet(game, "the treasure", "dqk 75cc:1297 (a weapon lost in combat "
-                                                    "goes back)");
-        return;
-    }
+    if (!spoils_weapons_back(game)) return;
     cok_ecl_set_var(vm, COK_VAR_SURPRISE, 0); /* 136a */
     for (int k = 0; k < 4; ++k) vm->flags[k] = false; /* 136f */
     own(game)->monsters_present = false; /* 1380: DS:c7df */

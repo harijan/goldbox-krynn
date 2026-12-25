@@ -385,13 +385,16 @@ static const uint8_t mage_lists[180] = {
     0x7c, 0x7e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
-/* DS:17dc: the top level of each class (the first eight, 0 none), by race (177e:1fe5, 6be8:0022). */
-static const uint8_t race_levels[49] = {
+/* DS:17dc: the top level of each class (the first eight, 0 none), by race (177e:1fe5, 6be8:0022).
+ * The last row (race 7, bytes 49-55, DS:180d-1813) is a monster's: a monster's race is 7, and
+ * 177e:1fe5 reads its row when the award gives it its share (75cc:0427). The table test checks
+ * all 56 bytes against the executable. */
+static const uint8_t race_levels[56] = {
     0x28, 0x00, 0x0a, 0x0c, 0x28, 0x28, 0x00, 0x28, 0x00, 0x0e, 0x00, 0x28,
     0x28, 0x28, 0x28, 0x0a, 0x09, 0x00, 0x0b, 0x0a, 0x28, 0x0a, 0x00, 0x28,
     0x08, 0x00, 0x00, 0x08, 0x0a, 0x00, 0x28, 0x00, 0x08, 0x00, 0x0a, 0x0c,
     0x00, 0x05, 0x00, 0x05, 0x00, 0x28, 0x28, 0x12, 0x28, 0x28, 0x28, 0x28,
-    0x28,
+    0x28, 0x8b, 0x00, 0x6c, 0x00, 0x57, 0x00, 0x5f,
 };
 
 /* DS:253e: by spell id 0-0x88, a byte. The random scroll (6c70:1a83) takes a spell whose byte
@@ -951,7 +954,7 @@ static const cok_ds_table tables[] = {
     {0x0b96, 2872, 1, spells_a_day},
     {0x16ce, 70, 1, cleric_lists},
     {0x1728, sizeof mage_lists, 1, mage_lists},
-    {0x17dc, 49, 1, race_levels},
+    {0x17dc, 56, 1, race_levels},
     {0x253e, sizeof spell_moons, 1, spell_moons}, /* 6c70:1a4e */
     {0x27e9, sizeof spell_table, 1, spell_table},
     {0x5976, sizeof sines, 1, sines},

@@ -1611,18 +1611,19 @@ bool cok_combat_end(cok_adventure *game)
 {
     const cok_rules *rules = cok_game_rules(game);
     const cok_rules_combat *R = &rules->combat;
-    /* Dark Queen's battle's end (5045:0001): the clouds are freed as here; each record's effects
-     * 0xb0 and 0xd0 (148f:017d, part 27b) stop before its charm test, cited, and the icons'
-     * slots are emptied after the records (204c:004d, a drawing hook). */
-    if (R->battle_end_unported != NULL && game->vm.abort) return true; /* the keys ran out */
+    /* Dark Queen's battle's end (5045:0001): the clouds are freed as here; each record loses the
+     * first effect of each of its two ids (148f:017d, no node; a record without one is left
+     * alone) before its charm test, and the icons' slots are emptied after the records (204c:004d,
+     * a drawing hook). */
+    if (R->battle_end_effects[0] != 0 && game->vm.abort) return true; /* the keys ran out */
     cok_cloud_free(&game->combat);
     for (size_t i = 0; i < game->party.count; ++i) {
         cok_character *c = game->party.members[i];
         uint8_t *r = c->record;
         for (size_t k = 0; k < 2; ++k)
             if (R->battle_end_effects[k] != 0 &&
-                cok_character_find_effect(c, R->battle_end_effects[k]) != NULL)
-                return cok_adventure_not_yet(game, "battle's end", R->battle_end_unported);
+                !cok_effects_remove(&game->effects, c, NULL, R->battle_end_effects[k]))
+                return cok_adventure_effect_failed(game);
         if (cok_character_find_named(c, rules, COK_EFFECT_CHARMED) != NULL &&
             cok_combat_field_word(rules, r, COK_FIELD_STATUS) == 0)
             cok_combat_set_field_word(rules, r, COK_FIELD_STATUS, game->combat.sides[1] > 1 ? 3 : 0);

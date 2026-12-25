@@ -1292,11 +1292,10 @@ typedef struct {
      * the square test (148f:12ab) stops at square_unported for a cloud kind 0x1b or 0x1c, or
      * acid (0x46: cok_combat_marks). */
     const char *round_clouds_unported, *square_unported;
-    /* Dark Queen's battle's end (5045:0001, the shared cok_combat_end): each record holding one
-     * of the two effect ids (0 for none) stops at battle_end_unported (148f:017d, part 27b)
-     * before its charm test; the drawing's battle_icons empties the combat icons (204c:004d).
-     * The aging report (5045:012f) is the drawing's aging_report, run by rounds(). */
-    const char *battle_end_unported;
+    /* Dark Queen's battle's end (5045:0001, the shared cok_combat_end): each record loses the
+     * first effect of each of the two ids (0 for none; 148f:017d, no node) before its charm
+     * test; the drawing's battle_icons empties the combat icons (204c:004d). The aging report
+     * (5045:012f) is the drawing's aging_report, run by rounds(). */
     uint8_t battle_end_effects[2];
     /* The placement (3cb2:17f7; dkk 410b:1aa4 and 18c2): the entries whose
      * sizes it clears first, 1 to placement_clears (255, into the screen
@@ -1690,10 +1689,6 @@ typedef struct {
     /* The stop for an item a strike took and then removes (use_up_freed): the removal writes
      * through NULL for an item not in the list (dqk 177e:13d2). NULL: the port's alert. */
     const char *freed_remove_unported;
-    /* A computer's surrender (ai.c's morale, cok_combat_leave with status 4; dqk 148f:1a69 from
-     * 5bb8:1117, part 16). The flight (52db:0e26) calls the same routine and is ported, so the
-     * stop is here and not in cok_combat_leave. NULL: the port's own. */
-    const char *surrender_unported;
     /* Whether the sweep's list is not swapped for one yelled at (dqk 52db:54b5 has no swap;
      * Champions' 432f:0fce does). */
     bool sweep_no_yell;

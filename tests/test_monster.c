@@ -1373,23 +1373,25 @@ static void test_dark_queen_no_monsters(void)
     cok_ecl_store(&dqk.vm, 0x22, 0);
     cok_ecl_store(&dqk.vm, 0x24, 0);
 
-    /* The treasure: nothing wanted. 75cc:135c's start clears the surprise byte (var 0x2e),
-     * then 0593 runs over the party (none here) and stops at its rest, cited. A weapon lost
-     * in combat stops at 1297 first (no battle runs here, so the list is empty unless the
-     * test adds one). */
+    /* The treasure: nothing wanted. 75cc:135c's start gives back the weapons lost in combat
+     * (1297, none here), clears the surprise byte (var 0x2e), then 0593 runs over the party
+     * (none here) and stops at its rest, cited. */
     cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
     dq_combat(&dqk);
     CHECK(dqk.vm.status == COK_ECL_OK && cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
     CHECK(cok_dark_queen_end_state_of(&dqk).b7a7); /* no party: lost, the continue prompt answered */
+    /* A weapon whose owner is no record of the party is undefined (1297's record that is gone):
+     * the list stays and var 0x2e is not cleared. */
     dqk.lost_weapons = calloc(1, sizeof *dqk.lost_weapons);
     dqk.lost_weapon_count = 1;
     cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
     dq_combat(&dqk);
-    CHECK(dqk.vm.status == COK_ECL_UNPORTED && cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 1);
-    CHECK(strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 75cc:1297") != NULL);
+    CHECK(dqk.vm.status == COK_ECL_UNDEFINED && cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 1);
+    CHECK(strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 75cc:1297 gives a weapon to a record that is gone") != NULL);
     free(dqk.lost_weapons);
     dqk.lost_weapons = NULL;
     dqk.lost_weapon_count = 0;
+    dqk.vm.status = COK_ECL_OK;
 }
 
 /* Adds a party member with status and active, as the temple's test does. */
@@ -4585,6 +4587,108 @@ static void test_dark_queen_vault_screen(void)
     vault_close(&dqk);
 }
 
+/* 75cc:0427's award to a monster standing at the results: a record past the party (status 0,
+ * active 1) of race 7 with class 2 at level 12. Its may-train (177e:1fe5) reads DS:17dc + race * 7
+ * + class, the eighth row of the race table (bytes 49-55, read from the executable); before that
+ * row was in the port's table the award ended the program (signal 6). The party's experience is
+ * the same as with no such monster (the first run has none). */
+static void test_dark_queen_standing_race7(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's standing race 7 monster not run");
+        return;
+    }
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1), *b = dq_member(&dqk, 0, 1);
+    dqk.pool.coins[4] = dqk.pool.coins[5] = dqk.pool.coins[6] = 1;
+    cok_ecl_store(&dqk.vm, 0x20, 2);
+    dq_combat_leave(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4);
+    uint32_t base_a = cok_field_u32(L, a->record, COK_FIELD_EXPERIENCE);
+    uint32_t base_b = cok_field_u32(L, b->record, COK_FIELD_EXPERIENCE);
+    CHECK(base_a == 1226 && base_b == 1226);
+
+    /* The standing monster: race 7, class 2 at level 12, no coins (so the share is the same). */
+    cok_character *m = dq_past_party(&dqk, 0);
+    cok_field_set8(L, m->record, COK_FIELD_RACE, 7);
+    cok_field_set8(L, m->record, COK_FIELD_CLASS, 2);
+    cok_field_set8_at(L, m->record, COK_FIELD_CLASS_LEVEL, 2, 12);
+    for (int k = 4; k < 7; ++k) cok_field_set16_at(L, m->record, COK_FIELD_COINS, k, 0);
+    cok_field_set32(L, a->record, COK_FIELD_EXPERIENCE, 0);
+    cok_field_set32(L, b->record, COK_FIELD_EXPERIENCE, 0);
+    dqk.pool.coins[4] = dqk.pool.coins[5] = dqk.pool.coins[6] = 1;
+    cok_ecl_store(&dqk.vm, 0x20, 2);
+    dq_combat_leave(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 4);
+    CHECK(cok_field_u32(L, a->record, COK_FIELD_EXPERIENCE) == base_a);
+    CHECK(cok_field_u32(L, b->record, COK_FIELD_EXPERIENCE) == base_b);
+}
+
+/* 75cc:1297 (dark_queen.c's spoils_weapons_back): each weapon lost in combat goes last to its
+ * owner, selected for it, and the list is emptied; an owner over his load has "OverLoaded" on the
+ * bar and the weapon is lost, and the run goes on. Var 0x2e is cleared after them. */
+static void test_dark_queen_spoils_weapons(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's lost weapons not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1), *b = dq_member(&dqk, 0, 1);
+    uint8_t wand[COK_ITEM_SIZE], sword[COK_ITEM_SIZE], trident[COK_ITEM_SIZE];
+    dq_item_hex(wand, dq_wand_hex);
+    dq_item_hex(sword, dq_sword_hex);
+    dq_item_hex(trident, dq_trident_hex);
+    dq_hold(a, wand);
+
+    /* Two weapons of two owners: each goes last in its owner's items, the second owner is the
+     * selected member, and the list is emptied. */
+    cok_lost_weapon *lost = calloc(2, sizeof *lost);
+    CHECK(lost != NULL);
+    memcpy(lost[0].item, sword, COK_ITEM_SIZE);
+    lost[0].owner = a->record;
+    memcpy(lost[1].item, trident, COK_ITEM_SIZE);
+    lost[1].owner = b->record;
+    dqk.lost_weapons = lost;
+    dqk.lost_weapon_count = 2;
+    cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
+    dq_combat(&dqk);
+    CHECK(dqk.lost_weapons == NULL && dqk.lost_weapon_count == 0);
+    CHECK(a->item_count == 2 && memcmp(a->items[0], wand, COK_ITEM_SIZE) == 0);
+    CHECK(memcmp(a->items[1], sword, COK_ITEM_SIZE) == 0);
+    CHECK(b->item_count == 1 && memcmp(b->items[0], trident, COK_ITEM_SIZE) == 0);
+    /* The selected member is not checked here: the run goes on to the experience, whose award
+     * selects the records itself (the last owner is selected only until then). */
+    CHECK(cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    while (b->item_count > 0) cok_character_remove_item(b, 0);
+
+    /* An owner over his load (sixteen items): OverLoaded on the bar, the sword is lost, and the
+     * trident still goes back to its owner. */
+    while (a->item_count < 16) dq_hold(a, wand);
+    lost = calloc(2, sizeof *lost);
+    CHECK(lost != NULL);
+    memcpy(lost[0].item, sword, COK_ITEM_SIZE);
+    lost[0].owner = a->record;
+    memcpy(lost[1].item, trident, COK_ITEM_SIZE);
+    lost[1].owner = b->record;
+    dqk.lost_weapons = lost;
+    dqk.lost_weapon_count = 2;
+    dq_quiet.log[0] = '\0';
+    cok_ecl_set_var(&dqk.vm, COK_VAR_SURPRISE, 1);
+    dq_combat(&dqk);
+    CHECK(strstr(dq_quiet.log, "OverLoaded") != NULL);
+    CHECK(dqk.lost_weapons == NULL && dqk.lost_weapon_count == 0);
+    CHECK(a->item_count == 16);
+    CHECK(b->item_count == 1 && memcmp(b->items[0], trident, COK_ITEM_SIZE) == 0);
+    CHECK(cok_ecl_var(&dqk.vm, COK_VAR_SURPRISE) == 0);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    while (b->item_count > 0) cok_character_remove_item(b, 0);
+}
+
 #undef DQK_CLEARMONSTERS
 #undef DQK_COMBAT
 
@@ -4617,6 +4721,8 @@ int main(void)
     test_dark_queen_results();
     test_dark_queen_rest();
     test_dark_queen_experience();
+    test_dark_queen_standing_race7();
+    test_dark_queen_spoils_weapons();
     test_dark_queen_pool_and_past_party();
     test_dark_queen_treasure_menu();
     test_dark_queen_vault_bar();
