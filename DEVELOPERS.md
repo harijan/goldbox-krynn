@@ -18,7 +18,7 @@ and the setup](docs/front-end.md#startup-and-the-setup)). The original DOS execu
 data are reference inputs, kept in `COKAssets/`; saved games from the
 original, if any, go in `SAVE/`. The sequels' files go in `DKKAssets/`
 (Death Knights of Krynn: see [Games](docs/games.md#games)) and `DQKAssets/` (The Dark Queen
-of Krynn, which `ecldump` and `eclplay` read headless: see [The Dark
+of Krynn, which `krynn --game dark-queen` plays and `ecldump` and `eclplay` read headless: see [The Dark
 Queen](docs/games.md#the-dark-queen)); like `COKAssets/`, they are not in git.
 The plan for playing Death Knights of Krynn too, and what it shares with
 this game, is in [DEATH-KNIGHTS.md](DEATH-KNIGHTS.md).
@@ -150,8 +150,7 @@ texts, 3D view, menus, input, big picture, saved game, camp and party to
 the first fight, and Train Character, Knight new Order and Add (the levels)
 with `eclplay --game dark-queen`'s (see [DOSBox-X
 harness](docs/dosbox.md#dosbox-x-harness)). `krynn --game dark-queen`
-plays its title, start menu and camp in 256 colours and, from the camp's
-Load, its saved games to the first fight (`DQKAssets/DISK1/DQK.CFG` read
+plays the game in 256 colours, from the title or from a saved game (`DQKAssets/DISK1/DQK.CFG` read
 as the game reads it; the saved games in `--saves`, which the camp's Save
 and Remove write: `--saves DQKAssets/SAVE` for the shipped one, which
 eclplay reads there without `--saves`; see [Dark Queen's saved games and
