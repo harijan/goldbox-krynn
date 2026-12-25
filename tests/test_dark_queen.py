@@ -1434,12 +1434,12 @@ class DarkQueenTests(unittest.TestCase):
         steps = [(r"\^", "f5c73ff7", 3, 0), (r"\>", "e238eb05", 3, 2), (r"\v", "6a61c4e3", 3, 4),
                  (r"\<", "ed699511", 3, 6), (r"\#47", "7659370f", 3, 7), ("e", "7659370f", 2, None),
                  (r"\e", "3d79d4ae", 3, None), (r"\#49", "def31fa4", 3, 1), (r"\#4f", "ff55e92a", 3, 5)]
-        typed = ""
+        typed, screens = "", []
         for i, (keys, seed, mode, facing) in enumerate([("", "00003039", 3, None)] + steps):
             typed += keys
-            state = self.folder / f"walk-{i}.txt"
+            state, shots = self.folder / f"walk-{i}.txt", self.folder / f"walk-{i}"
             result = self.play("--load", saved, "--play", "--seed", start, "--keys", typed,
-                               "--state", state, ASSETS)
+                               "--state", state, "--shots", shots, ASSETS)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("(out of keys in block 5", result.stdout.splitlines()[-1])
             lines = dict(line.split(" ", 1) for line in state.read_text().splitlines() if " " in line)
@@ -1448,6 +1448,17 @@ class DarkQueenTests(unittest.TestCase):
             if facing is not None:
                 turns = [line for line in result.stdout.splitlines() if line.startswith("turn: ")]
                 self.assertTrue(turns and turns[-1].endswith(f" facing {facing}"), f"the facing after {keys}")
+            screens.append(pixels(max(shots.glob("*.bmp"), key=lambda p: int(p.stem))))
+        # A step does not set DS:ae27 (6fea:0753-07b9): the picture stays and only the mark moves. The first
+        # step, north from 12, 8 (column 104, row 72) to 12, 7 (row 64), changes those two cells alone, in the
+        # picture (8-311 by 8-127), and both of them.
+        def cells(a, b):
+            return {(x // 8, y // 8) for y in range(8, 128) for x in range(8, 312)
+                    for at in [3 * (320 * y + x)] if a[at:at + 3] != b[at:at + 3]}
+        self.assertEqual(cells(screens[0], screens[1]), {(13, 9), (13, 8)})
+        # Encamp's end sets it (5f07:0b85): the picture and the mark are back as they were before the camp.
+        self.assertNotEqual(cells(screens[5], screens[6]), set())
+        self.assertEqual(cells(screens[5], screens[7]), set())
 
     def test_view_clicks(self):
         # The view's areas of the commands' bar (1bdb:1aef, with the mouse on):

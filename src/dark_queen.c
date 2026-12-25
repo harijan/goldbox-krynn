@@ -2318,7 +2318,7 @@ static bool screen_as_it_was(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
     queen *q = own(game);
-    game->redraw = true; /* 177e:1ad1's first store, DS:ae27 (no reader of it here) */
+    game->redraw = true; /* 177e:1ad1's first store, DS:ae27: the overland's view (view) reads it */
     switch (vm->mode) {
     case 0:
         full_window(game);
@@ -5615,9 +5615,9 @@ static bool ended(cok_adventure *game)
  * not as before; Encamp (encamp) then the next command; then the
  * after-move vector; the last square in variables 0x17 and 0x18, the
  * step (6fea:0753), the view and the location vector, each NEWECL
- * entering its block (5f07:0ff4: cok_adventure_reenter). Outside 3D
- * (mode 3) its loop is not ported yet. The block is the variable 0x16's
- * (the start's), or the play's (eclplay's --play). */
+ * entering its block (5f07:0ff4: cok_adventure_reenter). The loop is the
+ * same on the overland (mode 3), its command overland_commands'. The block
+ * is the variable 0x16's (the start's), or the play's (eclplay's --play). */
 
 static cok_ecl_status adventure(cok_adventure *game, uint8_t block, bool begun)
 {
