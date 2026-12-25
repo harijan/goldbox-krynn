@@ -298,7 +298,7 @@ minutes, in real time).
 
 The Dark Queen of Krynn (see [The Dark Queen](games.md#the-dark-queen)) is
 checked by `tools/dosbox/checks/dqk_views.py`, `dqk_boot.py`,
-`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
+`dqk_menus.py`, `dqk_party.py`, `dqk_view_mouse.py`, `dqk_items.py`, `dqk_train.py`, `dqk_add.py`, `dqk_modify.py`, `dqk_stats.py`, `dqk_create.py`, `dqk_ecl.py`, `dqk_ecl_input.py`, `dqk_ecl_text.py`, `dqk_ecl_flow.py`, `dqk_ecl_misc.py`, `dqk_ecl_party.py`, `dqk_ecl_items.py`, `dqk_fight.py`, `dqk_program0.py`, `dqk_camp.py`, `dqk_rest.py`, `dqk_shops.py`, `dqk_stock.py`, `dqk_vault.py`, `dqk_levels.py`, `dqk_treasure.py` and `dqk_bar.py`, which `make dqk-checks` runs
 (`run_all.py --set dqk`; about a minute each), in RGB
 (the original in VGA, `RGBScreen`; the title's scenes taken as the
 original waits in each, by its loop's scene number, `dqk_lib.title_scene`,
@@ -570,6 +570,14 @@ refuses BALTHIR's 3 steel and pays from the pool. The steps stop at the offers a
 Numbers from 32768 up are signed words: BALTHIR's 40000 gems in Appraise (-25536), CINDER's 63000 steel and her encumbrance on the
 sheet and in Drop's list of coins (-2536).
 
+`dqk_levels.py` (flows `learn`, `grimoire`, `robes`, `drain`, `drained` and `moons`; in `make dqk-checks`, rows
+`dqk_levels-<flow>`) is part 48a's check: the training's spell picker from the saved game A (a mage, nothing known, a
+ranger), each step typed in the original and in eclplay and compared whole (screen, variables, records, RandSeed,
+mode, items), and PROGRAM 3's drain by a test block in place of block 1 (the shipped script's shape: WHO, PROGRAM 3
+twice, the words) over the six members and the moons. Its measured RandSeed values are the original's (re-measured
+in part 48a: the earlier values did not match the original). `loadchar` (LOAD CHARACTER, then PROGRAM 3) is not a flow:
+the original's 3D view stays, the port's is blank after LOAD CHARACTER alone (`adventure.c`'s `load_character`
+and the view's redraw, not part 48a's code).
 `dqk_vault.py` (flows `coins`, `signed`, `items`, `full`, `take`, `save` and `load`; in `make dqk-checks`) runs
 the bank's vault (part 43a) from a saved game: the members' items and coins replaced (`bank_save`, as
 `dqk_stock`'s), with the vault's file `VAULTA.DAT` empty, with some items, or with 49 or 50. Each flow
