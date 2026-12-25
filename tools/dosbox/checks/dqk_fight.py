@@ -341,10 +341,10 @@ def original(work, patched, verbose):
                     before=before, after=after, turn=turn)
 
 
-def enter(box):
+def enter(box, letter="a"):
     """The block's entry as dqk_ecl.enter_block gives it, then the memory cache's purges frozen
     (dqk_fight_lib.freeze_purges): every fight flow enters through here."""
-    dqk_ecl.enter_block(box)
+    dqk_ecl.enter_block(box, letter)
     L.freeze_purges(box)
 
 

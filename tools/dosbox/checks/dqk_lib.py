@@ -89,20 +89,20 @@ def saved_game_loaded(box):
     return far(box, DS_PARTY) is not None and box.read(variables + 0x20, 1)[0] > 0
 
 
-def load_saved_game(box):
-    """The start menu's "plta" (saved game A's load), confirmed. Where the keys were lost the
+def load_saved_game(box, letter="a"):
+    """The start menu's "plta" (saved game A's load, or LETTER's), confirmed. Where the keys were lost the
     party is not joined, and Begin would run the block with no party (59c7:1e99 then reads
     records 0, c3ef 1, the origin -3,-3): Escape and "plta" once more, then BoxError."""
     for attempt in range(2):
         if attempt:
             box.keys("\\e")
             box.settled(tolerance=64)
-        box.keys("plta")
+        box.keys("plt" + letter)
         box.settled(tolerance=64)
         if saved_game_loaded(box):
             return
-    raise cokbox.BoxError("saved game A was not loaded at the start menu (DS:c6e5 nil or var "
-                          "0x20 0), plta typed twice")
+    raise cokbox.BoxError(f"saved game {letter.upper()} was not loaded at the start menu (DS:c6e5 nil or var "
+                          f"0x20 0), plt{letter} typed twice")
 
 
 def protection(box):
