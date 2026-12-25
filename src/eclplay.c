@@ -279,6 +279,18 @@ static void save_state(cok_adventure *game, const char *path)
     fclose(f);
 }
 
+/* --facing: the party's facing (DS:c9f2) as the run left it, a digit (a new game's too, which no line of the log has). */
+static void save_facing(const cok_adventure *game, const char *path)
+{
+    FILE *f = fopen(path, "w");
+    if (f == NULL) {
+        perror(path);
+        return;
+    }
+    fprintf(f, "%u\n", game->vm.direction);
+    fclose(f);
+}
+
 /* --items: the pool's items, then each party record's, as their file bytes (the item record's
  * file_size bytes at file_at) in hex, an item a token of hex digits: a line "pool" with the pool's
  * items in order, then a line a record: its index, then its items in order. */
@@ -390,6 +402,7 @@ static void usage(const char *program)
           "  --state FILE    save the end of combat's flags (Dark Queen's DS:af3f, c7de, c7df,\n"
           "                  b1da, b7a7, the share DS:ae4f), the pool's coins 4-6, the mode,\n"
           "                  the COMPARE flags and RandSeed\n"
+          "  --facing FILE   save the party's facing\n"
           "  --items FILE    save the pool's items, then each party record's, as their file\n"
           "                  bytes in hex: a line \"pool\", then a line a record (its index,\n"
           "                  its items), an item a token of hex digits\n"
@@ -1026,7 +1039,7 @@ static int run(int argc, char **argv)
     bool display_given = false;
     const char *screen = NULL, *vars = NULL, *records = NULL, *field = NULL, *blocks = NULL;
     const char *effect_chains = NULL;
-    const char *state = NULL;
+    const char *state = NULL, *facing = NULL;
     const char *items = NULL;
     const char *icons = NULL;
     const char *turns = NULL;
@@ -1157,6 +1170,8 @@ static int run(int argc, char **argv)
             turns = argv[++i];
         } else if (strcmp(option, "--state") == 0 && has_value) {
             state = argv[++i];
+        } else if (strcmp(option, "--facing") == 0 && has_value) {
+            facing = argv[++i];
         } else if (strcmp(option, "--items") == 0 && has_value) {
             items = argv[++i];
         } else if (strcmp(option, "--field") == 0 && has_value) {
@@ -1442,6 +1457,7 @@ static int run(int argc, char **argv)
         if (icons != NULL) save_icons(&game, icons);
         if (turns != NULL) save_turns(&game, turns);
         if (state != NULL) save_state(&game, state);
+        if (facing != NULL) save_facing(&game, facing);
         if (items != NULL) save_items(&game, items);
         int result = 0;
         if (status != COK_ECL_OK) {
@@ -1526,6 +1542,7 @@ static int run(int argc, char **argv)
     if (icons != NULL) save_icons(&game, icons);
     if (field != NULL) save_field(&game, field);
     if (state != NULL) save_state(&game, state);
+    if (facing != NULL) save_facing(&game, facing);
     if (items != NULL) save_items(&game, items);
     if (turns != NULL) save_turns(&game, turns);
     /* Keys the run never read (stderr, so the stdout's last line stays as it

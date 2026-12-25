@@ -161,8 +161,9 @@ typedef struct {
      * 5f07:000f reads it at 5f07:1372). The loop loads it (5f07:137a), then
      * main takes the camp from main again (5ebd:0312). */
     bool load_asked;
-    /* DS:b7a7 with the party lost and no load asked: main takes the camp from main again (5ebd:039b,
-     * a new game and main's menu). Set at adventure's end (5f07:132e's tail) when the party is lost. */
+    /* The party lost, or emptied by a Remove, with no load asked: main takes the camp from main again
+     * (5ebd:039b: a new game, then the camp from main and the copy protection). Set at adventure's end
+     * (5f07:132e's tail); start's loop does it. */
     bool again;
     /* Variable 0x22 when Area last turned its map on: a store that changes it turns the map off
      * (6c70:07cd). */
@@ -2385,9 +2386,9 @@ static bool screen_as_it_was(cok_adventure *game)
  * (screen_as_it_was) and the party's place on the overland (7065:0011) where
  * picture 9 is not shown and variables 0x22 0, 0x24 1, and the view again
  * (DS:b7f8). Then the ECL run goes on only while DS:b7a7 is clear (5f07:0fc4,
- * the camp's Remove of the last member sets it): with the party emptied the run
- * stops (5ebd:039b, not ported); with a load asked it halts (vm->halt) and the
- * adventure's loop loads it (its tail). DS:c2dc (cleared by a new game, 5f07:10d3)
+ * the camp's Remove of the last member sets it) and it halts (vm->halt): the
+ * adventure's loop then ends, and its tail loads a game asked for or takes the
+ * party emptied (adventure's end, 5f07:132e). DS:c2dc (cleared by a new game, 5f07:10d3)
  * is taken as 0: nothing in the game sets it (only 5f07:10d3 clears it). */
 static void camp_program(cok_adventure *game)
 {
@@ -2404,14 +2405,7 @@ static void camp_program(cok_adventure *game)
         }
         vm->view_changed = true;
     }
-    if (q->b7a7 && !q->load_asked) {
-        /* The party emptied (7368:06dc): the run is left, and main makes a new game and
-         * shows its menu (5ebd:039b), not ported. */
-        cok_adventure_not_yet(game, "the party emptied in the adventure's camp: main's new "
-                                    "game and menu", "dqk 5ebd:039b");
-        return;
-    }
-    if (q->b7a7) vm->halt = true; /* a load asked: the adventure's loop loads it */
+    if (q->b7a7) vm->halt = true; /* the party emptied (7368:06dc) or a load asked: the run is left */
 }
 
 static void remove_selected(cok_adventure *game, bool counted);
@@ -2742,12 +2736,30 @@ static bool alt_speed(cok_adventure *game)
     return true;
 }
 
+/* Alt's Icon (7070:1da5 calls 2d99:13ff): the icon picker on the selected member
+ * (queen_pick_icon), then the small picture given up (63ae:02b0), the screen as it was
+ * (177e:1ad1) and the menu again. No draws. False where the run stopped. */
+static bool alt_icon(cok_adventure *game)
+{
+    cok_ecl *vm = &game->vm;
+    size_t i = cok_party_index(&game->party, vm->character);
+    if (i >= game->party.count) {
+        cok_adventure_fail(game, COK_ECL_UNDEFINED,
+                           "Icon of a character not in the party (7070:1da5, DS:ad67)");
+        return false;
+    }
+    if (!queen_pick_icon(game, game->party.members[i])) return false;
+    queen *q = own(game);
+    q->picture_loaded = false; /* 63ae:02b0 */
+    q->picture_id = 0xff;
+    return screen_as_it_was(game);
+}
+
 /* Alt (7070:1ce2), from the camp's menu: its words "Order Drop Speed Icon Level Exit"
  * in the bar, each item below and its routine. Drop only with more than one member
- * (variable 0x20). Icon is the combat icon editor (7070:1da5 calls 2d99:13ff), not
- * ported: it stops for a member, and an NPC has none. Down, End, Home and Up pick a member
- * (5e22:067c, member_key); the other filtered keys do nothing. Escape is Exit.
- * False where the run stopped. */
+ * (variable 0x20). Icon is alt_icon for a member (an NPC has no icon: nothing). Down, End,
+ * Home and Up pick a member (5e22:067c, member_key); the other filtered keys do nothing.
+ * Escape is Exit. False where the run stopped. */
 static bool alt(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
@@ -2775,9 +2787,7 @@ static bool alt(cok_adventure *game)
                                    "Icon with no character selected reads through NULL (7070:1da5)");
                 return false;
             }
-            if (cok_field_u8(L, vm->character, COK_FIELD_NPC) < 0x80)
-                return cok_adventure_not_yet(game, "Icon in the adventure's camp (the combat icon "
-                                                   "editor)", "dqk 2d99:13ff");
+            if (cok_field_u8(L, vm->character, COK_FIELD_NPC) < 0x80) ok = alt_icon(game);
             break;
         case ALT_LEVEL: ok = alt_level(game); break;
         case ALT_EXIT: return true;
@@ -4866,18 +4876,17 @@ static bool write_character(cok_adventure *game, const cok_character *character)
 }
 
 /* Remove Character (7368:066f): a member (+0x9b below 0x80) written
- * (604b:23a7) then removed (177e:1e31); an NPC (+0x9b bit 7) stops, though
- * 7368:0ee9 is alt_drop's Drop ("Drop %s forever? "): 066f's screen before 0ee9
- * is the adventure's, not Alt's camp, and no check runs it. False where the
- * run stopped. */
+ * (604b:23a7) then removed (177e:1e31); an NPC (+0x9b bit 7) is not written: the
+ * full window (20b2:0030), then 7368:0ee9, alt_drop's Drop ("Drop %s forever? "),
+ * as Alt's Drop does. False where the run stopped. */
 static bool remove_character(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
     size_t i = cok_party_index(&game->party, vm->character);
     if (i >= game->party.count) return true;
     if (cok_field_u8(cok_game_rules(game)->character, vm->character, COK_FIELD_NPC) >= 0x80) {
-        cok_adventure_not_yet(game, "Remove Character of an NPC", "dqk 7368:0ee9");
-        return false;
+        queen_full_window(game); /* 7368:06b2: 20b2:0030 */
+        return alt_drop(game);   /* 7368:0ee9 */
     }
     if (!write_character(game, game->party.members[i])) return false;
     remove_selected(game, true);
@@ -6993,15 +7002,15 @@ static bool lost_party(cok_adventure *game)
 
 /* The treasure menu's Detect (75cc:0ed5-0f5e): the selected record (DS:ad67) has a
  * spell byte at +0xce+i (i 0-0x88) that is 5, 0x0b, 0x4d or 0x3c, and +0x18b (active)
- * is not 0. The spell is not cast here: Detect stops (849a:145b, part 28). */
-static bool treasure_detect(const uint8_t *c)
+ * is not 0. Gives the first such byte (the spell cast by Detect), 0 for none. */
+static uint8_t treasure_detect(const uint8_t *c)
 {
-    if (c == NULL || c[0x18b] == 0) return false;
+    if (c == NULL || c[0x18b] == 0) return 0;
     for (size_t i = 0; i <= 0x88; ++i) {
         uint8_t b = c[0xce + i];
-        if (b == 5 || b == 0x0b || b == 0x4d || b == 0x3c) return true;
+        if (b == 5 || b == 0x0b || b == 0x4d || b == 0x3c) return b;
     }
-    return false;
+    return 0;
 }
 
 /* 10d7:2a7b, Borland C's LMOD@ (signed), with ldiv_borland's magnitudes and signs: the
@@ -7265,7 +7274,8 @@ static const char *const treasure_words[TM_ITEMS] = {"View", "Take", "Pool", "Sh
  * jump table at 75cc:109b). View shows the sheet and the screen again. Exit with money or
  * items says "there is still treasure left." and asks whether to go back and claim it: Yes
  * clears the window and the menu comes again, No (or Escape) leaves. Take, Pool and Share are
- * treasure_take, cok_pool_gather and treasure_share; Detect's cast stop, cited (part 28).
+ * treasure_take, cok_pool_gather and treasure_share; Detect casts the spell found (queen_cast,
+ * 849a:145b, its done not looked at), then the menu again with no redraw.
  * Escape is Exit; Up and Down pick a member (member_key, 5e22:067c);
  * End and Home do nothing (75cc:103e); other codes do nothing. DS:c6e4 (the saved item),
  * DS:ae5a (the pool's flag: no reader found) and the party list's mouse area (1bdb:0c00,
@@ -7279,14 +7289,14 @@ static bool treasure_menu(cok_adventure *game)
     for (;;) {
         bool money, items;
         pool_flags(game, &money, &items); /* 75cc:0ea6 (74b9:092c) */
-        bool detect = items && treasure_detect(vm->character);
+        uint8_t detect = items ? treasure_detect(vm->character) : 0;
         int shown[TM_ITEMS];
         size_t n = 0;
         shown[n++] = TM_VIEW;
         if (money || items) shown[n++] = TM_TAKE;
         shown[n++] = TM_POOL;
         if (money) shown[n++] = TM_SHARE;
-        if (detect) shown[n++] = TM_DETECT;
+        if (detect != 0) shown[n++] = TM_DETECT;
         shown[n++] = TM_EXIT;
         const char *labels[TM_ITEMS];
         for (size_t i = 0; i < n; ++i) labels[i] = treasure_words[shown[i]];
@@ -7320,10 +7330,11 @@ static bool treasure_menu(cok_adventure *game)
         case TM_SHARE: /* 10d2: 74b9:01ee */
             if (!treasure_share(game)) return false;
             break;
-        case TM_DETECT:
-            return cok_adventure_not_yet(game, "Detect in the treasure menu", "dqk 849a:145b "
-                                                                              "(Detect's "
-                                                                              "cast, part 28)");
+        case TM_DETECT: { /* 10da: 849a:145b with the spell (done is not looked at) */
+            bool done = false;
+            if (!queen_cast(game, detect, false, false, &done)) return false;
+            break;
+        }
         case TM_EXIT: {
             pool_flags(game, &money, &items); /* 10f3: 092c again */
             if (!money && !items) return true;

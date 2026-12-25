@@ -51,7 +51,7 @@ static bool hurt(cok_adventure *game, cok_character *m, uint16_t amount)
     if ((int16_t)(hit_points + 10) < (int16_t)amount)
         snprintf(line, sizeof line, "  %s dies. ", name);
     else
-        snprintf(line, sizeof line, "  %s is hit FOR %u points of Damage.", name, (unsigned)amount);
+        snprintf(line, sizeof line, "  %s is hit FOR %d points of Damage.", name, (int16_t)amount); /* 1df9:0057: "%d" */
     bool clear = vm->cursor.y > 0x16;
     if (clear) {
         vm->cursor.y = 0x11;

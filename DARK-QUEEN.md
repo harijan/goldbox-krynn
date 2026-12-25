@@ -202,7 +202,7 @@ of the missing ids. 71 of those are carried by the 83 monsters a script loads.
 0x6c and 0xca are carried only by monsters that no script loads (73
 SALAMANDER, 84 BALDRIC). 0x61 is carried by 115 TASSLEHOFF and 119 DAWNSHINE,
 whom no LOAD MONSTER loads: they join the party by ADD NPC (five and one in
-ECL.GLB), which the port runs since part 52c (ADD NPC, `dqk_script`'s spell flow). The other 56 ids are
+ECL.GLB), which the port runs since part 52c. The other 56 ids are
 added during play, by spells, attacks, items or other effects.
 
 | Part | Holders | Ids | Routines, bytes |
@@ -602,7 +602,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/51`. Order: a, e, b, c, 
 | 51a `dqk-51a-spoils` | The battle's end: a computer's surrender (`148f:1a69`), effects 0xb0 and 0xd0 removed (`5045:0051`), a crash with a monster of race 7 standing at the results (`177e:1fe5`), the lost weapons back (`75cc:1297`). Golden gate | done (branch `dqk-51a-spoils`: code 0143f5b, 1931842, 471642f; `dqk_spoils` ab710c1 with 28765b1; docs f8edfb7, 4af09ec). Golden at 471642f: 506 eclplay runs identical; krynn runs: none seeded differing (the 12 that differ are unseeded or real-time); `dqk_spoils` (4 flows) and the flows that reach the removed stops agree |
 | 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free | done 2026-12-25: `queen_temple.c`; repo tests `test_temple_*`; `dqk_shops`' `temple`, `wounded`, `stoned`, `cures`, `cures2`, `cures3`, `repair` and `repair2`, and `dqk_rest`'s `fix`, agree with the original (not merged) |
 | 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | code and repo tests done: `queen_view_lay`, `queen_view_cure` and `queen_former_paladin` (`queen_view.c`); the temple's View ends on a filtered key (`bar_key` and `temple_view` in `dark_queen.c`, `queen_view_ended`); repo tests `test_lay_former_paladin`, `test_lay_view` and `test_lay_temple_view` (`test_monster.c`); `dqk_lay.py`'s flows `lay`, `lay2` and `temple` agree with the original (not merged) |
-| 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | to do |
+| 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | done (2026-12-25, branch `dqk-51d-roster`, not merged): tests `test_dark_queen_treasure_menu` (Detect), `test_roster_icon` (C and Python) and `test_camp_alt_icon` (the Icon), `test_roster_npc_removed`, `test_roster_emptied` and `test_program_0` (Python); `dqk_treasure` `detect` and `dqk_roster` `icon`, `npc` and `emptied` agree with the original and the measured seeds |
 | 51e `dqk-51e-pointer` | Aim's Manual with the mouse (`52db:40a7`, `40d6`) | done: `queen_manual_menu` and `manual_walk` (`queen_aim.c`); `dqk_pointer` walk, strips, own, own_away and own_foe, and `dqk_fight` aim and mouse, agree with the original (not merged) |
 | 51f `dqk-51f-demo` | The demonstration's battle (`5045:06cf`, `75cc:1390`). Golden gate; after 52's ADD NPC | to do |
 
@@ -616,7 +616,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; 
 | --- | --- | --- |
 | 52a `dqk-52a-overland` | The overland: its commands and mouse (`6fea:0605`), when its picture is drawn (`5e22:0000`), Encamp there (`5f07:01ae`), the mark after a fight (`7065:0011`). Golden gate | done 2026-12-25: `dqk_road`'s five flows agree with the original; golden gate clean |
 | 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | done (2026-12-25, branch `dqk-52b-menu`): tests `test_menu52_*`, `dqk_area` (`area`, `area2`, `hall`, `loaded`, `off`, `battle`) |
-| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | done (2026-12-25: repo tests pass; `dqk_script` all, each, road and spell agree; `lost` and `lost2` (after 52b's merge) DIFFER: the first difference is RandSeed at `i` (the port draws none), and the camp from main stops at `5ebd:039b`, not ported (part 51d) |
+| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | done (2026-12-25, branch `dqk-52c-script`): tests `test_script_*`; `dqk_script`'s nine flows agree with the original, `lost` and `lost2` (after 52b's merge) too |
 | 52d `dqk-52d-fallen` | A battle with a fallen member (`59c7:1c0d`), magic resistance before the first spell (`177e:1900`), the armour a BLACK PUDDING dissolves (`78e4:3f30`). Golden gate | done 2026-12-25: `dqk_fallen`'s `bodies` agrees with the original; the body table and the spell being cast cleared at each battle's setup; golden gate clean |
 | 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | to do |
 
@@ -918,7 +918,8 @@ From part 35 (the undead, 2026-12-05):
   armour after it is not touched (repo tests `test_pudding_dissolve`). 0xba's
   "Disolving" and "Dissolves" texts are taken from the image, as printed.
 - 37g: **0x61 (TASSLEHOFF, DAWNSHINE) is repo-tested only:** they join the
-  party by ADD NPC (part 52c: the shared `add_npc`); `dqk_script`'s spell flow adds 115 (TASSLEHOFF) and holds it.
+  party by ADD NPC (part 52c: the shared `add_npc`); `dqk_script`'s spell flow asks for 115
+  (TASSLEHOFF) with the party full, so no flow holds it.
 - 37g: **0xcf is not reached at the DISIRs' menu after 12 E:** the original
   has nobody crippled there: the DISIRs' four swings by then all miss
   BALTHIR (eclplay's log), so 0xce (events 2 and 3, on a hit) never runs and

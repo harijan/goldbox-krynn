@@ -1275,6 +1275,14 @@ static cok_adventure *dq_watch;
 static cok_adventure *dq_frames;
 static bool dq_animating;
 
+/* The seed set when the key dq_seed_key is read (once; 0 for none), and the seed at each read after it
+ * (dq_seeds): the Detect test's casts start from the probe's seed this way, after the results' Return. */
+static int dq_seed_key;
+static uint32_t *dq_seed_slot;
+static uint32_t dq_seed_value;
+static uint32_t dq_seeds[8];
+static size_t dq_seeds_count;
+
 static int dq_read(void *context)
 {
     if (dq_watch != NULL) {
@@ -1283,6 +1291,13 @@ static int dq_read(void *context)
         dq_wait_temple = cok_ecl_load_var(&dq_watch->vm, 0x14);
     }
     int key = scripted(context);
+    if (dq_seed_key != 0 && key == dq_seed_key) {
+        *dq_seed_slot = dq_seed_value;
+        dq_seed_key = 0;
+        dq_seeds_count = 0;
+    } else if (dq_seed_slot != NULL && dq_seed_key == 0 && dq_seeds_count < 8) {
+        dq_seeds[dq_seeds_count++] = *dq_seed_slot;
+    }
     while (key == 2 || key == 3) {
         if (key == 3 && dq_frames != NULL) {
             dq_animating = cok_dark_queen_picture_animating(dq_frames);
@@ -3490,9 +3505,18 @@ static cok_ecl_status dq_menu(cok_adventure *adv, const char *keys)
     return DQK_RUN(adv, DQK_COMBAT);
 }
 
+/* The member's effects of id 5 (Detect Magic's) with duration minutes, value 9 and no on-remove. */
+static int dq_detect_effects(const cok_character *m, uint16_t minutes)
+{
+    int n = 0;
+    for (const cok_effect *e = m->effects; e != NULL; e = e->next)
+        if (e->id == 5 && e->duration == minutes && e->value == 9 && !e->on_remove) ++n;
+    return n;
+}
+
 /* The treasure menu's items by the pool (View; Take with money or items; Pool; Share with
- * money; Detect with a spell found; Exit), Exit's question with Yes and No, Escape, the stop of
- * Take's items (part 21) and of Detect (part 28), and the member keys (Down and Up wrap,
+ * money; Detect with a spell found; Exit), Exit's question with Yes and No, Escape,
+ * Take's items, Detect's casts (part 51d), and the member keys (Down and Up wrap,
  * 5e22:067c). Take's money, Pool and Share are test_dark_queen_treasure_take and its neighbours. */
 static void test_dark_queen_treasure_menu(void)
 {
@@ -3544,17 +3568,25 @@ static void test_dark_queen_treasure_menu(void)
     dq_menu(&dqk, "t\x1b" "en");
     CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, "item: ") == 1);
 
-    /* Detect is listed with an item and a spell found: 0x3c at +0xce+i with +0x18b set. Its stop
-     * is cited (part 28). Without +0x18b, or with the byte 0x67, it is not listed. */
+    /* Detect is listed with an item and a spell found: each of the bytes 5, 0x0b, 0x4d and 0x3c at
+     * +0xce+i with +0x18b set (part 51d), as the fifth item before Exit. A marked byte (0x85) is not
+     * found, nor is an inactive member, and the bytes out of the list are not. */
+    static const char detect_menu[] = "menu: ~View ~Take ~Pool ~Detect ~Exit;";
+    static const uint8_t found[4] = {5, 0x0b, 0x4d, 0x3c};
+    for (size_t k = 0; k < 4; ++k) {
+        a->record[0xce + 0x10] = found[k];
+        a->record[0x18b] = 1;
+        dq_clear_pool(&dqk);
+        dq_pool_item(&dqk, 3);
+        dq_menu(&dqk, "en");
+        CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, detect_menu) == 1);
+    }
+    a->record[0xce + 0x10] = 0x85;
     dq_clear_pool(&dqk);
     dq_pool_item(&dqk, 3);
-    dqk.vm.character = a->record;
-    a->record[0xce + 0x10] = 0x3c;
-    a->record[0x18b] = 1;
-    dq_menu(&dqk, "d");
-    CHECK(dqk.vm.status == COK_ECL_UNPORTED &&
-          strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 849a:145b (Detect's cast, "
-                                                          "part 28)") != NULL);
+    dq_menu(&dqk, "en");
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, items_menu) == 1);
+    a->record[0xce + 0x10] = 0x05;
     a->record[0x18b] = 0;
     dq_clear_pool(&dqk);
     dq_pool_item(&dqk, 3);
@@ -3566,6 +3598,61 @@ static void test_dark_queen_treasure_menu(void)
     dq_pool_item(&dqk, 3);
     dq_menu(&dqk, "en");
     CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, items_menu) == 1);
+
+    /* Detect casts the first byte found (queen_cast, done not looked at), then the menu comes again: bytes
+     * 03, 85, 05, 0b give 05 marked first (0x85, an effect of 10 minutes, value 9), then 0b (0x8b, 18
+     * minutes: the one effect left), and Detect is gone from the menu. The caster's levels give 9 (cleric 9
+     * for 05, mage 9 for 0b). From the seed at the menu (44bac876), at the speed 4 and with an elf's effect
+     * 0x5f as TIMASALIN's, each cast draws 13 (0x5f's d100, "is affected"'s 11 characters, the wait) and
+     * Exit's question 66: the probe's seeds (det1.log). */
+    {
+        static const uint8_t spells[4] = {0x03, 0x85, 0x05, 0x0b};
+        for (size_t k = 0; k <= 0x88; ++k) a->record[0xce + k] = k < 4 ? spells[k] : 0;
+        a->record[0x18b] = 1;
+        cok_field_set8_at(cok_rules_dark_queen.character, a->record, COK_FIELD_CLASS_LEVEL, 0, 9);
+        cok_field_set8_at(cok_rules_dark_queen.character, a->record, COK_FIELD_CLASS_LEVEL, 5, 9);
+        CHECK(cok_character_add_effect(a, 0x5f, 0, 255, false) != NULL);
+        cok_ecl_store(&dqk.vm, 0x12, 4);
+        dq_seed_slot = &dqk.vm.seed;
+        dq_seed_value = 0x44bac876u;
+        /* The first cast alone. */
+        dq_seed_key = 'd';
+        dq_clear_pool(&dqk);
+        dq_pool_item(&dqk, 3);
+        dq_menu(&dqk, "den");
+        CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, detect_menu) == 2);
+        CHECK(a->record[0xce + 1] == 0x85 && a->record[0xce + 2] == 0x85 && a->record[0xce + 3] == 0x0b);
+        CHECK(dq_detect_effects(a, 10) == 1 && dq_seeds_count == 2 && dq_seeds[0] == 0x7bb19513u);
+        /* The menu comes at once after the cast's text: no list of the party, no redraw logged. */
+        CHECK(strstr(dq_quiet.log, "choice: 4;print: is affected;menu: ~View ~Take ~Pool ~Detect ~Exit;") != NULL);
+        /* Both casts in one menu, from the start again. */
+        a->record[0xce + 2] = 0x05;
+        dq_seed_key = 'd';
+        dq_clear_pool(&dqk);
+        dq_pool_item(&dqk, 3);
+        dq_menu(&dqk, "dden");
+        CHECK(dqk.vm.status == COK_ECL_OK && dq_count(dq_quiet.log, detect_menu) == 2);
+        CHECK(dq_count(dq_quiet.log, items_menu) == 1);
+        CHECK(a->record[0xce + 2] == 0x85 && a->record[0xce + 3] == 0x8b);
+        CHECK(dq_detect_effects(a, 18) == 1 && dq_detect_effects(a, 10) == 0);
+        CHECK(dq_seeds_count == 3 && dq_seeds[0] == 0x7bb19513u && dq_seeds[1] == 0xe7dcb994u &&
+              dq_seeds[2] == 0x1fd2f75au);
+        dq_seed_slot = NULL;
+        /* Each of the four bytes is cast, by an NPC too (no test of +0x9b), and marked; the menu goes on. */
+        for (size_t k = 0; k < 4; ++k) {
+            for (size_t i = 0; i < 4; ++i) a->record[0xce + i] = 0;
+            a->record[0xce + 0x88] = found[k]; /* the last byte looked at */
+            a->record[0x9b] = 0x80;
+            dq_clear_pool(&dqk);
+            dq_pool_item(&dqk, 3);
+            dq_menu(&dqk, "den");
+            CHECK(dqk.vm.status == COK_ECL_OK && a->record[0xce + 0x88] == (found[k] | 0x80));
+            CHECK(dq_count(dq_quiet.log, detect_menu) == 1 && dq_count(dq_quiet.log, items_menu) == 1);
+        }
+        a->record[0xce + 0x88] = a->record[0x9b] = 0;
+        cok_ecl_store(&dqk.vm, 0x12, 0);
+        for (size_t k = 0; k < 4; ++k) a->record[0xce + k] = 0;
+    }
     a->record[0xce + 0x10] = 0;
     a->record[0x18b] = 0;
 
