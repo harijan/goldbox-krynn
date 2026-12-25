@@ -516,6 +516,32 @@ contents stay, as cited and unreachable.
 
 The notes and the briefs are in `.claude/scope/dqk-50/`.
 
+### Step 4's shops: parts 40 and 41
+
+The script's STOCK, the shop, and View's Sell and Id, scoped in December 2026 from the
+disassembly and 33 DOSBox-X runs of the original.
+
+| Sub-part, branch | Routines and stops | Size | Flow's fixture |
+| --- | --- | --- | --- |
+| 40a `dqk-40a-shop`: STOCK, the shop and Buy (done 2026-12-25: repo tests pass; `dqk_stock`'s `buy`, `wide` and `scrolls` agree; `dqk_shops`, `dqk_treasure`'s `takeitems`, `takeboth`, `items` and `pool`, `dqk_items`, `dqk_ecl_items` and `dqk_view_mouse` agree) | stops `6c70:335e`, `771f:03b4` (a member with no items takes a counted item) and mode 1 of `177e:1ad1`, all three ported; `771f:06f4 0490 0005 03ce` | 2.6 KB, about 370 lines, `queen_shop.c` | a new `dqk_stock`: `buy` (stock 1), `wide` (stock 9, twice the price), `scrolls` (stock 7, then the temple) |
+| 41a `dqk-41a-sell`: Appraise, Sell and Id (done 2026-12-25: repo tests pass; `dqk_stock`'s `appraise`, `sell` and `identify` agree) | stops `771f:0be4`, `771f:0e61`, `74b9:097c` (all three ported), `74b9:007a` as `sell_give` | 3.2 KB, about 300 lines, `queen_shop.c` and `queen_view.c` | `dqk_stock`: `appraise`, `sell`, `identify` (saves with the members' items and coins replaced) |
+
+41a stands on 40a: its flows go through the shop.
+
+- **The price's factor is variable 0x28** (1 2 4 8: a sixteenth to a half; 0x20 0x40 0x80: two
+  to eight times; any other: the value). Variable 0x14 opens the temple and hides Sell and Id.
+  The shipped scripts use every stock but 4, at half, once and twice the value.
+- **The temple loses its picture today** (measured on both sides): after View the port's is
+  black. 40a puts it right.
+- **To port as they are, the original's slips**: a piece of jewelry kept by a member with no
+  items is lost (a gem is not); Id takes its 20 steel when there is nothing new (both measured);
+  steel over 32767 shows as negative in Buy (measured).
+- **A known difference**: Sell's and Id's questions let a picture of several frames animate
+  over the sheet, and after No the original leaves part of it there. Only the debug room's shop has one (128).
+- **Not part of 40 and 41**: the vault and Deposit (43), the temple's cures and Repair.
+
+The notes and the briefs are in `.claude/scope/dqk-40-41/`.
+
 ## Size
 
 Rough: each of steps 2 and 4 is about as large as all of Death Knights was,
@@ -535,6 +561,16 @@ The user chose on 2026-10-26:
    DOSBox-X box answers or patches it.
 
 ## Open findings
+
+From part 41a (dqk-41a-sell, 2026-12-25):
+
+- **PRINT and PRINTCLEAR of a number are signed in the original** (`6c70:1d18` calls `2093:01c3`, which is "%d" of a word, as the sheet's coins are); the port prints a number from 32768 up unsigned (`dark_queen.c`, `COK_ECL_PRINT`). From the code; whether a script of the game prints such a number was not looked for.
+- **The picture over the sheet** (measured with a picture of 128, the only one of more than one frame: the debug room's shop): after Sell's and Id's questions the original draws it over the sheet; the port does not. No flow checks it.
+- **Id of a scroll bundle (0x49)**: "Fool! You must remove them from the bundle first!" stays on rows 21 and 22 in the original, which then draws only the cursor's row; the port draws the whole list, rows 5 to 21, and clears the text's first line. From the code. No other text of Sell or Id is left there, so nothing else shows.
+
+From part 40a (dqk-40a-shop, 2026-12-25):
+
+- **The temple's View ends one Escape late** (`7825:0bb5` passes DS:c2f5 itself as View's "done" byte, `86b8:0b0c`). c2f5 is 1 when the last menu ended by a special key, so in the temple only, Escape out of Items ends View at once (`86b8:0d66`-`0d8b`) and the original is back at the temple's menu; the port shows the sheet again. Measured (`v`, `i`, Escape); leaving Items by its Exit (`e`) keeps the sheet in both. Older than 40a. The shop, the adventure, the camp and the battle pass a local, so they are not affected. Part 51 should port it: a flag in `queen` set where `bar_menu_areas` and `list_menu_rows` return a key's code and cleared where they return an item, and a View that tests it after each choice, for the temple only. First trace the other writers of c2f5 (`1bdb:08f7`, `1bdb:1206`, `86b8:3488`) for Trade and Drop; that is why it is not in 40a. No flow takes this path (`scrolls` leaves the temple's sheet by Escape, which agrees).
 
 From part 50 (2026-12-24):
 

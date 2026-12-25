@@ -5,6 +5,7 @@
 #include "queen_camp.h"
 #include "queen_items.h"
 #include "queen_levels.h"
+#include "queen_shop.h"
 #include "round.h"
 
 #include <stdio.h>
@@ -492,7 +493,7 @@ static void join_items(cok_character *character, size_t chosen)
 static bool trade_item(cok_adventure *game, cok_character *character, size_t index,
                        cok_character **last)
 {
-    queen_full_window(game); /* 177e:1ad1 in the camp */
+    if (!queen_screen_as_it_was(game)) return false; /* 86b8:1c68: 177e:1ad1 */
     bool failed = false;
     cok_character *to = queen_which_member(game, "Trade with whom?", *last, &failed);
     if (failed) return false;
@@ -534,8 +535,9 @@ static uint16_t bundles(const cok_party *party)
  * 86b8:2fbf) is "OverLoaded"; both set *failed (the message on the bar, the item left in the
  * pool). Else a copy goes last in the member's items, joined with the others of its kind when
  * it has a count (86b8:1fda), and the member's stats are recomputed (177e:0be2). A member with
- * no items takes a counted item to 1fda with an unset node: a cited stop (771f:03b4). False
- * where the run stopped. */
+ * no items takes a counted item as any other: the original's join (1fda) is given an unset node
+ * there (771f:03b4), which never matches anything (measured: the item keeps its count), so the
+ * join is skipped and the item is simply added. False where the run stopped. */
 bool queen_take_item(cok_adventure *game, const uint8_t *item, bool *failed)
 {
     *failed = false;
@@ -559,17 +561,15 @@ bool queen_take_item(cok_adventure *game, const uint8_t *item, bool *failed)
         return true;
     }
     if (bad) return false;
-    if (who->item_count == 0 && item[ITEM_COUNT] > 0)
-        return cok_adventure_not_yet(game, "a counted item taken by a member with no items",
-                                     "dqk 771f:03b4 (86b8:1fda given an unset node: a member "
-                                     "with no items takes a counted item)");
     uint8_t copy[COK_ITEM_SIZE];
     memcpy(copy, item, sizeof copy);
-    if (!cok_character_insert_item(who, who->item_count, copy)) {
+    size_t before = who->item_count;
+    if (!cok_character_insert_item(who, before, copy)) {
         cok_adventure_fail(game, COK_ECL_UNDEFINED, "out of memory");
         return false;
     }
-    if (item[ITEM_COUNT] > 0) join_items(who, who->item_count - 1);
+    /* A member with no items (771f:03b4) has nothing to join: 1fda would join to an unset node. */
+    if (item[ITEM_COUNT] > 0 && before > 0) join_items(who, before);
     return stats(game, who);
 }
 
@@ -829,8 +829,21 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
         }
         case B_HALVE: ok = halve_item(game, character, index); break;
         case B_JOIN: join_items(character, index); break;
-        case B_SELL: ok = cok_adventure_not_yet(game, "an item sold", "dqk 771f:0be4"); break;
-        case B_ID: ok = cok_adventure_not_yet(game, "an item identified", "dqk 771f:0e61"); break;
+        case B_SELL: {
+            /* 771f:0be4 after may_lose (as Drop's): a readied item or a marked scroll kept is not sold. */
+            int may = may_lose(game, character, character->items[index]);
+            if (may < 0) {
+                ok = false;
+                break;
+            }
+            /* The heading is not drawn again: that is [bp-0x17] (113b), which only Use and Trade set
+             * (130e). A changed item count (16a5) and Id's out flag set [bp-0x16], the list's rows
+             * drawn again, which the port always does. */
+            if (may > 0) ok = queen_sell(game, character, index);
+            break;
+        }
+        /* 771f:0e61 has no may_lose: a readied item is identified too. */
+        case B_ID: ok = queen_identify(game, character, index); break;
         default: break;
         }
         if (!ok || !stats(game, character)) return false;
@@ -910,7 +923,7 @@ long queen_amount_input(cok_adventure *game, const char *prompt, long max)
 }
 
 /* The coins in a list (86b8:2c32's, 286a's: each kept one a row of 18
- * cells, its name, blanks and its count) under "select type of coin " and
+ * cells, its name, blanks and its count, a signed word as the sheet's: 2093:01c3) under "select type of coin " and
  * Select and Exit, over cells x1 to 38 by rows y1 to y2; *coin the one
  * picked. 1 where one was picked, 0 for Exit or Escape, -1 where the
  * keys ran out. */
@@ -925,7 +938,7 @@ static int coin_menu(cok_adventure *game, const cok_character *character, int x1
         unsigned count = coin_of(character, k);
         if (count == 0) continue;
         char number[16];
-        snprintf(number, sizeof number, "%u", count);
+        snprintf(number, sizeof number, "%d", (int)(int16_t)count);
         int blanks = 18 - (int)strlen(coin_names[k]) - (int)strlen(number);
         snprintf(rows[n], sizeof rows[n], "%s%*s%s", coin_names[k], blanks > 0 ? blanks : 0, "",
                  number);
@@ -976,7 +989,7 @@ bool queen_view_trade(cok_adventure *game, cok_character *character)
     const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
     for (;;) {
-        queen_full_window(game);
+        if (!queen_screen_as_it_was(game)) return false; /* 86b8:287b: 177e:1ad1 */
         bool failed = false;
         cok_character *to = queen_which_member(game, "trade to?", last_target, &failed);
         if (failed) return false;

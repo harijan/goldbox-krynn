@@ -36,7 +36,7 @@ void cok_dark_queen_speed_wait(cok_adventure *game);
 void cok_dark_queen_camp_say(cok_adventure *game, const uint8_t *c, const char *text, bool wait);
 
 /* The random scroll (6c70:1a83, 1a4e): its 17 bytes into entry, drawing from *seed (RandSeed).
- * TREASURE ITEMS' id 0xff and STOCK TREASURE's stock 0xff (part 40) make it. */
+ * TREASURE ITEMS' id 0xff and STOCK TREASURE's stock 0xff (part 40a, queen_shop.c) make it. */
 void cok_dark_queen_random_scroll(const cok_rules *rules, uint32_t *seed,
                                   uint8_t entry[COK_ITEM_ENTRY]);
 

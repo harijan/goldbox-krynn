@@ -3,6 +3,7 @@
 #include "hlib.h"
 #include "monster.h"
 #include "queen.h"
+#include "queen_shop.h"
 
 #include "camp.h"
 #include "shop.h"
@@ -3265,13 +3266,645 @@ static void test_dark_queen_take_items(void)
     CHECK(dq_count(dq_quiet.log, "menu: ~Money ~Items ~Exit;") == 2);
     dq_clear_pool(&dqk);
 
-    /* A member with no items taking a counted item stops (771f:03b4: 1fda's node unset). */
+    /* A member with no items takes a counted item as any other (771f:03b4: nothing to join, part
+     * 40a): the item is added with its count, and the pool is empty. */
     dq_clear_pool(&dqk);
     dq_pool_counted(&dqk, 0, 2, 5);
     while (b->item_count > 0) cok_character_remove_item(b, 0);
-    dq_menu(&dqk, "\x01P" "t\r");
-    CHECK(dqk.vm.status == COK_ECL_UNPORTED &&
-          strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 771f:03b4") != NULL);
+    dq_menu(&dqk, "\x01P" "t\re");
+    CHECK(dqk.vm.status == COK_ECL_OK && b->item_count == 1);
+    CHECK(b->items[0][ir->count] == 2 && dqk.pool.item_count == 0);
+    dq_clear_pool(&dqk);
+}
+
+/* The entry of ITEM.DAT (17 bytes, id) as the pool's item at index holds it, +0x33 with its low
+ * three bits cleared (STOCK's item is known). */
+static bool dq_pool_is(const cok_adventure *adv, size_t index, unsigned id)
+{
+    const uint8_t *item = adv->pool.items[index], *e = adv->item_table[id];
+    for (size_t k = 0; k < COK_ITEM_ENTRY; ++k) {
+        uint8_t want = k == 0x33 - 0x28 ? (uint8_t)(e[k] & 0xf8) : e[k];
+        if (item[0x28 + k] != want) return false;
+    }
+    return true;
+}
+
+/* STOCK TREASURE (6c70:335e, part 40a) with no keys: the shop's menu ends the run at once, so
+ * the pool is read as the stock left it. */
+static cok_ecl_status dq_stock(cok_adventure *adv, unsigned n)
+{
+    dq_keys("");
+    return DQK_RUN(adv, 0x3c, 0x00, (uint8_t)n);
+}
+
+/* The shop alone (queen_shop_for_test) with keys: the pool and the members as the test set them. */
+static bool dq_shop(cok_adventure *adv, const char *keys)
+{
+    dq_keys(keys);
+    return queen_shop_for_test(adv);
+}
+
+/* The shop's money (part 40a): the selected member a is an NPC, so Pool (the key p) does not take
+ * its steel; a has steel, and the pool gets the steel of b and c when p is pressed (Pool empties
+ * the coins of the party's members, and the shop empties the pool's at its start). pool up to
+ * 120000 (60000 from b and the rest from c). */
+static void dq_shop_setup(cok_adventure *adv, cok_character *a, cok_character *b, cok_character *c,
+                          uint16_t steel, uint32_t pool)
+{
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    cok_field_set8(L, a->record, COK_FIELD_NPC, 1);
+    cok_field_set16_at(L, a->record, COK_FIELD_COINS, 4, steel);
+    cok_field_set16_at(L, b->record, COK_FIELD_COINS, 4, (uint16_t)(pool > 60000 ? 60000 : pool));
+    cok_field_set16_at(L, c->record, COK_FIELD_COINS, 4, (uint16_t)(pool > 60000 ? pool - 60000 : 0));
+    adv->vm.character = a->record;
+    cok_ecl_store(&adv->vm, 0x28, 0x10);
+}
+
+static uint16_t dq_steel(cok_character *m)
+{
+    return cok_field_u16_at(cok_rules_dark_queen.character, m->record, COK_FIELD_COINS, 4);
+}
+
+/* Items as the ITEM.DAT entries (the hex of its 17 bytes): the Wand (f0: value 15000, weight 60),
+ * the Two-Handed Sword (1e: value 15, weight 250), the Trident (1f: value 2), Bolts (14: value 0,
+ * count 20) and 3d (Bolts +1: value 100, count 10). */
+static const char *const dq_wand_hex = "33585a333c00983a010000060000143300";
+static const char *const dq_sword_hex = "14000014fa000f00000000000000000000";
+static const char *const dq_trident_hex = "1500001532000200000000000000000000";
+static const char *const dq_bolts_hex = "0c00000c01000000000000000014000000";
+static const char *const dq_bolts1_hex = "0c006f0c0100640001000006000a000000";
+
+/* STOCK TREASURE (part 40a): the pool gets each stock's items at its head, last id first; an id
+ * 0xff is a random scroll; the shop's menu then ends the run: the counts and the first and last
+ * ids of stocks 1 to 9, and 0, 10 and 255 as 1. */
+static void test_dark_queen_stock(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's STOCK not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    /* the head (the last id listed) and the tail (the first) of each stock 1 to 9 */
+    static const size_t counts[10] = {0, 31, 6, 8, 8, 8, 5, 5, 5, 45};
+    static const unsigned heads[10] = {0, 0x1f, 0xdf, 0x2b, 0x56, 0x50, 0xf7, 0xff, 0xf1, 0x2b};
+    static const unsigned tails[10] = {0, 0x01, 0x20, 0x24, 0x05, 0x16, 0xf3, 0xfa, 0x2f, 0x01};
+    for (unsigned n = 1; n <= 9; ++n) {
+        dq_clear_pool(&dqk);
+        CHECK(dq_stock(&dqk, n) == COK_ECL_OK);
+        CHECK(dqk.pool.item_count == counts[n]);
+        if (n == 7) {
+            /* three random scrolls first (type 0x27), then the two of id 0xfa */
+            CHECK(dqk.pool.items[0][0x28] == 0x27 && dqk.pool.items[1][0x28] == 0x27 &&
+                  dqk.pool.items[2][0x28] == 0x27);
+            CHECK(dq_pool_is(&dqk, 3, 0xfa) && dq_pool_is(&dqk, 4, 0xfa));
+        } else {
+            CHECK(dq_pool_is(&dqk, 0, heads[n]) && dq_pool_is(&dqk, dqk.pool.item_count - 1, tails[n]));
+        }
+    }
+    /* 0, 10 and 255 are stock 1 */
+    static const unsigned odd[3] = {0, 10, 255};
+    for (size_t k = 0; k < 3; ++k) {
+        dq_clear_pool(&dqk);
+        CHECK(dq_stock(&dqk, odd[k]) == COK_ECL_OK && dqk.pool.item_count == 31);
+    }
+    /* f3 (stock 6's tail) has +0x33 6 in its entry: the pool's item has 0 there */
+    dq_clear_pool(&dqk);
+    CHECK(dq_stock(&dqk, 6) == COK_ECL_OK && dq_pool_is(&dqk, 4, 0xf3));
+    CHECK(dqk.pool.items[4][0x33] == 0);
+    dq_clear_pool(&dqk);
+}
+
+/* STOCK's pool and the shop's Exit (part 40a): the coins and the items put in before STOCK are
+ * gone (75cc:151b); the shop's Exit with no money leaves the mode as it was (3 or 4) and keeps the
+ * variables 0x14 and 0x28; with money (Pool takes the others' steel into the pool) Exit asks: No
+ * leaves, Escape too, Yes goes back to the menu and keeps the money; the stock's end clears the
+ * pool, so the money and the items are gone after Exit. */
+static void test_dark_queen_stock_exit(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's STOCK exit not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    cok_character *a = dq_member(&dqk, 0, 1), *b = dq_member(&dqk, 0, 1);
+    cok_field_set8(L, a->record, COK_FIELD_NPC, 1);
+    dqk.vm.character = a->record;
+    dq_clear_pool(&dqk);
+    dq_pool_item(&dqk, 3);
+    dqk.pool.coins[4] = 10;
+    cok_ecl_store(&dqk.vm, 0x14, 7);
+    cok_ecl_store(&dqk.vm, 0x28, 16);
+    dqk.vm.mode = 3;
+    dq_keys("e");
+    DQK_RUN(&dqk, 0x3c, 0x00, 1);
+    CHECK(dqk.vm.status == COK_ECL_OK && dqk.vm.mode == 3);
+    CHECK(dqk.pool.coins[4] == 0 && dqk.pool.item_count == 0);
+    CHECK(cok_ecl_load_var(&dqk.vm, 0x14) == 7 && cok_ecl_load_var(&dqk.vm, 0x28) == 16);
+
+    /* Pool (p) takes b's steel; Exit asks: No leaves and the money is gone after the stock's clear */
+    dqk.vm.mode = 4;
+    cok_field_set16_at(L, b->record, COK_FIELD_COINS, 4, 500);
+    dq_keys("pen");
+    DQK_RUN(&dqk, 0x3c, 0x00, 1);
+    CHECK(dqk.vm.status == COK_ECL_OK && dqk.vm.mode == 4);
+    CHECK(dqk.pool.coins[4] == 0 && dq_steel(b) == 0 && dqk.pool.item_count == 0);
+    /* Escape at the question is No */
+    cok_field_set16_at(L, b->record, COK_FIELD_COINS, 4, 500);
+    dq_keys("pe\x1b");
+    DQK_RUN(&dqk, 0x3c, 0x00, 1);
+    CHECK(dqk.vm.status == COK_ECL_OK && dqk.vm.mode == 4 && dqk.pool.coins[4] == 0);
+    /* Yes goes back to the menu with the money; the next Exit's No leaves */
+    cok_field_set16_at(L, b->record, COK_FIELD_COINS, 4, 500);
+    dq_keys("peyen");
+    DQK_RUN(&dqk, 0x3c, 0x00, 1);
+    CHECK(dqk.vm.status == COK_ECL_OK && dqk.vm.mode == 4 && dqk.pool.coins[4] == 0);
+    CHECK(dqk.pool.item_count == 0);
+    dq_clear_pool(&dqk);
+}
+
+/* The shop's menu (part 40a, queen_shop.c): without money "Buy View Pool Appraise Exit" (no Take,
+ * no Share); with money (after Pool) "Buy View Take Pool Share Appraise Exit"; Appraise (part 41a); Down, End, Home and Up pick a member (six members: from 0, Up gives 5, End gives 1); Escape
+ * leaves. */
+static void test_dark_queen_shop_menu(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's shop menu not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *m[6], *a = NULL;
+    for (size_t k = 0; k < 6; ++k) m[k] = dq_member(&dqk, 0, 1);
+    a = m[0];
+    dqk.vm.character = a->record;
+
+    dq_quiet.log[0] = '\0';
+    CHECK(dq_shop(&dqk, "\x1b") && dqk.vm.status == COK_ECL_OK);
+    CHECK(strstr(dq_quiet.log, "menu: ~Buy ~View ~Pool ~Appraise ~Exit;") != NULL);
+    CHECK(strstr(dq_quiet.log, "~Take") == NULL && strstr(dq_quiet.log, "~Share") == NULL);
+
+    /* b's steel is gathered by Pool: the menu then has Take and Share */
+    cok_field_set16_at(cok_rules_dark_queen.character, m[1]->record, COK_FIELD_COINS, 4, 1);
+    dq_quiet.log[0] = '\0';
+    CHECK(dq_shop(&dqk, "p" "en") && dqk.vm.status == COK_ECL_OK);
+    CHECK(strstr(dq_quiet.log, "menu: ~Buy ~View ~Pool ~Appraise ~Exit;") != NULL);
+    CHECK(strstr(dq_quiet.log, "menu: ~Buy ~View ~Take ~Pool ~Share ~Appraise ~Exit;") != NULL);
+    CHECK(dqk.pool.coins[4] == 1 && dq_steel(m[1]) == 0); /* the shop does not clear the pool on leaving */
+    dq_clear_pool(&dqk);
+
+    /* Up from member 0 is member 5; End is the next (1), Home the one before (0) */
+    dqk.vm.character = m[0]->record;
+    CHECK(dq_shop(&dqk, "\x01H\x1b") && dqk.vm.character == m[5]->record);
+    dqk.vm.character = m[0]->record;
+    CHECK(dq_shop(&dqk, "\x01O\x1b") && dqk.vm.character == m[1]->record);
+    dqk.vm.character = m[0]->record;
+    CHECK(dq_shop(&dqk, "\x01G\x1b") && dqk.vm.character == m[5]->record);
+    dqk.vm.character = m[0]->record;
+    CHECK(dq_shop(&dqk, "\x01P\x1b") && dqk.vm.character == m[1]->record);
+
+    /* Appraise (41a) with no gems or jewelry: the message, the shop's menu again, Escape leaves */
+    dqk.vm.character = m[0]->record;
+    dq_quiet.log[0] = '\0';
+    CHECK(dq_shop(&dqk, "a\x1b") && dqk.vm.status == COK_ECL_OK);
+    CHECK(strstr(dq_quiet.log, "No Gems or Jewelry") != NULL);
+    dq_clear_pool(&dqk);
+}
+
+/* The member's stats recomputed after items were given (the item count +0xc9 is the stats' own, as the menus' recompute keeps it). */
+static void appraise_count(cok_adventure *dqk, cok_character *a)
+{
+    char error[300];
+    CHECK(cok_character_stats(a, &cok_rules_dark_queen, &dqk->item_types, error, sizeof error));
+}
+
+/* Appraise (part 41a, queen_shop.c's appraise, from the shop's menu): the selected member's gems (coin 5) and jewelry (coin 6), each
+ * valued by its draws (one for a gem; a d100 and a random for a jewel), then Sell (the steel to the member, the overload's rest to the
+ * pool) or Keep (a new item after the member's items; a jewel is lost by a member with none). Keys: a is Appraise, g Gems, j Jewelry, s
+ * Sell, k Keep, e Exit; Escape is Exit at Appraise and Sell at the piece. The seed is set before the run: the shop draws nothing before
+ * Appraise. */
+static void appraise_setup(cok_adventure *dqk, cok_character *a, uint16_t gems, uint16_t jewelry)
+{
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    dq_clear_pool(dqk);
+    cok_field_set16_at(L, a->record, COK_FIELD_COINS, 4, 0);
+    cok_field_set16(L, a->record, COK_FIELD_WEIGHT, 0); /* the coins weigh: the sales before are not kept in it */
+    cok_field_set16_at(L, a->record, COK_FIELD_COINS, 5, gems);
+    cok_field_set16_at(L, a->record, COK_FIELD_COINS, 6, jewelry);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    dqk->vm.character = a->record;
+}
+
+static void test_dark_queen_appraise(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's Appraise not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    cok_character *a = dq_member(&dqk, 0, 1);
+    /* One gem's value by its roll (one draw): 25 and 5 at roll 25, 26, 50, 51, 70, 71, 90, 91, 99, 100 */
+    static const struct { uint32_t seed; uint16_t value; } gems[] = {
+        {0x213f6d69, 5}, {0xc82a00df, 25}, {0xd526523e, 25}, {0x8538107d, 50}, {0x1ccb2e7f, 50},
+        {0x34d24c28, 250}, {0xbb1ef327, 250}, {0x46f14170, 500}, {0xfd31ad7d, 500}, {0xce493d9a, 2500},
+    };
+    for (size_t i = 0; i < sizeof gems / sizeof gems[0]; ++i) {
+        appraise_setup(&dqk, a, 1, 0);
+        dqk.vm.seed = gems[i].seed;
+        CHECK(dq_shop(&dqk, "ags\x1b\x1b") && dqk.vm.status == COK_ECL_OK);
+        /* a member with no allowance carries 1500: past that the rest is the pool's (2500: 1500 and 1000) */
+        CHECK(dq_steel(a) + dqk.pool.coins[4] == gems[i].value && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 5) == 0);
+        CHECK((gems[i].value <= 1500) == (dqk.pool.coins[4] == 0) && a->item_count == 0);
+    }
+    /* One jewel's value: a d100, then a random within its range on its base (two draws) */
+    static const struct { uint32_t seed; uint16_t value; } jewels[] = {
+        {0x8709fec0, 147}, {0x3c790949, 402}, {0x0d9cf6da, 237}, {0x2d328ad5, 582}, {0x2bb99c2f, 898},
+        {0x20dd02f4, 1070}, {0x0c90939d, 1691}, {0x8538107d, 1499}, {0x1ccb2e7f, 2282}, {0x34d24c28, 2899},
+        {0xbb1ef327, 1689}, {0x46f14170, 1537},
+    };
+    for (size_t i = 0; i < sizeof jewels / sizeof jewels[0]; ++i) {
+        appraise_setup(&dqk, a, 0, 1);
+        dqk.vm.seed = jewels[i].seed;
+        CHECK(dq_shop(&dqk, "ajs\x1b\x1b") && dqk.vm.status == COK_ECL_OK);
+        CHECK(dq_steel(a) + dqk.pool.coins[4] == jewels[i].value && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 6) == 0);
+        CHECK((jewels[i].value <= 1500) == (dqk.pool.coins[4] == 0));
+    }
+    /* Keep a gem: a new item last, 2f 00 00 7a 01 00 and twice the value (25 at roll 26 gives 50) */
+    appraise_setup(&dqk, a, 1, 0);
+    uint8_t filler[COK_ITEM_SIZE] = {0};
+    filler[0x28] = 0x40;
+    for (int k = 0; k < 3; ++k) dq_hold(a, filler);
+    appraise_count(&dqk, a);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "agk\x1b\x1b") && dqk.vm.status == COK_ECL_OK);
+    static const uint8_t kept[8] = {0x2f, 0x00, 0x00, 0x7a, 0x01, 0x00, 0x32, 0x00};
+    CHECK(a->item_count == 4 && memcmp(a->items[3] + 0x28, kept, sizeof kept) == 0);
+    CHECK(a->items[3][0x2e] == 0x32 && a->items[3][0x2f] == 0 && dq_steel(a) == 0);
+    for (size_t k = 8; k < 17; ++k) CHECK(a->items[3][0x28 + k] == 0);
+    /* Keep a jewel by a member with items keeps it too: 0x7b */
+    appraise_setup(&dqk, a, 0, 1);
+    dq_hold(a, filler);
+    appraise_count(&dqk, a);
+    dqk.vm.seed = 0x0c90939d;
+    CHECK(dq_shop(&dqk, "ajk\x1b\x1b") && a->item_count == 2 && a->items[1][0x2b] == 0x7b);
+    /* A member with no items: a gem is kept, a jewel is lost (both counts one less) */
+    appraise_setup(&dqk, a, 1, 0);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "agk\x1b\x1b") && a->item_count == 1 && a->items[0][0x2b] == 0x7a);
+    appraise_setup(&dqk, a, 0, 1);
+    dqk.vm.seed = 0x0c90939d;
+    CHECK(dq_shop(&dqk, "ajk\x1b\x1b") && a->item_count == 0 && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 6) == 0);
+    /* Overload: the room (1 here) is taken for the steel and the rest goes to the pool (25 - 1 = 24) */
+    appraise_setup(&dqk, a, 1, 0);
+    int16_t allowance;
+    char error[300];
+    CHECK(cok_character_allowance(a->record, &cok_rules_dark_queen, &allowance, error, sizeof error));
+    cok_field_set16(L, a->record, COK_FIELD_WEIGHT, (uint16_t)((uint16_t)allowance + 0x5dc - 1));
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "ags\x1b\x1b") && dq_steel(a) == 1 && dqk.pool.coins[4] == 24);
+    /* Sixteen items: no Keep on the bar, and k keeps nothing; fifteen: Keep is there */
+    appraise_setup(&dqk, a, 1, 0);
+    for (int k = 0; k < 16; ++k) dq_hold(a, filler);
+    appraise_count(&dqk, a);
+    dqk.vm.seed = 0xc82a00df;
+    dq_quiet.log[0] = '\0';
+    CHECK(dq_shop(&dqk, "agk\x1b\x1b") && a->item_count == 16 && dq_steel(a) == 25);
+    CHECK(strstr(dq_quiet.log, "menu: ~Sell;") != NULL && strstr(dq_quiet.log, "~Keep") == NULL);
+    appraise_setup(&dqk, a, 1, 0);
+    for (int k = 0; k < 15; ++k) dq_hold(a, filler);
+    appraise_count(&dqk, a);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "agk\x1b\x1b") && a->item_count == 16);
+    /* The room for one more (the weight as it stands, the piece still in it): at the limit "Sell" alone, one below it Keep */
+    for (int below = 0; below <= 1; ++below) {
+        appraise_setup(&dqk, a, 1, 0);
+        cok_field_set16(L, a->record, COK_FIELD_WEIGHT, (uint16_t)((uint16_t)allowance + 0x5dc - below));
+        dqk.vm.seed = 0xc82a00df;
+        uint32_t want = dqk.vm.seed;
+        cok_dice(&want, 1, 100);
+        if (below == 0) cok_tp_random(&want, 1000); /* "Overloaded": its wait */
+        dq_quiet.log[0] = '\0';
+        CHECK(dq_shop(&dqk, "agk\x1b\x1b\x1b") && a->item_count == (size_t)below);
+        CHECK((strstr(dq_quiet.log, "~Keep") != NULL) == (below == 1));
+        CHECK(dqk.pool.coins[4] == (below == 1 ? 0u : 25u) && dqk.vm.seed == want);
+        CHECK((strstr(dq_quiet.log, "Overloaded. Money will be put in Pool.") != NULL) == (below == 0));
+    }
+    /* Escape at Appraise leaves with the gem still there; Escape at the piece sells it */
+    appraise_setup(&dqk, a, 1, 0);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "a\x1b\x1b") && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 5) == 1 && dq_steel(a) == 0);
+    appraise_setup(&dqk, a, 1, 0);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "ag\x1b\x1b") && dq_steel(a) == 25 && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 5) == 0);
+    /* Nothing to appraise: the message and the shop's menu again */
+    appraise_setup(&dqk, a, 0, 0);
+    dq_quiet.log[0] = '\0';
+    CHECK(dq_shop(&dqk, "a\x1b") && dqk.vm.status == COK_ECL_OK);
+    CHECK(strstr(dq_quiet.log, "No Gems or Jewelry") != NULL);
+    dq_clear_pool(&dqk);
+}
+
+/* The shop's Buy price (part 40a, 771f:0490's price): from the pool (the steel of b and c by Pool),
+ * the wand (value 15000) at each factor (var 0x28) costs 937 1875 3750 7500 15000 15000 30000 60000
+ * 54464 (wrapped); a trident (value 2) at factor 1 is 0, so 1; Bolts (value 0, count 20) cost 20 at
+ * 0x10 and 40 at 0x20, and the pool's item then has value 1; 3d (value 100, count 10) costs 1000 at
+ * 0x10 and 8000 at 0x80. The pool keeps its item. */
+static void test_dark_queen_shop_price(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's shop price not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1), *b = dq_member(&dqk, 0, 1), *c = dq_member(&dqk, 0, 1);
+    uint8_t item[COK_ITEM_SIZE];
+    static const struct {
+        unsigned factor;
+        uint32_t price;
+    } cases[] = {{1, 937}, {2, 1875}, {4, 3750}, {8, 7500}, {0x10, 15000}, {0x18, 15000},
+                 {0x20, 30000}, {0x40, 60000}, {0x80, 54464}};
+    for (size_t k = 0; k < sizeof cases / sizeof cases[0]; ++k) {
+        dq_clear_pool(&dqk);
+        dq_item_hex(item, dq_wand_hex);
+        dq_pool_put(&dqk, 0, item);
+        dq_shop_setup(&dqk, a, b, c, 0, 70000);
+        cok_ecl_store(&dqk.vm, 0x28, (uint16_t)cases[k].factor);
+        dq_keys("pb\r\x1b" "en");
+        CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
+        CHECK(70000u - dqk.pool.coins[4] == cases[k].price);
+        CHECK(a->item_count == 1 && dqk.pool.item_count == 1); /* the pool keeps it */
+        while (a->item_count > 0) cok_character_remove_item(a, 0);
+    }
+    /* value 2 at factor 1: 0, so 1 */
+    dq_clear_pool(&dqk);
+    dq_item_hex(item, dq_trident_hex);
+    dq_pool_put(&dqk, 0, item);
+    dq_shop_setup(&dqk, a, b, c, 0, 1000);
+    cok_ecl_store(&dqk.vm, 0x28, 1);
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.pool.coins[4] == 999);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+
+    /* Bolts: value 0 made 1 for good, count 20: 20 at 0x10, 40 at 0x20 */
+    dq_clear_pool(&dqk);
+    dq_item_hex(item, dq_bolts_hex);
+    dq_pool_put(&dqk, 0, item);
+    dq_shop_setup(&dqk, a, b, c, 0, 1000);
+    cok_ecl_store(&dqk.vm, 0x28, 0x10);
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.pool.coins[4] == 980);
+    CHECK(dqk.pool.items[0][0x2e] == 1 && dqk.pool.items[0][0x2f] == 0);
+    CHECK(a->item_count == 1 && a->items[0][cok_rules_dark_queen.item_record.count] == 20);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    dq_clear_pool(&dqk);
+    dq_item_hex(item, dq_bolts_hex);
+    dq_pool_put(&dqk, 0, item);
+    dq_shop_setup(&dqk, a, b, c, 0, 1000);
+    cok_ecl_store(&dqk.vm, 0x28, 0x20);
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.pool.coins[4] == 960);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+
+    /* 3d: 1000 at 0x10 and 8000 at 0x80 */
+    dq_clear_pool(&dqk);
+    dq_item_hex(item, dq_bolts1_hex);
+    dq_pool_put(&dqk, 0, item);
+    dq_shop_setup(&dqk, a, b, c, 0, 70000);
+    cok_ecl_store(&dqk.vm, 0x28, 0x10);
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.pool.coins[4] == 69000);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    dq_shop_setup(&dqk, a, b, c, 0, 70000);
+    cok_ecl_store(&dqk.vm, 0x28, 0x80);
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.pool.coins[4] == 62000);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    dq_clear_pool(&dqk);
+}
+
+/* Buy's money (part 40a, 771f:0490): the price (a sword, 15 at factor 0x10) is paid from the
+ * member's steel and then the pool's; not enough (both together) is "not enough money." and nothing
+ * moves. Exactly the price leaves 0; steel 5 and pool 10 leave both 0; pool 9 is refused. A pool of
+ * 70000 pays (32 bits). The weight after a purchase still has the price in it (the money leaves
+ * after the recompute). A member with no items takes a counted item (Bolts twice: one item, count
+ * 40, the pool's keeps 960 of 1000). */
+static void test_dark_queen_shop_steel(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's shop steel not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1), *b = dq_member(&dqk, 0, 1), *c = dq_member(&dqk, 0, 1);
+    uint8_t item[COK_ITEM_SIZE];
+    dq_item_hex(item, dq_sword_hex);
+
+    /* price - 1 with an empty pool: refused, nothing moves */
+    dq_clear_pool(&dqk);
+    dq_pool_put(&dqk, 0, item);
+    dq_shop_setup(&dqk, a, b, c, 14, 0);
+    dq_keys("b\r\x1b" "e");
+    CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
+    CHECK(dq_steel(a) == 14 && dqk.pool.item_count == 1 && a->item_count == 0);
+    CHECK(strstr(dq_quiet.log, "not enough money.") != NULL);
+
+    /* exactly the price: 0 left */
+    dq_shop_setup(&dqk, a, b, c, 15, 0);
+    dq_keys("b\r\x1b" "e");
+    CHECK(queen_shop_for_test(&dqk) && dq_steel(a) == 0 && a->item_count == 1);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+
+    /* steel 5 and pool 10 (from b by Pool): both 0 */
+    dq_shop_setup(&dqk, a, b, c, 5, 10);
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dq_steel(a) == 0 && dqk.pool.coins[4] == 0);
+    CHECK(a->item_count == 1);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+
+    /* steel 5 and pool 9: refused, nothing moves */
+    dq_shop_setup(&dqk, a, b, c, 5, 9);
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dq_steel(a) == 5 && dqk.pool.coins[4] == 9);
+    CHECK(a->item_count == 0);
+
+    /* a pool of 70000 (60000 from b, 10000 from c) pays 15: 69985 left, the steel 0 */
+    dq_shop_setup(&dqk, a, b, c, 0, 70000);
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.pool.coins[4] == 69985 && a->item_count == 1);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+
+    /* the weight keeps the price: after the purchase it is the weight with the steel before
+     * (1000) plus the item's 250, not recomputed with the steel after (985) */
+    dq_clear_pool(&dqk);
+    dq_pool_put(&dqk, 0, item);
+    dq_shop_setup(&dqk, a, b, c, 1000, 0);
+    char error[300];
+    CHECK(cok_character_stats(a, cok_game_rules(&dqk), &dqk.item_types, error, sizeof error));
+    uint16_t before = cok_field_u16(cok_rules_dark_queen.character, a->record, COK_FIELD_WEIGHT);
+    dq_keys("b\r\x1b" "e");
+    CHECK(queen_shop_for_test(&dqk) && dq_steel(a) == 985 && a->item_count == 1);
+    CHECK(cok_field_u16(cok_rules_dark_queen.character, a->record, COK_FIELD_WEIGHT) == before + 250);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+
+    /* a member with no items: Bolts twice, one item of 40; the pool keeps 960 of 1000 */
+    dq_clear_pool(&dqk);
+    dq_item_hex(item, dq_bolts_hex);
+    dq_pool_put(&dqk, 0, item);
+    dq_shop_setup(&dqk, a, b, c, 0, 1000);
+    cok_ecl_store(&dqk.vm, 0x28, 0x10);
+    dq_keys("pb\r\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.pool.coins[4] == 960 && a->item_count == 1);
+    CHECK(a->items[0][cok_rules_dark_queen.item_record.count] == 40);
+    CHECK(dqk.pool.items[0][0x2e] == 1 && dqk.pool.item_count == 1);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    dq_clear_pool(&dqk);
+}
+
+/* The pixels lit in the view's cells 3-13. */
+static size_t dq_view_lit(const cok_adventure *adv)
+{
+    size_t lit = 0;
+    for (int y = 24; y < 96; ++y)
+        for (int x = 24; x < 112; ++x) lit += adv->screen.pixels[y * 320 + x] != 0;
+    return lit;
+}
+
+/* The temple's and the shop's screen in mode 1 (177e:1b08, part 40a): with a small picture
+ * loaded (PICTURE 130) the picture's record 1 is drawn at 3, 3 (the shop's screen after its
+ * start, and the temple's after View); without one the view is not drawn. */
+static void test_dark_queen_shop_picture(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's shop picture not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1);
+    dqk.vm.character = a->record;
+    /* the view's cells 3-13 (pixels 24-112 across, 24-96 down) of the shop's screen */
+    dq_quiet.log[0] = '\0';
+    dq_keys("\x1b");
+    CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
+    size_t blank = 0;
+    for (int y = 24; y < 96; ++y)
+        for (int x = 24; x < 112; ++x) blank += dqk.screen.pixels[y * 320 + x] == 0;
+    CHECK(blank == 88 * 72);
+    dq_keys("");
+    CHECK(DQK_RUN(&dqk, 0x0e, 0x00, 130) == COK_ECL_OK); /* PICTURE 130: the small picture */
+    for (int y = 24; y < 96; ++y)
+        for (int x = 24; x < 112; ++x) dqk.screen.pixels[y * 320 + x] = 0; /* the shop must draw it again */
+    dq_keys("\x1b");
+    CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
+    size_t lit = 0;
+    for (int y = 24; y < 96; ++y)
+        for (int x = 24; x < 112; ++x) lit += dqk.screen.pixels[y * 320 + x] != 0;
+    CHECK(lit > 0);
+    /* The mode the shop leaves: the one before it, kept in last_mode (771f:06fd, 0996). */
+    dqk.vm.mode = 3;
+    dqk.vm.last_mode = 0;
+    dq_keys("\x1b");
+    CHECK(queen_shop_for_test(&dqk) && dqk.vm.mode == 3 && dqk.vm.last_mode == 3);
+    dqk.vm.mode = 4;
+
+    /* Trade's picker for coins stands on the screen as it was (86b8:287b), the picture with it,
+     * not on an empty window: the keys end there. */
+    cok_field_set16_at(cok_rules_dark_queen.character, a->record, COK_FIELD_COINS, 4, 50);
+    dq_keys("vt");
+    CHECK(!queen_shop_for_test(&dqk) && dqk.vm.mode == 1 && dq_view_lit(&dqk) == lit);
+    /* Items' Trade too (86b8:1c68) */
+    uint8_t item[COK_ITEM_SIZE];
+    dq_item_hex(item, dq_sword_hex);
+    dq_hold(a, item);
+    dqk.vm.mode = 4;
+    dq_keys("vit");
+    CHECK(!queen_shop_for_test(&dqk) && dq_view_lit(&dqk) == lit);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+
+    /* The temple's View and Heal leave the screen as it was, the picture with it (86b8:0d97,
+     * 7825:08e2). */
+    dqk.vm.mode = 4;
+    dq_keys("v\x1b");
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_view_lit(&dqk) == lit);
+    dqk.vm.mode = 4;
+    dq_keys("h");
+    cok_dark_queen_temple(&dqk);
+    CHECK(dq_view_lit(&dqk) != lit); /* Heal's own screen covers it */
+    dqk.vm.mode = 4;
+    dq_keys("h\x1b");
+    cok_dark_queen_temple(&dqk);
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_view_lit(&dqk) == lit);
+
+    /* The view frees the small picture (8a8b:0862, 63ae:02b0), and so does a battle (5f07:088a):
+     * the shop after one leaves the view's cells as they are. */
+    for (int k = 0; k < 2; ++k) {
+        dqk.vm.mode = 4;
+        if (k == 0) /* PICTURE 130, then 255: the view */
+            CHECK(DQK_RUN(&dqk, 0x0e, 0x00, 130, 0x0e, 0x00, 0xff) == COK_ECL_OK);
+        else
+            CHECK(DQK_RUN(&dqk, 0x0e, 0x00, 130) == COK_ECL_OK &&
+                  cok_adventure_drawing(&dqk)->arena_tiles(&dqk, false, 4));
+        for (int y = 24; y < 96; ++y)
+            for (int x = 24; x < 112; ++x) dqk.screen.pixels[y * 320 + x] = 0;
+        dq_keys("\x1b");
+        CHECK(queen_shop_for_test(&dqk) && dq_view_lit(&dqk) == 0);
+    }
+    dq_clear_pool(&dqk);
+}
+
+/* Buy refused (queen_take_item's "OverLoaded"): by the sixteenth item, and by the weight (steel
+ * 60000 with a sword): the steel, the pool and the items as before (part 40a). */
+static void test_dark_queen_shop_overloaded(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's shop overloaded not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    cok_character *a = dq_member(&dqk, 0, 1), *b = dq_member(&dqk, 0, 1), *c = dq_member(&dqk, 0, 1);
+    uint8_t item[COK_ITEM_SIZE];
+    dq_item_hex(item, dq_sword_hex);
+
+    /* sixteen items held: a sword is refused and the money kept */
+    for (int k = 0; k < 16; ++k) dq_hold(a, item);
+    dq_clear_pool(&dqk);
+    dq_pool_put(&dqk, 0, item);
+    dq_shop_setup(&dqk, a, b, c, 100, 1000);
+    dq_quiet.log[0] = '\0';
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
+    CHECK(a->item_count == 16 && dq_steel(a) == 100 && dqk.pool.coins[4] == 1000);
+    CHECK(strstr(dq_quiet.log, "OverLoaded") != NULL);
+    CHECK(dqk.pool.item_count == 1);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+
+    /* steel 60000 (weight over the allowance): a sword is refused */
+    dq_shop_setup(&dqk, a, b, c, 60000, 0);
+    dq_quiet.log[0] = '\0';
+    dq_keys("b\r\x1b" "e");
+    CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
+    CHECK(a->item_count == 0 && dq_steel(a) == 60000 && dqk.pool.item_count == 1);
+    CHECK(strstr(dq_quiet.log, "OverLoaded") != NULL); /* the price is met: 60000, not -5536 */
+    CHECK(strstr(dq_quiet.log, "not enough money.") == NULL);
+
+    /* the same with 5600 gems: the weight's 16 bits wrap (65600 is 64), the sword is taken and
+     * the steel, unsigned, pays alone: the pool keeps its 1000 */
+    dq_shop_setup(&dqk, a, b, c, 60000, 1000);
+    cok_field_set16_at(cok_rules_dark_queen.character, a->record, COK_FIELD_COINS, 5, 5600);
+    char error[300];
+    CHECK(cok_character_stats(a, cok_game_rules(&dqk), &dqk.item_types, error, sizeof error));
+    dq_keys("pb\r\x1b" "en");
+    CHECK(queen_shop_for_test(&dqk) && dqk.vm.status == COK_ECL_OK);
+    CHECK(a->item_count == 1 && dq_steel(a) == 59985 && dqk.pool.coins[4] == 1000);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
     dq_clear_pool(&dqk);
 }
 
@@ -3505,6 +4138,14 @@ int main(void)
     test_dark_queen_treasure_menu();
     test_dark_queen_treasure_take();
     test_dark_queen_take_items();
+    test_dark_queen_stock();
+    test_dark_queen_stock_exit();
+    test_dark_queen_shop_menu();
+    test_dark_queen_appraise();
+    test_dark_queen_shop_price();
+    test_dark_queen_shop_steel();
+    test_dark_queen_shop_overloaded();
+    test_dark_queen_shop_picture();
     test_dark_queen_treasure_share();
     test_dark_queen_treasure_share_none_counted();
     test_dark_queen_treasure_pool_and_share();

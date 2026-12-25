@@ -14,6 +14,7 @@
 #include "queen_camp.h"
 #include "queen_create.h"
 #include "queen_items.h"
+#include "queen_shop.h"
 #include "queen_view.h"
 #include "queen_train.h"
 #include "round.h"
@@ -1422,6 +1423,10 @@ static void draw_view(cok_adventure *game)
     queen *q = own(game);
     cok_ecl *vm = &game->vm;
     const cok_view *v = &game->view;
+    /* 8a8b:0862, the first thing: 5e98:0200(0), the view's state, frees the small picture of
+     * PICTURE's (state 2) by 63ae:02b0. The shop's and the temple's screen draw one still loaded. */
+    q->picture_loaded = false;
+    q->picture_id = 0xff;
     if (v->geo == NULL) return;
     /* The wall sets the map names (its header's bytes 2-4) when slot 0's
      * is not loaded. */
@@ -2245,9 +2250,11 @@ static void encamp_screen(cok_adventure *game)
  * (177e:1b82); 4 the adventure's screen, the view, the party's list and the
  * status (177e:1b5d). Mode 2 is the camp's (encamp_screen). Mode 6 is the treasure's
  * (177e:1b9b): the adventure's screen, the small picture 0x81 (63ae:0078, then 000c at
- * 3, 3) and the list, no status. Modes 1 and 10 first draw the adventure's screen
- * (10b2:00e4; in 1 and 10 only where DS:bee9 is set) and a small picture, then the
- * list and the status: not ported, so they stop. Other modes draw nothing. False where
+ * 3, 3) and the list, no status. Mode 1 (the temple's and the shop's, part 40a) is the
+ * adventure's screen where DS:bee9 is set (10b2:00e4), the loaded picture's record 1 at 3, 3
+ * (63ae:000c, frame 0) if one is loaded, then the list and the status (177e:1b08). Mode 10
+ * (the vault's) first draws the adventure's screen and a small picture, then the list and the
+ * status: not ported, so it stops. Other modes draw nothing. False where
  * the run stopped. DS:beea (set to 0 in mode 4) is read by LOAD FILES' redraw only, not
  * ported. */
 static bool screen_as_it_was(cok_adventure *game)
@@ -2279,9 +2286,19 @@ static bool screen_as_it_was(cok_adventure *game)
         party_list(game);
         return true;
     }
-    case 1: case 10:
-        return cok_adventure_not_yet(game, "the screen as it was in modes 1 and 10 "
-                                           "(a small picture, DS:bee9)", "dqk 177e:1ad1");
+    case 1: {
+        /* 177e:1b08: the adventure's screen where DS:bee9 is set (the shop's frame), the
+         * picture's record 1 at 3, 3 where one is loaded (63ae:000c; q->frame is not touched),
+         * the list and the status. */
+        if (game->shop_frame) adventure_screen(game);
+        if (q->picture_loaded) draw(game, &q->picture, 1, VIEW_AT, VIEW_AT, NULL, NULL);
+        party_list(game);
+        status_line(game);
+        return true;
+    }
+    case 10:
+        return cok_adventure_not_yet(game, "the screen as it was in mode 10 (the vault's, "
+                                           "a small picture)", "dqk 177e:1ad1");
     default:
         return true;
     }
@@ -2389,6 +2406,49 @@ void queen_status_line(cok_adventure *game)
 bool queen_screen_as_it_was(cok_adventure *game)
 {
     return screen_as_it_was(game);
+}
+
+/* The shop's (queen_shop.c, part 40a) calls of the routines below: one-line wrappers. */
+static bool treasure_overloaded(cok_adventure *game, const uint8_t *c, uint32_t amount, bool *over,
+                                uint16_t *fit);
+static bool treasure_take_money(cok_adventure *game);
+static bool treasure_share(cok_adventure *game);
+static void pool_flags(cok_adventure *game, bool *money, bool *items);
+
+bool queen_view_member(cok_adventure *game)
+{
+    return view_character(game, NULL);
+}
+
+void queen_pool_flags(cok_adventure *game, bool *money, bool *items)
+{
+    pool_flags(game, money, items);
+}
+
+bool queen_overloaded(cok_adventure *game, const uint8_t *c, uint32_t amount, bool *over,
+                      uint16_t *fit)
+{
+    return treasure_overloaded(game, c, amount, over, fit);
+}
+
+bool queen_take_money(cok_adventure *game)
+{
+    return treasure_take_money(game);
+}
+
+bool queen_share_pool(cok_adventure *game)
+{
+    return treasure_share(game);
+}
+
+void queen_log_menu(cok_adventure *game, const char *const *items, size_t count)
+{
+    log_menu(game, items, count);
+}
+
+void queen_log_choice(cok_adventure *game, int choice)
+{
+    log_choice(game, choice);
 }
 
 void queen_member_key(cok_adventure *game, int key)
@@ -3001,6 +3061,7 @@ static bool opcode(cok_adventure *game)
         return true;
     case COK_ECL_PROGRAM: program(game); return true;
     case COK_ECL_TREASURE_ITEMS: treasure_items(game); return true;
+    case COK_ECL_STOCK_TREASURE: queen_stock(game); return true; /* 6c70:335e: queen_shop.c */
     case COK_ECL_ECL_CLOCK: {
         /* 5f07:0a35: the first operand, a byte, is the count and the second,
          * a word, the unit (1396:044d). Its count loop's byte counter wraps at
@@ -3469,7 +3530,9 @@ static void sheet_score(cok_adventure *game, const uint8_t *c, int k, bool lit)
 
 /* 86b8:0590: the coins (+0x4c, a word each: steel, gems, jewelry): cells
  * 20-38 by rows 9-15 cleared, each kept one's name from row 9 at cell 20 and
- * its count ending at cell 38, in grey. */
+ * its count ending at cell 38, in grey. The count is printed as a signed word
+ * (2093:01c3, "%d": 63000 is -2536; measured), though it is kept where above 0
+ * unsigned (05c6). */
 static void sheet_coins_box(cok_adventure *game, const uint8_t *c)
 {
     char line[16];
@@ -3478,7 +3541,7 @@ static void sheet_coins_box(cok_adventure *game, const uint8_t *c)
         unsigned coins = rec16(c, 0x4c + 2u * k);
         if (coins == 0) continue;
         say(game, 0x14, (int)row, sheet_coins[k], 0x07);
-        snprintf(line, sizeof line, "%u", coins);
+        snprintf(line, sizeof line, "%d", (int)(int16_t)coins);
         say(game, 0x26 - (int)strlen(line), (int)row, line, 0x07);
         ++row;
     }
@@ -3519,7 +3582,7 @@ static void sheet(cok_adventure *game, const cok_character *character)
     const char *s = named(sheet_status, 9, rec16(c, 0x64));
     if (s != NULL) say(game, 0x1b, 1, s, 0x07);
     if ((s = named(sheet_gender, 3, rec16(c, 0x60))) != NULL) say(game, 1, 3, s, 0x0b);
-    snprintf(line, sizeof line, "%u years", rec16(c, 0x52));
+    snprintf(line, sizeof line, "%d years", (int)(int16_t)rec16(c, 0x52));
     say(game, 8, 3, line, 0x0b);
     if ((s = named(sheet_alignment, 9, rec16(c, 0x62))) != NULL) say(game, 1, 4, s, 0x0b);
     if ((s = named(sheet_race, 8, rec16(c, 0x58))) != NULL) say(game, 0x14, 4, s, 0x0b);
@@ -3606,7 +3669,7 @@ static void sheet_derived(cok_adventure *game, const uint8_t *c)
     snprintf(line, sizeof line, "%s%d ", value > 0 ? "-" : "", value < 0 ? -value : value);
     say(game, x, 0x11, line, 0x07);
     say(game, 0x14, 0x11, "Encumbrance", 0x0b);
-    snprintf(line, sizeof line, "%u", rec16(c, 0x56));
+    snprintf(line, sizeof line, "%d", (int)(int16_t)rec16(c, 0x56)); /* 2093:01c3, signed as the coins */
     right(line, sizeof line, 5);
     say(game, 0x21, 0x11, line, 0x07);
     say(game, 1, 0x12, "THAC0  ", 0x0b);
@@ -5863,6 +5926,10 @@ static bool arena_tiles(cok_adventure *game, bool wild, unsigned set)
     if (!sub_library(game, wild ? LIB_WILDCOM : LIB_DUNGCOM, set, &q->arena)) return false;
     set_palette(game, &q->arena, 0, 0);
     q->text_delay = false; /* 59c7:1de2: the battle's setup */
+    /* 5f07:088a, before the battle: 63ae:02b0 frees the small picture (a shop or temple after the
+     * battle has none to draw). */
+    q->picture_loaded = false;
+    q->picture_id = 0xff;
     return true;
 }
 
@@ -6148,8 +6215,7 @@ static bool heal(cok_adventure *game)
             return cok_adventure_not_yet(game, items[at], stops[at]);
         }
     }
-    cok_adventure_redraw(game); /* 7825:0615's end: 177e:1ad1, then the party's list */
-    return true;
+    return screen_as_it_was(game); /* 7825:0615's end: 177e:1ad1, then the party's list */
 }
 
 /* Stone to Flesh (dqk 7825:0524): a member not stoned (status not 7) is asked "cast cure anyway? "
@@ -7203,8 +7269,9 @@ void cok_dark_queen_temple(cok_adventure *game)
     enum { TEMPLE_HEAL, TEMPLE_VIEW, TEMPLE_REPAIR, TEMPLE_EXIT };
     vm->mode = 1;
     game->shop_frame = false; /* 7825:0af6: DS:bee9 */
-    cok_adventure_redraw(game);
+    bool drawn = screen_as_it_was(game); /* 177e:1ad1 in mode 1 (part 40a) */
     game->shop_frame = true;
+    if (!drawn) return;
     party_list(game);
     memset(game->pool.coins, 0, sizeof game->pool.coins);
     for (;;) {
@@ -7228,7 +7295,7 @@ void cok_dark_queen_temple(cok_adventure *game)
             /* The sheet leaves the screen as it was (the original's: the adventure's
              * screen by the mode, 177e:1ad1, as the adventure's View does after 2d99:0fef). */
             if (!view_character(game, NULL)) return;
-            cok_adventure_redraw(game);
+            if (!screen_as_it_was(game)) return;
             break;
         case TEMPLE_REPAIR:
             cok_adventure_not_yet(game, "Repair in the temple", "dqk 7825:08fa (148f:017d)");

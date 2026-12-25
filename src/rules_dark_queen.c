@@ -98,7 +98,7 @@ static const cok_rules_opcode dark_queen_opcodes[COK_ECL_OPCODES] = {
     SAME(COK_ECL_WHO, 1),            /* 6c70:2fe0 */
     SAME(COK_ECL_DELAY, 0),          /* 5f07:0a26 */
     NOT(0x3b, COK_ECL_SPELL, 3, "dqk 6c70:260f"),
-    NOT(0x3c, COK_ECL_STOCK_TREASURE, 1, "dqk 6c70:335e"),
+    OP(0x3c, COK_ECL_STOCK_TREASURE, 1), /* 6c70:335e: queen_shop.c */
     SAME(COK_ECL_CLEAR_BOX, 0),      /* 5f07:0a8d */
     OP(0x3e, COK_ECL_DUMP, 0),       /* 5f07:0c9b */
     OP(0x3f, COK_ECL_FIND_SPECIAL, 1), /* 5f07:0cc5, the handler itself */
