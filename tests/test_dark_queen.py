@@ -589,9 +589,10 @@ class DarkQueenTests(unittest.TestCase):
     NO_PARTY = "menu: Create Character Delete Character Add Character Load Saved Game Exit From Game"
 
     def menu52(self, name, keys, body=None, start_menu=True, block=1, fallen=False, variables=(),
-               loaded=True):
+               loaded=True, members=None):
         """eclplay's run from saved game A changed: its block, 3D, the variables; body adds the test block's ops
-        (None: the shipped block). loaded False: the block entered by a new game's lone member instead."""
+        (None: the shipped block). loaded False: the block entered by a new game's lone member instead. members:
+        the characters' bytes changed, {index: {offset: byte}}."""
         folder = self.folder / name
         assets = folder / "assets"
         (assets / "DISK3").mkdir(parents=True)
@@ -621,6 +622,9 @@ class DarkQueenTests(unittest.TestCase):
         if fallen:  # no member stands: the status 2, not active
             for at, _ in characters(data):
                 data[at + 0x64], data[at + 0x65], data[at + 0x18B] = 2, 0, 0
+        for index, changed in (members or {}).items():
+            for offset, value in changed.items():
+                data[characters(data)[index][0] + offset] = value
         (saves / "SAVGAMA.QSV").write_bytes(bytes(data))
         (saves / "BALTHIRN.QCH").write_bytes((ASSETS / "SAVE" / "BALTHIRN.QCH").read_bytes())
         start = ["--start-menu"] if start_menu else ["--load", saves / "SAVGAMA.QSV", "--play"]
@@ -628,7 +632,8 @@ class DarkQueenTests(unittest.TestCase):
             start = ["--character", saves / "BALTHIRN.QCH", "--play", "--set", "22=1", "--set", "24=1"]
         result = self.play(*start, "--saves", saves, "--keys", (r"\k\ePLTAB" if start_menu else "") + keys,
                            "--screen", folder / "end.bmp", "--vars", folder / "vars", "--state",
-                           folder / "state", assets, *([] if loaded else [block]))
+                           folder / "state", "--records", folder / "records", assets,
+                           *([] if loaded else [block]))
         return result, folder
 
     @staticmethod
@@ -729,6 +734,125 @@ class DarkQueenTests(unittest.TestCase):
         self.assertNotEqual(views["map"], views["view"])
         self.assertEqual(views["stored"], views["view"])
         self.assertEqual(views["loaded"], views["view"])
+
+    # Part 51d: the camp's Icon, an NPC's Remove and the party emptied in PROGRAM 0's camp.
+    NPC = {0x9B: 0x80, 0xBD: 117}  # fixtures51.py's npc1
+    ALL_NPC = dict.fromkeys(range(6), NPC)
+
+    @staticmethod
+    def hall(b):
+        b.op("PROGRAM", dqkecl.imm(0))
+        b.op("PRINTCLEAR", dqkecl.text("AFTER THE HALL"))
+        b.op("PRESS_KEY")
+
+    @staticmethod
+    def party_of(folder):
+        """Each member's (name, record) in the run's --records."""
+        data = (folder / "records").read_bytes()
+        records = [data[k:k + 0x19E] for k in range(0, len(data) - 3, 0x19E)]
+        return [(r[0x68:0x78].split(b"\0")[0].decode(), r) for r in records]
+
+    @staticmethod
+    def files_of(folder):
+        return {p.name: p.read_bytes() for p in (folder / "saves").iterdir()}
+
+    def test_roster_npc_removed(self):
+        # Remove Character of an NPC (7368:06b2) is Alt's Drop (0ee9): two questions, no file written.
+        names = ["ROLAND OF DUST", "TIMASALIN", "'CINDER'", "BALTHIR NOMOON", "ROARK 'CROAKER'", "WALKER KEYS"]
+        shipped = (ASSETS / "SAVE" / "SAVGAMA.QSV").stat().st_size
+        out = {**self.NPC, 0x18B: 0}
+        for name, keys, member, message, left in (
+                ("gone", "Ryy", self.NPC, "ROLAND OF DUST bids you farewell.", names[1:]),
+                ("dumped", "Ryy", out, "You dump ROLAND OF DUST out back.", names[1:]),
+                ("no", "Rn", self.NPC, "ROLAND OF DUST breathes a sigh of relief.", names),
+                ("unsure", "Ryn", self.NPC, "ROLAND OF DUST breathes a sigh of relief.", names)):
+            result, folder = self.menu52(name, r"\r" + keys, self.hall, start_menu=False, members={0: member})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            self.assertEqual([x for x in lines if x.startswith("message: ")], ["message: " + message], name)
+            self.assertEqual([n for n, _ in self.party_of(folder)], left, name)
+            self.assertEqual((folder / "vars").read_bytes()[0x20 - 1], len(left), name)
+            self.assertFalse([x for x in lines if x.startswith("save: ")], name)
+            files = self.files_of(folder)
+            self.assertEqual(sorted(files), ["BALTHIRN.QCH", "SAVGAMA.QSV"], name)
+            self.assertEqual(len(files["SAVGAMA.QSV"]), shipped, name)
+            self.assertEqual(files["BALTHIRN.QCH"], (ASSETS / "SAVE" / "BALTHIRN.QCH").read_bytes(), name)
+            self.assertEqual(lines.count(self.NO_PARTY), 0, name)
+
+    def test_roster_emptied(self):
+        # The party emptied in PROGRAM 0's camp (7368:06dc sets DS:b7a7), from the start menu: the camp's menu
+        # goes on with no party.
+        def run(name, keys):
+            result, folder = self.menu52(name, r"\r" + "Ryy" * 6 + keys, self.hall, members=self.ALL_NPC)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("not yet", result.stdout + result.stderr)
+            self.assertNotIn("AFTER THE HALL", result.stdout)  # the script goes no further (5f07:0fc4)
+            state = dict(x.split(" ", 1) for x in (folder / "state").read_text().splitlines() if " " in x)
+            return result.stdout.splitlines(), folder, state
+
+        def protections(lines):
+            return sum(x.startswith("protection:") for x in lines)
+        lines, folder, state = run("empty", "")
+        emptied = state["seed"]
+        self.assertEqual((lines.count(self.NO_PARTY), state["mode"]), (2, "0"))  # the start menu's, and the hall's
+        self.assertEqual(self.party_of(folder), [])
+        # A member added and Begin: the adventure's menu waits once (5f07:11f3); Look ends it, the member is
+        # freed (5f07:1338) and main makes a new game and takes the camp from main (5ebd:039b), no draw.
+        lines, folder, state = run("waits", r"ATA\eB")
+        self.assertEqual((lines.count(self.NO_PARTY), state["mode"]), (2, "4"))
+        self.assertTrue(lines[-2].startswith("menu: Area Cast"), lines[-3:])
+        lines, folder, state = run("again", r"ATA\eBl")
+        self.assertEqual((lines.count(self.NO_PARTY), lines[-2]), (3, self.NO_PARTY))
+        self.assertEqual((state["mode"], state["b7a7"], state["seed"]), ("0", "0", emptied))
+        self.assertEqual(self.party_of(folder), [])
+        variables = (folder / "vars").read_bytes()
+        self.assertEqual((variables[0x20 - 1], variables[0x16 - 1]), (0, 0))
+        self.assertEqual(protections(lines), 1)
+        # Begin there with a new member asks the copy protection again (5ebd:00ef), and block 4 begins.
+        lines, folder, state = run("begun", r"ATA\eBl" + r"ATA\eB")
+        self.assertEqual(protections(lines), 2)
+        self.assertTrue(any(x.startswith("print: YOU ARRIVE IN PALANTHAS") for x in lines), lines[-5:])
+        # Exit From Game in the hall quits, with the party empty or with a member again (asked twice).
+        for name, keys in (("quit", "EY"), ("quit-with", r"ATA\eEYY")):
+            lines, folder, state = run(name, keys)
+            self.assertTrue(lines[-1].startswith("(quit to DOS"), lines[-3:])
+            self.assertEqual(protections(lines), 1)
+        lines, folder, state = run("stays", r"ATA\eEN")
+        self.assertTrue(lines[-1].startswith("(out of keys"), lines[-3:])
+        # A load asked after the party was emptied (no question: nobody is selected), or with a member again
+        # ("Game not saved. Load anyway? "): saved game A in the camp from main, and Begin asks nothing.
+        for name, keys in (("load", "LTA"), ("load-with", r"ATA\eLYTA")):
+            lines, folder, state = run(name, keys)
+            self.assertEqual((lines.count(self.NO_PARTY), len(self.party_of(folder))), (2, 6), name)
+            self.assertTrue(lines[-2].startswith("menu: Create Character Delete Character Modify"), lines[-3:])
+            lines, folder, state = run(name + "-begun", keys + "B")
+            self.assertEqual((protections(lines), state["b7a7"]), (1, "0"), name)
+
+    def test_roster_icon(self):
+        # Alt's Icon (7070:1da5) in the camp of PROGRAM 9: Done keeps the picked icon and the colour, Exit and
+        # Escape the record; an NPC is asked nothing (the same e leaves Alt).
+        def camp(b):
+            b.op("PROGRAM", dqkecl.imm(9))
+        alt = "menu: ~Order ~Drop ~Speed ~Icon ~Level ~Exit"
+
+        def run(name, keys, members=None):
+            result, folder = self.menu52(name, r"\ra" + keys, camp, start_menu=False, members=members)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.splitlines(), self.party_of(folder)[0][1]
+        _, before = run("before", "")
+        self.assertEqual((before[0xC4], before[0xC5]), (0, 0))
+        for name, keys, icon in (("done", r"i\>d", 1), ("exit", r"i\ve", 0), ("escape", r"i\v\e", 0)):
+            lines, after = run(name, keys)
+            want = bytearray(before)
+            want[0xC4] = icon
+            self.assertEqual(after, bytes(want), name)
+            self.assertEqual(lines.count(alt), 2, name)
+        lines, after = run("npc", "ie", {0: self.NPC})
+        self.assertEqual(lines.count(alt), 2)
+        self.assertTrue(lines[-2].startswith("menu: View Magic Rest"), lines[-3:])
+        self.assertEqual(after[0xC4:0xC6], before[0xC4:0xC6])
+        lines, after = run("out", r"i\>")  # the keys out in the picker
+        self.assertTrue(lines[-1].startswith("(out of keys"), lines)
 
     def test_camp_load_from_adventure(self):
         # Encamp's Load (7070:2efe) asks "Game not saved. Load anyway? " (Yes); the run

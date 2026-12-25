@@ -137,7 +137,7 @@ bool queen_write_character(cok_adventure *game, const cok_character *character);
  * slot (+0xc5, set by the join: cok_party_add), with no NPC test. False where the run stopped. */
 bool queen_added_icons(cok_adventure *game, const uint8_t *record);
 /* The adventure's camp Icon (7070:1da5, queen_create.c, part 51d): the icon picker on ch, Exit puts
- * its record back. 1 Done, 0 Exit; false where the run stopped. */
+ * its record back. True after Done or Exit; false where the run stopped. */
 bool queen_pick_icon(cok_adventure *game, cok_character *ch);
 /* A member removed (177e:1e31's flag 1, 204c:004d): its slot's icons emptied. */
 void queen_remove_icons(cok_adventure *game, const uint8_t *record);

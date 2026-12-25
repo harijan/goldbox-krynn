@@ -7291,7 +7291,7 @@ static bool treasure_menu(cok_adventure *game)
         case TM_SHARE: /* 10d2: 74b9:01ee */
             if (!treasure_share(game)) return false;
             break;
-        case TM_DETECT: { /* 10c1: 849a:145b with the spell (done is not looked at) */
+        case TM_DETECT: { /* 10da: 849a:145b with the spell (done is not looked at) */
             bool done = false;
             if (!queen_cast(game, detect, false, false, &done)) return false;
             break;

@@ -9,8 +9,8 @@ Three flows (--flows, default all of them):
   taken again, 0 draws throughout.
 - npc: the camp from main with every member an NPC (fixture npc1 of probes/fixtures51.py): Remove of TIMASALIN
   (Yes, Yes, the NPC's removal), Remove again (No), Remove (Yes), and stop there.
-- emptied: from the start menu's Load and Begin: PROGRAM 0 in a test block (the camp from main, mode 0), six
-  Removes (r, y, y each), the Add of CINDER from her file, Begin, the adventure's menu, Load: the camp from main
+- emptied: from the start menu's Load and Begin, every member an NPC: PROGRAM 0 in a test block (the adventure's
+  camp, mode 0), six Removes (r, y, y each, one draw at the second y), the Add of CINDER from her file, Begin, the adventure's menu, Load: the camp from main
   with no party.
 
 The runners are dqk_road's (the steps, the states, the port's keys) and dqk_levels' (the camp from main, the
@@ -113,14 +113,14 @@ def original_block(work, name, qsv, glb, first, steps):
     return states
 
 
-def block_run(v, work, name, variables, ops, steps, start_menu=False):
-    """dqk_road.road_run for a test block of OPS with the saved game as it is plus VARIABLES (the test block
-    replaces block 1: variable 0x16 is its number, as road_run sets it). Each step's states are compared with the
+def block_run(v, work, name, variables, members, ops, steps, start_menu=False):
+    """dqk_road.road_run for a test block of OPS with the saved game as it is plus VARIABLES and MEMBERS (the test
+    block replaces block 1: variable 0x16 is its number, as road_run sets it). Each step's states are compared with the
     port's (the screen, the variables, the records, RandSeed, the mode) and the measured RandSeed checked."""
     glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
     values = {0x16: R.BLOCK_ONE, **variables}
     glb = hlib.replace(glb, R.BLOCK_ONE, dqkecl.assemble(V.block(ops)))
-    qsv = V.rebuild(values, {})
+    qsv = V.rebuild(values, members)
     back_by = 0
     if start_menu:
         entry = port_block(work, f"{name}-entry", glb, qsv, "", dqk_lib.seed_before_begin(R.SEED), True)
@@ -152,10 +152,12 @@ def block_run(v, work, name, variables, ops, steps, start_menu=False):
                 f"{len(have)} records, the original {len(want)}")
         v.value(f"RandSeed at {label} agrees", o["seed"], p["st"].get("seed"))
         if step["seed"] is not None:
-            v.value(f"RandSeed at {label}, measured", f"{step['seed']:08x}", o["seed"])
+            v.check(o["seed"] == f"{step['seed']:08x}", f"the original's RandSeed at {label} is as measured",
+                    f"{o['seed']}, measured {step['seed']:08x}")
         v.value(f"the mode at {label} agrees", o["mode"], int(p["st"].get("mode", -1)))
         if step["mode"] is not None:
-            v.value(f"the mode at {label}, measured", step["mode"], o["mode"])
+            v.check(o["mode"] == step["mode"], f"the original's mode at {label} is as measured",
+                    f"{o['mode']}, measured {step['mode']}")
     return states
 
 
@@ -168,18 +170,21 @@ ICON = [S("", 0x3039), S("a", 0x3039), S("i", 0x3039), S(r"\>", 0x3039), S("d", 
 
 # ---- emptied: the party emptied in a hall (emp1.log): the six Removes' seeds, the Add of CINDER, Begin ----
 
+NPC_MEMBERS = {m: {0x9B: 0x80, 0xBD: 117} for m in range(6)}  # fixtures51.py's FX['npc1'] (variable 0x12 4)
+# Every member is an NPC, as in emp1.log: each Remove asks twice ("Drop ... forever? ", "Are you sure? ") and the
+# second Yes's message ("... bids you farewell.") is the one draw. A member's Remove asks once ("Update ...?") and
+# draws nothing: with the saved game as it is the second y is a key of the camp's menu and RandSeed stays.
 EMPTIED_SEEDS = [0x148F3D3E, 0xF5C73FF7, 0x5C0869B4, 0xE238EB05, 0xEE4B18BA, 0x6A61C4E3]
 EMPTIED_OPS = [("PROGRAM", imm(0))]
-EMPTIED = [S("", None, mode=0)]
-for seed in EMPTIED_SEEDS:  # ROLAND, CINDER, BALTHIR, ROARK, WALKER and the last: each r, y, y
-    EMPTIED += [S("r", None), S("y", None), S("y", seed)]
-EMPTIED += [S("a", None), S("t", None), S(r"\r", None), S("e", None),
-            S("b", None, mode=4), S("l", None, mode=0)]
+EMPTIED = [S("", R.SEED, mode=0)]
+for before, after in zip([R.SEED] + EMPTIED_SEEDS, EMPTIED_SEEDS):  # ROLAND first, WALKER KEYS last: each r, y, y
+    EMPTIED += [S("r", before, mode=0), S("y", before, mode=0), S("y", after, mode=0)]
+EMPTIED += [S(keys, EMPTIED_SEEDS[-1], mode=0) for keys in ("a", "t", r"\r", "e")]
+EMPTIED += [S("b", EMPTIED_SEEDS[-1], mode=4), S("l", EMPTIED_SEEDS[-1], mode=0)]
 
 
 # ---- npc: the camp from main, every member an NPC (npc1.log; fixture npc1 of fixtures51.py) ----
 
-NPC_MEMBERS = {m: {0x9B: 0x80, 0xBD: 117} for m in range(6)}  # fixtures51.py's FX['npc1'] (variable 0x12 4)
 NPC = [("Down: TIMASALIN", "\\v", None), ("Remove: the question", "r", None), ("Yes", "y", None),
        ("Yes: the NPC is removed", "y", 0x148F3D3E), ("Remove again", "r", None), ("No", "n", None),
        ("Remove", "r", None), ("Yes", "y", None)]
@@ -209,14 +214,15 @@ def camp_run(v, work, name, save, steps):
             shot = box.settled(quiet=1.0, tolerance=0)
             C.compare(v, name, box, what, shot, port, [], False, work)
             if seed is not None:
-                v.value(f"RandSeed at {what} ({name}), measured", seed, port.seed)
+                v.check(port.seed == seed, f"the port's RandSeed at {what} ({name}) is as measured",
+                        f"{port.seed:08x}, measured {seed:08x}")
 
 
 def run_flow(v, work, name):
     if name == "icon":
-        block_run(v, work, name, {0x12: 4}, ICON_OPS, ICON)
+        block_run(v, work, name, {0x12: 4}, {}, ICON_OPS, ICON)
     elif name == "emptied":
-        block_run(v, work, name, {}, EMPTIED_OPS, EMPTIED, start_menu=True)
+        block_run(v, work, name, {0x12: 4}, NPC_MEMBERS, EMPTIED_OPS, EMPTIED, start_menu=True)
     elif name == "npc":
         camp_run(v, work, name, V.rebuild({0x12: 4}, NPC_MEMBERS), NPC)
     else:

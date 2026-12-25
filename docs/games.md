@@ -534,9 +534,9 @@ run, citing their handlers (`unported`). It holds:
   halts (`5f07:0fc4`), and the adventure's loop ends and frees the party (`5f07:1338-1370`,
   `177e:1e31`); a load asked (its Load, `7368:0758`: DS:acc4 by `5f07:0004`, DS:b7a7 by
   `7368:0761`) loads there (`604b:2e87`, the Load Saved Game below), then main takes the camp
-  from main (`5ebd:0312-033a`); without one, main makes a new game and shows its menu again
-  (`5ebd:039b`, `64b2:04ec`: part 52b, below; a party emptied in the camp with no load asked (part 51d) is
-  `again`: the new game, its menu again); 1, the ending;
+  from main (`5ebd:0312-033a`); without one (a party lost, part 52b below, or emptied in the camp, part 51d), main makes a new
+  game and takes the camp from main with no party (`5ebd:039b`, `64b2:04ec`), whose Begin asks the copy
+  protection again; 1, the ending;
   2, the quit
   (`2093:002d`, as Exit ends a game); and 4-255 (`5f07:0c8c`: DS:b7f8, the view
   and status again at the next CALL 1, the port's view_changed), with the
@@ -1554,7 +1554,7 @@ and the vault as above, the game saved (`DS:ae5b`). Remove Character
 is there, "Update <name>?", No asking "New file name:") and removed
 (`177e:1e31`: the one before it selected, or after it where it was first),
 the game not saved (`7368:061b`);
-an NPC's removal (`7368:0ee9`) is not ported yet. Add Character
+an NPC's removal is Alt's Drop (`7368:06b2`, `0ee9`: part 51d), with no file written. Add Character
 (`7368:08dc`): "add from where? " Tdqk (the save path's `.QCH`) or Dkk
 (Death Knights' `.PC`, imported); the roster (`604b:054a`, `028a`: each
 named by its record, by name; none, "No characters to load." in the bar for

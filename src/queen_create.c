@@ -1121,8 +1121,8 @@ static int pick_icon(cok_adventure *game, cok_character *ch)
 /* The adventure's camp Icon (7070:1da5 through 2d99:13ff, part 51d): the picker (pick_icon) on
  * the member ch with its icon colour (+0xc5) 0x0f while it runs. Exit (0) puts the record back
  * as it was; Done keeps the picked icon. The colour is then restored, and the member's combat
- * icon is loaded again (queen_added_icons, 604b:05d7). 1 Done, 0 Exit; false where the run
- * stopped (the keys ran out). */
+ * icon is loaded again (queen_added_icons, 604b:05d7). True after Done or Exit; false where the
+ * run stopped (the keys ran out: the colour is left 0x0f). */
 bool queen_pick_icon(cok_adventure *game, cok_character *ch)
 {
     uint8_t *c = ch->record;

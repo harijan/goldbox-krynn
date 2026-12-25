@@ -3994,6 +3994,20 @@ static void test_roster_icon(void)
     CHECK(icon_run("~Md") && menu_game.vm.status == COK_ECL_OK);
     before[0xc4] = 1;
     CHECK(r[0xc4] == 1 && memcmp(r, before, sizeof before) == 0);
+    /* The member's combat icon is the picked body's (604b:05d7), in her slot (+0xc5). */
+    {
+        static uint8_t old[4096];
+        const uint8_t *bytes = NULL;
+        size_t size = 0, old_size;
+        CHECK(queen_icon(&menu_game, r[0xc5], 0, &bytes, &size) && size > 0 && size <= sizeof old);
+        memcpy(old, bytes, old_size = size);
+        r[0xc4] = 0;
+        CHECK(queen_added_icons(&menu_game, r) && queen_icon(&menu_game, r[0xc5], 0, &bytes, &size));
+        CHECK(size != old_size || memcmp(old, bytes, size) != 0);
+        r[0xc4] = 1;
+        CHECK(queen_added_icons(&menu_game, r) && queen_icon(&menu_game, r[0xc5], 0, &bytes, &size));
+        CHECK(size == old_size && memcmp(old, bytes, size) == 0);
+    }
 
     memcpy(before, r, sizeof before);
     CHECK(icon_run("~Pe") && menu_game.vm.status == COK_ECL_OK);
