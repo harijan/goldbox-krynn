@@ -514,7 +514,9 @@ run, citing their handlers (`unported`). It holds:
   (`148f:017d`). A count of 255 loops for ever in the original, and a unit past
   6 writes its own locals, so both stop. Not modelled: 019f's camp case (mode 2,
   Encamp, `encamp`, whose Rest and Fix are ported, parts 45a and 47a; PROGRAM 9 runs it too), which runs only
-  the members whose flags DS:a260 are set. Checked on test blocks with saved game A's party (eclplay's
+  the members whose flags DS:a260 are set. The flags run to 0x4a bytes (`timed`, DS:a260 to
+  a2a9): the memset (`1396:0d7d`) sets 0x35 of them, and the records from 53 on have none, so
+  their timers do not run down (part 53d; read in the original, with a repo test only). Checked on test blocks with saved game A's party (eclplay's
   `--character` for its six `.QCH` files): a year with the age, a day and a second
   day (`dqk_ecl_misc.py`, the clock block, 2026-11-02). DUMP (`5f07:0c9b`:
   `177e:1e31` unlinks the selection and frees its icon, the one before it or the
@@ -888,7 +890,13 @@ run, citing their handlers (`unported`). It holds:
   distance + 1 drawn over the view (`53ae:02e5`). The close-up (`picture_shown`, DS:ae64;
   `closeup_shown`) comes at distance 0, or where the sprite is 0xff, in mode 4 (`53ae:0078`,
   mode 0, and `53ae:000c`). The sprite is SPRIT.TLB's HLIB record of the id: record 0 its
-  palette (0xb0-0xff), records 1-3 its frames (`dark_queen.c`'s `encounter`). APPROACH
+  palette (0xb0-0xff), records 1-3 its frames (`dark_queen.c`'s `encounter`). SPRIT.TLB has no
+  record 43 (its ids are 1-31 and 192-195), and block 23's chest asks for it (`SETUP MONSTERS 43`
+  at a3de, after a34b's close-up and PICTURE 0xff). The port stops there ("SPRIT.TLB has no
+  library 43"). The original does not go on: in DOSBox-X it shows DISK READ ERROR and its ECL
+  stays in the SETUP, whatever key is typed (Return, space, Escape, i, r, f, a), so the stop is
+  kept (part 53d, measured 2026-12-25; the brief's reading that it draws nothing and goes on was
+  not borne out). APPROACH
   (`6c70:2e4f`) steps var 0x37 one nearer unless it is 0 and draws the sprite there; its
   `incw DS:b7f9` is the ECL's read position (the VM moves past the opcode itself). 19a4:061a
   stores its argument at DS:1cb6, the pointer's hide and show: the front end's cursor, not
@@ -1472,7 +1480,10 @@ until nothing trains, the variable and `DS:bd92` put back. Checked against
 the original by `dqk_train.py` (Train, Knight new Order, the saved game
 written) and `dqk_add.py` (Add, the levels as the original computes them).
 The item power put by when a readied item's class is lost (`86b8:1965`, `16f7`)
-is ported (part 50b). The new-spell picker of a mage's or ranger's training (part 48a) and the
+is ported (part 50b). The Add Character import's levels put it by too (part 53d: `queen_levels`
+in `dark_queen.c`, so a single-class mage or cleric with Death Knights' Gauntlets of Ogre Power
+readied is no stop); the import's own re-ready of a readied Cloak of Displacement (`604b:1bc5`,
+`86b8:1965` twice) is not ported. The new-spell picker of a mage's or ranger's training (part 48a) and the
 level drain by PROGRAM 3 are ported too. What remains for step 4 (combat and effects): the NPCs'
 levels at joining (`3491`).
 
