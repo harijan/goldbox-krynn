@@ -12771,7 +12771,8 @@ static void test_list_area_who(void)
             CHECK(who52_prompt(2, "~P\x01", hi, given ? sizeof hi : 0) == COK_ECL_OK);
             bool taken = given == right;
             CHECK(menu_game.vm.abort == !taken && (script.whos[0] != '\0') == taken);
-            CHECK(menu_game.vm.character == menu_game.party.members[taken ? 3 : 2]->record);
+            /* Down has moved the selected member itself (6c70:304d), taken or not. */
+            CHECK(menu_game.vm.character == menu_game.party.members[3]->record);
         }
     /* The keys out: the run stops there, the member selected and moving as they were, no "who" line. */
     menu_game.moving = true;

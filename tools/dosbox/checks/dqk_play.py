@@ -404,6 +404,27 @@ def ending(v, work, name):
     play(v, work, name, ENDING, {**shipped(), "SAVGAMA.QSV": view_save(66, 66, 5, (27, 5, 0), healthy)})
 
 
+# Keys drawn at random from a square of a block, the members with 255 hit points: the two of 40 such walks that found
+# something. {name: (block, GEO's map, the walls, (x, y, facing), RandSeed, keys)}
+WALKS = {
+    # under the sea: Up in a script's menu (6c70:0ec2) and in WHO's list picks a member
+    "sea": (14, 14, 3, (13, 6, 2), 12346,
+            r"PLTAB\P\r\r\^\^\<\>L\^\r\^\<\^\r\^\<\^L\<\<\r\<A\^Y\<\rSG\^\r\^\^\^\^\^Y\^\r\>\^\^\^\r\^\rAY\^\<\<\^\^G\^\^\r\^\^\rE"),
+    # the DARGONESTI's city and the journey to Hizden: a moving picture over the view's frame (20b2:022c)
+    "journey": (15, 14, 1, (23, 6, 0), 12348,
+                r"PLTAB\P\r\^\^\r\^\r\>\^\r\^\^TY\^\r\<\^Y\r\e\^\e\<\^Y\^EN\^\^S\<\^\rV\^S\>\>\>\rNT\r\e\e\^\^\<\^G"
+                r"\r\r\^\^A\r\r\r\<\r\r\^\^\r\^\^\r\r\<E\^N\^\^AL\^\^E"),
+}
+
+
+def walks(v, work, name):
+    """WALKS, each from a saved game made in its block."""
+    healthy = {k: {0x89: 255, 0x198: 255} for k in range(6)}
+    for place, (block, geo, walls, square, seed, keys) in WALKS.items():
+        play(v, work, f"{name}-{place}", keys,
+             {**shipped(), "SAVGAMA.QSV": view_save(block, geo, walls, square, healthy)}, seed)
+
+
 # {name: the flow}
 FLOWS = {
     "newgame": one(NEWGAME, SEED, shipped),
@@ -412,6 +433,7 @@ FLOWS = {
     "saves": saves,
     "views": views,
     "ending": ending,
+    "walks": walks,
 }
 
 

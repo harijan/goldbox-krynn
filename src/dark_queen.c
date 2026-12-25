@@ -105,6 +105,9 @@ typedef struct {
     hlib_library picture;
     bool picture_loaded;
     uint8_t first_frame, last_frame, frame;
+    /* DS:58ca (20b2:022c): a picture whose loop does not go back to frame 0 (0x0e, 0x46, 0x87, 0xa1)
+     * has moved, over the view's frame too: the next picture, sprite or view draws that frame again. */
+    bool over_frame;
     /* The encounter's sprite (SPRIT.TLB's record of the sprite id): its palette
      * (record 0) and its groups, records 1-3, drawn over the view. */
     hlib_library sprite;
@@ -750,6 +753,14 @@ static void next_frame(queen *q)
     q->frame = q->frame >= q->last_frame ? q->first_frame : (uint8_t)(q->frame + 1);
 }
 
+/* A frame of the small picture as it moves (1bdb:112e-114c, 5f07:0afb-0b19). */
+static void picture_moves(cok_adventure *game)
+{
+    queen *q = own(game);
+    picture_frame(game);
+    if (q->first_frame != 0) q->over_frame = true; /* 20b2:022c(1) */
+}
+
 /* A menu's wait (1bdb:1008) with its anim argument: the small picture
  * animates in it where one is loaded with frames (DS:c2ef, b20d), drawn
  * at each pass of its loop, the first at once, the next frame after each
@@ -759,7 +770,7 @@ static void menu_wait_begin(cok_adventure *game, bool anim)
     queen *q = own(game);
     q->menu_picture = anim && q->picture_loaded && q->last_frame != 0;
     q->frame_from = q->clock_ms;
-    if (q->menu_picture) picture_frame(game);
+    if (q->menu_picture) picture_moves(game);
 }
 
 static void menu_wait_end(cok_adventure *game)
@@ -1186,6 +1197,24 @@ static void frame_palette(cok_adventure *game)
     frame_palette_of(game, cok_ecl_load_var(&game->vm, 0x3a));
 }
 
+/* The view's frame, FRAME 12, and its three lamps (0x1d, 0x21, 0x25 and variables 0x1fa-0x1fc). */
+static void view_frame(cok_adventure *game)
+{
+    draw_frame_record(game, 12, 0, 0, NULL);
+    for (unsigned i = 0; i < 3; ++i)
+        draw_frame_record(game, 0x1d + 4 * i + cok_ecl_load_var(&game->vm, (uint16_t)(0x1fa + i)), 0,
+                          0, NULL);
+}
+
+/* 20b2:022c(0): the view's frame again where a moving picture has drawn over it (over_frame). */
+static void view_frame_again(cok_adventure *game)
+{
+    queen *q = own(game);
+    if (!q->over_frame) return;
+    q->over_frame = false;
+    view_frame(game);
+}
+
 /* The 3D adventure screen (20b2:00e4): the full window, FRAME 7 under
  * rows 16 and 12, the view's frame (12), the three lamps (0x1d, 0x21,
  * 0x25 and variables 0x1fa-0x1fc), the compass's box (23) and its needle
@@ -1198,10 +1227,8 @@ static void adventure_screen(cok_adventure *game)
     full_window(game);
     draw_frame_record(game, 7, 8 * 16, 0, NULL); /* 20b2:000d(16) */
     draw_frame_record(game, 7, 8 * 12, 0, NULL);
-    draw_frame_record(game, 12, 0, 0, NULL);
-    for (unsigned i = 0; i < 3; ++i)
-        draw_frame_record(game, 0x1d + 4 * i + cok_ecl_load_var(vm, (uint16_t)(0x1fa + i)), 0, 0,
-                          NULL);
+    own(game)->over_frame = false; /* 00fd: 20b2:022c(2) */
+    view_frame(game);
     draw_frame_record(game, 23, 0, 0, NULL);
     static const uint8_t needle[8] = {25, 25, 28, 26, 26, 26, 27, 25};
     draw_frame_record(game, needle[vm->direction & 7], 0, 0, NULL);
@@ -1590,6 +1617,7 @@ static void draw_view(cok_adventure *game)
     queen *q = own(game);
     cok_ecl *vm = &game->vm;
     const cok_view *v = &game->view;
+    view_frame_again(game); /* 86b8:459e */
     /* 8a8b:0862, the first thing: 5e98:0200(0), the view's state, frees the small picture of
      * PICTURE's (state 2) by 63ae:02b0. The shop's and the temple's screen draw one still loaded. */
     q->picture_loaded = false;
@@ -1768,6 +1796,7 @@ static void small_picture(cok_adventure *game, uint8_t n)
     q->first_frame = n == 0x0e || n == 0x87 ? 5 : n == 0x46 ? 1 : n == 0xa1 ? 3 : 0;
     q->last_frame = (uint8_t)(q->picture.count >= 2 ? q->picture.count - 2 : 0);
     black(game, 0x20);
+    view_frame_again(game); /* 63ae:02a1 */
     picture_frame(game);
     game->picture_shown = true;
 }
@@ -1797,6 +1826,8 @@ static void encounter(cok_adventure *game, uint8_t distance)
                     return;
                 }
                 set_palette(game, &q->sprite, 0, 0);
+                q->first_frame = 0;     /* DS:b20c (63ae:024d) */
+                view_frame_again(game); /* 63ae:02a1 */
                 game->sprite_loaded = true;
                 game->sprite_shown = true;
             }
@@ -1863,14 +1894,13 @@ static void picture(cok_adventure *game)
 
 /* CALL 3 (5f07:0aba): the small picture's frame drawn (63ae:000c, nothing
  * where none is loaded, as after a big picture), then the next frame,
- * past the last the loop's first; then the speed's delay, 100 ms times
- * variable 0x12 (1a62:0949), picture or not. The frame's redraw it asks
- * for where the loop's first is not 0 (20b2:022c with 1: DS:58ca) is not
- * drawn here. */
+ * past the last the loop's first (20b2:022c with 1 where that is not 0:
+ * DS:58ca, over_frame); then the speed's delay, 100 ms times variable
+ * 0x12 (1a62:0949), picture or not. */
 static void animate(cok_adventure *game)
 {
     queen *q = own(game);
-    if (q->picture_loaded) picture_frame(game);
+    if (q->picture_loaded) picture_moves(game);
     next_frame(q);
     pass(game, 100u * cok_ecl_load_var(&game->vm, 0x12));
 }
@@ -3404,7 +3434,7 @@ static void animate_menu(cok_adventure *game)
     if (q->menu_picture && q->clock_ms - q->frame_from >= 500) {
         q->frame_from = q->clock_ms;
         next_frame(q);
-        picture_frame(game);
+        picture_moves(game);
     }
 }
 
