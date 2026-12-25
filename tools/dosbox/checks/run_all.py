@@ -207,7 +207,7 @@ DQK_SPLIT = {
     # part 52a (dqk-52a-overland): the overland's keys, mouse and picture, the treasure and an event there (dqk_road.py)
     "dqk_road": ["walk", "ev", "mouse", "treas", "event"],
     # part 52b (dqk-52b-menu): Area, Inv, the view of a loaded game's entry, the menu after a lost party (dqk_area.py)
-    "dqk_area": ["area", "area2", "hall"],
+    "dqk_area": ["area", "area2", "hall", "loaded", "off", "battle"],
     # part 45a: the camp's rest
     "dqk_rest": ["plain", "day", "broken", "stop", "study",
                  # part 45c (dqk-45c-tails): its block, merged as a union with 45b's and the others'
@@ -300,7 +300,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 52a (dqk-52a-overland): not yet measured in a full run (a guess of 1 each)
         "dqk_road-walk": 1, "dqk_road-ev": 1, "dqk_road-mouse": 1, "dqk_road-treas": 1, "dqk_road-event": 1,
         # part 52b (dqk-52b-menu): not yet measured in a full run (a guess of 1 each)
-        "dqk_area-area": 1, "dqk_area-area2": 1, "dqk_area-hall": 1}
+        "dqk_area-area": 1, "dqk_area-area2": 1, "dqk_area-hall": 1, "dqk_area-loaded": 1,
+        "dqk_area-off": 1, "dqk_area-battle": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
