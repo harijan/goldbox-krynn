@@ -3067,6 +3067,8 @@ static bool opcode(cok_adventure *game)
         bottom_bar(game);
         return true;
     }
+    case COK_ECL_DAMAGE: queen_script_damage(game); return true;   /* 6c70:22ac, queen_script.c */
+    case COK_ECL_SPELL: queen_script_spell(game); return true;     /* 6c70:260f */
     case COK_ECL_HORIZONTAL_MENU: horizontal(game, false); return true;
     case COK_ECL_ASK_MENU: horizontal(game, true); return true;
     case COK_ECL_VERTICAL_MENU: vertical(game); return true;
@@ -3740,6 +3742,31 @@ bool queen_print_window(cok_adventure *game, const char *s, int x1, int y1, int 
                         unsigned fg, bool clear)
 {
     return print_window(game, s, x1, y1, x2, y2, fg, clear);
+}
+
+/* The continue prompt of the script's hurt and tail (1bdb:0511 after 093f): false where the keys ran out. */
+bool queen_continue(cok_adventure *game)
+{
+    return continue_prompt(game, false, false);
+}
+
+/* The party's list drawn again after a member is hurt (6c70:1657-1680): the window's cells from row 1 to 10 cleared
+ * unless the mode is 3, then the list (5e22:023b). */
+void queen_party_redraw(cok_adventure *game)
+{
+    if (game->vm.mode != 3) clear_cells(game, 0x11, 1, 0x26, 0x0a);
+    cok_adventure_party(game);
+}
+
+/* DS:b7a7 (6c70:2536, 6c70:2548): set while no member is left, cleared by an active one. */
+void queen_set_lost(cok_adventure *game, bool lost)
+{
+    own(game)->b7a7 = lost;
+}
+
+bool queen_lost(cok_adventure *game)
+{
+    return own(game)->b7a7;
 }
 
 int queen_ask(cok_adventure *game, const char *prompt, bool anim)

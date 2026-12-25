@@ -1241,7 +1241,7 @@ static void test_flags_cleared(void)
  * ITEMS, ROB and WHO are carried out (dqk 5f07:0a35, 0c9b, 0cc5, 0baf;
  * 6c70:2f3b, 30ec, 28f8, 2fe0; PROGRAM's cases 0, 3 and 9 stop in
  * dark_queen.c), each with the operands its handler loads; TREASURE ITEMS
- * and DAMAGE stay unported. */
+ * stays unported (DAMAGE, ADD NPC and SPELL are ported: part 52c). */
 static void test_dark_queen_handlers(void)
 {
     const cok_rules *Q = &cok_rules_dark_queen;
@@ -1255,7 +1255,10 @@ static void test_dark_queen_handlers(void)
     CHECK(cok_ecl_unported(Q, 0x39) == NULL && Q->ecl.opcodes[0x39].operands == 1);
     CHECK(cok_ecl_unported(Q, 0x27) == NULL && Q->ecl.opcodes[0x27].operands == COK_ECL_LIST &&
           Q->ecl.opcodes[0x27].header == 4); /* TREASURE ITEMS: the coins (dark_queen.c) */
-    CHECK(cok_ecl_unported(Q, 0x2e) != NULL);
+    /* DAMAGE, ADD NPC and SPELL are ported (queen_script.c, the shared add_npc): their operand counts 5, 2 and 3. */
+    CHECK(cok_ecl_unported(Q, 0x2e) == NULL && Q->ecl.opcodes[0x2e].operands == 5);
+    CHECK(cok_ecl_unported(Q, 0x36) == NULL && Q->ecl.opcodes[0x36].operands == 2);
+    CHECK(cok_ecl_unported(Q, 0x3b) == NULL && Q->ecl.opcodes[0x3b].operands == 3);
 }
 
 /* Dark Queen's character fields at 0x0401-0x0800 (dqk 6c70:040d reads,

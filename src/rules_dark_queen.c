@@ -83,7 +83,7 @@ static const cok_rules_opcode dark_queen_opcodes[COK_ECL_OPCODES] = {
     LISTED(COK_ECL_HORIZONTAL_MENU, 2), /* 6c70:1ff7 with 0 */
     OP(0x2c, COK_ECL_MUSIC, 1),      /* 5f07:1420 */
     SAME(COK_ECL_CALL, 1),           /* 5f07:0aba */
-    NOT(0x2e, COK_ECL_DAMAGE, 5, "dqk 6c70:22ac"),
+    OP(0x2e, COK_ECL_DAMAGE, 5),     /* 6c70:22ac: queen_script.c */
     SAME(COK_ECL_AND, 3),
     SAME(COK_ECL_OR, 3),
     [0x31] = {.meaning = COK_ECL_ASK_MENU, .operands = COK_ECL_LIST, .header = 2,
@@ -92,12 +92,12 @@ static const cok_rules_opcode dark_queen_opcodes[COK_ECL_OPCODES] = {
     SAME(COK_ECL_PRINT_RETURN, 0),   /* 5f07:0a68 */
     OP(0x34, COK_ECL_ECL_CLOCK, 2),  /* 5f07:0a35 */
     SAME(COK_ECL_SAVE_TABLE, 3),
-    NOT(0x36, COK_ECL_ADD_NPC, 2, "dqk 6c70:307b"),
+    OP(0x36, COK_ECL_ADD_NPC, 2),    /* 6c70:307b: the shared add_npc */
     OP(0x37, COK_ECL_FIND_NPC, 2),   /* 6c70:31e8 */
     OP(0x38, COK_ECL_PROGRAM, 1),      /* 5f07:0baf: dark_queen.c's program() */
     SAME(COK_ECL_WHO, 1),            /* 6c70:2fe0 */
     SAME(COK_ECL_DELAY, 0),          /* 5f07:0a26 */
-    NOT(0x3b, COK_ECL_SPELL, 3, "dqk 6c70:260f"),
+    OP(0x3b, COK_ECL_SPELL, 3),      /* 6c70:260f: queen_script.c */
     OP(0x3c, COK_ECL_STOCK_TREASURE, 1), /* 6c70:335e: queen_shop.c */
     SAME(COK_ECL_CLEAR_BOX, 0),      /* 5f07:0a8d */
     OP(0x3e, COK_ECL_DUMP, 0),       /* 5f07:0c9b */
