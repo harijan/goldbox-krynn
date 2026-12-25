@@ -17,11 +17,17 @@ menu its step shows (its last "menu" line). Flows:
 - strips: a; m; the bottom strip (90, 180) (28, 18); c, centred; the map (40, 40) (26, 16); the bottom
   strip (172, 180) (26, 23); Right (27, 23); the map (20, 20) (25, 18); Escape: Aim's menu.
 - own: a; m; the cursor's own cell (116, 92), Target not in the bar: Aim's menu; n; Escape: the command menu.
+- own_away: the own cell away from her, Target not in the bar (dqk 52db:3a1d -> 3d05: picked, no strike): the empty
+  cell east of her: Aim's menu on her with the range to the clicked cell (1, not 0), Center on the clicked cell; then
+  the ally two cells west (26, 13), out of range: Aim's menu, range 2; Escape: the command menu.
+- own_foe: the open ground (wild_block), BALTHIR beside SHARKMAN 2 (Move's three steps, Done). Manual one cell east of
+  SHARKMAN 2 and the click there: Aim's menu on SHARKMAN 2 without the Target it had; Manual and Escape: Target again;
+  then SHARKMAN 1, out of range, clicked under the cursor: Aim's menu without Target, Center; Escape.
 
-The walk's cursor values are the brief's; a difference from them is reported, not corrected. The three flows
-take about five minutes together.
+The cursor values of walk, strips and own are the brief's, those of own_away and own_foe the cells the keys
+and clicks reach; a difference from them is reported, not corrected.
 
-    python3 tools/dosbox/checks/dqk_pointer.py [--workdir DIR] [--flows walk,strips,own] [--verbose]
+    python3 tools/dosbox/checks/dqk_pointer.py [--workdir DIR] [--flows walk,strips,own,own_away,own_foe] [--verbose]
 
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
 import argparse
@@ -45,8 +51,8 @@ VIEW_FAR = 0xBEDB                     # DS:bedb, the far pointer to the combat r
 SEED = 0xCA0E                         # DS:ca0e, RandSeed
 MENUS = re.compile(r"^menu: (.*)$", re.M)
 
-# A step: ("keys", the keys typed, the cursor the brief gives after it or None, the menu it shows)
-# or ("click", (x, y), the cursor the brief gives after it or None, the menu it shows). The menu is the
+# A step: ("keys", the keys typed, the cursor expected after it or None, the menu it shows)
+# or ("click", (x, y), the cursor expected after it or None, the menu it shows). The menu is the
 # text the port logs as its last "menu" line (queen_aim.c's manual logs Next Prev Manual Center Exit's
 # items, the Manual's own bar; the command menu logs as "Aim Guard ...").
 FLOWS = {
@@ -77,7 +83,33 @@ FLOWS = {
         ("keys", "n", (28, 13), "Next Prev Manual Center Exit"),
         ("keys", "\\e", (28, 13), None),
     ],
+    "own_away": [
+        ("keys", "a", None, "Next Prev Manual Center Exit"),
+        ("keys", "m", (28, 13), "Center Exit"),
+        ("keys", "\\>", (29, 13), "Center Exit"),
+        ("click", (140, 92), (29, 13), "Next Prev Manual Center Exit"),
+        ("keys", "c", (29, 13), "Next Prev Manual Center Exit"),
+        ("keys", "m", (28, 13), "Center Exit"),
+        ("keys", "\\<\\<", (26, 13), "Center Exit"),
+        ("click", (20, 92), (26, 13), "Next Prev Manual Center Exit"),
+        ("keys", "\\e", (26, 13), None),
+    ],
+    "own_foe": [
+        ("keys", "\\#51\\#51\\#51d", None, None),
+        ("keys", "an", None, "Next Prev Manual Target Center Exit"),
+        ("keys", "m", (32, 18), "Target Center Exit"),
+        ("keys", "\\>", (33, 18), "Center Exit"),
+        ("click", (116, 116), (33, 18), "Next Prev Manual Center Exit"),
+        ("keys", "m", (32, 18), "Target Center Exit"),
+        ("keys", "\\e", (32, 18), "Next Prev Manual Target Center Exit"),
+        ("keys", "n", None, "Next Prev Manual Center Exit"),
+        ("keys", "m", (35, 13), "Center Exit"),
+        ("click", (140, 20), (35, 13), "Next Prev Manual Center Exit"),
+        ("keys", "c", (35, 13), "Next Prev Manual Center Exit"),
+        ("keys", "\\e", (35, 13), None),
+    ],
 }
+WILD = ("own_foe",)  # the flows on the open ground (dqk_fight.wild_block); the others on the fight block's dungeon
 
 
 def s16(raw):
@@ -161,9 +193,9 @@ def original_run(work, flow, patched, steps, verdict, out):
                 want = steps[n - 1][2]
                 got = cursor(box)
                 if want is not None:
-                    verdict.value(f"the cursor at {flow} {label}, against the brief's cell", got, want)
+                    verdict.value(f"the cursor at {flow} {label}, against the flow's cell", got, want)
                 else:
-                    verdict.check(True, f"the cursor at {flow} {label} (no value in the brief)",
+                    verdict.check(True, f"the cursor at {flow} {label} (no value in the flow)",
                                   repr(got))
                 if steps[n - 1][3] is not None:
                     verdict.value(f"the menu at {flow} {label} (the port's last menu line)",
@@ -182,10 +214,11 @@ def main():
     out.mkdir(exist_ok=True)
     verdict = checklib.Verdict()
     glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
-    patched = hlib.replace(glb, F.JUMP, dqkecl.assemble(F.fight_block()))
     for flow in opts.flows.split(","):
         if flow not in FLOWS:
             parser.error(f"flow {flow}: one of {', '.join(FLOWS)}")
+        block = F.wild_block(*F.WILD_GROUNDS[0]) if flow in WILD else F.fight_block()
+        patched = hlib.replace(glb, F.JUMP, dqkecl.assemble(block))
         original_run(work, flow, patched, FLOWS[flow], verdict, out)
     return verdict.finish()
 

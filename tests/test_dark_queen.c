@@ -3165,6 +3165,40 @@ static void manual_at(int *vx, int *vy, int *cx, int *cy, uint32_t *seed)
     *seed = menu_game.vm.seed;
 }
 
+/* The view a click at x, y in Manual leaves (her at 12, 12) is the view the keys of its steps leave: 52db:40a7's
+ * step is a pass's centre (margin 3, in dir) and step (2f11-2f3e), one key each. No draw either way. */
+static void walk_view(int16_t x, int16_t y, const char *keys)
+{
+    cok_combat *k = &menu_game.combat;
+    aim_centre();
+    CHECK(menu_run(keys) && menu_game.vm.status == COK_ECL_OK);
+    int vx = k->view_x, vy = k->view_y;
+    aim_centre();
+    menu_game.mouse.on = true;
+    click_x = x;
+    click_y = y;
+    uint32_t seed = menu_game.vm.seed;
+    CHECK(menu_run("AM\x01") && menu_game.vm.status == COK_ECL_OK && strcmp(script.menu, "Center Exit") == 0);
+    CHECK(k->view_x == vx && k->view_y == vy && menu_game.vm.seed == seed);
+}
+
+/* A click on a strip with her at x, y, near the map's edge: Target (a spell's, any cell) then gives the cursor. */
+static void strip_edge(int x, int y, int16_t px, int16_t py, int want_x, int want_y)
+{
+    cok_combat *k = &menu_game.combat;
+    aim_open();
+    k->combatant[1].x = (int8_t)x;
+    k->combatant[1].y = (int8_t)y;
+    CHECK(cok_combat_occupy(k, R));
+    menu_game.mouse.on = true;
+    click_x = px;
+    click_y = py;
+    bool done = false;
+    cok_combat_aimed res = {NULL, 0, 0};
+    CHECK(aim_direct("M\x01T", 0xfe, 0, 1, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+    CHECK(done && res.x == want_x && res.y == want_y);
+}
+
 static void test_command_aim_manual_mouse(void)
 {
     if (!have_assets()) {
@@ -3233,6 +3267,38 @@ static void test_command_aim_manual_mouse(void)
     click_x = 92;
     click_y = 184;
     CHECK(menu_run("AM\x01" "C") && centred_on(cx, vy + 8));
+    /* The view as after the same steps by keys (her cell is 3, 3 of the view, at pixel 80-104): the eight
+     * directions, the two uneven cells (diagonal first), and the four strips. */
+    walk_view(92, 68, "AM~H");
+    walk_view(116, 68, "AM~I");
+    walk_view(116, 92, "AM~M");
+    walk_view(116, 116, "AM~Q");
+    walk_view(92, 116, "AM~P");
+    walk_view(68, 116, "AM~O");
+    walk_view(68, 92, "AM~K");
+    walk_view(68, 68, "AM~G");
+    walk_view(140, 116, "AM~Q~M");
+    walk_view(116, 164, "AM~Q~P~P");
+    walk_view(4, 92, "AM~K~K~K~K");
+    walk_view(92, 4, "AM~H~H~H~H");
+    walk_view(184, 92, "AM~M~M~M~M~M");
+    walk_view(92, 184, "AM~P~P~P~P~P");
+    /* The areas' first and last pixels (1bdb:1895-1941: left 0-7, top 0-7, right 176-191, bottom 176-199). */
+    walk_view(0, 8, "AM~K~K~K~K");
+    walk_view(7, 175, "AM~K~K~K~K");
+    walk_view(8, 0, "AM~H~H~H~H");
+    walk_view(175, 7, "AM~H~H~H~H");
+    walk_view(176, 8, "AM~M~M~M~M~M");
+    walk_view(191, 175, "AM~M~M~M~M~M");
+    walk_view(8, 176, "AM~P~P~P~P~P");
+    walk_view(175, 199, "AM~P~P~P~P~P");
+    walk_view(8, 8, "AM~G~G~G");
+    walk_view(175, 175, "AM~Q~Q~Q");
+    /* Each strip clamped at its edge of the map, the other coordinate kept (4294-42bb). */
+    strip_edge(0, 12, 4, 92, 0, 12);
+    strip_edge(12, 0, 92, 4, 12, 0);
+    strip_edge(0x31, 12, 184, 92, 0x31, 12);
+    strip_edge(12, 0x18, 92, 184, 12, 0x18);
     /* The strips at the map's corners: the walk's clamp (0..0x31 by 0..0x18) keeps the cursor on the map, so the view
      * stays on it. Her at 0, 0 (left, then top: the cursor's x and y at -1 clamp to 0) and at 0x31, 0x18 (right, then
      * bottom). The clamped cell itself is not read here (the view's own clamp hides it). */
@@ -3331,16 +3397,79 @@ static void test_command_aim_manual_mouse(void)
     click_y = py;
     CHECK(menu_run("AM\x01") && menu_game.vm.status == COK_ECL_OK && strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
     CHECK(menu_c->combat->initiative == 5 && k->cursor == 0);
-    /* The cell east of her, walked to by Right ("M~M" from Aim's menu: the cursor one cell east, its view with it),
-     * is then clicked: her own cell there is the empty cell at 4, 3 of that view. With attack 1 Target is a strike
-     * at no creature: undefined (52db:2d46). With empty 1 and attack 0 it is picked, with its cell. */
+    /* The own cell where Target is not offered, attacking (37dd 3a1d -> 3d05: picked with valid clear): no strike,
+     * whatever the cell holds, and Aim's menu comes back. Measured (dqk_pointer own_away, own_foe). The empty cell
+     * east of her: Center in Aim is on the clicked cell, the turn kept, res the cell with no record. */
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(4, 3, &click_x, &click_y);
+    seed = menu_game.vm.seed;
+    CHECK(menu_run("AM~M\x01" "C") && menu_game.vm.status == COK_ECL_OK && menu_game.vm.seed == seed);
+    CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0 && centred_on(13, 12));
+    CHECK(menu_c->combat->initiative == 5 && k->cursor == 0);
+    bool done = true;
+    cok_combat_aimed res = {menu_c->record, 0, 0};
+    aim_centre();
+    menu_game.mouse.on = true;
+    CHECK(aim_direct("M~M\x01" "E", 1, 1, 0, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+    CHECK(!done && res.target == NULL && res.x == 13 && res.y == 12);
+    /* A foe beside her (Target offered in Aim), then the click on an empty cell: Target is not offered until Next
+     * (or Manual's Exit) sets valid again. */
+    for (int i = 0; i < 2; ++i) {
+        aim_centre();
+        beside = aim_foe(13, 12, 1);
+        menu_game.mouse.on = true;
+        cell_pixel(3, 4, &click_x, &click_y);
+        CHECK(menu_run("ANM~O\x01") && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strstr(script.all, "Next Prev Manual Target Center Exit;") != NULL);
+        CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0 && beside->combat->hits == 0);
+        aim_centre();
+        beside = aim_foe(13, 12, 1);
+        menu_game.mouse.on = true;
+        CHECK(menu_run(i == 0 ? "ANM~O\x01" "C" : "ANM~O\x01M~O\x01" "C") && centred_on(12, 13));
+        aim_centre();
+        beside = aim_foe(13, 12, 1);
+        menu_game.mouse.on = true;
+        CHECK(menu_run(i == 0 ? "ANM~O\x01N" : "ANM~O\x01ME") && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strcmp(script.menu, "Next Prev Manual Target Center Exit") == 0);
+    }
+    /* Manual left by Exit on a cell that may not be picked: valid is set (3a19), Target offered as before. */
+    aim_centre();
+    beside = aim_foe(13, 12, 1);
+    menu_game.mouse.on = true;
+    CHECK(menu_run("ANM~OE") && strcmp(script.menu, "Next Prev Manual Target Center Exit") == 0);
+    /* A foe out of reach under the cursor (and an ally: 0): res is its record and cell, no strike and no question.
+     * Behind a wall it is not looked up (3049): no record. */
+    for (int i = 0; i < 3; ++i) {
+        aim_centre();
+        if (i == 2) k->cells[12][13] = 1;
+        beside = aim_foe(14, 12, i == 1 ? 0 : 1);
+        menu_game.mouse.on = true;
+        cell_pixel(5, 3, &click_x, &click_y);
+        done = true;
+        CHECK(aim_direct("M~M~M\x01" "E", 1, 1, 0, 1, &done, &res) && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+        CHECK(!done && res.target == (i == 2 ? NULL : beside->record) && res.x == 14 && res.y == 12);
+        CHECK(beside->combat->hits == 0);
+        k->cells[12][13] = COK_COMBAT_FLOOR;
+    }
+    /* The same after a direction key at Aim's menu (3c63 -> 3d05). */
+    aim_centre();
+    menu_game.mouse.on = true;
+    cell_pixel(4, 3, &click_x, &click_y);
+    CHECK(menu_run("A~M\x01" "C") && menu_game.vm.status == COK_ECL_OK && centred_on(13, 12));
+    CHECK(strcmp(script.menu, "Next Prev Manual Center Exit") == 0);
+    /* An empty cell that may be picked (empty 1, a spell's): picked with its cell. With attack 1 as well (no caller
+     * gives both: Aim's empty is 0) the strike would read a NULL record: undefined (52db:2d46). */
+    cell_pixel(4, 3, &px, &py);
+    click_x = px;
+    click_y = py;
     aim_centre();
     menu_game.mouse.on = true;
     cell_pixel(4, 3, &px, &py); /* the cell east of her: the cursor's, after Right (the view stays: 9, 9) */
     click_x = px;
     click_y = py;
-    bool done = false;
-    cok_combat_aimed res = {NULL, 0, 0};
+    done = false;
     CHECK(!aim_direct("M~M\x01", 1, 1, 1, 1, &done, &res) && menu_game.vm.status == COK_ECL_UNDEFINED);
     CHECK(strstr(menu_game.error, "no creature") != NULL);
     menu_game.vm.status = COK_ECL_OK;

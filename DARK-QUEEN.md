@@ -603,7 +603,7 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/51`. Order: a, e, b, c, 
 | 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free (done 2026-12-25: repo tests `test_temple_*` pass, `make sanitize`; `dqk_shops`' `temple`, `wounded`, `stoned`, `cures`, `cures2`, `cures3` and `repair` agree, and `dqk_rest`'s `fix` agrees) | `queen_temple.c`, `dark_queen.c`'s Heal and temple, the tests, `dqk_shops.py` (four flows) |
 | 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | to do |
 | 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | to do |
-| 51e `dqk-51e-pointer` | Aim's Manual with the mouse (`52db:40a7`, `40d6`) | done: `queen_manual_menu` and `manual_walk` (`queen_aim.c`); `dqk_pointer` walk, strips and own, and `dqk_fight` aim and mouse, agree with the original (not merged) |
+| 51e `dqk-51e-pointer` | Aim's Manual with the mouse (`52db:40a7`, `40d6`) | done: `queen_manual_menu` and `manual_walk` (`queen_aim.c`); `dqk_pointer` walk, strips, own, own_away and own_foe, and `dqk_fight` aim and mouse, agree with the original (not merged) |
 | 51f `dqk-51f-demo` | The demonstration's battle (`5045:06cf`, `75cc:1390`). Golden gate; after 52's ADD NPC | to do |
 
 Closed without code: movement under water in View (46c's finding) is invisible, as View computes it again before it prints. The stops that stay, each with its reason, are listed in `scope.md`.

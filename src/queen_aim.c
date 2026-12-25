@@ -474,7 +474,8 @@ static bool manual_walk(cok_adventure *game, int area, int row, int col, int *x,
  * 0) steps the next pass, any other special code the pass again. first is Aim's direction code given as
  * Manual's first key (37dd's a93f): it stands for the first pass's menu. Mouse on: the map areas of 1bdb:1862
  * are read by queen_manual_menu (the mouse on): a click on one walks the cursor (manual_walk) and the pass starts
- * from there with no centre or step (placed); the cursor's own cell is Target. Keys running out: MANUAL_KEYS_OUT. */
+ * from there with no centre or step (placed); the cursor's own cell is Target, offered or not (32b9-32d6: picked
+ * with *valid as the cell left it). Keys running out: MANUAL_KEYS_OUT. */
 static int manual(cok_adventure *game, cok_character *c, cok_character *target, uint8_t range,
                   uint8_t attack, uint8_t empty, uint8_t creatures, int first, bool *valid,
                   cok_combat_aimed *res, cok_character **picked)
@@ -610,13 +611,8 @@ static int manual(cok_adventure *game, cok_character *c, cok_character *target, 
                 if (!cok_arena_centre(game, x, y, 0, 8)) return MANUAL_STOPPED;
             }
             dir = key == 0x88 ? 0 : (key >= 0x81 && key <= 0x87) ? key - 0x80 : 8;
-        } else if (key == 0 && !*valid) {
-            /* A map click on a cell no Target reaches (the cursor's own cell with Target not offered, 32b9's a951):
-             * nothing is picked; Aim's menu comes back with the turn kept, as Exit leaves Manual. */
-            if (!cok_arena_redraw_cell(game, x, y)) return MANUAL_STOPPED;
-            *res = (cok_combat_aimed){NULL, 0, 0};
-            return MANUAL_EXIT;
-        } else if (key == 0) { /* Target (33bd): picked, the cursor off, the cell redrawn */
+        } else if (key == 0) { /* Target (33bd): picked, the cursor off, the cell redrawn; by a click on the
+                                * cursor's own cell also where Target is not offered (*valid clear: 37dd's part) */
             *picked = t;
             res->target = t != NULL ? t->record : NULL;
             res->x = x;
@@ -679,25 +675,31 @@ bool queen_aim(cok_adventure *game, cok_character *c, uint8_t range, uint8_t att
         case AIM_MANUAL: {
             /* 37dd 39ba-3ac0: a pick is Target's (done, the strike, the cell, then the tail as Target's).
              * Not picked, valid is set, and herself's panel shows after a menu's Exit or Escape (3ad7), not
-             * after a direction key's (3c6c: no panel); the tail runs either way. A click on a cell no Target
-             * reaches is not a pick (manual's). */
+             * after a direction key's (3c6c: no panel); the tail runs either way. Picked with valid clear (a click
+             * on the cursor's own cell where Target is not offered) is no strike (3a1d, 3c63 -> 3d05): valid stays
+             * clear, the target is the cell's (none: NULL) for the tail's redraw, and the cell stays Aim's: its
+             * menu comes back on the target listed with the range to the clicked cell and no Target, until Next,
+             * Prev or a Manual left by Exit sets valid again. */
             cok_character *picked = NULL;
             int r = manual(game, c, target, range, attack, empty, creatures, first, &valid, res,
                            &picked);
             if (r == MANUAL_STOPPED) return false;
             if (r == MANUAL_KEYS_OUT) return true;
-            valid = true;
             if (r == MANUAL_PICKED) {
                 target = picked;
                 x = res->x;
                 y = res->y;
+                if (!valid) break;
                 action = AIM_TARGET;
                 if (!take(game, c, target, attack, done, res, x, y)) return false;
                 if (game->vm.abort) return true;
                 leave = true;
-            } else if (first == 0) {
-                combat->panel = true;
-                if (!cok_arena_panel(game, c)) return false; /* 177e:085f (rec) */
+            } else {
+                valid = true;
+                if (first == 0) {
+                    combat->panel = true;
+                    if (!cok_arena_panel(game, c)) return false; /* 177e:085f (rec) */
+                }
             }
             break;
         }
