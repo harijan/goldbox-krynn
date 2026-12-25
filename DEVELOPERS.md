@@ -150,7 +150,8 @@ texts, 3D view, menus, input, big picture, saved game, camp and party to
 the first fight, and Train Character, Knight new Order and Add (the levels)
 with `eclplay --game dark-queen`'s (see [DOSBox-X
 harness](docs/dosbox.md#dosbox-x-harness)). `krynn --game dark-queen`
-plays the game in 256 colours, from the title or from a saved game (`DQKAssets/DISK1/DQK.CFG` read
+plays the game in 256 colours, from the title or from a saved game
+(`DQKAssets/DISK1/DQK.CFG` read
 as the game reads it; the saved games in `--saves`, which the camp's Save
 and Remove write: `--saves DQKAssets/SAVE` for the shipped one, which
 eclplay reads there without `--saves`; see [Dark Queen's saved games and
