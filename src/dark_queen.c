@@ -106,6 +106,9 @@ typedef struct {
     hlib_library picture;
     bool picture_loaded;
     uint8_t first_frame, last_frame, frame;
+    /* DS:58ca (20b2:022c): a picture whose loop does not go back to frame 0 (0x0e, 0x46, 0x87, 0xa1)
+     * has moved, over the view's frame too: the next picture, sprite or view draws that frame again. */
+    bool over_frame;
     /* The encounter's sprite (SPRIT.TLB's record of the sprite id): its palette
      * (record 0) and its groups, records 1-3, drawn over the view. */
     hlib_library sprite;
@@ -152,6 +155,9 @@ typedef struct {
      * the experience, when it is set); DS:c7de, a member fled; DS:c7df, monsters present (11b0
      * sets it, 135c clears it); DS:b1da, the members out. */
     bool standing, fled, monsters_present;
+    /* Variable 0x3a as last stored: a store of the same value leaves the frame's colours (6c70:07f8). */
+    uint8_t frame_style;
+    bool still_cycles; /* step_cycles does nothing: eclplay's --still */
     uint8_t out;
     /* DS:a260: the timers' flags, by the record's list index (1-based; 0x35 bytes, 1396:019f):
      * set outside camp by the memset, and in camp left by the last pass. */
@@ -393,6 +399,18 @@ static uint64_t ms_until(const queen *q, uint32_t t)
     return (at + 1193181u) / 1193182u - q->clock_ms;
 }
 
+/* 261b:05be: each colour cycle whose time has come steps once. Not where a check holds the colours as
+ * they were set (still_cycles), as it stops the original's. */
+static void step_cycles(queen *q)
+{
+    if (!q->still_cycles) cok_vga_cycle_colours(&q->palette, ticks(q));
+}
+
+void cok_dark_queen_still_cycles(cok_adventure *game)
+{
+    own(game)->still_cycles = true;
+}
+
 /* The cycles' random(8) (261b:00b1 through 2102:0234): the port's game
  * generator. */
 static unsigned cycle_random(void *context, unsigned range)
@@ -418,7 +436,7 @@ static void wait_cycles(cok_adventure *game, unsigned ms)
         if (step > 0) cok_adventure_wait(game, (unsigned)step);
         q->clock_ms += step;
         ms -= (unsigned)step;
-        cok_vga_cycle_colours(&q->palette, ticks(q));
+        step_cycles(q);
         if (ms == 0 || game->vm.abort) break;
     }
 }
@@ -736,6 +754,14 @@ static void next_frame(queen *q)
     q->frame = q->frame >= q->last_frame ? q->first_frame : (uint8_t)(q->frame + 1);
 }
 
+/* A frame of the small picture as it moves (1bdb:112e-114c, 5f07:0afb-0b19). */
+static void picture_moves(cok_adventure *game)
+{
+    queen *q = own(game);
+    picture_frame(game);
+    if (q->first_frame != 0) q->over_frame = true; /* 20b2:022c(1) */
+}
+
 /* A menu's wait (1bdb:1008) with its anim argument: the small picture
  * animates in it where one is loaded with frames (DS:c2ef, b20d), drawn
  * at each pass of its loop, the first at once, the next frame after each
@@ -745,7 +771,7 @@ static void menu_wait_begin(cok_adventure *game, bool anim)
     queen *q = own(game);
     q->menu_picture = anim && q->picture_loaded && q->last_frame != 0;
     q->frame_from = q->clock_ms;
-    if (q->menu_picture) picture_frame(game);
+    if (q->menu_picture) picture_moves(game);
 }
 
 static void menu_wait_end(cok_adventure *game)
@@ -900,6 +926,9 @@ typedef enum { LIST_NONE, LIST_PICK, LIST_MOVE, LIST_END } list_use;
 enum { LIST_PICKED = 0x200 }; /* a bar's code for a LIST_END pick: past the keys' codes and AREA_MENU's */
 
 static void party_list(cok_adventure *game);
+static void member_key(cok_adventure *game, int key);
+static bool list_key(int key);
+static void party_rows(cok_adventure *game, const uint8_t *before, const uint8_t *c, bool selected);
 static int bar_menu_list(cok_adventure *game, const char *prompt, const char *const *items,
                          size_t count, bool dirs, bool anim, uint16_t timeout, int timed_out,
                          const rect *areas, const uint8_t *area_cursors, size_t area_count,
@@ -1171,6 +1200,24 @@ static void frame_palette(cok_adventure *game)
     frame_palette_of(game, cok_ecl_load_var(&game->vm, 0x3a));
 }
 
+/* The view's frame, FRAME 12, and its three lamps (0x1d, 0x21, 0x25 and variables 0x1fa-0x1fc). */
+static void view_frame(cok_adventure *game)
+{
+    draw_frame_record(game, 12, 0, 0, NULL);
+    for (unsigned i = 0; i < 3; ++i)
+        draw_frame_record(game, 0x1d + 4 * i + cok_ecl_load_var(&game->vm, (uint16_t)(0x1fa + i)), 0,
+                          0, NULL);
+}
+
+/* 20b2:022c(0): the view's frame again where a moving picture has drawn over it (over_frame). */
+static void view_frame_again(cok_adventure *game)
+{
+    queen *q = own(game);
+    if (!q->over_frame) return;
+    q->over_frame = false;
+    view_frame(game);
+}
+
 /* The 3D adventure screen (20b2:00e4): the full window, FRAME 7 under
  * rows 16 and 12, the view's frame (12), the three lamps (0x1d, 0x21,
  * 0x25 and variables 0x1fa-0x1fc), the compass's box (23) and its needle
@@ -1180,14 +1227,11 @@ static void frame_palette(cok_adventure *game)
 static void adventure_screen(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
-    frame_palette(game);
     full_window(game);
     draw_frame_record(game, 7, 8 * 16, 0, NULL); /* 20b2:000d(16) */
     draw_frame_record(game, 7, 8 * 12, 0, NULL);
-    draw_frame_record(game, 12, 0, 0, NULL);
-    for (unsigned i = 0; i < 3; ++i)
-        draw_frame_record(game, 0x1d + 4 * i + cok_ecl_load_var(vm, (uint16_t)(0x1fa + i)), 0, 0,
-                          NULL);
+    own(game)->over_frame = false; /* 00fd: 20b2:022c(2) */
+    view_frame(game);
     draw_frame_record(game, 23, 0, 0, NULL);
     static const uint8_t needle[8] = {25, 25, 28, 26, 26, 26, 27, 25};
     draw_frame_record(game, needle[vm->direction & 7], 0, 0, NULL);
@@ -1576,6 +1620,7 @@ static void draw_view(cok_adventure *game)
     queen *q = own(game);
     cok_ecl *vm = &game->vm;
     const cok_view *v = &game->view;
+    view_frame_again(game); /* 86b8:459e */
     /* 8a8b:0862, the first thing: 5e98:0200(0), the view's state, frees the small picture of
      * PICTURE's (state 2) by 63ae:02b0. The shop's and the temple's screen draw one still loaded. */
     q->picture_loaded = false;
@@ -1754,6 +1799,7 @@ static void small_picture(cok_adventure *game, uint8_t n)
     q->first_frame = n == 0x0e || n == 0x87 ? 5 : n == 0x46 ? 1 : n == 0xa1 ? 3 : 0;
     q->last_frame = (uint8_t)(q->picture.count >= 2 ? q->picture.count - 2 : 0);
     black(game, 0x20);
+    view_frame_again(game); /* 63ae:02a1 */
     picture_frame(game);
     game->picture_shown = true;
 }
@@ -1783,6 +1829,8 @@ static void encounter(cok_adventure *game, uint8_t distance)
                     return;
                 }
                 set_palette(game, &q->sprite, 0, 0);
+                q->first_frame = 0;     /* DS:b20c (63ae:024d) */
+                view_frame_again(game); /* 63ae:02a1 */
                 game->sprite_loaded = true;
                 game->sprite_shown = true;
             }
@@ -1849,14 +1897,13 @@ static void picture(cok_adventure *game)
 
 /* CALL 3 (5f07:0aba): the small picture's frame drawn (63ae:000c, nothing
  * where none is loaded, as after a big picture), then the next frame,
- * past the last the loop's first; then the speed's delay, 100 ms times
- * variable 0x12 (1a62:0949), picture or not. The frame's redraw it asks
- * for where the loop's first is not 0 (20b2:022c with 1: DS:58ca) is not
- * drawn here. */
+ * past the last the loop's first (20b2:022c with 1 where that is not 0:
+ * DS:58ca, over_frame); then the speed's delay, 100 ms times variable
+ * 0x12 (1a62:0949), picture or not. */
 static void animate(cok_adventure *game)
 {
     queen *q = own(game);
-    if (q->picture_loaded) picture_frame(game);
+    if (q->picture_loaded) picture_moves(game);
     next_frame(q);
     pass(game, 100u * cok_ecl_load_var(&game->vm, 0x12));
 }
@@ -1864,9 +1911,11 @@ static void animate(cok_adventure *game)
 /* HORIZONTAL MENU and ASK MENU (6c70:1ff7 with 0 or 1, 6c70:0e3f): the
  * items (6c70:0d51's forms) on the bar, read with the extended keys'
  * filter, the small picture animating where one is shown (DS:ae64);
- * Escape and the filter's other keys ask again (its escape argument 0;
- * Up and Down would change the selected member: no party yet); the index
- * stored, the bar drawn again. */
+ * Escape and the filter's other keys ask again (its escape argument 0),
+ * Up, Down, Home and End first picking a member of the party's list where
+ * it is drawn: not on the overland, and variable 0x22 at 1 (0ec8-0f06,
+ * 5e22:067c), the filter's others only drawing the selected member's row;
+ * the index stored, the bar drawn again. */
 static void horizontal(cok_adventure *game, bool ask)
 {
     cok_ecl *vm = &game->vm;
@@ -1886,6 +1935,11 @@ static void horizontal(cok_adventure *game, bool ask)
     do {
         choice = bar_menu(game, "", items, count, true, game->picture_shown, 0, 0);
         if (choice < 0) return;
+        if ((size_t)choice >= count && choice != 0x1b && vm->mode != 3 &&
+            cok_ecl_load_var(vm, 0x22) == 1) {
+            member_key(game, choice);
+            if (!list_key(choice)) party_rows(game, NULL, vm->character, true);
+        }
     } while ((size_t)choice >= count);
     log_choice(game, choice);
     cok_ecl_store_as(vm, &vm->header[0], (uint16_t)choice);
@@ -2380,7 +2434,6 @@ static void ending(cok_adventure *game)
 static bool pass_time(cok_adventure *game, unsigned count, unsigned unit);
 static cok_ecl_status camp(cok_adventure *game, bool from_main, bool *begin);
 static void party_list(cok_adventure *game);
-static void party_rows(cok_adventure *game, const uint8_t *before, const uint8_t *c, bool selected);
 static void status_line(cok_adventure *game);
 static bool view_character(cok_adventure *game, bool *done);
 static bool save_game(cok_adventure *game);
@@ -3336,14 +3389,17 @@ static uint16_t value(cok_adventure *game, uint16_t address)
     return cok_view_backdrop_choice(&game->view, game->vm.map_x, game->vm.map_y);
 }
 
-/* A store to 0x3a sets the frame's colours from 0 to 6 (6c70:07fd:
- * 20b2:047c, where the value changes; setting them again changes
- * nothing). Area's map goes off (DS:ca07) with a store to 0x1a that is not 0, the
+/* A store to 0x3a sets the frame's colours from 0 to 6, where the value changes (6c70:07ee-0806,
+ * 20b2:047c): after a lost party the colours are still the last block's though a new game has
+ * cleared the variable (new_game), and a 0 stored then leaves them. Area's map goes off (DS:ca07) with a store to 0x1a that is not 0, the
  * view drawn at once (6c70:0740-0758, 5e22:0000), and with one that changes 0x22
  * (6c70:07be-07cd: overhead_3d is its value when Area turned the map on). */
 static void stored(cok_adventure *game, uint16_t address, uint16_t value)
 {
-    if (address == 0x3a && value < 7) frame_palette(game);
+    if (address == 0x3a) {
+        if (value != own(game)->frame_style && value < 7) frame_palette(game);
+        own(game)->frame_style = (uint8_t)value;
+    }
     if (!game->overhead) return;
     if (address == 0x1a && value != 0) {
         game->overhead = false;
@@ -3380,11 +3436,11 @@ static void animate_menu(cok_adventure *game)
     queen *q = own(game);
     q->clock_ms += q->animate_ms;
     q->animate_ms = 0;
-    cok_vga_cycle_colours(&q->palette, ticks(q));
+    step_cycles(q);
     if (q->menu_picture && q->clock_ms - q->frame_from >= 500) {
         q->frame_from = q->clock_ms;
         next_frame(q);
-        picture_frame(game);
+        picture_moves(game);
     }
 }
 
@@ -4203,6 +4259,7 @@ static void new_game(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
     queen_view_forget_last(); /* the last member picked (part 46c): the port's, queen_view.c */
+    own(game)->frame_style = 0; /* 64b2:0500: a plain clear, the frame's colours are left */
     for (uint16_t a = 1; a <= 0x400; ++a) cok_ecl_store(vm, a, 0);
     cok_ecl_store(vm, 0x27, 3);
     cok_ecl_store(vm, 0x22, 1);
@@ -4321,6 +4378,7 @@ static bool loaded(cok_adventure *game, uint8_t frame_was)
         own(game)->wall_loaded[0] = own(game)->wall_loaded[1] = false;
     }
     if (cok_ecl_load_var(vm, 0x3a) != frame_was) frame_palette(game);
+    own(game)->frame_style = (uint8_t)cok_ecl_load_var(vm, 0x3a);
     return true;
 }
 
@@ -5656,7 +5714,7 @@ static bool inventory_show(cok_adventure *game)
  * Down and Left turn the party (a quarter, a half, three quarters) and
  * draw the view and status again; Up checks the step (6fea:000a), the
  * status drawn, and ends it (giving 0xff); Escape nothing; another
- * filtered key picks a member (5e22:067c, member_key). With the mouse
+ * filtered key picks a member (5e22:067c, member_key) and draws the list. With the mouse
  * on, a click on the view's areas gives the same codes as those keys
  * (view_areas; 1aef adds them to a fresh list only: 1b3b tests DS:a6b5,
  * the rebuilt flag of 1bdb:0d26, and the port's gate is mouse.on). Encamp
@@ -5695,6 +5753,7 @@ static int commands(cok_adventure *game)
                 break;
             default:
                 member_key(game, choice); /* 5e22:067c: the list's keys pick a member */
+                party_list(game); /* 05f2: 5e22:023b, after any other key too (Alt-Q) */
                 break;
             }
             continue;
@@ -7600,6 +7659,13 @@ static bool spoils_weapons_back(cok_adventure *game)
     return true;
 }
 
+/* 5045:0781, a battle's last act: DS:ae65 is set again, which the battle's setup cleared (59c7:1de2).
+ * What follows (75cc:135c) is typed: "The Dark Queen sneers" draws once a character (measured, dqk_play). */
+void cok_dark_queen_text_delay_on(cok_adventure *game)
+{
+    own(game)->text_delay = true;
+}
+
 /* 75cc:135c's treasure branch with no monsters (5f07:081b's last): the weapons lost in combat
  * come back first (spoils_weapons_back, 1297; the demonstration's too), var 0x2e is cleared
  * (136a), the flags = <> < > are cleared (2093:0015 with DS:b2f5 and 4: 136f), DS:c7df is cleared (1380),
@@ -7785,7 +7851,7 @@ bool cok_dark_queen_aging_report(cok_adventure *game)
 void cok_dark_queen_turn_tail_cycles(cok_adventure *game)
 {
     queen *q = own(game);
-    if (q != NULL) cok_vga_cycle_colours(&q->palette, ticks(q));
+    if (q != NULL) step_cycles(q);
 }
 
 cok_dark_queen_end_state cok_dark_queen_end_state_of(cok_adventure *game)

@@ -56,6 +56,10 @@ void cok_dark_queen_random_scroll(const cok_rules *rules, uint32_t *seed,
 
 /* The treasure branch of COMBAT with no monsters (75cc:135c; rules.h's no_monsters_treasure). */
 void cok_dark_queen_no_monsters_treasure(cok_adventure *game);
+/* The colours' cycles no longer step (for a check that has stopped the original's, 261b:05be). */
+void cok_dark_queen_still_cycles(cok_adventure *game);
+/* DS:ae65 set at a battle's end (5045:0781), before that branch: the lost party's words are typed. */
+void cok_dark_queen_text_delay_on(cok_adventure *game);
 
 /* The round's and battle's hooks of rules.h's combat (5045:0f6c, 5045:0001, 5045:059d's tail):
  * the clock (1396:044d(1, 1)), "Your Teammate is Dying" (177e:153c), the Continue question

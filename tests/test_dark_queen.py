@@ -622,6 +622,36 @@ class DarkQueenTests(unittest.TestCase):
         self.assertEqual(digest(shots / "007.bmp"), "d0577b581dae6c184f892c088927a6a7")
         self.assertEqual(digest(shots / "009.bmp"), "3b674649f17f2d0b8e5eaa1fe11117ca")
 
+    def test_new_party_to_a_lost_battle(self):
+        # dqk_play's newgame flow up to its battle's end, typed from the title with RandSeed set once: a new party of
+        # the six saved characters, Palanthas, Caergoth, the three dragons (block 4 at 8b54) and the party lost.
+        # --reads gives the state at each key wait. The lost party's words are typed, a draw a letter (DS:ae65, set
+        # again by the battle's end, 5045:0781), and main's camp after it keeps the block's frame colours: a new
+        # game's clear of variable 0x3a does not set them (64b2:0500). Seeds and screens are the original's.
+        saves, reads, shots = (self.folder / name for name in ("saves", "reads", "shots"))
+        saves.mkdir()
+        reads.mkdir()
+        for name in (ASSETS / "SAVE").iterdir():
+            (saves / name.name).write_bytes(name.read_bytes())
+        keys = (r"\k\ePAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rBDTTLI\rVI\v\r\eEMD\eERHHAREET\vVE\^H\v\v\rN\eEYSB"
+                r"\v\v\v\v\v\r\eVI\v\v\v\eEEH\v\vVEBP\r\r\r\r\rL\r\r\^\^\^\^\^\^\^\^\^\^\>\^\^\^\>\^\^\<\^\^\^\^\>"
+                r"\^\>\^\r\>\>\^\>\^\>\^\rV\eU\eANT\v\v\vDANE\eGANE\e\^\^\>BSFE\@q\r")
+        result = self.play("--start-menu", "--seed", 105927430, "--mouse", "--still", "--saves", saves,
+                           "--reads", reads, "--shots", shots, "--keys", keys, ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "(out of keys in the start menu)")
+        lines = [line.split() for line in (reads / "reads.txt").read_text().splitlines()]
+        self.assertEqual(len(lines), 156)
+        # number, shot, block, address, facing, x, y, round, turn: WALKER's first turn, the words, the camp
+        self.assertEqual(lines[127], ["127", "128", "4", "8c20", "0", "9", "8", "0", "1"])
+        self.assertTrue((reads / "127.field").exists() and (reads / "127.blocks").exists())
+        self.assertFalse((reads / "154.field").exists())
+        self.assertEqual((reads / "154.state").read_text().splitlines()[:2], ["mode 6", "seed 55a167d7"])
+        self.assertEqual(digest(shots / "155.bmp"), "0f48e113ead883f72fb9738624ca7d2d")
+        self.assertEqual((reads / "155.state").read_text().splitlines()[0], "mode 0")
+        self.assertEqual((reads / "155.vars").stat().st_size, 0x400)
+        self.assertEqual(digest(shots / "156.bmp"), "feef44d4177828d2233e900decf15259")
+
     # The adventure's menu (part 52b): a saved game in 3D, block 1 replaced by a test block that shows the view
     # and ends; Return is its PRESS KEY's.
     CAMP = ("menu: Create Character Delete Character Modify Character View Character Remove Character "
@@ -755,6 +785,86 @@ class DarkQueenTests(unittest.TestCase):
         lines = result.stdout.splitlines()
         self.assertEqual(sum(line.startswith("protection:") for line in lines), 2, lines)
         self.assertTrue(any(line.startswith("print: YOU ARRIVE IN PALANTHAS") for line in lines), lines)
+
+    def test_menu52_script_menu_picks_a_member(self):
+        # A script's menu moves the selected member with Down, End, Up and Home, wrapping, and asks again
+        # (6c70:0ec2-0f06); Left and Escape only ask again, and so do all of them on the overland and with variable 0x22 not 1. WHO's
+        # list moves the selected member itself with each key (6c70:304d). dqk_play's walk under the sea.
+        def ask(b):
+            b.op("HORIZONTAL_MENU", dqkecl.var(0x100), dqkecl.imm(2), dqkecl.text("GO"), dqkecl.text("STAY"))
+            b.op("ASK_MENU", dqkecl.var(0x100), dqkecl.imm(2), dqkecl.text("GO"), dqkecl.text("STAY"))
+
+        def outside(value):
+            def body(b):
+                b.op("SAVE", dqkecl.imm(value), dqkecl.var(0x22))
+                ask(b)
+            return body
+
+        def who(b):
+            b.op("WHO", dqkecl.text("WHO?"))
+
+        for name, keys, body, selected in (
+                ("none", r"\r", ask, 0), ("down", r"\r\v", ask, 1), ("up", r"\r\^", ask, 5),
+                ("around", r"\r\^\v\v", ask, 1), ("others", r"\r\v\<\e", ask, 1),
+                ("ask", r"\r\vg\v", ask, 2), ("overland", r"\r\v", outside(0), 0),
+                ("other", r"\r\v", outside(2), 0),
+                ("who", r"\r\v\v", who, 2)):
+            result, folder = self.menu52(name, keys, body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.splitlines()[-1].startswith("(out of keys in block 1"), result.stdout)
+            self.assertIn(f"selected {selected}", (folder / "state").read_text().splitlines(), name)
+
+    def test_menu52_any_key_draws_the_list_again(self):
+        # A script's LOAD CHARACTER before its CLEAR BOX leaves another member's name bright at its end (block 26's
+        # hunger). In the adventure's menu a key that does nothing there (Alt-Q) draws the list again (6fea:05f2); in
+        # a script's menu it only draws the selected member's row (6c70:0eda-0f06).
+        def loaded(b):
+            b.op("LOAD_CHARACTER", dqkecl.imm(5))
+            b.op("CLEAR_BOX")
+
+        def asked(b):
+            loaded(b)
+            b.op("LOAD_CHARACTER", dqkecl.imm(0))
+            b.op("HORIZONTAL_MENU", dqkecl.var(0x100), dqkecl.imm(2), dqkecl.text("GO"), dqkecl.text("STAY"))
+
+        def bright(bmp):
+            data = pixels(bmp)
+            rows = [data[3 * (320 * y + 136):3 * (320 * y + 256)] for y in range(32, 80)]
+            cyan = bytes((0xFF, 0xFF, 0x55))
+            return [k for k in range(6) if any(row[i:i + 3] in (cyan, cyan[::-1])
+                                               for row in rows[8 * k:8 * k + 8] for i in range(0, len(row), 3))]
+
+        for name, keys, body, expected in (
+                ("left", r"\r", loaded, [5]), ("alt-q", r"\r\@q", loaded, [0]), ("down", r"\r\v", asked, [1, 5]),
+                ("menu", r"\r", asked, [5]), ("menu-alt-q", r"\r\@q", asked, [0, 5]),
+                ("menu-escape", r"\r\e", asked, [5])):
+            result, folder = self.menu52(name, keys, body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(bright(folder / "end.bmp"), expected, name)
+
+    def test_menu52_moving_picture_leaves_the_frame_whole(self):
+        # A picture whose loop does not go back to its first frame (0x87) and which moves in a menu is drawn over
+        # the view's frame: the next picture, or the view, draws the frame and its lamps again (20b2:022c, DS:58ca).
+        # Block 15's journey from the DARGONESTI's city (PICTURE 135, then 239), in one of dqk_play's walks.
+        def shown(*pictures):
+            def body(b):
+                for n in pictures:
+                    b.op("PICTURE", dqkecl.imm(n))
+                    b.op("PRESS_KEY")
+            return body
+
+        def border(bmp):
+            data = pixels(bmp)
+            return b"".join(data[3 * (320 * y + 8):3 * (320 * y + 128)] for y in range(112, 128))
+
+        for last in (239, 255):
+            ends = {}
+            for name, pictures in (("moved", (135, last)), ("alone", (239, last))):
+                result, folder = self.menu52(f"{name}{last}", r"\r\r", shown(*pictures))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(result.stdout.splitlines()[-1].startswith("(out of keys in block 1"), result.stdout)
+                ends[name] = border(folder / "end.bmp")
+            self.assertEqual(ends["moved"], ends["alone"], last)
 
     def test_menu52_area_off(self):
         # Area's map goes off with a script's store to variable 0x1a that is not 0, the view drawn at once
