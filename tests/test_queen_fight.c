@@ -2723,6 +2723,53 @@ static void test_resist_level(void)
     game.error[0] = '\0';
 }
 
+/* Part 52d (queen_resist_level, the effects' spell_level hook): with no spell cast yet, spell 0 is a kind above 4, and its
+ * level (177e:1900's [bp-2]) is unset: the hook gives 44 (queen_spell_level still stops for it, capped and not, 2690-2697);
+ * an item in use gives 6. A whole dispatch with a pending effect of spell 0 against resistance 0x5a draws one d100 and is
+ * not resisted, even for a roll of 1 (the chance (11 - 44) * 5 + 0x5a is below 1). Mutants: the hook calling
+ * queen_spell_level (the stop); 44 read as the level; the chance without the signed word. */
+static void test_fallen_level(void)
+{
+    cok_character *a = record('A', 0, 0);
+    uint8_t lv = 0;
+    set_class(a, 0, 0x25);
+    set_class(a, 1, 0);
+    game.vm.character = a->record;
+    CHECK(queen_spell_word(&game, 0, 0) > 4);
+    game.effects.rolls.item = 0;
+    CHECK(queen_resist_level(&game, 0, &lv) && lv == 44);
+    CHECK(game.effects.spell_level(&game.effects, 0, &lv, game.effects.context) && lv == 44);
+    game.effects.rolls.item = 1;
+    CHECK(queen_resist_level(&game, 0, &lv) && lv == 6);
+    game.effects.rolls.item = 0;
+    CHECK(!queen_spell_level(&game, 0, false, &lv) && game.vm.status == COK_ECL_UNDEFINED);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    CHECK(!queen_spell_level(&game, 0, true, &lv) && game.vm.status == COK_ECL_UNDEFINED);
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    /* A pending effect of spell 0 against resistance 0x5a: one d100, the first roll 1, not resisted. */
+    cok_character *t = record('M', 1, 0);
+    cok_field_set8(R->character, t->record, COK_FIELD_MAGIC_RESISTANCE, 0x5a);
+    game.effects.rolls.amount16 = 9;
+    game.effects.rolls.amount = 9;
+    game.effects.rolls.damage_type = 0;
+    game.effects.rolls.spell = 0;
+    game.effects.rolls.pending = 0x6f;
+    game.vm.seed = seed_from(1, (const unsigned[]){100, 1, 1});
+    uint32_t want = game.vm.seed;
+    (void)cok_dice(&want, 1, 100);
+    CHECK(cok_effects_dispatch(&game.effects, t, 6) && game.vm.status == COK_ECL_OK);
+    CHECK(game.vm.seed == want && game.effects.rolls.pending == 0x6f && game.effects.rolls.amount16 == 9);
+    game.effects.rolls.pending = 0;
+    game.effects.rolls.spell = 0;
+    game.effects.rolls.amount16 = game.effects.rolls.amount = 0;
+    game.vm.character = NULL;
+    game.vm.status = COK_ECL_OK;
+    game.error[0] = '\0';
+    battle_clear();
+}
+
 /* The range (dqk 849a:0f34): MM at level 2 is 14 (the base 6 and 4 a level), CLW 1 (its base 0 and a
  * target), an item's 4 * 6 + 6 (30), the quarter of spell 0x7d, and the caster-level-free kind 4. */
 static void test_spell_range(void)
@@ -16234,10 +16281,10 @@ static void pudding_touch(cok_character **a, cok_character **t, int16_t amount)
 }
 
 /* 0xba (78e4:3e36): a readied armour (type byte 2) loses a bonus above its threshold (signed: -1 for 0x23, 0x24, 0x26, else 0)
- * and is "is Disolving" (waited, one draw); at or below it is "Dissolves", removed, and the original reads the freed item's
- * next pointer: undefined, stopped there. Any armour found makes the damage 0. An unreadied armour and a weapon do nothing.
- * No combat record or target is a stop. Mutants: threshold -1 for all, an unsigned bonus compare, found only on removal,
- * no stop after the removal. */
+ * and is "is Disolving" (waited, one draw); at or below it is "Dissolves", removed, and the walk ends there (177e:13d2 writes
+ * 0 in the freed item's link, 78e4:3f30 reads it). A readied armour after it is not touched. Any armour found makes the
+ * damage 0. An unreadied armour and a weapon do nothing. No combat record or target is a stop. Mutants: threshold -1 for
+ * all, an unsigned bonus compare, found only on removal, the walk going on past the removal. */
 static void test_pudding_dissolve(void)
 {
     cok_character *a, *t;
@@ -16283,24 +16330,28 @@ static void test_pudding_dissolve(void)
     battle_clear();
     pudding_touch(&a, &t, 9);
     pudding_item(t, 0x1f, 0x80, true);
-    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
-    CHECK(LOGGED("print: A;print: Dissolves M's armor!;") && t->item_count == 0);
-    CHECK(strstr(game.effects.error, "78e4:3f30") != NULL);
-    game.vm.status = COK_ECL_OK;
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("print: A;print: Dissolves M's armor!;") && t->item_count == 0 && game.effects.rolls.amount16 == 0);
     battle_clear();
-    /* A plain armour at bonus 0 is not above 0: removed, then the stop (the -1 types are the only ones that go to -1). */
+    /* A plain armour at bonus 0 is not above 0: removed, the walk ends, the damage 0 (the -1 types are the only ones that go to -1). */
     pudding_touch(&a, &t, 9);
     pudding_item(t, 0x1f, 0, true);
-    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
-    CHECK(t->item_count == 0 && strstr(game.effects.error, "78e4:3f30") != NULL);
-    game.vm.status = COK_ECL_OK;
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(t->item_count == 0 && game.effects.rolls.amount16 == 0);
     battle_clear();
-    /* The -1 types at 0xff are not above -1: removed, then the stop. */
+    /* The -1 types at 0xff are not above -1: removed, the damage 0. */
     pudding_touch(&a, &t, 9);
     pudding_item(t, 0x23, 0xff, true);
-    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
-    CHECK(t->item_count == 0 && strstr(game.effects.error, "78e4:3f30") != NULL);
-    game.vm.status = COK_ECL_OK;
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(t->item_count == 0 && game.effects.rolls.amount16 == 0);
+    battle_clear();
+    /* Two readied armours, the first removed: the walk ends at the freed item's 0 link, so the second is not touched. */
+    pudding_touch(&a, &t, 9);
+    pudding_item(t, 0x1f, 0, true);
+    pudding_item(t, 0x1f, 2, true);
+    CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+    CHECK(t->item_count == 1 && t->items[0][0x30] == 2 && game.effects.rolls.amount16 == 0 && !LOGGED("is Disolving"));
+    CHECK(LOGGED("print: A;print: Dissolves M's armor!;"));
     battle_clear();
     /* An unreadied armour and a readied weapon: untouched, the damage kept (no armour found). */
     pudding_touch(&a, &t, 9);
@@ -19948,6 +19999,7 @@ int main(void)
     test_flash_draws();
     test_caster_level();
     test_resist_level();
+    test_fallen_level();
     test_spell_range();
     test_spell_duration();
     test_magic_missile();

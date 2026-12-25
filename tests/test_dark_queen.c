@@ -10,6 +10,7 @@
 #include "arena.h"
 #include "camp.h"
 #include "cast.h"
+#include "cloud.h"
 #include "combat.h"
 #include "ecl.h"
 #include "dark_queen.h"
@@ -27,6 +28,7 @@
 #include "queen_modify.h"
 #include "round.h"
 #include "rules.h"
+#include "step.h"
 #include "rules_dark_queen_magic.h"
 #include "test_temp.h"
 #include "vga.h"
@@ -1558,6 +1560,118 @@ static void test_relayout_side(void)
     /* Dark Queen's (flag 0): its own side's formation, 5 on and 3 down from the party's square
      * (22, 10); with the flag, the enemy's, one row up. */
     CHECK(x[0] == 27 && y[0] == 13 && x[1] == 27 && y[1] == 12);
+}
+
+/* Part 52d (59c7:1c0d, combat.c's place_dark_queen): a battle's setup of n party members, each placed on its side (0).
+ * Member i with off[i] is not active (+0x18b 0) and has status[i]; the others are active. The game is left open for
+ * the checks (the caller closes it). Returns the setup's result. */
+static bool fallen_setup(cok_adventure *game, unsigned n, const bool *off, const uint8_t *status, uint32_t seed)
+{
+    cok_keyboard keys = {NULL, NULL, NULL, NULL};
+    if (!cok_adventure_open(game, R, "DQKAssets", &keys, NULL)) return false;
+    game->vm.mode = 5;
+    game->vm.map_x = game->vm.map_y = 7;
+    game->vm.direction = 0;
+    game->wall_ids[0] = 1; /* the battlefield's set (WILDCOM's record 1; the 3D map's set, 1 in the game's maps) */
+    cok_ecl_set_var(&game->vm, COK_VAR_DISTANCE, 0);
+    cok_ecl_set_var(&game->vm, COK_VAR_PARTY_SIZE, (uint16_t)n); /* the records past it are not_party (cok_combat_records) */
+    for (unsigned i = 0; i < n; ++i) {
+        cok_character *c = placed(game, 0);
+        /* The party's combat icons, loaded as a game's load does (member_icon: CBODY record 1, slot 1 + i). */
+        cok_field_set8(R->character, c->record, COK_FIELD_ICON_BODY, 1);
+        cok_field_set8(R->character, c->record, COK_FIELD_ICON, (uint8_t)(1 + i));
+        CHECK(queen_added_icons(game, c->record));
+        if (off[i]) {
+            cok_field_set8(R->character, c->record, COK_FIELD_ACTIVE, 0);
+            cok_field_set8(R->character, c->record, COK_FIELD_STATUS, status[i]);
+        }
+    }
+    game->vm.seed = seed;
+    return cok_combat_setup(game);
+}
+
+/* Part 52d (59c7:1c0d): a battle's setup of the six with members 1, 4 and 5 not active (status 6, 7 and 8). Members
+ * 1 and 4 are bodies, each with an entry (the character, x, y, the cell that was there), the map's cells 0x1f and 0x1e
+ * there, and their footprints 0; member 5 (status 8) is not a body and its cell is unchanged (the floor). The seed after
+ * the setup is the one of the same six all active: the body path draws nothing. A cell under a cloud's tile gives the
+ * saved one (cok_cloud_under, checked directly: the setup frees the clouds before the placement, so the placement
+ * itself never sees one). Skipped without DQKAssets/. */
+static void test_fallen_bodies(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK2", &st) != 0) {
+        puts("dark queen: no DQKAssets/; the fallen bodies not checked");
+        return;
+    }
+    static cok_adventure game;
+    static const bool off[6] = {true, false, false, true, true, false};
+    static const uint8_t status[6] = {6, 0, 0, 7, 8, 0};
+    /* The same three not active, but at status 8 (not a body): the placement's cells, positions and seed. */
+    static const uint8_t no_body[6] = {8, 0, 0, 8, 8, 0};
+    CHECK(fallen_setup(&game, 6, off, no_body, 0x3039));
+    CHECK(game.combat.bodies == 0);
+    uint32_t plain_seed = game.vm.seed;
+    int xy[6][2];
+    uint8_t plain[6];
+    for (unsigned j = 0; j < 6; ++j) {
+        xy[j][0] = game.combat.combatant[j + 1].x;
+        xy[j][1] = game.combat.combatant[j + 1].y;
+        plain[j] = game.combat.cells[xy[j][1]][xy[j][0]];
+    }
+    cok_adventure_close(&game);
+    /* Members 1, 4 and 5 not active (status 6, 7 and 8): bodies. */
+    CHECK(fallen_setup(&game, 6, off, status, 0x3039));
+    cok_combat *k = &game.combat;
+    CHECK(k->bodies == 2);
+    CHECK(k->body[0].character == game.party.members[0] && k->body[1].character == game.party.members[3]);
+    CHECK(k->combatant[1].x == xy[0][0] && k->combatant[1].y == xy[0][1]);
+    CHECK(k->combatant[4].x == xy[3][0] && k->combatant[4].y == xy[3][1]);
+    CHECK(k->body[0].x == xy[0][0] && k->body[0].y == xy[0][1]);
+    CHECK(k->body[1].x == xy[3][0] && k->body[1].y == xy[3][1]);
+    CHECK(k->body[0].cell == plain[0] && k->body[1].cell == plain[3]);
+    CHECK(k->cells[xy[0][1]][xy[0][0]] == COK_COMBAT_BODY && k->cells[xy[3][1]][xy[3][0]] == 0x1e);
+    CHECK(k->combatant[1].size == 0 && k->combatant[4].size == 0 && k->combatant[5].size == 0);
+    CHECK(k->combatant[5].character == game.party.members[4]);
+    CHECK(k->cells[xy[4][1]][xy[4][0]] == plain[4]);
+    CHECK(game.vm.seed == plain_seed);
+    /* A cloud's tile (0x1d, under Dark Queen's list) at cell 1 of a cloud gives its saved terrain. */
+    static cok_combat_cloud node;
+    memset(&node, 0, sizeof node);
+    node.x = 10;
+    node.y = 10;
+    node.covered[1] = 1;
+    node.saved[1] = 0x2a;
+    int8_t x1 = (int8_t)(10 + cok_step_x[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, 1)]);
+    int8_t y1 = (int8_t)(10 + cok_step_y[cok_data_u8_at(R->data, COK_DATA_CLOUD_CELLS, 1)]);
+    k->clouds = &node;
+    CHECK(cok_cloud_under(&game, x1, y1, 0x1d) == 0x2a);
+    k->clouds = NULL;
+    cok_adventure_close(&game);
+}
+
+/* Part 52d (59c7:1c0d's ninth body): nine party members, all not active with status 6, make eight bodies, and the
+ * ninth (bodies at 8 before it) is the cited stop, with no entry written past the table. Nine is more than Dark
+ * Queen's party can be (eight at most): a model of the original's table, which the setup reaches only this way.
+ * Skipped without DQKAssets/. */
+static void test_fallen_nine(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK2", &st) != 0) {
+        puts("dark queen: no DQKAssets/; the ninth body not checked");
+        return;
+    }
+    static cok_adventure game;
+    static bool off[9];
+    static uint8_t status[9];
+    for (unsigned i = 0; i < 9; ++i) {
+        off[i] = true;
+        status[i] = 6;
+    }
+    CHECK(!fallen_setup(&game, 9, off, status, 0x3039) && game.vm.status == COK_ECL_UNDEFINED);
+    CHECK(strstr(game.error, "DS:c526") != NULL);
+    CHECK(game.combat.bodies == 8);
+    game.vm.status = COK_ECL_OK;
+    cok_adventure_close(&game);
 }
 
 /* Whether queen_icon's slot and image hold record id of the library, byte for byte. */
@@ -10433,6 +10547,8 @@ int main(void)
     test_wilderness();
     test_layout_distance();
     test_relayout_side();
+    test_fallen_bodies();
+    test_fallen_nine();
     test_tables();
     test_combat_tables();
     test_magic_ids();

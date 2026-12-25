@@ -1234,7 +1234,8 @@ bool cok_combat_place_all(cok_adventure *game)
  * other's is the party's (1a00). A hostile one while DS:c2e7 is 0x20 takes its place from
  * the jump table at 1abf (cases 0-5 set the position alone, then 6 and up place nothing);
  * any other is placed by find_place (128e). A placed record that is not active (+0x18b) is
- * a body (59c7:1c0d, stopped: 5837:137a's cell under it and the body list are not ported);
+ * a body (59c7:1c0d: for a party member (not_party 0) and not status 8, a body list entry with
+ * the cell under it (5837:137a), the cell 0x1e if it is gone to dust (status 7), else 0x1f);
  * one of status 9 is taken off (1cfb); the occupants are rebuilt (5837:0330 is
  * cok_combat_occupy here). An unplaced record that is not_party is taken off the list
  * (1d57: 177e:1e31 with (1, 0), cok_treasure_remove_record keeping the party size), else it
@@ -1336,10 +1337,23 @@ static bool place_dark_queen(cok_adventure *game)
             if (cok_field_u8(L, r, COK_FIELD_ACTIVE) == 0) {
                 e->size = 0; /* 1bd8 */
                 if (block->not_party == 0 && cok_field_u8(L, r, COK_FIELD_STATUS) != 8) {
-                    /* 1c0d-1d22: the body's cell (5837:137a) and the body list. */
-                    return cok_adventure_not_yet(
-                        game, "placement's body",
-                        "dqk 59c7:1c0d (5837:137a, the cell under a body)");
+                    /* 1c0d-1d22: the body's cell (5837:137a) and the body list. The original
+                     * raises the count before 137a runs (1c3e), so its search sees the new entry,
+                     * still holding whatever an older battle left in it; that matters only where
+                     * a body already lies on this cell. Here the entry is kept the same way. */
+                    if (combat->bodies >= COK_COMBAT_BODIES) {
+                        cok_adventure_fail(game, COK_ECL_UNDEFINED,
+                                           "a ninth body overruns the table (DS:c526, dqk 59c7:1c0d)");
+                        return false;
+                    }
+                    uint8_t cell = combat->cells[e->y][e->x];
+                    cok_combat_body *b = &combat->body[combat->bodies++];
+                    b->cell = cok_cloud_under(game, e->x, e->y, cell);
+                    b->character = c;
+                    b->x = e->x;
+                    b->y = e->y;
+                    combat->cells[e->y][e->x] = cok_field_u8(L, r, COK_FIELD_STATUS) == 7 ? 0x1e
+                                                                                          : COK_COMBAT_BODY;
                 }
             }
             if (cok_field_u8(L, r, COK_FIELD_STATUS) == 9) { /* 1cfb */
