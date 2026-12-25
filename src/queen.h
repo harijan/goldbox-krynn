@@ -75,7 +75,7 @@ void queen_prompt_box(cok_adventure *game, int x, const char *s, unsigned fg, un
 int queen_bar_menu(cok_adventure *game, const char *prompt, const char *const *items,
                    size_t count, bool dirs);
 /* queen_bar_menu with the party's list as an area: a click on a member's row selects that member (the
- * bar waits on), as the Encamp's and the shop's menus take it (1bdb:0c00). */
+ * bar waits on), as the shop's and the vault's menus take it (1bdb:1a1b, 0c00). */
 int queen_bar_menu_list(cok_adventure *game, const char *prompt, const char *const *items,
                         size_t count, bool dirs);
 /* The command menu of a Dark Queen party member's turn (dqk 5045:0cd7, 1bdb:1595): the items on

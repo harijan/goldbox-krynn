@@ -347,7 +347,7 @@ static bool appraise(cok_adventure *game)
         if (jewelry != 0) { codes[n] = APPRAISE_JEWELRY; labels[n++] = "Jewelry"; }
         codes[n] = APPRAISE_EXIT; labels[n++] = "Exit";
         queen_log_menu(game, labels, n);
-        int choice = queen_bar_menu_list(game, "Appraise : ", labels, n, true);
+        int choice = queen_bar_menu(game, "Appraise : ", labels, n, true);
         if (choice < 0) return false;
         /* Escape is Exit; a code that is no button does nothing (the pass ends anyway). */
         int code = choice == 0x1b ? APPRAISE_EXIT

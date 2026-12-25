@@ -885,11 +885,11 @@ static bool print_text(cok_adventure *game, const char *s, bool clear)
  * ran out. */
 /* The party's list as an area of a bar (1bdb:0c00): what a click on a member's row does. LIST_PICK
  * selects the member; LIST_MOVE moves the selected member down to the row (Alt's Order with a member
- * being moved, 1bdb:21ce); LIST_END selects it and ends the bar with LIST_PICKED (the treasure's). */
+ * being moved, 1bdb:21ce); LIST_END selects it and ends the bar with LIST_PICKED (the treasure's,
+ * 1bdb:0afd and 11f5), for the member selected already too. */
 typedef enum { LIST_NONE, LIST_PICK, LIST_MOVE, LIST_END } list_use;
 enum { LIST_PICKED = 0x200 }; /* a bar's code for a LIST_END pick: past the keys' codes and AREA_MENU's */
 
-static void party_rows(cok_adventure *game, const uint8_t *before, const uint8_t *c, bool selected);
 static void party_list(cok_adventure *game);
 static int bar_menu_list(cok_adventure *game, const char *prompt, const char *const *items,
                          size_t count, bool dirs, bool anim, uint16_t timeout, int timed_out,
@@ -900,35 +900,26 @@ static int bar_menu_areas(cok_adventure *game, const char *prompt, const char *c
                           const rect *areas, const uint8_t *area_cursors, size_t area_count,
                           int split, bool space, uint8_t scan);
 
-/* A click on row of the party's list (the rows from pixel 32, 8 a member), for a bar's list use.
- * LIST_MOVE: the selected member moves down, wrapping, until it is at row, and the list is drawn
- * (7070:18b6, 7070:179b when no member is selected). Else the member of row becomes the selected one,
- * its rows drawn again (5e22:023b). The member selected already changes nothing. *changed is set where
- * something did. False where the run stopped. */
-static bool list_click(cok_adventure *game, list_use list, size_t row, bool *changed)
+/* A click on row of the party's list (1bdb:0a33; the rows from pixel 32, 8 a member), for a bar's list
+ * use. LIST_MOVE: the selected member moves down, wrapping, until it is at row (7070:18b6). Else the
+ * member of row becomes the selected one. Then the whole list is drawn (0b14: 5e22:023b, each row
+ * cleared first), for the member selected already too. False where the run stopped. */
+static bool list_click(cok_adventure *game, list_use list, size_t row)
 {
     cok_ecl *vm = &game->vm;
-    *changed = false;
     if (list == LIST_MOVE) {
         size_t i = cok_party_index(&game->party, vm->character);
         if (i == game->party.count) {
             cok_adventure_fail(game, COK_ECL_UNDEFINED,
-                               "moving a character not in the party (7070:179b)");
+                               "moving a character not in the party (1bdb:0a7d)");
             return false;
         }
-        for (; i != row; i = cok_party_index(&game->party, vm->character)) {
+        for (; i != row; i = cok_party_index(&game->party, vm->character))
             cok_party_move(&game->party, i, true);
-            *changed = true;
-        }
-        if (*changed) party_list(game);
-        return true;
+    } else {
+        vm->character = cok_party_record(&game->party, row);
     }
-    const uint8_t *c = cok_party_record(&game->party, row);
-    if (c == vm->character) return true;
-    const uint8_t *before = vm->character;
-    vm->character = (uint8_t *)c;
-    party_rows(game, before, c, true);
-    *changed = true;
+    party_list(game);
     return true;
 }
 
@@ -1043,12 +1034,11 @@ static int bar_menu_list(cok_adventure *game, const char *prompt, const char *co
                     goto done;
                 }
             if (picked < 0 && list != LIST_NONE && members > 0 && inside(&list_area, in.x, in.y)) {
-                bool changed;
-                if (!list_click(game, list, (size_t)(in.y - 32) / 8, &changed)) {
+                if (!list_click(game, list, (size_t)(in.y - 32) / 8)) {
                     result = -1;
                     goto done;
                 }
-                if (changed && list == LIST_END) {
+                if (list == LIST_END) {
                     result = LIST_PICKED;
                     goto done;
                 }
@@ -5036,8 +5026,8 @@ static int camp_menu(cok_adventure *game, const bool on[CAMP_ITEMS])
     cok_ecl *vm = &game->vm;
     controls_clear(game);
     rect rects[CAMP_ITEMS];
-    /* The party's list (1bdb:0c00, from pixel 32, left 8): after the first button, every member. */
-    size_t members = game->party.count;
+    /* The party's list (1bdb:0c00, from pixel 32, left 8), after the first button: nine members at most. */
+    size_t members = game->party.count < 9 ? game->party.count : 9;
     rect list_area = {32, 8, 32 + 8 * (int)members, 320};
     char line[512] = "";
     for (size_t i = 0; i < CAMP_ITEMS; ++i) {
@@ -7403,8 +7393,8 @@ static const char *const treasure_words[TM_ITEMS] = {"View", "Take", "Pool", "Sh
  * 849a:145b, its done not looked at), then the menu again with no redraw.
  * Escape is Exit; Up and Down pick a member (member_key, 5e22:067c);
  * End and Home do nothing (75cc:103e); other codes do nothing. DS:c6e4 (the saved item),
- * DS:ae5a (the pool's flag: no reader found) and the party list's mouse area (1bdb:0c00,
- * 0a33, DS:1d0f) are not modelled; with the mouse on a click outside the buttons beeps. The
+ * DS:ae5a (the pool's flag: no reader found) are not modelled. A click on a row of the party's
+ * list (1bdb:0a33, DS:1d0f) selects its member and the menu comes again (LIST_END). The
  * ECL's song call (2023:0006) at the end is not played (as at PROGRAM's songs). False where
  * the run stopped; true when the pool may be freed. */
 static bool treasure_menu(cok_adventure *game)

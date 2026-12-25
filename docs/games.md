@@ -1709,8 +1709,8 @@ on row 13 unless variable 0x1a is set, the compass's needle, "camping" or
 "searching" on row 14; `CALL 1` draws it too (`6c70:1685`). Its rows are mouse areas
 in the bars that show it (part 52e: `bar_menu_list` and `list_click` in
 `dark_queen.c`, `1bdb:0c00`): a click selects the member, Order's moves it
-down to the row, the treasure's ends its menu for that member; in the camp
-(`camp_menu`, `7368:3364`) a click on the member selected is View Character;
+to the row, the treasure's ends its menu for that member; in the camp
+(`camp_menu`, `7368:03e4`) a click on the member selected is View Character;
 WHO's picker (`queen_pick_member`, `6c70:2fe0`) takes Select alone, and
 Escape takes the member shown.
 

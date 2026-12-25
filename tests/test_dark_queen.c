@@ -26,6 +26,7 @@
 #include "queen_items.h"
 #include "queen_levels.h"
 #include "queen_modify.h"
+#include "queen_shop.h"
 #include "round.h"
 #include "rules.h"
 #include "step.h"
@@ -12075,10 +12076,8 @@ static void test_list_area_edges(void)
     menu_game.mouse.on = false;
 }
 
-/* The bars of the table (dark_queen.c's bar_menu_party users: Encamp, Alt, Take, the temple, the shop's and
- * Appraise's, Magic's through queen_camp_bar_menu): one click on member 3 selects it and the bar waits; a click
- * on the member already selected changes nothing. The commands in 3D take the same click. Yes No, the vault's
- * and Rest's bars (queen_bar_menu, no list) and Speed's take none. */
+/* The bars alone (dark_queen.c's bar_menu_party; the menus themselves are test_list_area_tables'): one click on member 3 selects it and the bar waits; a click
+ * on the member already selected changes nothing. The commands in 3D take the same click. Yes No takes none. */
 static void test_list_area_menus(void)
 {
     if (!have_assets()) {
@@ -12089,10 +12088,10 @@ static void test_list_area_menus(void)
     list52_party(6);
     CHECK(list52_bar(LIST52_PICK, 0, 200, 58, "\x01\x1b", &picked) == 0x1b && picked == 3); /* Encamp, Alt, ... */
     CHECK(list52_bar(LIST52_PICK, 3, 200, 58, "\x01\x1b", &picked) == 0x1b && picked == 3); /* the same: nothing */
-    /* The treasure's (LIST_END): a click on another member ends the bar with LIST_PICKED (0x200), a click on the
-     * member selected changes nothing and the bar waits. */
+    /* The treasure's (LIST_END): a click on a member's row ends the bar with LIST_PICKED (0x200), on the member
+     * selected already too (1bdb:0afd, 11f5). */
     CHECK(list52_bar(LIST52_END, 0, 200, 58, "\x01\x1b", &picked) == 0x200 && picked == 3);
-    CHECK(list52_bar(LIST52_END, 3, 200, 58, "\x01\x1b", &picked) == 0x1b && picked == 3);
+    CHECK(list52_bar(LIST52_END, 3, 200, 58, "\x01\x1b", &picked) == 0x200 && picked == 3);
     /* Magic (queen_camp_bar_menu's bar with the list). */
     menu_game.mouse.on = true;
     menu_game.vm.character = menu_game.party.members[0]->record;
@@ -12119,7 +12118,7 @@ static void test_list_area_menus(void)
     click_y = 58;
     CHECK(menu52_run("\x01\x1b") == -1 && cok_party_index(&menu_game.party, menu_game.vm.character) == 3);
     menu_game.mouse.on = false;
-    /* Yes No, the vault's and Rest's bars (no list): one click on a row changes nothing. */
+    /* Yes No's bar (no list): one click on a row changes nothing. */
     list52_party(6);
     static const char *const yn[] = {"Yes", "No"};
     menu_game.mouse.on = true;
@@ -12132,6 +12131,185 @@ static void test_list_area_menus(void)
     CHECK(cok_party_index(&menu_game.party, menu_game.vm.character) == 0);
     script.keys = "";
     menu_game.mouse.on = false;
+}
+
+/* The menus with the list and those without it (1bdb:1a1b's and 1aef's callers against 1e29's), each run as the game
+ * runs it: member 0 selected, one click on member 3's row at its bar, then the keys that leave it. picked: the member
+ * selected after; menu, lines: a "menu" line and how often it is logged (the bar waits on after a click: once; the
+ * treasure's comes again: twice). */
+enum { LIST52_CAMP, LIST52_TREASURE, LIST52_SHOP, LIST52_VAULT, LIST52_TEMPLE, LIST52_ROAD };
+
+static unsigned list52_lines(const char *line)
+{
+    unsigned n = 0;
+    size_t length = strlen(line);
+    for (const char *at = script.all; *at != '\0'; at += strcspn(at, ";") + 1)
+        if (strncmp(at, line, length) == 0 && at[length] == ';') ++n;
+    return n;
+}
+
+/* The party of six for a menu, in 3D: member 0 with an item, a gem and no other coin, the others with nothing. */
+static void list52_ready(void)
+{
+    list52_party(6);
+    for (size_t i = 0; i < 6; ++i) {
+        cok_character *m = menu_game.party.members[i];
+        while (m->item_count > 0) cok_character_remove_item(m, 0);
+        for (int k = 4; k < 7; ++k) cok_field_set16_at(R->character, m->record, COK_FIELD_COINS, k, 0);
+    }
+    uint8_t item[COK_ITEM_SIZE] = {0};
+    item[0x28] = 0x40;
+    item[0x2c] = item[0x2e] = item[0x35] = 1;
+    cok_character *first = menu_game.party.members[0];
+    CHECK(cok_character_insert_item(first, 0, item));
+    cok_field_set16_at(R->character, first->record, COK_FIELD_COINS, 5, 1);
+    cok_pool_free_items(&menu_game.pool);
+    memset(menu_game.pool.coins, 0, sizeof menu_game.pool.coins);
+    menu_game.vm.mode = 4;
+    cok_ecl_store(&menu_game.vm, 0x12, 0);
+    cok_ecl_store(&menu_game.vm, 0x14, 0);
+    cok_ecl_store(&menu_game.vm, 0x1a, 0);
+    cok_ecl_store(&menu_game.vm, 0x22, 0);
+    cok_ecl_store(&menu_game.vm, 0x24, 0);
+    cok_ecl_store(&menu_game.vm, 0x31, 0);
+    script.all[0] = '\0';
+    script.menus = 0;
+    click_x = 200;
+    click_y = 58;
+    menu_game.mouse.on = true;
+}
+
+static void test_list_area_tables(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the menus with the party's list not checked");
+        return;
+    }
+    static const struct {
+        int where;
+        const char *keys;
+        size_t picked;
+        const char *menu;
+        unsigned lines;
+    } rows[] = {
+        {LIST52_CAMP, "\x01\x1b", 3, "View Magic Rest Alt Fix Load Save Exit", 1},
+        {LIST52_CAMP, "m\x01\x1b\x1b", 3, "Cast Memorize Scribe Display Rest Exit", 1},
+        {LIST52_CAMP, "a\x01\x1b\x1b", 3, "~Order ~Drop ~Speed ~Icon ~Level ~Exit", 1},
+        {LIST52_CAMP, "ao\x01\x1b\x1b\x1b", 3, "~Select ~Exit", 1},
+        {LIST52_TREASURE, "\r\x01\x1bn", 3, "~View ~Take ~Pool ~Share ~Exit", 2},
+        {LIST52_TREASURE, "\rt\x01\x1b\x1bn", 3, "~Money ~Items ~Exit", 1},
+        {LIST52_SHOP, "\x01\x1b", 3, "~Buy ~View ~Pool ~Appraise ~Exit", 1},
+        {LIST52_VAULT, "\x01\x1b", 3, "~View ~Pool ~Money ~Items ~Exit", 1},
+        {LIST52_TEMPLE, "\x01\x1b", 3, "~Heal ~View ~Repair ~Exit", 1},
+        /* No list: 1e29's bars, and the overland's Encamp. */
+        {LIST52_CAMP, "as\x01\x1b\x1b\x1b", 0, "~Order ~Drop ~Speed ~Icon ~Level ~Exit", 2},
+        {LIST52_CAMP, "al\x01\x1b\x1b\x1b", 0, "~Order ~Drop ~Speed ~Icon ~Level ~Exit", 2},
+        {LIST52_CAMP, "r\x01\x1b\x1b", 0, "View Magic Rest Alt Fix Load Save Exit", 2},
+        {LIST52_SHOP, "a\x01\x1b\x1b", 0, "~Gems ~Exit", 1},
+        {LIST52_ROAD, "\x01", 0, "Encamp", 1},
+    };
+    char folder[300];
+    CHECK(test_temp_dir(folder, sizeof folder, "cok_dqk_list") != NULL);
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; ++i) {
+        list52_ready();
+        snprintf(menu_game.save_dir, sizeof menu_game.save_dir, "%s", folder);
+        static const uint8_t camp[] = {0x38, 0, 9, 0x00, 0x00}; /* PROGRAM 9, EXIT; at +4 the camp vector's EXIT */
+        static const uint8_t combat[] = {0x24, 0x00};           /* COMBAT with no monsters, EXIT */
+        menu_game.vm.vectors[2] = COK_ECL_BASE + 4;
+        uint8_t item[COK_ITEM_SIZE] = {0};
+        item[0x28] = 0x40;
+        item[0x2c] = item[0x2e] = item[0x35] = 1;
+        switch (rows[i].where) {
+        case LIST52_CAMP: CHECK(script_run(camp, sizeof camp, rows[i].keys) == COK_ECL_OK); break;
+        case LIST52_TREASURE:
+            menu_game.pool.coins[4] = 10;
+            CHECK(cok_adventure_pool_insert(&menu_game, 0, item));
+            CHECK(script_run(combat, sizeof combat, rows[i].keys) == COK_ECL_OK);
+            break;
+        case LIST52_SHOP:
+            script.keys = rows[i].keys;
+            script.at = 0;
+            CHECK(queen_shop_for_test(&menu_game));
+            break;
+        case LIST52_VAULT:
+            menu_game.vault_letter = 'Z';
+            cok_ecl_store(&menu_game.vm, 0x31, 1);
+            CHECK(script_run(combat, sizeof combat, rows[i].keys) == COK_ECL_OK);
+            break;
+        case LIST52_TEMPLE:
+            cok_ecl_store(&menu_game.vm, 0x14, 1);
+            CHECK(script_run(combat, sizeof combat, rows[i].keys) == COK_ECL_OK);
+            break;
+        default:
+            menu_game.vm.mode = 3;
+            cok_ecl_store(&menu_game.vm, 0x24, 1);
+            CHECK(menu52_run(rows[i].keys) >= 0x81); /* the overland's own area: a step */
+            break;
+        }
+        size_t picked = cok_party_index(&menu_game.party, menu_game.vm.character);
+        if (picked != rows[i].picked || list52_lines(rows[i].menu) != rows[i].lines) {
+            fprintf(stderr, "list menu %zu: member %zu, lines %s\n", i, picked, script.all);
+            exit(1);
+        }
+    }
+    /* The vault's bar stays as it was for member 0 when a click picks member 3, who has neither coins nor items: Money
+     * and Items are 3's then (86b8:2c32, 0f41 read DS:ad67) and give nothing up; the bar comes again without them. */
+    static const char *const vault_keys[] = {"\x01m\x1b", "\x01i\x1b"};
+    for (size_t i = 0; i < 2; ++i) {
+        list52_ready();
+        snprintf(menu_game.save_dir, sizeof menu_game.save_dir, "%s", folder);
+        menu_game.vault_letter = 'Z';
+        cok_ecl_store(&menu_game.vm, 0x31, 1);
+        static const uint8_t combat[] = {0x24, 0x00};
+        CHECK(script_run(combat, sizeof combat, vault_keys[i]) == COK_ECL_OK);
+        cok_character *first = menu_game.party.members[0];
+        CHECK(first->item_count == 1 && cok_field_u16_at(R->character, first->record, COK_FIELD_COINS, 5) == 1);
+        CHECK(list52_lines("~View ~Pool ~Money ~Items ~Exit") == 1 && list52_lines("~View ~Pool ~Exit") == 1);
+        CHECK(list52_lines("Select Exit") == 0);
+    }
+    menu_game.mouse.on = false;
+    char path[400];
+    snprintf(path, sizeof path, "%s/VAULTT.DAT", folder);
+    remove(path);
+    CHECK(rmdir(folder) == 0);
+    menu_close();
+}
+
+/* A click draws the whole list, each row cleared first (1bdb:0b14: 5e22:023b, not the list keys' 5e22:0065): the digit
+ * a list key leaves of a longer number (100 to 99: "199") goes, with a click on the member selected already too. */
+static void test_list_area_redraw(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the list's drawing after a click not checked");
+        return;
+    }
+    size_t picked;
+    for (size_t row = 0; row < 2; ++row) {
+        list52_party(6);
+        menu_game.vm.mode = 4;
+        cok_character *first = menu_game.party.members[0];
+        cok_field_set8(R->character, first->record, COK_FIELD_HIT_POINTS, 99);
+        queen_camp_party_list(&menu_game);
+        CHECK(list52_bar(LIST52_PICK, 0, 200, (int16_t)(36 + 8 * row), "\x01\x1b", &picked) == 0x1b && picked == row);
+        static uint8_t want[320 * 200];
+        memcpy(want, menu_game.screen.pixels, sizeof want);
+        /* The list with 100, then the row alone with 99: its old 1 stands. Then the click. */
+        menu_game.vm.character = first->record;
+        cok_field_set8(R->character, first->record, COK_FIELD_HIT_POINTS, 100);
+        queen_camp_party_list(&menu_game);
+        cok_field_set8(R->character, first->record, COK_FIELD_HIT_POINTS, 99);
+        queen_party_row(&menu_game, first->record, true);
+        bool left = false;
+        for (size_t y = 32; y < 40; ++y)
+            for (size_t x = 136; x < 320; ++x)
+                left = left || menu_game.screen.pixels[320 * y + x] != want[320 * y + x];
+        CHECK(left || row == 1);
+        CHECK(list52_bar(LIST52_PICK, 0, 200, (int16_t)(36 + 8 * row), "\x01\x1b", &picked) == 0x1b && picked == row);
+        for (size_t y = 16; y < 88; ++y)
+            for (size_t x = 136; x < 320; ++x)
+                CHECK(menu_game.screen.pixels[320 * y + x] == want[320 * y + x]);
+    }
+    menu_close();
 }
 
 /* Alt's Order (1bdb:21ce): Select, then a click on row 4 from row 1: the order 0 2 3 4 1 5. From row 4 to row 1
@@ -12173,9 +12351,9 @@ static void test_list_area_order(void)
     menu_game.mouse.on = false;
 }
 
-/* The camp from main (camp_menu, 7368:3364): the list's rectangle at left 8, every member, after the first
+/* The camp from main (camp_menu, 7368:03e4): the list's rectangle at left 8, every member, after the first
  * button. A click on another member selects it (CAMP_SELECTED, as Up and Down do); on the one selected it is
- * View Character (CAMP_VIEW, 5). With no member selected, or none in the party, there is no area. */
+ * View Character (CAMP_VIEW, 5). With none in the party there is no area. */
 static void test_list_area_camp(void)
 {
     if (!have_assets()) {
@@ -12204,6 +12382,22 @@ static void test_list_area_camp(void)
     script.keys = "\x01";
     script.at = 0;
     CHECK(cok_dark_queen_camp_for_test(&menu_game) == CAMP_VIEW);
+    /* Nine rows at most (1bdb:0c38): of ten members the ninth's takes a click, the tenth's does not. */
+    list52_party(10);
+    menu_game.mouse.on = true;
+    for (int row = 8; row < 10; ++row) {
+        menu_game.vm.character = menu_game.party.members[0]->record;
+        click_x = 8;
+        click_y = (int16_t)(36 + 8 * row);
+        script.keys = "\x01";
+        script.at = 0;
+        CHECK(cok_dark_queen_camp_for_test(&menu_game) == (row == 8 ? CAMP_SELECTED : -1));
+        CHECK(cok_party_index(&menu_game.party, menu_game.vm.character) == (row == 8 ? 8u : 0u));
+    }
+    list52_party(6);
+    menu_game.mouse.on = true;
+    click_x = 8;
+    click_y = 40;
     /* No member selected but the party's: the list is still an area (the click selects). */
     menu_game.vm.character = NULL;
     script.keys = "\x01";
@@ -12223,11 +12417,19 @@ static void test_list_area_camp(void)
 
 /* WHO (6c70:2fe0; queen_pick_member with Select alone): Escape takes the member shown, Select (its S) and the
  * clicks and the list keys pick, the "who" line gives the name, moving is kept, and the run's keys out stop it.
- * The ECL run is the opcode's, its operand an empty prompt. Down is "~P" and Up "~H" (the extended key's 0 and
+ * The ECL run is the opcode's, its operand the prompt given (packed, dqk 6c70:1f13) or an empty one. Down is "~P" and Up "~H" (the extended key's 0 and
  * its scan code). */
+static cok_ecl_status who52_prompt(size_t first, const char *keys, const uint8_t *prompt, uint8_t length);
+
 static cok_ecl_status who52_run(size_t first, const char *keys)
 {
-    static const uint8_t code[] = {COK_ECL_WHO, COK_ECL_STRING, 0};
+    return who52_prompt(first, keys, NULL, 0);
+}
+
+static cok_ecl_status who52_prompt(size_t first, const char *keys, const uint8_t *prompt, uint8_t length)
+{
+    uint8_t code[32] = {COK_ECL_WHO, COK_ECL_STRING, length};
+    if (length > 0) memcpy(code + 3, prompt, length);
     menu_game.vm.character = menu_game.party.members[first]->record;
     script.whos[0] = '\0';
     script.keys = keys;
@@ -12266,6 +12468,35 @@ static void test_list_area_who(void)
     click_x = 200;
     click_y = 32 + 8 * 4 + 3;
     CHECK(who52_run(2, "\x01s") == COK_ECL_OK && menu_game.vm.character == menu_game.party.members[4]->record);
+    /* The rows' left edge (1bdb:1997): 136, and 8 in mode 0 (a pixel left of it: Select keeps member 2). */
+    uint8_t mode = menu_game.vm.mode;
+    for (int from_main = 0; from_main < 2; ++from_main)
+        for (int in = 0; in < 2; ++in) {
+            menu_game.vm.mode = from_main ? 0 : 4;
+            click_x = (int16_t)((from_main ? 7 : 135) + in);
+            CHECK(who52_run(2, "\x01s") == COK_ECL_OK);
+            CHECK(menu_game.vm.character == menu_game.party.members[in ? 4 : 2]->record);
+        }
+    menu_game.vm.mode = mode;
+    /* A prompt ("HI") is on the bar before Select, which starts at column 1 + the prompt with its blank: a click at
+     * x 72 is on Select after "HI " (32-80) and past it after the empty one's blank (16-64), at x 20 the other way
+     * round; what is not Select picks nothing and the keys run out. */
+    static const uint8_t hi[] = {0x20, 0x90, 0x00};
+    click_y = 190;
+    for (int given = 0; given < 2; ++given)
+        for (int right = 0; right < 2; ++right) {
+            click_x = right ? 72 : 20;
+            script.prints[0] = '\0';
+            CHECK(who52_prompt(2, "~P\x01", hi, given ? sizeof hi : 0) == COK_ECL_OK);
+            bool taken = given == right;
+            CHECK(menu_game.vm.abort == !taken && (script.whos[0] != '\0') == taken);
+            CHECK(menu_game.vm.character == menu_game.party.members[taken ? 3 : 2]->record);
+        }
+    /* The keys out: the run stops there, the member selected and moving as they were, no "who" line. */
+    menu_game.moving = true;
+    who52_run(2, "");
+    CHECK(menu_game.vm.abort && menu_game.moving && script.whos[0] == '\0');
+    CHECK(menu_game.vm.character == menu_game.party.members[2]->record);
     menu_game.moving = false;
     menu_game.mouse.on = false;
     script.keys = "";
@@ -12489,6 +12720,8 @@ int main(void)
     test_menu52_area();
     test_list_area_edges();
     test_list_area_menus();
+    test_list_area_tables();
+    test_list_area_redraw();
     test_list_area_order();
     test_list_area_camp();
     test_list_area_who();

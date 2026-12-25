@@ -191,8 +191,8 @@ cok_character *queen_pick_member(cok_adventure *game, const char *prompt, cok_ch
         /* Each member's row of the list is a mouse area (1bdb:0c00, mode 7:
          * the rows from pixel 32, 8 a member): a click makes that member
          * the current one. */
-        queen_rect rows[16];
-        size_t n = party->count < 16 ? party->count : 16;
+        queen_rect rows[9];
+        size_t n = party->count < 9 ? party->count : 9; /* 0c38 */
         for (size_t i = 0; i < n; ++i)
             rows[i] = (queen_rect){32 + 8 * (int)i, vm->mode == 0 ? 8 : 136, 40 + 8 * (int)i, 320};
         int choice = queen_bar_menu_areas(game, line, items, exit_item ? 2 : 1, true, rows, n);
@@ -1021,12 +1021,13 @@ static int coin_menu(cok_adventure *game, const cok_character *character, int x1
         shown[n] = rows[n];
         ++n;
     }
+    if (n == 0) return 0; /* 1bdb:1f2d: no list gives Escape at once (the vault's Money after a click on the party's list) */
     size_t at = 0;
     cok_adventure_log(game, "menu", "Select Exit");
     int picked = queen_list_menu(game, "select type of coin ", bar, 2, shown, n, &at, x1, y1,
                                  y2, 0x26);
     if (picked < 0) return -1;
-    if (picked == 1 || picked == 0x1b || n == 0) return 0;
+    if (picked == 1 || picked == 0x1b) return 0;
     *coin = which[at < n ? at : 0];
     return 1;
 }
