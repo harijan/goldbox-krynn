@@ -178,11 +178,12 @@ SAVE_STEPS = [
     ("the vault's menu", ""),
     ("1005", "m\\r5\\r\\e"),
     ("refused, then 10 Arrows in", "id\\vd\\e"),
+    ("the sheet left: the vault's menu again", "e"),
     ("out, the camp's menu", "e\\r"),
     ("Save B: VAULTB.DAT is VAULTT.DAT", "sb"),
     ("Begin; the second visit, no picture", "b\\r"),
     ("1012", "m\\r7\\r\\e"),
-    ("Exit: VAULTT.DAT new, VAULTB.DAT not", "e"),
+    ("Exit: VAULTT.DAT new, VAULTB.DAT as the save left it", "e"),
 ]
 # The flow stops at the save: eclplay's run of the camp's Load stops with "a load asked" (the
 # adventure's menu, dqk 5f07:11f3, not ported to the block runs), so Load B and what follows cannot
@@ -190,6 +191,7 @@ SAVE_STEPS = [
 LOAD_STEPS = [
     ("the vault's menu", ""),
     ("1005", "m\\r5\\r\\e"),
+    ("the sheet left: the vault's menu again", "e"),
     ("out, the camp's menu", "e\\r"),
     ("Save B", "sb"),
 ]
@@ -233,6 +235,7 @@ def original(work, name, patched, flow):
         for what, keys in flow["steps"]:
             if keys:
                 box.keys(keys)
+            box.settled(quiet=1.0, tolerance=0)  # the state is read once the screen has settled
             state = T.step_state(box, what, items=True)
             state["files"] = vault_files(vault_folder(box_root))
             out.append(state)
