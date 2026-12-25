@@ -124,15 +124,16 @@ ROAD = ({}, road_block, [
 SPELL = ({}, spell_block, [
     S("", 0x3039), S(r"\r", 0x3039), S(r"\r", 0x3039), S(r"\r", 0x3039), S(r"\r", 0x3039),
 ])
-# Lost from the start menu (52b's menu after the defeat; the wait steps "~4" and "~3" are 52b's runner's).
+# Lost from the start menu (52b's menu after the defeat; the wait steps "~4" and "~3" are 52b's runner's). The seeds
+# and modes are the probe's (probes/logs/lost.log, lost2.log): the camp from main is the mode-0 step.
 LOST = ({}, lost_block, [
-    S("", 0x3039), S(r"\r", 0x23057A5D), S(r"\r", 0x64E44872), S("~4"), S(r"\r", 0x64E44872),
-    S("i", 0xC7D7027B), S("~3"), S("a"), S(r"\>"), S("v"), S("e", mode=0), S("a"), S("e", mode=0),
-    S("a", 0xC7D7027B),
+    S("", 0x3039), S(r"\r", 0x23057A5D), S(r"\r", 0x64E44872), S("~4", 0x64E44872), S(r"\r", 0x64E44872),
+    S("i", 0xC7D7027B), S("~3", 0xC7D7027B), S("a", 0xC7D7027B), S(r"\>", 0xC7D7027B), S("v", 0xC7D7027B),
+    S("e", 0xC7D7027B), S("a", 0xC7D7027B), S("e", 0xC7D7027B, mode=0), S("a", 0xC7D7027B, mode=0),
 ])
 LOST2 = ({}, lost_block, [
-    S("", 0x3039), S(r"\r", 0x23057A5D), S(r"\r"), S("~4"), S(r"\r", 0x64E44872),
-    S(r"\<", 0x64E44872), S(r"\^", mode=0), S("l", 0x64E44872),
+    S("", 0x3039), S(r"\r", 0x23057A5D), S(r"\r", 0x64E44872), S("~4", 0x64E44872), S(r"\r", 0x64E44872),
+    S(r"\<", 0x64E44872), S(r"\^", 0x64E44872, mode=0), S("l", 0x64E44872, mode=0),
 ])
 FLOWS = {"all": ALL, "each": EACH, "road": ROAD, "spell": SPELL}
 LOST_FLOWS = {"lost": LOST, "lost2": LOST2}
