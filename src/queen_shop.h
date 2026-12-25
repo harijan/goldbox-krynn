@@ -27,4 +27,10 @@ bool queen_share_pool(cok_adventure *game);
 void queen_log_menu(cok_adventure *game, const char *const *items, size_t count);
 void queen_log_choice(cok_adventure *game, int choice);
 
+/* The shop's Sell and Id of an item of who (the selected member), index in its items (part 41a,
+ * 771f:0be4 and 771f:0e61). The caller has done Sell's may_lose (not readied, no marked scroll
+ * kept). Each returns false where the run stopped; the item may have left the member (Sell). */
+bool queen_sell(cok_adventure *game, cok_character *who, size_t index);
+bool queen_identify(cok_adventure *game, cok_character *who, size_t index);
+
 #endif

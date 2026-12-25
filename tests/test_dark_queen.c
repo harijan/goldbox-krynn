@@ -9473,6 +9473,202 @@ static void test_power_levels_put_by(void)
 /* Use from the battle's command bar (5045:09a7): "U" opens the Items menu; a used item ends the turn (initiative 0, the command menu not
  * shown again); Exit from the Items menu gives the arena again (its redraw is test_use_command_redraw's) and the command menu
  * again (three menus drawn in all). */
+/* Part 41a: Sell and Id in the Items menu of the shop (queen_view.c's B_SELL and B_ID, queen_shop.c's queen_sell and queen_identify): mode 1
+ * with var 0x14 0. The member is CINDER with the items sale_add makes, the first of them the one sold or identified; the pool empty. */
+static void sale_setup(void)
+{
+    menu_open();
+    menu_game.vm.mode = 1;
+    cok_ecl_store(&menu_game.vm, 0x14, 0);
+    menu_game.vm.character = menu_c->record;
+    while (menu_c->item_count > 0) cok_character_remove_item(menu_c, 0);
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 0);
+    memset(menu_game.pool.coins, 0, sizeof menu_game.pool.coins);
+}
+
+/* An item (type, value, count, readied, unknown bits +0x33) at the end of CINDER's items, weight 1 as its +0x2c word. */
+static size_t sale_add(uint8_t type, uint16_t value, uint8_t count, uint8_t readied, uint8_t unknown)
+{
+    uint8_t item[COK_ITEM_SIZE] = {0};
+    item[0x28] = type;
+    item[0x2c] = 1;
+    item[0x2e] = (uint8_t)value;
+    item[0x2f] = (uint8_t)(value >> 8);
+    item[0x32] = readied;
+    item[0x33] = unknown;
+    item[0x35] = count;
+    size_t at = menu_c->item_count;
+    CHECK(cok_character_insert_item(menu_c, at, item));
+    return at;
+}
+
+static uint16_t sale_steel(void)
+{
+    return cok_field_u16_at(R->character, menu_c->record, COK_FIELD_COINS, 4);
+}
+
+/* The weight the member may carry at most (cok_character_allowance + 1500, as 86b8:2fbf). */
+static uint16_t sale_cap(void)
+{
+    int16_t allowance;
+    char error[300];
+    CHECK(cok_character_allowance(menu_c->record, R, &allowance, error, sizeof error));
+    return (uint16_t)((uint16_t)allowance + 0x5dc);
+}
+
+/* Sell's prices: the value's half, times the count of a counted item (not a bundle), the word kept; a price 0 is worthless. */
+static void test_sell_prices(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the shop's Sell prices not checked");
+        return;
+    }
+    static const struct { uint8_t type, count; uint16_t value; uint16_t steel; } cases[] = {
+        {0x40, 1, 7, 3},          /* 7 >> 1 */
+        {0x40, 10, 100, 500},     /* 50 times 10 */
+        {0x40, 88, 1500, 464},    /* 750 times 88, the word: 66000 - 65536 */
+        {0x49, 3, 100, 50},       /* a bundle is not multiplied */
+        {0x40, 1, 1, 0},          /* worthless: nothing is given */
+        {0x40, 10, 1, 0},         /* worthless, several */
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        sale_setup();
+        sale_add(cases[i].type, cases[i].value, cases[i].count, 0, 0);
+        script.messages[0] = '\0';
+        bool ok = use_run("sy");
+        CHECK(ok && menu_game.vm.status == COK_ECL_OK);
+        CHECK(sale_steel() == cases[i].steel && menu_c->item_count == 0);
+    }
+    /* No: nothing moves, no draw of the message */
+    sale_setup();
+    sale_add(0x40, 100, 1, 0, 0);
+    CHECK(use_run("sne") && sale_steel() == 0 && menu_c->item_count == 1);
+    /* Escape at the question is No */
+    sale_setup();
+    sale_add(0x40, 100, 1, 0, 0);
+    CHECK(use_run("s\x1b" "e") && sale_steel() == 0 && menu_c->item_count == 1);
+    /* Sell is not used on a readied item: "Must be unreadied", the item kept */
+    sale_setup();
+    sale_add(0x40, 100, 1, 1, 0);
+    CHECK(use_run("se") && sale_steel() == 0 && menu_c->item_count == 1);
+    CHECK(strstr(script.messages, "Must be unreadied") != NULL);
+}
+
+/* The overload: the room is the amount that fits (steel and weight), the rest to the pool; the weight counts the item still. */
+static void test_sell_overload(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the shop's Sell overload not checked");
+        return;
+    }
+    /* Room for 10 of 250 (value 500): 10 to the member, 240 to the pool */
+    sale_setup();
+    sale_add(0x40, 500, 1, 0, 0);
+    cok_field_set16(R->character, menu_c->record, COK_FIELD_WEIGHT, (uint16_t)(sale_cap() - 10));
+    script.messages[0] = '\0';
+    CHECK(use_run("sy"));
+    CHECK(sale_steel() == 10 && menu_game.pool.coins[4] == 240);
+    CHECK(strstr(script.messages, "Money will be put in pool.") != NULL);
+    /* No room at all: the whole price to the pool */
+    sale_setup();
+    sale_add(0x40, 500, 1, 0, 0);
+    cok_field_set16(R->character, menu_c->record, COK_FIELD_WEIGHT, sale_cap());
+    CHECK(use_run("sy") && sale_steel() == 0 && menu_game.pool.coins[4] == 250);
+    /* The weight counts the item still: an item of weight 100 leaves 100 less room than the recomputed weight (cap - 220) would.
+     * The weight given is cap - 120 with the item: the room is 120 (steel 120, pool 130), not 220 (steel 220, pool 30). */
+    sale_setup();
+    size_t at = sale_add(0x40, 500, 1, 0, 0);
+    menu_c->items[at][0x2c] = 100;
+    cok_field_set16(R->character, menu_c->record, COK_FIELD_WEIGHT, (uint16_t)(sale_cap() - 120));
+    CHECK(use_run("sy") && sale_steel() == 120 && menu_game.pool.coins[4] == 130);
+}
+
+/* The last item sold ends the menu; Sell is not on the bar when Var 0x14 is 1 (the temple's) and not for an NPC who is able (Id is). */
+static void test_sell_last_and_bar(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the shop's Sell's last item and bar not checked");
+        return;
+    }
+    sale_setup();
+    sale_add(0x40, 100, 1, 0, 0);
+    CHECK(use_run("sy") && menu_c->item_count == 0 && sale_steel() == 50);
+    /* Var 0x14 1: no Sell and no Id */
+    sale_setup();
+    cok_ecl_store(&menu_game.vm, 0x14, 1);
+    sale_add(0x40, 100, 1, 0, 0);
+    CHECK(use_run("sye") && menu_c->item_count == 1 && sale_steel() == 0);
+    /* An NPC who is able: Id but not Sell */
+    sale_setup();
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_NPC, 0x80);
+    sale_add(0x40, 100, 1, 0, 0);
+    CHECK(use_run("sye") && menu_c->item_count == 1 && sale_steel() == 0);
+    cok_field_set8(R->character, menu_c->record, COK_FIELD_NPC, 0);
+}
+
+/* A marked scroll (a spell to scribe, +0x36-+0x38 0x80): "is it Okay to lose it?" first, No keeps it and asks no more; Yes goes on to the price. */
+static void test_sell_marked_scroll(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the shop's Sell of a marked scroll not checked");
+        return;
+    }
+    sale_setup();
+    size_t at = sale_add(0x27, 100, 1, 0, 0);
+    menu_c->items[at][0x36] = 0x80;
+    CHECK(use_run("sne") && menu_c->item_count == 1 && sale_steel() == 0);
+    sale_setup();
+    at = sale_add(0x27, 100, 1, 0, 0);
+    menu_c->items[at][0x36] = 0x80;
+    CHECK(use_run("syy") && menu_c->item_count == 0 && sale_steel() == 50);
+}
+
+/* Id: 20 steel (the member's, then the pool's), the unknown bits (+0x33 bits 0-2) cleared when set; with none the money is gone all the same. */
+static void test_identify_money(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the shop's Id not checked");
+        return;
+    }
+    /* 20 steel: all of it */
+    sale_setup();
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 20);
+    sale_add(0x40, 100, 1, 0, 0x16);
+    CHECK(use_run("iye") && sale_steel() == 0 && menu_c->items[0][0x33] == 0x10);
+    /* 19 and 1 in the pool: both 0 */
+    sale_setup();
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 19);
+    menu_game.pool.coins[4] = 1;
+    sale_add(0x40, 100, 1, 0, 0x16);
+    CHECK(use_run("iye") && sale_steel() == 0 && menu_game.pool.coins[4] == 0 && menu_c->items[0][0x33] == 0x10);
+    /* 19 and an empty pool: refused, the money and the byte kept */
+    sale_setup();
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 19);
+    sale_add(0x40, 100, 1, 0, 0x16);
+    CHECK(use_run("iye") && sale_steel() == 19 && menu_c->items[0][0x33] == 0x16);
+    CHECK(strstr(script.messages, "Not Enough Money") != NULL);
+    /* Nothing new (the bits clear): 20 taken, the byte kept */
+    sale_setup();
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 20);
+    sale_add(0x40, 100, 1, 0, 0x10);
+    CHECK(use_run("iye") && sale_steel() == 0 && menu_c->items[0][0x33] == 0x10);
+    /* A readied item is identified too */
+    sale_setup();
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 20);
+    sale_add(0x40, 100, 1, 1, 0x16);
+    CHECK(use_run("iye") && sale_steel() == 0 && menu_c->items[0][0x33] == 0x10);
+    /* No: nothing moves */
+    sale_setup();
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 20);
+    sale_add(0x40, 100, 1, 0, 0x16);
+    CHECK(use_run("ine") && sale_steel() == 20 && menu_c->items[0][0x33] == 0x16);
+    /* A bundle: "Fool!", nothing taken */
+    sale_setup();
+    cok_field_set16_at(R->character, menu_c->record, COK_FIELD_COINS, 4, 20);
+    sale_add(0x49, 3, 3, 0, 0x16);
+    CHECK(use_run("ie") && sale_steel() == 20 && menu_c->items[0][0x33] == 0x16);
+}
+
 static void test_use_command_bar(void)
 {
     if (!have_assets()) {
@@ -9709,6 +9905,12 @@ int main(void)
     test_use_heading();
     test_use_scroll_spells();
     test_use_slips();
+    /* part 41a: Sell and Id in the shop's Items */
+    test_sell_prices();
+    test_sell_overload();
+    test_sell_last_and_bar();
+    test_sell_marked_scroll();
+    test_identify_money();
     /* part 50b: the items' powers (86b8:16f7) */
     test_power_mage_levels();
     test_power_mage_off();

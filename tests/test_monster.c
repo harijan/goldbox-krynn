@@ -3426,8 +3426,7 @@ static void test_dark_queen_stock_exit(void)
 }
 
 /* The shop's menu (part 40a, queen_shop.c): without money "Buy View Pool Appraise Exit" (no Take,
- * no Share); with money (after Pool) "Buy View Take Pool Share Appraise Exit"; Appraise stops (part
- * 41a); Down, End, Home and Up pick a member (six members: from 0, Up gives 5, End gives 1); Escape
+ * no Share); with money (after Pool) "Buy View Take Pool Share Appraise Exit"; Appraise (part 41a); Down, End, Home and Up pick a member (six members: from 0, Up gives 5, End gives 1); Escape
  * leaves. */
 static void test_dark_queen_shop_menu(void)
 {
@@ -3466,12 +3465,132 @@ static void test_dark_queen_shop_menu(void)
     dqk.vm.character = m[0]->record;
     CHECK(dq_shop(&dqk, "\x01P\x1b") && dqk.vm.character == m[1]->record);
 
-    /* Appraise stops, cited (41a's) */
+    /* Appraise (41a) with no gems or jewelry: the message, the shop's menu again, Escape leaves */
     dqk.vm.character = m[0]->record;
-    CHECK(!dq_shop(&dqk, "a") && dqk.vm.status == COK_ECL_UNPORTED &&
-          strstr(cok_adventure_why(&dqk, dqk.vm.status), "dqk 74b9:097c") != NULL);
-    dqk.vm.status = COK_ECL_OK;
-    dqk.vm.abort = false;
+    dq_quiet.log[0] = '\0';
+    CHECK(dq_shop(&dqk, "a\x1b") && dqk.vm.status == COK_ECL_OK);
+    CHECK(strstr(dq_quiet.log, "No Gems or Jewelry") != NULL);
+    dq_clear_pool(&dqk);
+}
+
+/* The member's stats recomputed after items were given (the item count +0xc9 is the stats' own, as the menus' recompute keeps it). */
+static void appraise_count(cok_adventure *dqk, cok_character *a)
+{
+    char error[300];
+    CHECK(cok_character_stats(a, &cok_rules_dark_queen, &dqk->item_types, error, sizeof error));
+}
+
+/* Appraise (part 41a, queen_shop.c's appraise, from the shop's menu): the selected member's gems (coin 5) and jewelry (coin 6), each
+ * valued by its draws (one for a gem; a d100 and a random for a jewel), then Sell (the steel to the member, the overload's rest to the
+ * pool) or Keep (a new item after the member's items; a jewel is lost by a member with none). Keys: a is Appraise, g Gems, j Jewelry, s
+ * Sell, k Keep, e Exit; Escape is Exit at Appraise and Sell at the piece. The seed is set before the run: the shop draws nothing before
+ * Appraise. */
+static void appraise_setup(cok_adventure *dqk, cok_character *a, uint16_t gems, uint16_t jewelry)
+{
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    dq_clear_pool(dqk);
+    cok_field_set16_at(L, a->record, COK_FIELD_COINS, 4, 0);
+    cok_field_set16(L, a->record, COK_FIELD_WEIGHT, 0); /* the coins weigh: the sales before are not kept in it */
+    cok_field_set16_at(L, a->record, COK_FIELD_COINS, 5, gems);
+    cok_field_set16_at(L, a->record, COK_FIELD_COINS, 6, jewelry);
+    while (a->item_count > 0) cok_character_remove_item(a, 0);
+    dqk->vm.character = a->record;
+}
+
+static void test_dark_queen_appraise(void)
+{
+    static cok_adventure dqk;
+    if (!dq_open(&dqk)) {
+        puts("monster: DQKAssets not found; Dark Queen's Appraise not run");
+        return;
+    }
+    DQK_RUN(&dqk, DQK_CLEARMONSTERS);
+    const cok_character_layout *L = cok_rules_dark_queen.character;
+    cok_character *a = dq_member(&dqk, 0, 1);
+    /* One gem's value by its roll (one draw): 25 and 5 at roll 25, 26, 50, 51, 70, 71, 90, 91, 99, 100 */
+    static const struct { uint32_t seed; uint16_t value; } gems[] = {
+        {0x213f6d69, 5}, {0xc82a00df, 25}, {0xd526523e, 25}, {0x8538107d, 50}, {0x1ccb2e7f, 50},
+        {0x34d24c28, 250}, {0xbb1ef327, 250}, {0x46f14170, 500}, {0xfd31ad7d, 500}, {0xce493d9a, 2500},
+    };
+    for (size_t i = 0; i < sizeof gems / sizeof gems[0]; ++i) {
+        appraise_setup(&dqk, a, 1, 0);
+        dqk.vm.seed = gems[i].seed;
+        CHECK(dq_shop(&dqk, "ags\x1b\x1b") && dqk.vm.status == COK_ECL_OK);
+        /* a member with no allowance carries 1500: past that the rest is the pool's (2500: 1500 and 1000) */
+        CHECK(dq_steel(a) + dqk.pool.coins[4] == gems[i].value && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 5) == 0);
+        CHECK((gems[i].value <= 1500) == (dqk.pool.coins[4] == 0) && a->item_count == 0);
+    }
+    /* One jewel's value: a d100, then a random within its range on its base (two draws) */
+    static const struct { uint32_t seed; uint16_t value; } jewels[] = {
+        {0x8709fec0, 147}, {0x3c790949, 402}, {0x0d9cf6da, 237}, {0x2d328ad5, 582}, {0x2bb99c2f, 898},
+        {0x20dd02f4, 1070}, {0x0c90939d, 1691}, {0x8538107d, 1499}, {0x1ccb2e7f, 2282}, {0x34d24c28, 2899},
+        {0xbb1ef327, 1689}, {0x46f14170, 1537},
+    };
+    for (size_t i = 0; i < sizeof jewels / sizeof jewels[0]; ++i) {
+        appraise_setup(&dqk, a, 0, 1);
+        dqk.vm.seed = jewels[i].seed;
+        CHECK(dq_shop(&dqk, "ajs\x1b\x1b") && dqk.vm.status == COK_ECL_OK);
+        CHECK(dq_steel(a) + dqk.pool.coins[4] == jewels[i].value && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 6) == 0);
+        CHECK((jewels[i].value <= 1500) == (dqk.pool.coins[4] == 0));
+    }
+    /* Keep a gem: a new item last, 2f 00 00 7a 01 00 and twice the value (25 at roll 26 gives 50) */
+    appraise_setup(&dqk, a, 1, 0);
+    uint8_t filler[COK_ITEM_SIZE] = {0};
+    filler[0x28] = 0x40;
+    for (int k = 0; k < 3; ++k) dq_hold(a, filler);
+    appraise_count(&dqk, a);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "agk\x1b\x1b") && dqk.vm.status == COK_ECL_OK);
+    static const uint8_t kept[8] = {0x2f, 0x00, 0x00, 0x7a, 0x01, 0x00, 0x32, 0x00};
+    CHECK(a->item_count == 4 && memcmp(a->items[3] + 0x28, kept, sizeof kept) == 0);
+    CHECK(a->items[3][0x2e] == 0x32 && a->items[3][0x2f] == 0 && dq_steel(a) == 0);
+    for (size_t k = 8; k < 17; ++k) CHECK(a->items[3][0x28 + k] == 0);
+    /* Keep a jewel by a member with items keeps it too: 0x7b */
+    appraise_setup(&dqk, a, 0, 1);
+    dq_hold(a, filler);
+    appraise_count(&dqk, a);
+    dqk.vm.seed = 0x0c90939d;
+    CHECK(dq_shop(&dqk, "ajk\x1b\x1b") && a->item_count == 2 && a->items[1][0x2b] == 0x7b);
+    /* A member with no items: a gem is kept, a jewel is lost (both counts one less) */
+    appraise_setup(&dqk, a, 1, 0);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "agk\x1b\x1b") && a->item_count == 1 && a->items[0][0x2b] == 0x7a);
+    appraise_setup(&dqk, a, 0, 1);
+    dqk.vm.seed = 0x0c90939d;
+    CHECK(dq_shop(&dqk, "ajk\x1b\x1b") && a->item_count == 0 && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 6) == 0);
+    /* Overload: the room (1 here) is taken for the steel and the rest goes to the pool (25 - 1 = 24) */
+    appraise_setup(&dqk, a, 1, 0);
+    int16_t allowance;
+    char error[300];
+    CHECK(cok_character_allowance(a->record, &cok_rules_dark_queen, &allowance, error, sizeof error));
+    cok_field_set16(L, a->record, COK_FIELD_WEIGHT, (uint16_t)((uint16_t)allowance + 0x5dc - 1));
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "ags\x1b\x1b") && dq_steel(a) == 1 && dqk.pool.coins[4] == 24);
+    /* Sixteen items: no Keep on the bar, and k keeps nothing; fifteen: Keep is there */
+    appraise_setup(&dqk, a, 1, 0);
+    for (int k = 0; k < 16; ++k) dq_hold(a, filler);
+    appraise_count(&dqk, a);
+    dqk.vm.seed = 0xc82a00df;
+    dq_quiet.log[0] = '\0';
+    CHECK(dq_shop(&dqk, "agk\x1b\x1b") && a->item_count == 16 && dq_steel(a) == 25);
+    CHECK(strstr(dq_quiet.log, "menu: ~Sell;") != NULL && strstr(dq_quiet.log, "~Keep") == NULL);
+    appraise_setup(&dqk, a, 1, 0);
+    for (int k = 0; k < 15; ++k) dq_hold(a, filler);
+    appraise_count(&dqk, a);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "agk\x1b\x1b") && a->item_count == 16);
+    /* Escape at Appraise leaves with the gem still there; Escape at the piece sells it */
+    appraise_setup(&dqk, a, 1, 0);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "a\x1b\x1b") && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 5) == 1 && dq_steel(a) == 0);
+    appraise_setup(&dqk, a, 1, 0);
+    dqk.vm.seed = 0xc82a00df;
+    CHECK(dq_shop(&dqk, "ag\x1b\x1b") && dq_steel(a) == 25 && cok_field_u16_at(L, a->record, COK_FIELD_COINS, 5) == 0);
+    /* Nothing to appraise: the message and the shop's menu again */
+    appraise_setup(&dqk, a, 0, 0);
+    dq_quiet.log[0] = '\0';
+    CHECK(dq_shop(&dqk, "a\x1b") && dqk.vm.status == COK_ECL_OK);
+    CHECK(strstr(dq_quiet.log, "No Gems or Jewelry") != NULL);
     dq_clear_pool(&dqk);
 }
 
@@ -4008,6 +4127,7 @@ int main(void)
     test_dark_queen_stock();
     test_dark_queen_stock_exit();
     test_dark_queen_shop_menu();
+    test_dark_queen_appraise();
     test_dark_queen_shop_price();
     test_dark_queen_shop_steel();
     test_dark_queen_shop_overloaded();

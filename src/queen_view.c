@@ -5,6 +5,7 @@
 #include "queen_camp.h"
 #include "queen_items.h"
 #include "queen_levels.h"
+#include "queen_shop.h"
 #include "round.h"
 
 #include <stdio.h>
@@ -828,8 +829,28 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
         }
         case B_HALVE: ok = halve_item(game, character, index); break;
         case B_JOIN: join_items(character, index); break;
-        case B_SELL: ok = cok_adventure_not_yet(game, "an item sold", "dqk 771f:0be4"); break;
-        case B_ID: ok = cok_adventure_not_yet(game, "an item identified", "dqk 771f:0e61"); break;
+        case B_SELL: {
+            /* 771f:0be4 after may_lose (as Drop's): a readied item or a marked scroll kept is not sold. */
+            int may = may_lose(game, character, character->items[index]);
+            if (may < 0) {
+                ok = false;
+                break;
+            }
+            if (may == 0) break;
+            size_t before = character->item_count;
+            ok = queen_sell(game, character, index);
+            /* 86b8:16a5: the list's heading is drawn again when the member's item count changed. */
+            if (ok && character->item_count != before) heading = true;
+            break;
+        }
+        case B_ID: {
+            /* 771f:0e61 has no may_lose: a readied item is identified too. Its out flag (86b8:1690)
+             * is set when an item was identified, and the heading drawn again, as for Sell. */
+            uint8_t unknown = character->items[index][ITEM_UNKNOWN];
+            ok = queen_identify(game, character, index);
+            if (ok && character->items[index][ITEM_UNKNOWN] != unknown) heading = true;
+            break;
+        }
         default: break;
         }
         if (!ok || !stats(game, character)) return false;
