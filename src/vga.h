@@ -13,7 +13,13 @@
  * the DAC. Its pictures are records of its HLIB libraries (hlib.h), a byte a
  * pixel, stored plane by plane as VGA's unchained planes hold them (pixel x
  * in plane x % 4); its palettes records of 8-bit RGB the game writes to the
- * DAC shifted right by 2. The screen is a VGA cok_picture (picture.h). */
+ * DAC shifted right by 2. The screen is a VGA cok_picture (picture.h).
+ *
+ * The same libraries as the installer converts them for EGA or the Tandy
+ * (ega.h) hold the same pictures in 16 colours, packed their own way; they
+ * decode to the same cok_vga_image, a byte a pixel, colours 0-15, and their
+ * palettes load the same way. Which byte of a picture is which pixel: the
+ * table in docs/games.md ("The art for EGA"). */
 
 enum {
     COK_VGA_WIDTH = 320,
@@ -30,6 +36,20 @@ enum {
     COK_VGA_RUNS = 0x17,        /* the planes' rows as runs, transparent ones too */
     COK_VGA_PALETTE = 0x18,     /* a palette, not a picture */
     COK_VGA_COMPOSED = 0x19,    /* drawn from the same library's records */
+    /* The EGA display's formats (the installer's EGA files; 0xd2 is EGA's, not
+     * the Tandy's, though above 0xb0). */
+    COK_VGA_EGA_RAW = 0x00,
+    COK_VGA_EGA_MASKED = 0x01,  /* a mask (bit 1: transparent), then the pixels */
+    COK_VGA_EGA_PACKED = 0xd2,  /* PackBits of each row's four plane-rows */
+    COK_VGA_EGA_RUNS = 0x03,    /* masked runs, one plane's data for all four */
+    COK_VGA_EGA_PALETTE = 0x08, /* a palette: 16 colours */
+    /* The Tandy display's: two pixels a byte, the high nibble the left one. */
+    COK_VGA_TANDY_RAW = 0xb0,
+    COK_VGA_TANDY_MASKED = 0xb1,
+    COK_VGA_TANDY_PACKED = 0xb2,
+    COK_VGA_TANDY_RUNS = 0xb3,
+    COK_VGA_TANDY_PALETTE = 0xb8,
+    COK_VGA_TANDY_COMPOSED = 0xb9, /* as 0x19, its width in pixels */
 };
 
 /* A colour cycle's slot (dqk DS:d445, 8 bytes each): when it steps next,
@@ -85,7 +105,8 @@ typedef enum {
     COK_VGA_MEMORY,
 } cok_vga_status;
 
-/* Whether record is a picture (a format above) or a palette. */
+/* Whether record is a picture (a format above) or a palette (0x18, and the
+ * 16-colour displays' 0x08 and 0xb8: the game's format & 0xf == 8). */
 bool cok_vga_is_picture(const uint8_t *record, size_t size);
 bool cok_vga_is_palette(const uint8_t *record, size_t size);
 
@@ -107,7 +128,8 @@ bool cok_vga_mirror(cok_vga_image *image);
  * 2: colour cycles follow the colours; 4: EGA nibbles), u16 first, u16
  * count, u8 the cycles, u8 0x18, then count 8-bit RGB triples, each >> 2
  * into the DAC. The cycles are not run. Returns false if the record
- * is short or past entry 255. */
+ * is short or past entry 255. With type bit 0 clear, the colours are 256
+ * for 0x18, 16 for the 16-colour displays' palettes (0x08, 0xb8). */
 bool cok_vga_load_palette(cok_vga_palette *palette, const uint8_t *record, size_t size);
 /* dqk 261b:00b1 and the flush 261b:0455 after it: count colours from
  * first, 8-bit RGB triples from rgb (NULL: black), >> 2 into the pending
