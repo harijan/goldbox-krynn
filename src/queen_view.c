@@ -1000,7 +1000,7 @@ long queen_amount_input(cok_adventure *game, const char *prompt, long max)
         queen_input in;
         int key = queen_read_input(game, &in);
         if (key < 0) return -1;
-        if (in.click) continue;
+        if (queen_sound_toggle(game, &in) || in.click) continue;
         if (in.key >= '0' && in.key <= '9') {
             size_t n = strlen(buf);
             if (n + 1 < sizeof buf) {

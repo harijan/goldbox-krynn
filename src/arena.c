@@ -73,6 +73,8 @@ void cok_arena_sound(cok_adventure *game, unsigned n)
     char text[16];
     snprintf(text, sizeof text, "%u", n);
     cok_adventure_log(game, "sound", text);
+    const cok_drawing *d = cok_adventure_drawing(game);
+    if (d != NULL && d->sound_number != NULL) n = d->sound_number(game, n);
     cok_adventure_sound(game, COK_SOUND_COMMAND, n);
 }
 

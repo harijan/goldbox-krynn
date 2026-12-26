@@ -1852,11 +1852,18 @@ static void songs_call(cok_sound *s, cok_sound_call call, unsigned value)
         cok_songs_stop(s);
         if (s->installed) cok_sound_command(s, 0xff);
         break;
+    /* Dark Queen's calls (part 54a1); a song game's sound does nothing with them. */
+    case COK_SOUND_BEEP:
+    case COK_SOUND_TOGGLE:
+    case COK_SOUND_MUSIC_TOGGLE:
+        break;
     }
 }
 
 void cok_sound_call_at(cok_sound *s, cok_sound_call call, unsigned value)
 {
+    /* Dark Queen's calls are dropped here: part 54a3 puts their routing here. */
+    if (s->queen_game) return;
     if (s->songs_game) {
         songs_call(s, call, value);
         return;
@@ -1907,6 +1914,10 @@ void cok_sound_call_at(cok_sound *s, cok_sound_call call, unsigned value)
             title_stop(s);
         break;
     case COK_SOUND_CTRL_U:
+    /* Dark Queen's calls (part 54a1): the sound does nothing with them yet. */
+    case COK_SOUND_BEEP:
+    case COK_SOUND_TOGGLE:
+    case COK_SOUND_MUSIC_TOGGLE:
         break;
     }
 }
@@ -2130,6 +2141,7 @@ bool cok_sound_load(cok_sound *s, const cok_rules *rules, const char *assets)
 {
     cok_sound_free(s);
     s->music_error[0] = '\0';
+    s->queen_game = rules->drawing == COK_DRAWING_DARK_QUEEN;
     s->songs_game = rules->archives.music_songs != NULL;
     if (s->songs_game) return songs_load(s, rules, assets);
     const char *drivers = rules->archives.music_drivers;

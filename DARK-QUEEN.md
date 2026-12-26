@@ -192,7 +192,7 @@ Scoped on 2026-12-26. The original's own drivers (`DISK1/*.ADV`) were run in an
 
 | Part | What | State |
 | --- | --- | --- |
-| 54a1 `dqk-54a1-calls` | The game's missing sound calls: the title's, the ending's and the scripts' songs, the 3D step, the stops before the camp and after the treasure, the beep, Alt-S and Alt-T | to do |
+| 54a1 `dqk-54a1-calls` | The game's missing sound calls: the title's, the ending's and the scripts' songs, the 3D step, the stops before the camp and after the treasure, the beep, Alt-S and Alt-T | done 2026-12-26: repo tests pass (`test_sound_calls` in `test_dark_queen.c` and `.py`; `make test`, `make sanitize`); flows `seqplay.py newgame` (81 numbers) and `walks` (54) agree with the original, the only difference the title's song before the logger; `dqk_menus`, `dqk_party`, `dqk_treasure --flows take`, `dqk_road --flows walk` AGREE; the 3D step's call removed fails `walks` |
 | 54a2 `dqk-54a2-slots` | What plays, what stops and what waits (`2023`, `1fd3`), by device | to do |
 | 54a3 `dqk-54a3-routing` | The devices of DQK.CFG, `--sound blaster`, the files loaded, the game held while a sound plays | to do |
 | 54a4 `dqk-54a4-checks` | The sequence of sound calls and the toggles beside the original in every `dqk_play` flow | to do |
