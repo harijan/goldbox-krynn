@@ -4,7 +4,7 @@ per script: docs/checks.md's checks it covers, its verdict, and whether that is
 the verdict recorded (docs/checks.md, "Checks against the original").
 
     python3 tools/dosbox/checks/run_all.py [--set SET] [--jobs N] [--only NAME ...] [--flows F]
-        [--out DIR]
+        [--out DIR] [--keep]
     python3 tools/dosbox/checks/run_all.py --report [--set SET] [--out DIR]
 
 SET: champions (CHECKS, the default), dkk (DKK_CHECKS: Death Knights'
@@ -21,6 +21,10 @@ displays to a range; --jobs defaults to the range's size less two, else to
 five eighths of the cores (10 of 16; see default_jobs). A script not as
 recorded runs once more, alone, at the end (unless --no-again): the
 verdict alone is the one that counts, its first shown beside it.
+A script that agrees has its folder OUT/NAME (screenshots, memory, copies of
+the game: 32 GB in all for Champions') deleted as it ends, unless --keep; its
+log and trace stay. One that differs or fails keeps its folder, and its first
+run's (NAME.first) when it agreed only when run again.
 Needs `make build/eclplay build/krynn build/START_FULL.EXE` (make dosbox-checks
 does it; `make dosbox-checks ARGS="--only b_amount"` passes options). Exit 0
 when every script gave its recorded verdict. --only SCRIPT of a split script runs it whole, as one
@@ -603,13 +607,41 @@ def self_test_again():
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as o:
             got = run_checks(rows, 2, pathlib.Path(d), run, again=again)
             kept = (pathlib.Path(d) / "b_amount.first.log").exists()
+            # the folders left: those of the scripts that ended otherwise than agreeing, and the first runs'
+            left = {p.name for p in pathlib.Path(d).iterdir() if p.is_dir()}
+            logs = {p.name for p in pathlib.Path(d).glob("*.log")}
+        folders = {n for n, got_ in script.items() if (got_[-1] if again else got_[0]) != "AGREES"}
+        folders |= {f"{n}.first" for n, got_ in script.items() if again and got_[0] != "AGREES"}
         text = o.getvalue().splitlines()
         flaky = again and len(script["b_amount"]) > 1
-        if (got != want or not text[-1].endswith(summary) or kept != flaky or
+        if (got != want or not text[-1].endswith(summary) or kept != flaky or left != folders or
+                not {f"{n}.log" for n in script} <= logs or
                 (flaky and "at first: differs new" not in "\n".join(text))):
             bad += 1
             print(f"self-test FAILS: run again {again}, {script}: status {got}, {text[-1]!r}")
     print(f"run_all self-test of the run again: {len(cases) - bad} of {len(cases)} cases right")
+    # An agreeing script's folder: a link in it goes, what it leads to stays; with keep it all stays.
+    folder_bad = 0
+    for keep in (False, True):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            d = pathlib.Path(d)
+            (d / "real").mkdir()
+            (d / "real" / "GAME.EXE").write_text("the user's\n")
+
+            def linked(name, out):
+                (out / name).mkdir()
+                (out / name / "assets").symlink_to(d / "real")
+                (out / name / "GAME.EXE").symlink_to(d / "real" / "GAME.EXE")
+                return "AGREES", 0
+            (d / "out").mkdir()
+            got = run_checks(rows, 2, d / "out", linked, keep=keep)
+            folders = sum(p.is_dir() for p in (d / "out").iterdir())
+            whole = (d / "real" / "GAME.EXE").read_text() == "the user's\n"
+        if got != 0 or not whole or folders != (len(rows) if keep else 0):
+            folder_bad += 1
+            print(f"self-test FAILS: keep {keep}: status {got}, {folders} folders, the links' target whole: {whole}")
+    bad += folder_bad
+    print(f"run_all self-test of the folders deleted: {2 - folder_bad} of 2 cases right")
     # An earlier run's NAME.first.* (a retry's leftovers) is removed before the first
     # pass: here every script agrees the first time, so none of them may survive.
     run, _ = runner({"b_amount": ["AGREES"], "c_rob": ["AGREES"], "d_move": ["AGREES"]})
@@ -680,6 +712,16 @@ def line(name, checks, want, verdict, code, took, first=None):
     return f"{name:20} {checks:18} {shown:28} {took / 60:5.1f} min  {note}"
 
 
+def discard(folder):
+    """Delete an agreeing script's folder (its links, not what they lead to); what cannot be
+    deleted is said, and changes no verdict."""
+    try:
+        if folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder)
+    except OSError as e:
+        print(f"{folder.name}: its folder not deleted: {e}", flush=True)
+
+
 def as_recorded(want, result):
     verdict = result[0]
     return verdict is not None and recorded_as(verdict) == want
@@ -699,6 +741,8 @@ def main():
                         help="seconds a script may take (default three hours)")
     parser.add_argument("--no-again", action="store_true",
                         help="keep each script's first verdict (no run again alone)")
+    parser.add_argument("--keep", action="store_true",
+                        help="keep the folders of the scripts that agree too (OUT/NAME)")
     parser.add_argument("--self-test", action="store_true",
                         help="check the verdict and status parsing only (no DOSBox-X)")
     parser.add_argument("--report", action="store_true",
@@ -736,17 +780,18 @@ def main():
     sampler.start()
     try:
         code = run_checks(todo, jobs, out, lambda name, out: run_one(name, out, opts.timeout),
-                          again=not opts.no_again)
+                          again=not opts.no_again, keep=opts.keep)
     finally:
         sampler.stop()
     print("\n" + telemetry_report.write(out, [c[0] for c in todo], jobs))
     return code
 
 
-def run_checks(todo, jobs, out, run, again=True):
+def run_checks(todo, jobs, out, run, again=True, keep=False):
     """Run TODO's scripts (CHECKS' rows) with RUN(name, out) -> (verdict,
     code), JOBS at a time, then (with AGAIN) those
-    not as recorded once more, alone; print the table. Returns the exit
+    not as recorded once more, alone; print the table. The folder of one that
+    agrees is deleted (not with KEEP). Returns the exit
     status: 1 if any is not as recorded at the end."""
     results, lock = {}, threading.Lock()
     schedule = []   # (name, start, took, alone) for the telemetry's report
@@ -781,6 +826,8 @@ def run_checks(todo, jobs, out, run, again=True):
                 schedule.append({"name": name, "start": round(start - t0, 1),
                                  "took": round(took, 1), "alone": bool(first)})
                 print(line(name, checks, want, verdict, code, took), flush=True)
+            if verdict == "AGREES" and not keep:
+                discard(out / name)
 
     print(f"{len(todo)} scripts, {jobs} at a time; logs in {out}; "
           f"load average {os.getloadavg()[0]:.0f}", flush=True)

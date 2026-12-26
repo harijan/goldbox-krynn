@@ -185,7 +185,7 @@ start.
    the full `make dqk-checks` (270 of 270, `dqk_music` on its second run, alone), and the other games'
    unchanged: `make dkk-checks` (43 of 43) and `make dosbox-checks` (84 of 84, five of them run again
    after the disk filled up; `d_altq` is unsteady, before this work too: docs/checks.md, #25). A full
-   `make dosbox-checks` leaves about 32 GB in `build/dosbox-checks`.
+   `make dosbox-checks` left about 32 GB in `build/dosbox-checks` (since then an agreeing check's folder is deleted).
 
 All seven steps are done; what is left to decide or to try is in
 [Left for after the port](#left-for-after-the-port).
