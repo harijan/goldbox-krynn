@@ -756,10 +756,10 @@ mix would clip at 32,767; the title never comes near).
 
 Dark Queen's sound effects are `SFXDQ.VOC` on the Sound Blaster (the device
 row 3 of `DS:acd8`, as shipped; row 5 with an MT-32) and
-`SOUNDS.GLB` on the speaker by pulse width (step 5's part 54c2). This section
-is the Sound Blaster's: the card is written here as `SBDIG.ADV` writes it
-(`src/ailfx.c`, its interface in `src/ailfx.h`); what its DSP makes of the
-writes was measured on DOSBox-X's, not on a card.
+`SOUNDS.GLB` on the speaker by pulse width. The Sound Blaster's effects come
+first: the card is written here as `SBDIG.ADV` writes it (`src/ailfx.c`, its
+interface in `src/ailfx.h`); what its DSP makes of the writes was measured on
+DOSBox-X's, not on a card. The speaker's are after them.
 
 #### On the Sound Blaster
 
@@ -843,6 +843,53 @@ the silence of a game with no effects. The file is
 without it. The writes are the original driver's, run in the 8086
 interpreter; the samples are those of a decode that agrees with DOSBox-X's
 sound. A test that disagrees means the code is wrong.
+
+#### On the PC speaker
+
+**The file.** `SOUNDS.GLB`: a HLIB of 13 `DIG4` records, the id being the
+index (`28fc:0016` loads it through LBLoad). A record is the rate (u16, high
+byte first), the length (u32, high byte first) and `length` bytes, each two
+4-bit samples, the low nibble first. The rate's PIT count is `(1,193,181 +
+rate / 2) / rate`: 161, 107 or 214 in the shipped file (outputs of about
+7,411, 11,151 and 5,576 Hz). The last byte's two samples never sound: a
+record plays `2 * length - 2` samples. A record of rate 0, of length under 2
+or past its end, with more than 16,384 samples, or with a count over 255 (only
+its low byte is sent, `10d7:10df`; no shipped record has one) is refused:
+`cok_ailfx_open` returns false, with no write. Opening the file writes nothing.
+
+**The writes** (the player `10d7:10df`, measured in the 8086 interpreter run):
+`43=94` (channel 2, its low byte only, mode 2), `61=(old & fc) | 1`, `42=count`,
+then `61` once more with bit 1 on. The end writes `61=old & fc`, both bits off.
+In between, the original switches bit 1 of port 0x61 on and off many times
+within each sample, for the share of time that its instruction counts decide
+(on an 8088, from 0.09 to 1 across the 16 values; a 386 or 486 has other
+steps). **None of those switchings is written here.** The level is ours
+instead: a sample's value `v` (0-15) is taken as `8,191 * v / 15` of the
+speaker's level, and `cok_sound_render` adds it into its loop over the PIT's
+clocks, so the mix averages it over each output sample as it averages the
+speaker's square wave. The aim is plainly `v / 15`; the original's shares
+differ from CPU to CPU, so this is the design's level, not any one machine's.
+DOSBox-X's speaker blurs pulses this short and gives less for low values and
+more for high ones, so its levels judge nothing here; its times do.
+
+**What is not here.** The song's stop before the effect and the game standing
+still while it sounds are 54a's. No key ends the effect (`28fc:035a` has no
+caller). A play while one sounds cuts it: the gate goes off, then the new one
+starts. The original's play blocks until its end, so that cannot happen in it.
+
+**The check.** `tests/test_ailfx.c` (`test_ailfx_pwm_*`): the opening and its
+refusals on copies of the file (no write, no play after a refusal); the 13
+samples' counts, digests, last values and lengths (`left_ms`), effect 0's
+first eight; the writes of one play and of the end, and the divisor after
+the one byte of `0x94`; the level at the first samples and at the end, and
+the loudest samples of effects 0, 8 and 9 rendered alone (7,377, 7,403 and
+5,765, 2 either way); rendering in pieces of 1, 7 and 500 frames (the same
+samples); a cut. `test_ailfx --wav speaker 0 FILE` writes effect 0 alone at
+full volume (40,000 frames, 44,100 Hz mono), and `test_ailfx --wav blaster 0
+FILE` 54,000 frames of the Sound Blaster's. Against DOSBox-X's recordings of
+effect 0 (`fxcmp.py`): the speaker's correlation 0.9141 (at least 0.90 is
+required), lengths 0.845 and 0.83 s; the Blaster's correlation 0.9972 (at
+least 0.99), level 1.486, lengths 1.18 and 1.185 s.
 
 ### Checks
 

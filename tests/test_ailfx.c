@@ -1,11 +1,18 @@
-/* The Sound Blaster's effects (src/ailfx.c): SFXDQ.VOC's opening, the
- * 13 effects' samples and the writes of each play, the ADPCM decoder on a
- * made-up block, the time and the end, the DAC's level, rendering split
- * anyhow, and the silence of a game with no effects. The writes are the
- * original's, measured in its driver's 8086 run; the samples those of a
- * decode that agrees with DOSBox-X's sound (docs/sound.md, "The Dark
- * Queen's effects"): a test that disagrees means the code is wrong. */
+/* The Dark Queen's effects (src/ailfx.c). On the Sound Blaster: SFXDQ.VOC's
+ * opening, the 13 effects' samples and the writes of each play, the ADPCM
+ * decoder on a made-up block, the time and the end, the DAC's level,
+ * rendering split anyhow, and the silence of a game with no effects. On the
+ * PC speaker: SOUNDS.GLB's opening, the 13 samples and the writes of each
+ * play, the level, the split and the cut. The writes are the original's,
+ * measured in its driver's 8086 run; the samples those of a decode that
+ * agrees with DOSBox-X's sound (docs/sound.md, "The Dark Queen's effects"):
+ * a test that disagrees means the code is wrong.
+ *
+ * `test_ailfx --wav blaster|speaker N FILE` writes effect N alone, from the
+ * game's file, to FILE (the comparison with the original in docs/sound.md);
+ * it runs no test. */
 
+#include "hlib.h"
 #include "sound.h"
 
 #include <stdint.h>
@@ -16,6 +23,7 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
 
 static const char *sfx_path = "DQKAssets/DISK1/SFXDQ.VOC";
+static const char *glb_path = "DQKAssets/DISK1/SOUNDS.GLB";
 
 static cok_sound s;
 static int16_t rendered[96000], again[96000];
@@ -460,22 +468,344 @@ static void test_ailfx_silent(void)
     for (unsigned i = 0; i < 4096; ++i) CHECK(rendered[i] == 0);
 }
 
-int main(void)
+/* ---- The PC speaker's effects (SOUNDS.GLB). ---- */
+
+/* The file's values: the PIT count, the samples, the last sample, the
+ * digest of the samples (a byte each) and the length in milliseconds. */
+static const struct {
+    uint8_t pit;
+    uint32_t samples;
+    uint8_t last;
+    uint32_t digest;
+    unsigned left_ms;
+} pwm_table[COK_AILFX_EFFECTS] = {
+    {161, 6112, 1, 0x0ddfaeccu, 825},
+    {161, 5146, 6, 0x6bb2744bu, 695},
+    {161, 7164, 8, 0x5d24249eu, 967},
+    {107, 7082, 3, 0x32663eaeu, 636},
+    {161, 5510, 7, 0x03b33ff6u, 744},
+    {161, 2078, 8, 0x0346b479u, 281},
+    {107, 5742, 11, 0x81146727u, 515},
+    {161, 2160, 7, 0x603c1702u, 292},
+    {161, 332, 10, 0x77c3b067u, 45},
+    {214, 5978, 8, 0x98c0e270u, 1073},
+    {161, 478, 5, 0x00bae878u, 65},
+    {161, 730, 9, 0x29f4e906u, 99},
+    {161, 962, 6, 0x34f3edd9u, 130},
+};
+
+/* A file refused by the speaker's open: kind NONE, no write, no play. */
+static void refused_pwm(const char *what, const uint8_t *data, size_t size)
 {
+    trace t;
+    setup(&t);
+    if (cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, data, size)) {
+        fprintf(stderr, "%s: the file opened\n", what);
+        exit(1);
+    }
+    CHECK(s.ailfx.kind == COK_AILFX_NONE);
+    CHECK(!cok_ailfx_play(&s, &s.ailfx, 0, 100));
+    CHECK(t.writes == 0);
+}
+
+/* test_ailfx_pwm_open: the file opens with no write; each rule of the
+ * opening broken on a copy refuses it, with no write and no play. */
+static void test_ailfx_pwm_open(const uint8_t *glb, size_t size)
+{
+    trace t;
+    setup(&t);
+    CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, glb, size));
+    CHECK(s.ailfx.kind == COK_AILFX_PWM);
+    CHECK(t.writes == 0);
+
+    hlib_library library;
+    CHECK(hlib_parse(glb, size, &library) == HLIB_OK);
+    const uint8_t *record;
+    size_t rsize;
+    CHECK(hlib_record(&library, 0, &record, &rsize) == HLIB_OK);
+    size_t at = (size_t)(record - glb);
+    uint8_t *copy = malloc(size);
+    CHECK(copy != NULL);
+
+    memcpy(copy, glb, size);
+    copy[0] = 'X';
+    refused_pwm("HLIB spoilt", copy, size);
+
+    memcpy(copy, glb, size);
+    copy[at] = 0;
+    copy[at + 1] = 0;
+    refused_pwm("a record's rate 0", copy, size);
+
+    memcpy(copy, glb, size);
+    copy[at + 2] = 0;
+    copy[at + 3] = 0;
+    copy[at + 4] = 0;
+    copy[at + 5] = 1;
+    refused_pwm("a record's length 1", copy, size);
+
+    /* One more than the record holds: its size less 5. */
+    memcpy(copy, glb, size);
+    uint32_t more = (uint32_t)(rsize - 5);
+    copy[at + 2] = (uint8_t)(more >> 24);
+    copy[at + 3] = (uint8_t)(more >> 16);
+    copy[at + 4] = (uint8_t)(more >> 8);
+    copy[at + 5] = (uint8_t)more;
+    refused_pwm("a length one more than the record holds", copy, size);
+
+    /* Rate 4000: PIT count 298, more than a byte. */
+    memcpy(copy, glb, size);
+    copy[at] = 0x0f;
+    copy[at + 1] = 0xa0;
+    refused_pwm("rate 4000", copy, size);
+    free(copy);
+}
+
+/* test_ailfx_pwm_samples: the 13 effects after play: the count, the samples
+ * (digest and last), the first eight of effect 0 and the length. */
+static void test_ailfx_pwm_samples(const uint8_t *glb, size_t size)
+{
+    for (unsigned n = 0; n < COK_AILFX_EFFECTS; ++n) {
+        trace t;
+        setup(&t);
+        CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, glb, size));
+        CHECK(cok_ailfx_play(&s, &s.ailfx, n, 100));
+        const cok_ailfx *f = &s.ailfx;
+        CHECK(f->effect[n].constant == pwm_table[n].pit);
+        CHECK(f->count == pwm_table[n].samples);
+        CHECK(f->samples[f->count - 1] == pwm_table[n].last);
+        CHECK(fnv_bytes(f->samples, f->count) == pwm_table[n].digest);
+        CHECK(cok_ailfx_left_ms(&s, f) == pwm_table[n].left_ms);
+        if (n == 0) {
+            static const uint8_t first[8] = {1, 3, 5, 7, 10, 12, 14, 14};
+            CHECK(memcmp(f->samples, first, sizeof first) == 0);
+        }
+    }
+}
+
+/* test_ailfx_pwm_writes: effect 0 with 61 at 0x6b: the start's four writes,
+ * the end's 61 = 0x68; then the tone's divisor after the one byte of 0x94. */
+static void test_ailfx_pwm_writes(const uint8_t *glb, size_t size)
+{
+    trace t;
+    setup(&t);
+    CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, glb, size));
+    cok_sound_drive(&s, 0x61, 0x6b);
+    trace_reset(&t);
+    CHECK(cok_ailfx_play(&s, &s.ailfx, 0, 100));
+    CHECK(t.writes == 4);
+    expect_write(&t, 0, 0x43, 0x94);
+    expect_write(&t, 1, 0x61, 0x69);
+    expect_write(&t, 2, 0x42, 0xa1);
+    expect_write(&t, 3, 0x61, 0x69);
+    /* Rendered to the end (11,808,384 crystal clocks), with room to spare. */
+    cok_sound_render(&s, rendered, 36500);
+    CHECK(!cok_ailfx_playing(&s.ailfx));
+    CHECK(t.writes == 5);
+    expect_write(&t, 4, 0x61, 0x68);
+
+    /* The end clears bit 1 too: a write of 0x6b during the effect (none in
+     * the original, whose play blocks) must not leave it set. */
+    setup(&t);
+    CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, glb, size));
+    cok_sound_drive(&s, 0x61, 0x6b);
+    CHECK(cok_ailfx_play(&s, &s.ailfx, 0, 100));
+    cok_sound_drive(&s, 0x61, 0x6b);
+    trace_reset(&t);
+    cok_sound_render(&s, rendered, 36500);
+    CHECK(t.writes == 1);
+    expect_write(&t, 0, 0x61, 0x68);
+
+    trace_reset(&t);
+    cok_sound_drive(&s, 0x43, 0xb6);
+    cok_sound_drive(&s, 0x42, 0x34);
+    cok_sound_drive(&s, 0x42, 0x12);
+    CHECK(t.writes == 3);
+    CHECK(s.pit2 == 0x1234);
+}
+
+/* test_ailfx_pwm_level: the speaker's level at the clocks of effect 0's
+ * first two samples and its end; then the loudest sample of effects 0, 8
+ * and 9 rendered alone at full volume (2 either way). */
+static void test_ailfx_pwm_level(const uint8_t *glb, size_t size)
+{
+    trace t;
+    setup(&t);
+    CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, glb, size));
+    /* A longer effect first: the sample past effect 0's end is then not 0,
+     * so the end's clock is checked against a real value. */
+    CHECK(cok_ailfx_play(&s, &s.ailfx, 3, 100));
+    CHECK(cok_ailfx_play(&s, &s.ailfx, 0, 100));
+    const cok_ailfx *f = &s.ailfx;
+    CHECK(f->samples[f->count] != 0);
+    CHECK(cok_ailfx_pwm(f, 0) == 1);
+    CHECK(cok_ailfx_pwm(f, 1931) == 1);
+    CHECK(cok_ailfx_pwm(f, 1932) == 3);
+    CHECK(cok_ailfx_pwm(f, f->end - 1) == f->samples[f->count - 1]);
+    CHECK(cok_ailfx_pwm(f, f->end) == 0);
+    CHECK(cok_ailfx_dac(f, 0) == 0);
+
+    static const struct {
+        unsigned n;
+        int peak;
+    } loudest[3] = {{0, 7377}, {8, 7403}, {9, 5765}};
+    for (unsigned k = 0; k < 3; ++k) {
+        setup(&t);
+        CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, glb, size));
+        CHECK(cok_ailfx_play(&s, &s.ailfx, loudest[k].n, 256));
+        cok_sound_render(&s, rendered, 96000);
+        int peak = 0;
+        for (size_t i = 0; i < 96000; ++i) {
+            int v = rendered[i] < 0 ? -rendered[i] : rendered[i];
+            if (v > peak) peak = v;
+        }
+        CHECK(peak >= loudest[k].peak - 2 && peak <= loudest[k].peak + 2);
+    }
+}
+
+/* test_ailfx_pwm_split: effect 3 rendered in one piece, and in pieces of 1,
+ * 7 and 500 frames: the same samples. */
+static void test_ailfx_pwm_split(const uint8_t *glb, size_t size)
+{
+    static const size_t pieces[3] = {1, 7, 500};
+    const size_t frames = 30000;
+    trace t;
+    setup(&t);
+    CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, glb, size));
+    CHECK(cok_ailfx_play(&s, &s.ailfx, 3, 100));
+    cok_sound_render(&s, rendered, frames);
+    for (unsigned k = 0; k < 3; ++k) {
+        setup(&t);
+        CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, glb, size));
+        CHECK(cok_ailfx_play(&s, &s.ailfx, 3, 100));
+        for (size_t done = 0; done < frames;) {
+            size_t n = pieces[k] < frames - done ? pieces[k] : frames - done;
+            cok_sound_render(&s, again + done, n);
+            done += n;
+        }
+        CHECK(memcmp(rendered, again, frames * sizeof rendered[0]) == 0);
+    }
+}
+
+/* test_ailfx_pwm_cut: effect 0 with 61 at 0x68, 100 output samples in; then
+ * effect 8 is played: 61 = 0x68 (the cut), then the start's four writes;
+ * effect 8's length is 45 ms. */
+static void test_ailfx_pwm_cut(const uint8_t *glb, size_t size)
+{
+    trace t;
+    setup(&t);
+    CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, glb, size));
+    cok_sound_drive(&s, 0x61, 0x68);
+    CHECK(cok_ailfx_play(&s, &s.ailfx, 0, 100));
+    cok_sound_render(&s, rendered, 100);
+    CHECK(cok_ailfx_playing(&s.ailfx));
+    trace_reset(&t);
+    CHECK(cok_ailfx_play(&s, &s.ailfx, 8, 100));
+    CHECK(t.writes == 5);
+    expect_write(&t, 0, 0x61, 0x68);
+    expect_write(&t, 1, 0x43, 0x94);
+    expect_write(&t, 2, 0x61, 0x69);
+    expect_write(&t, 3, 0x42, 0xa1);
+    expect_write(&t, 4, 0x61, 0x69);
+    CHECK(cok_ailfx_left_ms(&s, &s.ailfx) == 45);
+}
+
+static void test_ailfx_pwm(void)
+{
+    size_t size = 0;
+    uint8_t *glb = read_file(glb_path, &size);
+    if (glb == NULL) {
+        fprintf(stderr, "test_ailfx: no %s; the speaker's tests skipped\n", glb_path);
+        return;
+    }
+    test_ailfx_pwm_open(glb, size);
+    test_ailfx_pwm_samples(glb, size);
+    test_ailfx_pwm_writes(glb, size);
+    test_ailfx_pwm_level(glb, size);
+    test_ailfx_pwm_split(glb, size);
+    test_ailfx_pwm_cut(glb, size);
+    free(glb);
+}
+
+/* test_ailfx --wav blaster|speaker N FILE: effect N alone at full volume,
+ * from its play, 54,000 frames (the Blaster) or 40,000 (the speaker), as
+ * 44,100 Hz mono 16-bit WAV. */
+static void put_u32(uint8_t *p, uint32_t v)
+{
+    for (unsigned i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static int wav_main(int argc, char **argv)
+{
+    if (argc != 5 || (strcmp(argv[2], "blaster") != 0 && strcmp(argv[2], "speaker") != 0)) {
+        fprintf(stderr, "usage: test_ailfx --wav blaster|speaker N FILE\n");
+        return 2;
+    }
+    int blaster = strcmp(argv[2], "blaster") == 0;
+    unsigned n = (unsigned)strtoul(argv[3], NULL, 10);
+    if (n >= COK_AILFX_EFFECTS) {
+        fprintf(stderr, "test_ailfx: the effect is 0-12\n");
+        return 2;
+    }
+    const char *path = blaster ? sfx_path : glb_path;
+    size_t size = 0;
+    uint8_t *file = read_file(path, &size);
+    if (file == NULL) {
+        fprintf(stderr, "test_ailfx: no %s\n", path);
+        return 2;
+    }
+    size_t frames = blaster ? 54000 : 40000;
+    trace t;
+    setup(&t);
+    CHECK(cok_ailfx_open(&s, &s.ailfx, blaster ? COK_AILFX_BLASTER : COK_AILFX_PWM, file, size));
+    CHECK(cok_ailfx_play(&s, &s.ailfx, n, 256));
+    cok_sound_render(&s, rendered, frames);
+    free(file);
+
+    FILE *out = fopen(argv[4], "wb");
+    if (out == NULL) {
+        fprintf(stderr, "test_ailfx: cannot write %s\n", argv[4]);
+        return 2;
+    }
+    uint8_t head[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ',
+                        16, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 16, 0,
+                        'd', 'a', 't', 'a', 0, 0, 0, 0};
+    put_u32(head + 4, 36 + (uint32_t)(frames * 2));
+    put_u32(head + 24, 44100);
+    put_u32(head + 28, 44100 * 2);
+    put_u32(head + 40, (uint32_t)(frames * 2));
+    CHECK(fwrite(head, 1, sizeof head, out) == sizeof head);
+    for (size_t i = 0; i < frames; ++i) {
+        uint8_t b[2] = {(uint8_t)(rendered[i] & 0xff), (uint8_t)((uint16_t)rendered[i] >> 8)};
+        CHECK(fwrite(b, 1, 2, out) == 2);
+    }
+    CHECK(fclose(out) == 0);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1) {
+        if (strcmp(argv[1], "--wav") != 0) {
+            fprintf(stderr, "usage: test_ailfx [--wav blaster|speaker N FILE]\n");
+            return 2;
+        }
+        return wav_main(argc, argv);
+    }
     test_ailfx_adpcm();
     test_ailfx_silent();
     size_t size = 0;
     uint8_t *file = read_file(sfx_path, &size);
     if (file == NULL) {
         fprintf(stderr, "test_ailfx: no %s; the effects' tests skipped\n", sfx_path);
-        return 0;
+    } else {
+        test_ailfx_open(file, size);
+        test_ailfx_samples(file, size);
+        test_ailfx_time(file, size);
+        test_ailfx_order(file, size);
+        test_ailfx_level(file, size);
+        test_ailfx_split(file, size);
+        free(file);
     }
-    test_ailfx_open(file, size);
-    test_ailfx_samples(file, size);
-    test_ailfx_time(file, size);
-    test_ailfx_order(file, size);
-    test_ailfx_level(file, size);
-    test_ailfx_split(file, size);
-    free(file);
+    test_ailfx_pwm();
     return 0;
 }

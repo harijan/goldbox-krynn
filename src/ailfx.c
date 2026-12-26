@@ -1,5 +1,6 @@
 #include "ailfx.h"
 
+#include "hlib.h"
 #include "sound.h"
 
 #include <stdint.h>
@@ -17,6 +18,8 @@ enum {
     COK_AILFX_RATE_NUM = 315,   /* 157.5 / 11 crystal clocks a microsecond: 315 / 22 */
     COK_AILFX_RATE_DEN = 22,
     COK_AILFX_SILENCE = 0xd0,   /* DSP: the 8-bit DMA halted (029e); the speaker's off is 0xd3 */
+    COK_AILFX_PIT_HZ = 1193181, /* the PIT's clock: 28fc:0016's count is this over the rate */
+    COK_AILFX_PWM_CLOCKS = 12,  /* crystal clocks a PIT clock (the PIT's 1/12 of the crystal) */
 };
 
 static void drive(cok_sound *s, uint16_t port, uint8_t value)
@@ -44,6 +47,35 @@ static uint32_t le16(const uint8_t *p)
 static uint32_t le24(const uint8_t *p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
+}
+
+/* SOUNDS.GLB (28fc:0016, dqk LBLoad): an HLIB of 13 DIG4 records, the id
+ * the index. A record: the rate (u16, high byte first), the length (u32,
+ * high byte first) and the samples, length bytes of two 4-bit values each
+ * (the low nibble first). The rate's PIT count is (1,193,181 + rate / 2) /
+ * rate; a count over 255 is refused, for only its low byte is sent
+ * (10d7:10df): no shipped record has one. */
+static bool parse_pwm(cok_ailfx *f, const uint8_t *file, size_t size)
+{
+    hlib_library library;
+    if (hlib_parse(file, size, &library) != HLIB_OK) return false;
+    for (unsigned n = 0; n < COK_AILFX_EFFECTS; ++n) {
+        const uint8_t *record;
+        size_t rsize;
+        if (hlib_record(&library, n, &record, &rsize) != HLIB_OK || rsize < 6) return false;
+        uint32_t rate = (uint32_t)record[0] << 8 | record[1];
+        uint32_t length = (uint32_t)record[2] << 24 | (uint32_t)record[3] << 16 |
+                          (uint32_t)record[4] << 8 | record[5];
+        if (rate == 0 || length < 2 || length > rsize - 6) return false;
+        if (2 * (uint64_t)length - 2 > COK_AILFX_SAMPLES) return false;
+        uint32_t count = (COK_AILFX_PIT_HZ + rate / 2) / rate;
+        if (count > 255) return false;
+        f->effect[n].data = record + 6;
+        f->effect[n].size = length;
+        f->effect[n].at = 0;
+        f->effect[n].constant = (uint8_t)count;
+    }
+    return true;
 }
 
 /* The file's blocks, from the offset at 0x14 on: marker blocks (type 4) and effect blocks
@@ -93,7 +125,17 @@ bool cok_ailfx_open(cok_sound *s, cok_ailfx *f, cok_ailfx_kind kind, const uint8
                     size_t size)
 {
     reset(f);
-    if (kind != COK_AILFX_BLASTER || file == NULL || !parse(f, file, size)) {
+    if (file == NULL) return false;
+    if (kind == COK_AILFX_PWM) {
+        /* The speaker's file: nothing is written (the speaker is off). */
+        if (!parse_pwm(f, file, size)) {
+            reset(f);
+            return false;
+        }
+        f->kind = COK_AILFX_PWM;
+        return true;
+    }
+    if (kind != COK_AILFX_BLASTER || !parse(f, file, size)) {
         reset(f);
         return false;
     }
@@ -118,6 +160,8 @@ void cok_ailfx_close(cok_sound *s, cok_ailfx *f)
         drive(s, 0x22c, COK_AILFX_SILENCE);
         drive(s, 0x226, 0x01);
         drive(s, 0x226, 0x00);
+    } else if (f->kind == COK_AILFX_PWM && f->playing) {
+        cok_ailfx_step(s, f); /* the speaker's gate off; nothing else is written */
     }
     reset(f);
 }
@@ -147,9 +191,42 @@ size_t cok_ailfx_adpcm(const uint8_t *data, size_t size, uint8_t *out, size_t ro
     return n;
 }
 
+/* 10d7:10df: the speaker's sample n. Its writes: the gate, channel 2 (43 94:
+ * its low byte only, mode 2), the count, the gate again. */
+static bool play_pwm(cok_sound *s, cok_ailfx *f, unsigned n)
+{
+    if (n >= COK_AILFX_EFFECTS) return false;
+    /* A playing one is stopped first: the original's play blocks until the
+     * end, so this cannot happen there; it keeps the ports right. */
+    if (f->playing) cok_ailfx_step(s, f);
+    uint8_t old = cok_sound_in(s, 0x61);
+    drive(s, 0x43, 0x94);
+    drive(s, 0x61, (old & 0xfc) | 1);
+    drive(s, 0x42, f->effect[n].constant);
+    drive(s, 0x61, cok_sound_in(s, 0x61) | 1);
+
+    /* Each byte's low nibble, then its high; the last byte's two never sound. */
+    const uint8_t *data = f->effect[n].data;
+    uint32_t bytes = f->effect[n].size;
+    f->count = 0;
+    for (uint32_t i = 0; i + 1 < bytes; ++i) {
+        f->samples[f->count++] = data[i] & 15u;
+        f->samples[f->count++] = data[i] >> 4;
+    }
+    /* One output sample is one PIT count of channel 2, in crystal clocks. */
+    f->num = COK_AILFX_PWM_CLOCKS * (uint32_t)f->effect[n].constant;
+    f->den = 1;
+    f->start = s->now;
+    f->end = f->start + (uint64_t)f->count * f->num;
+    f->playing = true;
+    f->used = true;
+    return true;
+}
+
 bool cok_ailfx_play(cok_sound *s, cok_ailfx *f, unsigned n, unsigned volume)
 {
     (void)volume;
+    if (f->kind == COK_AILFX_PWM) return play_pwm(s, f, n);
     if (f->kind != COK_AILFX_BLASTER || n >= COK_AILFX_EFFECTS) return false;
     /* Always first: a playing effect is cut here (0ed4). */
     drive(s, 0x22c, COK_AILFX_SILENCE);
@@ -204,7 +281,17 @@ void cok_ailfx_step(cok_sound *s, cok_ailfx *f)
 {
     if (!f->playing) return;
     f->playing = false;
-    drive(s, 0x22c, COK_AILFX_SILENCE);
+    if (f->kind == COK_AILFX_PWM)
+        drive(s, 0x61, cok_sound_in(s, 0x61) & 0xfc); /* the gate off (10d7:1fd8) */
+    else
+        drive(s, 0x22c, COK_AILFX_SILENCE);
+}
+
+unsigned cok_ailfx_pwm(const cok_ailfx *f, uint64_t at)
+{
+    /* Not `playing`: the end's event comes before the levels of its own output sample. */
+    if (f->kind != COK_AILFX_PWM || at < f->start || at >= f->end) return 0;
+    return f->samples[(at - f->start) / f->num];
 }
 
 int32_t cok_ailfx_dac(const cok_ailfx *f, uint64_t at)

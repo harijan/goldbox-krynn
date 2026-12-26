@@ -161,7 +161,7 @@ $(ADVENTURE_TESTS:%=build/%_sanitize): build/%_sanitize: build/obj-asan/tests/%.
 # The other tests and tools, each with the sources it needs: build/NAME from
 # NAME_SRC, build/NAME_sanitize too for those make sanitize runs.
 # The sound and all it calls: every program that links sound.c takes these.
-SOUND_SRC = src/sound.c src/ailfx.c src/songs.c src/opl2.c src/dax.c $(RULES_SRC)
+SOUND_SRC = src/sound.c src/ailfx.c src/songs.c src/opl2.c src/dax.c src/hlib.c $(RULES_SRC)
 test_sound_SRC = tests/test_sound.c $(SOUND_SRC)
 test_config_SRC = tests/test_config.c src/config.c $(RULES_SRC)
 test_setup_SRC = tests/test_setup.c src/setup.c src/input.c src/crt.c src/config.c src/text.c src/picture.c src/image.c src/dax.c $(RULES_SRC)
