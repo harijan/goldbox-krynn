@@ -48,10 +48,6 @@ typedef struct {
     char other_path[256];
     bool f_line;
     uint16_t joystick_x[7], joystick_y[7];
-    /* A file of bytes' display (DQK.CFG's word 0: 0 VGA, 1 EGA, 2 Tandy,
-     * which the game checks against the adapter it finds, 6478:00e2); 0
-     * from a text file. */
-    uint16_t video;
 } cok_config;
 
 /* "CGA", "EGA", "Tandy" or "VGA". */
@@ -78,11 +74,6 @@ cok_config cok_config_parse_game(const cok_rules *rules, const uint8_t *text, si
  * the game's path (unread). False, config unchanged, for fewer than 0x90
  * bytes. */
 bool cok_config_parse_bytes(const uint8_t *bytes, size_t size, cok_config *config);
-/* What a game whose file of bytes names its display says when the
- * display is not that one (dqk 6478:00e2, DS:611a, 6133: the port draws
- * VGA alone): "Installed for EGA only!" for 1, "Installed for TANDY 16
- * color only!" for 2; NULL for VGA's 0 and the rest. */
-const char *cok_config_installed_for(const cok_config *config);
 /* Read the file at path into *config. Returns false, config unchanged,
  * when it cannot be opened or read. With _stick, as cok_config_parse_stick
  * reads it. */
@@ -122,6 +113,9 @@ bool cok_config_rewrite(const char *from, const char *to, char input, const uint
  * false, *out unchanged, for another name. blaster (the Sound Blaster's effects with the
  * AdLib's music) is Dark Queen's only: a front end refuses it for another game. */
 bool cok_config_display_option(const char *name, cok_display *out);
+/* Whether a game has the display: false for CGA in the Dark Queen, and for VGA in Champions and
+ * Death Knights (the others' displays are CGA, EGA and the Tandy). */
+bool cok_config_display_fits(const cok_rules *rules, cok_display display);
 bool cok_config_sound_option(const char *name, cok_sound_device *out);
 /* Say on standard error, for what ("display", "sound"), that there is no
  * KRYNN.CFG where cok_config_find looked (option, or SAVES and ASSETS) and

@@ -190,8 +190,8 @@ static void usage(const char *program)
             "  --no-delay      do not wait where the game waits (for tests; a rest keeps\n"
             "                  its pace); the sound follows the game's delays and \\p\n"
             "                  pauses, as eclplay --wav renders it\n"
-            "  --display MODE  ega, tandy or cga, in place of the display KRYNN.CFG\n"
-            "                  names\n"
+            "  --display MODE  ega, tandy or cga (Dark Queen: vga, ega or tandy), in place\n"
+            "                  of the display KRYNN.CFG names (DQK.CFG for Dark Queen)\n"
             "  --sound DEVICE  tandy (the Tandy's three voices and noise), adlib (the\n"
             "                  AdLib's music, the effects on the PC speaker), speaker\n"
             "                  (the PC speaker), off, or blaster (the Sound Blaster's\n"
@@ -1627,9 +1627,8 @@ int main(int argc, char **argv)
             return 2;
         }
     }
-    if (display_given && f.rules->setup.display == NULL) {
-        /* Dark Queen: VGA alone (DARK-QUEEN.md's step 6). */
-        fprintf(stderr, "--display: %s is drawn in VGA alone\n", f.rules->text.name);
+    if (display_given && !cok_config_display_fits(f.rules, display)) {
+        fprintf(stderr, "--display: not one of this game's displays\n");
         return 2;
     }
     if (sound_given && device == COK_SOUND_BLASTER && f.rules->drawing != COK_DRAWING_DARK_QUEEN) {
@@ -1729,14 +1728,10 @@ int main(int argc, char **argv)
     int started = 0;
     if (f.rules->files.config_bytes != 0) {
         /* Dark Queen's DQK.CFG: no setup (INSTALL.EXE writes it); without
-         * it, or short, the game says so and ends (6478:0000, DS:60de), as
-         * where it was installed for another display (6478:00e2). */
+         * it, or short, the game says so and ends (6478:0000, DS:60de). */
         if (!found || !cok_config_read_file_game(f.rules, config_path, &config, false)) {
             fprintf(stderr, "Error reading configuration file!\n%s: %s\n", config_path,
                     found ? "shorter than its 144 bytes" : "not found");
-            started = 1;
-        } else if (cok_config_installed_for(&config) != NULL) {
-            fprintf(stderr, "%s\n", cok_config_installed_for(&config));
             started = 1;
         }
     } else if (f.rules->setup.display != NULL) {
