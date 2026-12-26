@@ -84,7 +84,11 @@ original's behaviour is recorded, its section says what it does):
 - #24 Space during the computer's turns: the turn given up, the next party
   member's the player's: `d_space.py`.
 - #25 Alt-Q runs the first turn's 0x0f twice; event 7's effects end the
-  turn before its menu, so that half cannot arise: `d_altq.py`.
+  turn before its menu, so that half cannot arise: `d_altq.py`. The check
+  itself is unsteady: about one run in four differs at the menu (its screen,
+  records and fighters) and agrees at the end (2026-12-26: 2 of 6 runs before
+  step 6 of the Dark Queen's plan, 1 of 6 after it). The cause was not looked into:
+  run it again.
 - #26 The frame's tile set: border and moons the port's in Tandy, EGA and
   CGA mode: `load_game_screen.py`.
 - #27 No light magenta and no holes in Throtl's 3D view, and its far walls

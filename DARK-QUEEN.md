@@ -181,8 +181,14 @@ start.
    256-colour libraries are converted into 16-colour ones as they load, as the
    original's `INSTALL.EXE` converts them on the disk (the user's files stay
    VGA), and drawn as the original's two 16-colour displays do.
-7. **Checks against the original:** the full `make dqk-checks` gate, and
-   `make dosbox-checks`/`make dkk-checks` unchanged.
+7. **Checks against the original** (done, 2026-12-26, on step 6's branch, whose files are the merged ones):
+   the full `make dqk-checks` (270 of 270, `dqk_music` on its second run, alone), and the other games'
+   unchanged: `make dkk-checks` (43 of 43) and `make dosbox-checks` (84 of 84, five of them run again
+   after the disk filled up; `d_altq` is unsteady, before this work too: docs/checks.md, #25). A full
+   `make dosbox-checks` leaves about 32 GB in `build/dosbox-checks`.
+
+All seven steps are done; what is left to decide or to try is in
+[Left for after the port](#left-for-after-the-port).
 
 Steps 1 and 2 run one after another; inside step 2, characters and the start
 menu can run side by side. Step 5 can run beside step 3 or 4, since it
