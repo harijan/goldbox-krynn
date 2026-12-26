@@ -198,7 +198,7 @@ Scoped on 2026-12-26. The original's own drivers (`DISK1/*.ADV`) were run in an
 | 54a4 `dqk-54a4-checks` | The sequence of sound calls and the toggles beside the original in every `dqk_play` flow | done |
 | 54b1 `dqk-54b1-voices` | The AdLib music driver's voices: `ADLIB.ADV`'s opening, `INSTR.AD`'s instruments, notes and volume on the OPL2 (`16b2`, `161f`, `1a4d`, `1dbc`) | done |
 | 54b2 `dqk-54b2-sequencer` | The XMIDI sequencer, the same in all three drivers (`21c6`-`365e`): play, stop, volume, service; every song write for write | done |
-| 54b3 `dqk-54b3-check` | The title's song against DOSBox-X's capture of the chip (`dqk_music.py`) | to do |
+| 54b3 `dqk-54b3-check` | The title's song against DOSBox-X's capture of the chip (`dqk_music.py`) | done |
 | 54c1 `dqk-54c1-voc` | The 13 effects on the Sound Blaster: `SFXDQ.VOC` (4-bit ADPCM), `SBDIG.ADV`'s writes, mixed with the AdLib's music | done |
 | 54c2 `dqk-54c2-speaker-fx` | The 13 effects on the PC speaker, for the speaker, Tandy and AdLib rows: `SOUNDS.GLB` (4-bit samples, `28fc:0016`, `10d7:10df`) | done |
 | 54c3 `dqk-54c3-small` | The music on the Tandy and the speaker: `TANDY.ADV`'s and `PCSPKR.ADV`'s voices on the shared sequencer | done |

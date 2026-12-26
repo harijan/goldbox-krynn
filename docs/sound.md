@@ -654,6 +654,18 @@ Tandy and on the speaker; and note 69 rendered for a second on each device:
 440 rising zero crossings, plus or minus 2. Recorded in DOSBox-X: no; the
 box has no Tandy.
 
+**The title's song in DOSBox-X (AdLib, part 54b3).** `tools/dosbox/checks/dqk_music.py` records
+`ADDQ1.XMI` once in a box in real time (Sound Blaster 16, OPL2, no key pressed; `DX-CAPTURE /O` for the chip's writes, and
+the WAV) and compares it with the port's writes (`build/test_ail ADDQ1`) and with `eclplay --wav`. The registers: the same
+11,485 writes, in order, from the first key-on, in the two runs with the port's own list (a slipped list fails it). The time: a service is 8.333 ms (9,943 counts); the
+capture falls behind the port by 174 to 282 ms over the song in four runs, most of it in steps while the title loads its
+pictures, and its offset falls back by 11.5 to 13.0 ms at most from its highest point. From 10 to 30 seconds, where no
+picture loads, it grew by 8 to 17 ms. The runs share the machine with other boxes, which moves these figures by about
+100 ms at the end of the song. The sound: the envelopes of the two WAVs, in 2-second windows of the first minute, correlate
+above 0.85 in 28 to 30 of the 30 windows (the lowest 0.70 to 0.90). DOSBox-X's levels are 1.36 to 1.38 times the port's
+(printed, not judged: its mixer is louder). `f_sound.compare_music`'s pitch test is not used for this song: the song doubles
+its melody on two voices and its drums are noisy, so the test disagrees in many frames where every register write is equal.
+
 ### Time
 
 The original's drivers run from the timer interrupt between any two of
