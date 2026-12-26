@@ -248,13 +248,17 @@ DQK_SPLIT = {
     "dqk_demo": ["whole", "won", "escape", "begin"],
     # part 53c (dqk-53c-play): long stretches of play from main's menu, compared at every key (dqk_play.py)
     "dqk_play": ["newgame", "fight", "overland", "saves", "views", "ending", "walks", "toggles"],
+    # part 55b4 (dqk-55b4-checks): dqk_views', dqk_play's and dqk_create's flows in 16 colours (dqk_display.py)
+    "dqk_display": ["ega-views", "tandy-views", "ega-play-newgame", "tandy-play-newgame", "ega-play-fight",
+                    "tandy-play-fight", "ega-play-ending", "tandy-play-overland", "ega-create-fighter"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
                "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_fallen", "dqk_road", "dqk_script", "dqk_area", "dqk_list", "dqk_roster",
-               "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo", "dqk_play", "dqk_music", "dqk_art"]
+               "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo", "dqk_play", "dqk_music", "dqk_art",
+               "dqk_display"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -350,7 +354,11 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_demo-whole": 1, "dqk_demo-won": 1, "dqk_demo-escape": 1, "dqk_demo-begin": 1,
         # part 53c (dqk-53c-play): measured in its runs, 1.1, 2.1, 1.1, 1.3, 0.8, 1.6 and 1.7 minutes
         "dqk_play-newgame": 1, "dqk_play-fight": 2, "dqk_play-overland": 1, "dqk_play-saves": 1,
-        "dqk_play-views": 1, "dqk_play-ending": 2, "dqk_play-walks": 2, "dqk_play-toggles": 1}
+        "dqk_play-views": 1, "dqk_play-ending": 2, "dqk_play-walks": 2, "dqk_play-toggles": 1,
+        # part 55b4 (dqk-55b4-checks): measured in the brief, 23 to 91 seconds each (the two fights the longest)
+        "dqk_display-ega-views": 1, "dqk_display-tandy-views": 1, "dqk_display-ega-play-newgame": 1,
+        "dqk_display-tandy-play-newgame": 1, "dqk_display-ega-play-fight": 2, "dqk_display-tandy-play-fight": 2,
+        "dqk_display-ega-play-ending": 1, "dqk_display-tandy-play-overland": 1, "dqk_display-ega-create-fighter": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
@@ -514,6 +522,7 @@ def self_test():
     import dqk_fallen
     import dqk_demo
     import dqk_play
+    import dqk_display
     split_bad = 0
     for script, flows in (split := (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
                           ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS),
@@ -522,7 +531,8 @@ def self_test():
                           ("dqk_road", dqk_road.FLOWS), ("dqk_script", dqk_script.FLOWS),
                           ("dqk_area", dqk_area.FLOWS), ("dqk_list", dqk_list.FLOWS),
                           ("dqk_roster", dqk_roster.FLOWS), ("dqk_fallen", dqk_fallen.FLOWS),
-                          ("dqk_demo", dqk_demo.FLOWS), ("dqk_play", dqk_play.FLOWS))):
+                          ("dqk_demo", dqk_demo.FLOWS), ("dqk_play", dqk_play.FLOWS),
+                          ("dqk_display", dqk_display.FLOWS))):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"
