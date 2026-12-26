@@ -7,12 +7,16 @@
  * the AdLib's tone and title, and rendering split anyhow giving the same
  * samples (the AdLib's chip itself: tests/test_opl2.c). */
 
+#define _POSIX_C_SOURCE 200809L /* mkdtemp, rmdir, unlink */
 #include "sound.h"
+#include "test_temp.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
 
@@ -617,6 +621,310 @@ static void test_devices(void)
     cok_sound_init(&s, COK_SOUND_NONE);
     CHECK(s.hardware == COK_SOUND_TANDY);
     CHECK(strcmp(cok_sound_device_name(COK_SOUND_SPEAKER), "PC") == 0);
+    CHECK(strcmp(cok_sound_device_name(COK_SOUND_BLASTER), "Sound Blaster") == 0);
+    CHECK(strcmp(cok_sound_device_name(COK_SOUND_ROLAND_BLASTER), "MT-32 and Sound Blaster") == 0);
+}
+
+/* Dark Queen's sound (54a3). Its files are DQKAssets's: each test that needs them
+ * is skipped, with a line, where they are not there. */
+
+#define DQK_DISK1 "DQKAssets/DISK1"
+
+typedef struct {
+    uint16_t port;
+    uint8_t value;
+} port_write;
+
+typedef struct {
+    port_write w[8192];
+    size_t n;
+} port_trace;
+
+static void port_traced(void *context, uint16_t port, uint8_t value)
+{
+    port_trace *t = context;
+    if (t->n < sizeof t->w / sizeof *t->w) {
+        t->w[t->n].port = port;
+        t->w[t->n].value = value;
+        ++t->n;
+    }
+}
+
+static bool queen_have_files(const char *test)
+{
+    struct stat st;
+    if (stat(DQK_DISK1 "/ADDQ1.XMI", &st) == 0) return true;
+    printf("sound: %s skipped (no DQKAssets)\n", test);
+    return false;
+}
+
+/* The sound of a device, loaded for Dark Queen, its writes traced into t. */
+static bool queen_load_device(cok_sound_device device, port_trace *t)
+{
+    cok_sound_free(&s);
+    cok_sound_init(&s, device);
+    memset(t, 0, sizeof *t);
+    s.trace = port_traced;
+    s.trace_context = t;
+    return cok_sound_load(&s, &cok_rules_dark_queen, "DQKAssets");
+}
+
+static bool all_zero(const int16_t *samples, size_t n)
+{
+    for (size_t i = 0; i < n; ++i)
+        if (samples[i] != 0) return false;
+    return true;
+}
+
+/* Rows of 54a3's table: the hardware, the digital effects, the speaker's music,
+ * the Tandy, the driver open, and the music's file. */
+static void test_queen_devices(void)
+{
+    if (!queen_have_files("test_queen_devices")) return;
+    static const struct {
+        cok_sound_device device, hardware;
+        bool digital, speaker_music, tandy, open, music;
+    } rows[] = {
+        {COK_SOUND_CMS, COK_SOUND_SPEAKER, false, false, false, false, false},
+        {COK_SOUND_SPEAKER, COK_SOUND_SPEAKER, false, true, false, true, true},
+        {COK_SOUND_TANDY, COK_SOUND_TANDY, false, false, true, true, true},
+        {COK_SOUND_ADLIB, COK_SOUND_ADLIB, false, false, false, true, true},
+        {COK_SOUND_BLASTER, COK_SOUND_ADLIB, true, false, false, true, true},
+        {COK_SOUND_ROLAND, COK_SOUND_SPEAKER, false, false, false, true, false},
+        {COK_SOUND_ROLAND_BLASTER, COK_SOUND_SPEAKER, true, false, false, true, false},
+        {COK_SOUND_NONE, COK_SOUND_SPEAKER, false, false, false, false, false},
+    };
+    static port_trace t;
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; ++i) {
+        bool ok = queen_load_device(rows[i].device, &t);
+        CHECK(s.hardware == rows[i].hardware);
+        CHECK(s.queen.digital == rows[i].digital);
+        CHECK(s.queen.speaker_music == rows[i].speaker_music);
+        CHECK(s.queen.tandy == rows[i].tandy);
+        CHECK(s.queen.open == rows[i].open && s.ail.open == rows[i].music);
+        /* The MT-32 rows have has_music too: a song waits for an effect there. */
+        CHECK(s.queen.has_music == rows[i].open);
+        if (rows[i].device == COK_SOUND_NONE || rows[i].device == COK_SOUND_CMS) {
+            /* Nothing to say, nothing written, no effects. */
+            CHECK(ok && t.n == 0 && s.music_error[0] == '\0' && !s.queen.has_effects);
+        } else if (!rows[i].music) {
+            /* The MT-32 is not ported: its effects are, its music is not. */
+            CHECK(!ok && strstr(s.music_error, "MT-32") != NULL && s.queen.has_effects);
+        } else {
+            CHECK(ok && s.music_error[0] == '\0' && s.queen.has_effects);
+        }
+    }
+    cok_sound_free(&s);
+}
+
+/* 2023:0006's start-up timer (1fd3:000b): 36 00 00, 36 01 40, then the driver's
+ * 36 d7 26 (9943, 120 services a second); the game's clock 1e56:0006. */
+static void test_queen_timer(void)
+{
+    if (!queen_have_files("test_queen_timer")) return;
+    static port_trace t;
+    CHECK(queen_load_device(COK_SOUND_BLASTER, &t));
+    static const uint8_t timer[9] = {0x36, 0x00, 0x00, 0x36, 0x01, 0x40, 0x36, 0xd7, 0x26};
+    size_t k = 0;
+    for (size_t i = 0; i < t.n; ++i)
+        if (t.w[i].port == 0x43 || t.w[i].port == 0x40) {
+            CHECK(k < 9 && t.w[i].value == timer[k]);
+            ++k;
+        }
+    CHECK(k == 9);
+    /* The drivers' order (1e56:0006): the timer, the music's (the AdLib's ports),
+     * its rate, the effects' (the Sound Blaster's). */
+    size_t adlib = t.n, rate = 0, blaster = t.n;
+    for (size_t i = t.n; i-- > 0;) {
+        if (t.w[i].port == 0x388) adlib = i;
+        if (t.w[i].port == 0x22c) blaster = i;
+        if (t.w[i].port == 0x40 && rate == 0) rate = i;
+    }
+    CHECK(5 < adlib && adlib < rate && rate < blaster && blaster < t.n);
+    CHECK(s.pit0 == 9943 && cok_sound_clock_speed(&s) == 1);
+    /* A second of samples: 120 ticks of 119,316 clocks each. */
+    static int16_t samples[COK_SOUND_RATE];
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 0x20);
+    uint64_t before = s.next_tick;
+    cok_sound_render(&s, samples, COK_SOUND_RATE);
+    CHECK((s.next_tick - before) / 119316 == 120);
+    cok_sound_free(&s);
+}
+
+/* The songs: 0x20 plays, 0xff stops, 0x22 is the second file's second sequence. */
+static void test_queen_song(void)
+{
+    if (!queen_have_files("test_queen_song")) return;
+    static port_trace t;
+    static int16_t samples[COK_SOUND_RATE];
+    CHECK(queen_load_device(COK_SOUND_BLASTER, &t));
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 0x20);
+    cok_sound_render(&s, samples, COK_SOUND_RATE);
+    CHECK(!all_zero(samples, COK_SOUND_RATE) && cok_ail_playing(&s.ail));
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 0xff);
+    cok_sound_render(&s, samples, COK_SOUND_RATE);
+    CHECK(!cok_ail_playing(&s.ail) && all_zero(samples + COK_SOUND_RATE / 2, COK_SOUND_RATE / 2));
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 0x22);
+    CHECK(s.queen.song == 1 && cok_ail_playing(&s.ail));
+    cok_sound_free(&s);
+}
+
+/* The effect 6 (effect 3, 0.6104 s) on the Sound Blaster waits for the one
+ * playing; a call not waiting cuts it and starts again. */
+static void test_queen_waits(void)
+{
+    if (!queen_have_files("test_queen_waits")) return;
+    static port_trace t;
+    static int16_t samples[COK_SOUND_RATE];
+    CHECK(queen_load_device(COK_SOUND_BLASTER, &t));
+    CHECK(cok_sound_call_wait(&s, COK_SOUND_COMMAND, 6) == 0);
+    CHECK(cok_sound_call_wait(&s, COK_SOUND_COMMAND, 6) == 611);
+    cok_sound_render(&s, samples, 26945); /* 611 ms */
+    CHECK(cok_sound_call_wait(&s, COK_SOUND_COMMAND, 6) == 0);
+    CHECK(cok_ailfx_playing(&s.ailfx) && cok_ailfx_left_ms(&s, &s.ailfx) == 611);
+    cok_sound_render(&s, samples, 10000);
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 6);
+    CHECK(cok_ailfx_left_ms(&s, &s.ailfx) == 611);
+    cok_sound_free(&s);
+    /* The speaker's effects: the song's driver stands still while one plays (10d7:10f6). */
+    CHECK(queen_load_device(COK_SOUND_ADLIB, &t));
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 6);
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 0x20);
+    size_t at = s.ail.at;
+    cok_sound_render(&s, samples, 26000);
+    CHECK(cok_ailfx_playing(&s.ailfx) && s.ail.at == at);
+    cok_sound_render(&s, samples, 4410);
+    CHECK(!cok_ailfx_playing(&s.ailfx) && s.ail.at > at);
+    cok_sound_free(&s);
+}
+
+/* The beep holds 69 ms: 5 ticks of two notes, then their end to the 6th tick. */
+static void test_queen_beep(void)
+{
+    if (!queen_have_files("test_queen_beep")) return;
+    static const cok_sound_device devices[] = {
+        COK_SOUND_CMS,     COK_SOUND_SPEAKER, COK_SOUND_TANDY, COK_SOUND_ADLIB,
+        COK_SOUND_BLASTER, COK_SOUND_ROLAND,  COK_SOUND_ROLAND_BLASTER, COK_SOUND_NONE,
+    };
+    static port_trace t;
+    static int16_t samples[COK_SOUND_RATE];
+    for (size_t i = 0; i < sizeof devices / sizeof *devices; ++i) {
+        queen_load_device(devices[i], &t);
+        CHECK(cok_sound_call_wait(&s, COK_SOUND_BEEP, 0) == 69);
+        cok_sound_render(&s, samples, 3042);
+        CHECK(cok_sound_call_wait(&s, COK_SOUND_BEEP, 0) == 14);
+        cok_sound_render(&s, samples, 618);
+        CHECK(cok_sound_call_wait(&s, COK_SOUND_BEEP, 0) == 0);
+        /* The speaker's note 0x712 (its count 12 07) is written, the Tandy's
+         * channel 2 is not a 0x42 write. */
+        size_t k = 0;
+        bool high = false;
+        for (size_t j = 0; j < t.n; ++j)
+            if (t.w[j].port == 0x42) {
+                CHECK(k < 2 && t.w[j].value == (k == 0 ? 0x12 : 0x07));
+                ++k;
+                high = high || k == 2;
+            }
+        CHECK(k == 2 && high);
+        cok_sound_free(&s);
+    }
+}
+
+/* The calls that do nothing in Dark Queen's game: no write at all. */
+static void test_queen_other_calls(void)
+{
+    if (!queen_have_files("test_queen_other_calls")) return;
+    static port_trace t;
+    CHECK(queen_load_device(COK_SOUND_BLASTER, &t));
+    static const cok_sound_call calls[] = {
+        COK_SOUND_INSTALL, COK_SOUND_OVERLAY, COK_SOUND_OVERLAY_END, COK_SOUND_RECORD,
+        COK_SOUND_CTRL_S,  COK_SOUND_CTRL_U,  COK_SOUND_MUSIC,       COK_SOUND_MUSIC_END,
+    };
+    t.n = 0;
+    for (size_t i = 0; i < sizeof calls / sizeof *calls; ++i) {
+        CHECK(cok_sound_call_wait(&s, calls[i], 0) == 0);
+        cok_sound_call_at(&s, calls[i], 0);
+    }
+    CHECK(t.n == 0);
+    cok_sound_free(&s);
+}
+
+/* A folder without the files: the load fails and names the song; every call is
+ * carried out without a crash; with only SFXDQ.VOC in it the effects are loaded. */
+static void test_queen_missing(void)
+{
+    if (!queen_have_files("test_queen_missing")) return;
+    char dir[512], from[512], to[600];
+    CHECK(test_temp_dir(dir, sizeof dir, "cok-sound-queen") != NULL);
+    cok_sound_free(&s);
+    cok_sound_init(&s, COK_SOUND_BLASTER);
+    CHECK(!cok_sound_load(&s, &cok_rules_dark_queen, dir));
+    CHECK(strstr(s.music_error, "ADDQ1.XMI") != NULL);
+    CHECK(!s.queen.has_music && !s.queen.has_effects);
+    static int16_t samples[4410];
+    for (unsigned n = 0; n <= 0x29; ++n) {
+        cok_sound_call_wait(&s, COK_SOUND_COMMAND, n);
+        cok_sound_call_at(&s, COK_SOUND_COMMAND, n);
+    }
+    for (unsigned n = 0x20; n <= 0x27; ++n) cok_sound_call_at(&s, COK_SOUND_COMMAND, n);
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 0xff);
+    cok_sound_render(&s, samples, 4410);
+    cok_sound_free(&s);
+    /* SFXDQ.VOC alone: its copy in the folder. */
+    snprintf(from, sizeof from, "%s/SFXDQ.VOC", DQK_DISK1);
+    snprintf(to, sizeof to, "%s/SFXDQ.VOC", dir);
+    FILE *in = fopen(from, "rb"), *out = fopen(to, "wb");
+    CHECK(in != NULL && out != NULL);
+    char buffer[4096];
+    size_t got;
+    while ((got = fread(buffer, 1, sizeof buffer, in)) > 0)
+        CHECK(fwrite(buffer, 1, got, out) == got);
+    fclose(in);
+    fclose(out);
+    cok_sound_init(&s, COK_SOUND_BLASTER);
+    CHECK(!cok_sound_load(&s, &cok_rules_dark_queen, dir));
+    CHECK(s.queen.has_effects && !s.queen.has_music && s.queen.digital);
+    cok_sound_free(&s);
+    CHECK(unlink(to) == 0);
+    CHECK(rmdir(dir) == 0);
+}
+
+/* QUIT: the song and the effect are silent after; a second free is harmless. */
+static void test_queen_quit(void)
+{
+    if (!queen_have_files("test_queen_quit")) return;
+    static port_trace t;
+    static int16_t samples[COK_SOUND_RATE];
+    CHECK(queen_load_device(COK_SOUND_BLASTER, &t));
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 0x20);
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 6);
+    cok_sound_render(&s, samples, 10000);
+    CHECK(cok_ail_playing(&s.ail) && cok_ailfx_playing(&s.ailfx));
+    cok_sound_call_at(&s, COK_SOUND_QUIT, 0);
+    /* The output's coupling capacitor settles the cut sound in its first few
+     * samples (at most 21 of 32,767, measured); after 10 ms it is silent. */
+    cok_sound_render(&s, samples, 4410);
+    CHECK(all_zero(samples + 441, 4410 - 441) && !cok_ail_playing(&s.ail));
+    cok_sound_free(&s);
+    /* Freed: the drivers keep no pointer into the files (a load after it reads new ones). */
+    CHECK(s.ail.xmi == NULL && s.ail.timbres == NULL && !s.ail.open && !s.ailfx.used);
+    cok_sound_free(&s);
+}
+
+/* The other games' waits: none, and the call is carried out as cok_sound_call_at
+ * carries it out. */
+static void test_other_games_wait(void)
+{
+    trace at, wait;
+    setup(COK_SOUND_TANDY, &at);
+    cok_sound_call_at(&s, COK_SOUND_INSTALL, 0);
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 6);
+    CHECK(at.writes > 0);
+    setup(COK_SOUND_TANDY, &wait);
+    CHECK(cok_sound_call_wait(&s, COK_SOUND_INSTALL, 0) == 0);
+    CHECK(cok_sound_call_wait(&s, COK_SOUND_COMMAND, 6) == 0);
+    CHECK(wait.digest == at.digest && wait.writes == at.writes);
+    cok_sound_free(&s);
 }
 
 int main(void)
@@ -635,6 +943,15 @@ int main(void)
     test_adlib_render();
     test_adlib_level();
     test_missing_files();
+    test_queen_devices();
+    test_queen_timer();
+    test_queen_song();
+    test_queen_waits();
+    test_queen_beep();
+    test_queen_other_calls();
+    test_queen_missing();
+    test_queen_quit();
+    test_other_games_wait();
     cok_sound_free(&s);
     puts("sound: ok");
     return 0;

@@ -247,14 +247,14 @@ DQK_SPLIT = {
     # part 51f (dqk-51f-demo): the demonstration's battle, lost, won and broken off by Escape (dqk_demo.py)
     "dqk_demo": ["whole", "won", "escape", "begin"],
     # part 53c (dqk-53c-play): long stretches of play from main's menu, compared at every key (dqk_play.py)
-    "dqk_play": ["newgame", "fight", "overland", "saves", "views", "ending", "walks"],
+    "dqk_play": ["newgame", "fight", "overland", "saves", "views", "ending", "walks", "toggles"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
                "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_fallen", "dqk_road", "dqk_script", "dqk_area", "dqk_list", "dqk_roster",
-               "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo", "dqk_play"]
+               "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo", "dqk_play", "dqk_music"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -298,6 +298,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_spoils-surrender": 1, "dqk_spoils-squid": 1, "dqk_spoils-standing": 1, "dqk_spoils-weapons": 1,
         # part 52d (dqk-52d-fallen): not yet measured in a full run (a guess of 2)
         "dqk_fallen-bodies": 2,
+        # part 54b3 (dqk-54b3-check): the title's song in one real-time box (about 100 seconds)
+        "dqk_music": 1,
         "dqk_fight-aim": 5, "dqk_fight-keys": 4, "dqk_fight-cast": 2, "dqk_fight-melee-dying": 2,
         "dqk_fight-melee-long": 2, "dqk_fight-field": 1, "dqk_fight-move": 1, "dqk_fight-turn": 1,
         "dqk_fight-walk": 1, "dqk_fight-icons": 1, "dqk_fight-altq_missile": 1,
@@ -346,7 +348,7 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_demo-whole": 1, "dqk_demo-won": 1, "dqk_demo-escape": 1, "dqk_demo-begin": 1,
         # part 53c (dqk-53c-play): measured in its runs, 1.1, 2.1, 1.1, 1.3, 0.8, 1.6 and 1.7 minutes
         "dqk_play-newgame": 1, "dqk_play-fight": 2, "dqk_play-overland": 1, "dqk_play-saves": 1,
-        "dqk_play-views": 1, "dqk_play-ending": 2, "dqk_play-walks": 2}
+        "dqk_play-views": 1, "dqk_play-ending": 2, "dqk_play-walks": 2, "dqk_play-toggles": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 

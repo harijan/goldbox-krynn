@@ -326,6 +326,9 @@ typedef struct {
      * the opcode test calls it too, and combat.c's drop_key (the battle's setup). NULL: no such
      * test (Champions', Death Knights'). */
     void (*demo_key)(cok_adventure *game);
+    /* Dark Queen's sound numbers (dqk 2023:0030-0050): the number 0x0b becomes 0x0e or 0x0f by
+     * variable 0x3a; cok_arena_sound sends the result. NULL: the number is sent as it came. */
+    unsigned (*sound_number)(cok_adventure *game, unsigned n);
 } cok_drawing;
 
 /* The game's own drawing, or NULL for the 8x8 tiles'. */

@@ -56,6 +56,16 @@ static void test_display(void)
     CHECK(strcmp(cok_display_name(COK_DISPLAY_TANDY), "Tandy") == 0);
 }
 
+static void test_sound_option(void)
+{
+    cok_sound_device device = COK_SOUND_NONE;
+    CHECK(cok_config_sound_option("blaster", &device) && device == COK_SOUND_BLASTER);
+    device = COK_SOUND_NONE;
+    CHECK(!cok_config_sound_option("Blaster", &device) && device == COK_SOUND_NONE);
+    CHECK(cok_config_sound_option("adlib", &device) && device == COK_SOUND_ADLIB);
+    CHECK(!cok_config_sound_option("sb", &device));
+}
+
 static void test_sound(void)
 {
     CHECK(sound("E\r\nC\r\nM\r\n") == COK_SOUND_CMS);
@@ -143,11 +153,14 @@ static void test_dark_queen(void)
     cok_config c = {.sound = COK_SOUND_TANDY};
     CHECK(!cok_config_parse_bytes(bytes, sizeof bytes - 1, &c) && c.sound == COK_SOUND_TANDY);
     CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c));
-    CHECK(c.video == 0 && c.sound == COK_SOUND_ADLIB && strcmp(c.other_path, "C:\\DKK\\SAVE") == 0);
+    CHECK(c.video == 0 && c.sound == COK_SOUND_BLASTER &&
+          strcmp(c.other_path, "C:\\DKK\\SAVE") == 0);
     CHECK(cok_config_installed_for(&c) == NULL);
-    static const cok_sound_device sounds[] = {COK_SOUND_SPEAKER, COK_SOUND_TANDY, COK_SOUND_ADLIB,
-                                              COK_SOUND_ADLIB,   COK_SOUND_ROLAND, COK_SOUND_ROLAND,
-                                              COK_SOUND_NONE,    COK_SOUND_NONE};
+    /* INSTALL's list (54a3): the Sound Blaster is 3, the MT-32 with it 5. */
+    static const cok_sound_device sounds[] = {
+        COK_SOUND_SPEAKER, COK_SOUND_TANDY,          COK_SOUND_ADLIB, COK_SOUND_BLASTER,
+        COK_SOUND_ROLAND,  COK_SOUND_ROLAND_BLASTER, COK_SOUND_NONE,  COK_SOUND_NONE,
+    };
     for (uint8_t i = 0; i < 8; ++i) {
         bytes[2] = i;
         CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c) && c.sound == sounds[i]);
@@ -166,7 +179,7 @@ static void test_dark_queen(void)
         CHECK(strcmp(path, "DQKAssets/DISK1/DQK.CFG") == 0);
         c = (cok_config){0};
         CHECK(cok_config_read_file_game(&cok_rules_dark_queen, path, &c, false));
-        CHECK(c.video == 0 && c.sound == COK_SOUND_ADLIB &&
+        CHECK(c.video == 0 && c.sound == COK_SOUND_BLASTER &&
               strcmp(c.other_path, "C:\\DKK\\SAVE") == 0);
     }
 }
@@ -175,6 +188,7 @@ int main(void)
 {
     test_display();
     test_sound();
+    test_sound_option();
     test_files();
     test_death_knights();
     test_dark_queen();

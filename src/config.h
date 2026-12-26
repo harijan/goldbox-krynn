@@ -69,8 +69,9 @@ cok_config cok_config_parse_game(const cok_rules *rules, const uint8_t *text, si
  * display (video), u16 at 2 the sound (INSTALL's list: 0 the speaker, 1
  * the Tandy, 2 the AdLib, 3 the Sound Blaster (its music the AdLib's
  * driver, 1fd3:000b), 4 the MT-32, 5 the MT-32 and the Sound Blaster's
- * effects, 6 none: the port's speaker, Tandy, AdLib, AdLib, Roland,
- * Roland and none), the drives' letters at 4 and 6 (unread), at 10 the
+ * effects, 6 none: the port's speaker, Tandy, AdLib, Sound Blaster, MT-32,
+ * MT-32 and Sound Blaster, and none; 7 and more none, as the original's table
+ * runs past its end), the drives' letters at 4 and 6 (unread), at 10 the
  * save floppy's (0 the hard disk's), then 66 bytes at 12 Death Knights'
  * save path (DS:ace2, other_path: the import's, 604b:2bcf) and 66 at 78
  * the game's path (unread). False, config unchanged, for fewer than 0x90
@@ -116,8 +117,9 @@ bool cok_config_find_named(const char *name, const char *dir, char *path, size_t
  * CR LF after each, into to. Returns false if it cannot be written. */
 bool cok_config_rewrite(const char *from, const char *to, char input, const uint16_t x[7],
                         const uint16_t y[7]);
-/* The front ends' --display ega|tandy|cga and --sound tandy|adlib|speaker|off:
- * false, *out unchanged, for another name. */
+/* The front ends' --display ega|tandy|cga and --sound tandy|adlib|speaker|blaster|off:
+ * false, *out unchanged, for another name. blaster (the Sound Blaster's effects with the
+ * AdLib's music) is Dark Queen's only: a front end refuses it for another game. */
 bool cok_config_display_option(const char *name, cok_display *out);
 bool cok_config_sound_option(const char *name, cok_sound_device *out);
 /* Say on standard error, for what ("display", "sound"), that there is no

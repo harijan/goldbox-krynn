@@ -726,11 +726,37 @@ static void control_add(cok_adventure *game, rect r)
     control_add_cursor(game, r, 0);
 }
 
-/* A key nothing takes (2102:0193): the speaker's beep, not sounded yet
- * (DARK-QUEEN.md's step 5). */
+/* A key nothing takes (2102:0193): the speaker's beep. Its wait is part 54a3's. */
 static void beep(cok_adventure *game)
 {
-    (void)game;
+    cok_adventure_sound(game, COK_SOUND_BEEP, 0);
+}
+
+/* 2023:0030-0050: the effect 0x0b is 0x0e or 0x0f by variable 0x3a (the byte at DS:b20f + 0x3a). */
+static unsigned sound_number(cok_adventure *game, unsigned n)
+{
+    if (n != 0x0b) return n;
+    uint8_t look = (uint8_t)cok_ecl_load_var(&game->vm, 0x3a);
+    return look == 3 ? 0x0e : look == 6 ? 0x0f : n;
+}
+
+/* A song, a script's sound or the song's stop: logged as "music: n". */
+static void music(cok_adventure *game, unsigned n)
+{
+    char line[16];
+    snprintf(line, sizeof line, "%u", n);
+    cok_adventure_log(game, "music", line);
+    cok_adventure_sound(game, COK_SOUND_COMMAND, sound_number(game, n));
+}
+
+/* 2023:0247, 0272: Alt-S and Alt-T. Whether in was one of them. */
+static bool sound_toggle(cok_adventure *game, const input *in)
+{
+    if (in->click) return false;
+    if (in->key == KEY_ALT + 'S') cok_adventure_sound(game, COK_SOUND_TOGGLE, 0);
+    else if (in->key == KEY_ALT + 'T') cok_adventure_sound(game, COK_SOUND_MUSIC_TOGGLE, 0);
+    else return false;
+    return true;
 }
 
 /* Whether key is Return (the '@' of 2aa6:000e: 0x0d or 0x0a). */
@@ -1086,9 +1112,12 @@ static int bar_menu_list(cok_adventure *game, const char *prompt, const char *co
             }
         } else {
             int k = in.key;
-            if (k == KEY_ALT + 'S' || k == KEY_ALT + 'T') {
-                /* 064f, 06c6: the sound's toggles (2023:0247, 0272, not
-                 * sounded yet), and the menu waits on. */
+            if (sound_toggle(game, &in) && !dirs) {
+                /* The sound's toggles (2023:0247, 0272). The filter of the extended keys (064f)
+                 * takes the key as it takes Alt and any letter: the caller gets its code (0xd2,
+                 * 0xd3), which leaves the rest's menu. The other (06c6) gives 0 (0722), so nothing
+                 * takes it: it beeps as well (2aa6:17ab) and the menu waits on. */
+                beep(game);
                 continue;
             }
             bool filtered = k == 0x1b || k == 0x60 || (space && k == ' ') ||
@@ -2245,7 +2274,6 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
             break;
         case '\r': case '\n': result = 0; break;
         case 0x1b: case 0x60: result = 0x1b; break;
-        case KEY_ALT + 'S': case KEY_ALT + 'T': break; /* the sound's toggles */
         default: {
             bool taken = false;
             for (size_t i = 0; i < bar_count && i < LIST_BAR && !taken; ++i)
@@ -2253,6 +2281,9 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
                     result = (int)i;
                     taken = true;
                 }
+            /* Alt-S and Alt-T: the bar's filter (1bdb:06c6) toggles, then the list's (1b05:0664,
+             * 1a62:1110 and 1118), and neither takes the key: sent twice, then the beep. */
+            if (!taken && sound_toggle(game, &in)) sound_toggle(game, &in);
             if (!taken) beep(game);
             break;
         }
@@ -2461,7 +2492,7 @@ static void input_string(cok_adventure *game)
  * timer's ticks * 100 / 72: 800 is 7.91 seconds), each step polling the
  * keyboard and running the cycles (004c); a key read (251e:00e7's code)
  * ends it, but Alt-S and Alt-T (0x152, 0x153: the sound's toggles,
- * 2023:0247, 0272, not sounded yet) wait on, and clicks are not read
+ * 2023:0247, 0272, sent to the sound) wait on, and clicks are not read
  * (251e:00dc is the keyboard's). Returns the code's low byte (its AL),
  * Space (0x20) when the time ran out; -1 if the keys ran out. */
 static int timed_wait(cok_adventure *game, unsigned n)
@@ -2472,7 +2503,7 @@ static int timed_wait(cok_adventure *game, unsigned n)
             input in;
             int key = read_input(game, &in);
             if (key < 0 && key != COK_KEY_TIMEOUT) return -1;
-            if (!in.click && in.key != KEY_ALT + 'S' && in.key != KEY_ALT + 'T')
+            if (!sound_toggle(game, &in) && !in.click)
                 return in.key & 0xff;
         }
         if (game->vm.abort) return -1;
@@ -2512,16 +2543,15 @@ static const uint8_t ending_steps[] = {
 };
 
 /* PROGRAM 1 (5f07:0baf's case 1, 6523:03cb): the ending, FINAL.TLB's
- * three scenes in the overland's frame (20b2:02d3), song 39 (2023:0006,
- * not played yet), each scene's palette set as it loads, no colours black
- * first; the last frame stays. */
+ * three scenes in the overland's frame (20b2:02d3), song 0x27 (2023:0006)
+ * when library 1 has loaded, each scene's palette set as it loads, no colours
+ * black first; the last frame stays. */
 static void ending(cok_adventure *game)
 {
     queen *q = own(game);
     enter_state(game, STATE_TITLE);
     overland_screen(game);
     q->cursor_shown = false; /* 10d7:0141, shown again at the end (22b7:2122) */
-    cok_adventure_log(game, "music", "39");
     hlib_library scene = {0};
     bool loaded = true;
     size_t loop = 0;
@@ -2534,6 +2564,7 @@ static void ending(cok_adventure *game)
                 cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
                 break;
             }
+            if (ending_steps[i] == 1) music(game, 0x27);
             set_palette(game, &scene, 0, 0);
             break;
         case DRAW: {
@@ -3358,13 +3389,14 @@ static void treasure_items(cok_adventure *game)
 /* The demonstration's key test (5f07:0f46 before each instruction, and 5045:06cf-070e after each
  * turn's pending lists: the drawing's demo_key): a key typed is read where the test is, Escape or
  * '`' ending the run (vm->halt, DS:a890, 2093:0006), the others dropped, Alt-S and Alt-T (the
- * sound's toggles, 2023:0247 and 0272, not sounded yet) among them. With no key pending nothing is
+ * sound's toggles, 2023:0247 and 0272, sent to the sound) among them. With no key pending nothing is
  * read. */
 static void demo_key(cok_adventure *game)
 {
     if (!cok_adventure_key_pending(game)) return;
     input in;
     demo_halt(game, read_input(game, &in));
+    sound_toggle(game, &in);
 }
 
 static bool opcode(cok_adventure *game)
@@ -3509,11 +3541,8 @@ static bool opcode(cok_adventure *game)
                            "(dqk 177e:1734)");
         return true;
     case COK_ECL_MUSIC: {
-        /* 5f07:1420: a song (2023:0006), not played yet (DARK-QUEEN.md's
-         * step 5). */
-        char line[16];
-        snprintf(line, sizeof line, "%u", (unsigned)(uint8_t)cok_ecl_value(vm, 0));
-        cok_adventure_log(game, "music", line);
+        /* 5f07:1420: a song or a script's sound (2023:0006). */
+        music(game, (unsigned)(uint8_t)cok_ecl_value(vm, 0));
         return true;
     }
     default: return false;
@@ -3698,6 +3727,7 @@ static bool title(cok_adventure *game)
     own(game)->cursor_shown = false;
     game->title = true;
     enter_state(game, STATE_TITLE);
+    music(game, 0x20);
     for (unsigned n = 1; n <= 8; ++n) {
         if (!title_scene(game, n)) {
             cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
@@ -5261,7 +5291,8 @@ static void camp_flags(cok_adventure *game, bool on[CAMP_ITEMS])
 /* 7368:01a7: the buttons, those off sunken with no hotkey (2aa6:188f's
  * 0x10), read by their letters or a click; Up and Home, Down and End (the list's
  * keys, 7368:00e6) select the member before or after, wrapping, and give CAMP_SELECTED;
- * Alt-S and Alt-T wait on; the rest beep. -1 if the keys ran out. */
+ * a click on nothing beeps, Alt-S and Alt-T toggle and beep, and the other keys beep only with
+ * no member selected. -1 if the keys ran out. */
 static int camp_menu(cok_adventure *game, const bool on[CAMP_ITEMS])
 {
     cok_ecl *vm = &game->vm;
@@ -5320,7 +5351,11 @@ static int camp_menu(cok_adventure *game, const bool on[CAMP_ITEMS])
             controls_clear(game);
             return CAMP_SELECTED;
         }
-        if (in.key != KEY_ALT + 'S' && in.key != KEY_ALT + 'T') beep(game);
+        /* The key filter (7368:000d) gives AL 0 for a key it does not use, but its caller tests AX
+         * (2aa6:11c3, 1743): with a member selected AH is left of DS:ad67's test (7070:2fdb), so the
+         * key is taken and does not beep; with none, and after Alt-S's and Alt-T's toggle (AX 0), it
+         * beeps. Measured with every device. A click on nothing always beeps (2aa6:169d). */
+        if (sound_toggle(game, &in) || in.click || vm->character == NULL) beep(game);
     }
 }
 
@@ -5719,7 +5754,7 @@ static bool step_ahead(cok_adventure *game);
  * 0xff its travel, with 0xff nothing; elsewhere but in 3D (mode 4) with
  * variable 3 below 0xff variable 3 0; then the small picture freed
  * (63ae:02b0). In 3D (step_ahead), with variable 3 below 0xff: where
- * the way ahead is open, 6fea:00c6: sound 11 (not sounded yet), 50
+ * the way ahead is open, 6fea:00c6: sound 11 (6fea:00ca), 50
  * hundredths... milliseconds (1df9:052a), the square ahead, wrapping at
  * the map's edges, its wall ahead and byte, a minute passed (ten
  * searching, variable 0x19's bit 0); then the status. False where the
@@ -5768,6 +5803,7 @@ static bool step_ahead(cok_adventure *game)
     cok_ecl *vm = &game->vm;
     const cok_view *v = &game->view;
     if (cok_view_passage(v, vm->direction, vm->map_x, vm->map_y) == 1) {
+        cok_arena_sound(game, 0x0b);
         pass(game, 50);
         int w = v->geo_header[1], h = v->geo_header[0];
         int x = vm->map_x + step_x[vm->direction & 7], y = vm->map_y + step_y[vm->direction & 7];
@@ -6235,6 +6271,9 @@ static cok_ecl_status start(cok_adventure *game)
         }
         if (choice != 1) {
             bool begin;
+            /* Each camp from main is preceded by song 0xff (5ebd:025e, 0331). 5ebd:0250 tests
+             * DS:bd93 first; nothing sets it but 0 (all references searched), so it is sent. */
+            music(game, 0xff);
             cok_ecl_status status = camp(game, true, &begin);
             for (bool first = true; status == COK_ECL_OK && begin && !vm->abort;) {
                 status = adventure(game, (uint8_t)cok_ecl_load_var(vm, 0x16), first);
@@ -6250,6 +6289,7 @@ static cok_ecl_status start(cok_adventure *game)
                     game->party_killed = false;
                     own(game)->b7a7 = false;
                     new_game(game);
+                    music(game, 0xff);
                     status = camp(game, true, &begin);
                     first = true;
                     continue;
@@ -6261,6 +6301,7 @@ static cok_ecl_status start(cok_adventure *game)
                 vm->mode = vm->last_mode;
                 own(game)->load_asked = own(game)->b7a7 = false;
                 vm->halt = false;
+                music(game, 0xff);
                 status = camp(game, true, &begin);
             }
             return status;
@@ -6277,6 +6318,11 @@ static cok_ecl_status start(cok_adventure *game)
 }
 
 /* What the other Dark Queen files use (queen.h). */
+
+bool queen_sound_toggle(cok_adventure *game, const queen_input *in)
+{
+    return sound_toggle(game, in);
+}
 
 int queen_read_input(cok_adventure *game, queen_input *in)
 {
@@ -6295,6 +6341,7 @@ int queen_read_code(cok_adventure *game)
     int key = read_input(game, &in);
     demo_halt(game, key);
     if (key < 0) return key;
+    sound_toggle(game, &in);
     if (in.click) return 0; /* a click is read and gives no key (timed_wait's rule) */
     if (key == 0) return 0;
     int code = result_code(key);
@@ -6306,6 +6353,7 @@ int queen_read_code(cok_adventure *game)
         demo_halt(game, k);
         if (k < 0) break;
         code = next.click ? 0 : result_code(k);
+        sound_toggle(game, &next);
     }
     return code;
 }
@@ -6906,6 +6954,7 @@ const cok_drawing cok_dark_queen_drawing = {
     .square = queen_square,
     /* the demonstration's key test (5045:06cf-070e, 5f07:0f46): one function for the turn tail and the opcode */
     .demo_key = demo_key,
+    .sound_number = sound_number,
 };
 
 /* Heal (dqk 7825:0615): the selected member's name on row 19 and its hit points and maximum
@@ -7659,8 +7708,9 @@ static const char *const treasure_words[TM_ITEMS] = {"View", "Take", "Pool", "Sh
  * End and Home do nothing (75cc:103e); other codes do nothing. DS:c6e4 (the saved item),
  * DS:ae5a (the pool's flag: no reader found) are not modelled. A click on a row of the party's
  * list (1bdb:0a33, DS:1d0f) selects its member and the menu comes again (LIST_END). The
- * ECL's song call (2023:0006) at the end is not played (as at PROGRAM's songs). False where
- * the run stopped; true when the pool may be freed. */
+ * ECL's song call (2023:0006) is sent with 0xff (75cc:11a6) when nothing is left or the question
+ * is answered No; a run that stops sends none. False where the run stopped; true when the pool
+ * may be freed. */
 static bool treasure_menu(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
@@ -7717,7 +7767,10 @@ static bool treasure_menu(cok_adventure *game)
         }
         case TM_EXIT: {
             pool_flags(game, &money, &items); /* 10f3: 092c again */
-            if (!money && !items) return true;
+            if (!money && !items) {
+                music(game, 0xff);
+                return true;
+            }
             /* 1a62:0311 (cells 1-38 by 17-22, colour 7, cleared), then the question on
              * from the cursor (colour 0x0b, not cleared), then the Yes or No bar (0424). */
             if (!print_window(game, "there is still treasure left. ", 1, 0x11, 0x26, 0x16, 7,
@@ -7728,7 +7781,10 @@ static bool treasure_menu(cok_adventure *game)
                 return false;
             int yes = yes_no(game, "", game->picture_shown); /* 1bdb:0424 animates by DS:ae64 */
             if (yes < 0) return false;
-            if (yes == 0) return true;
+            if (yes == 0) {
+                music(game, 0xff);
+                return true;
+            }
             clear_cells(game, 1, 0x11, 0x26, 0x16); /* 1a62:09a1 */
             break;
         }

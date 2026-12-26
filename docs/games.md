@@ -1235,7 +1235,7 @@ each a rectangle the mouse hits and hotkeys, polled for a key or a click
   0x106, Right 0x102, F1 0x110, Alt and a letter 0xff + the letter), a
   hotkey taking its letter in either case, `@` Return (0x0d or 0x0a), `#`
   Escape (or `` ` ``) (`2aa6:000e`); a key or click nothing takes beeps
-  (`2102:0193`, not sounded yet);
+  (`2102:0193`);
 - the bottom bar's menu (`1bdb:1e29`, `0d26`, `08ef`, `0801`, `1206`): a
   prompt boxed from cell 1 (`1a62:0046`; a blank added unless it ends in
   `:`), a framed button an item after it, read by its first letter or a
@@ -1247,8 +1247,9 @@ each a rectangle the mouse hits and hotkeys, polled for a key or a click
   reads past (`6c70:0e3f` with no escape: Up and Down would change the
   member selected), `YES NO` takes as No (`1bdb:0424`), main's menu as
   Play (`5ebd:00ef`: anything but Demo and Quit); Alt-S and Alt-T (the
-  sound's toggles, `2023:0247`, `0272`, not sounded yet) are taken and the
-  menu waits on, here, in the lists (`1b05:0664`) and the title's waits; a menu that times out gives its item (main's: Demo after 70
+  sound's toggles, `2023:0247`, `0272`: `docs/sound.md`'s "Dark Queen's
+  sounds") toggle, then give their code as Alt and any letter does with the
+  extended keys, else beep and the menu waits on; a menu that times out gives its item (main's: Demo after 70
   seconds, 12 after a demonstration: `DS:c5ce`, `c5d2`); the ECL's items
   as `6c70:0d51` has them (lower case, the `~`'s letter kept, a digit
   0x20 on: a letter P-Y), which `GAME.FON` draws as the capitals but for

@@ -16,7 +16,10 @@
  * have sounded. Deterministic: the same calls at the same sample positions
  * give the same samples, however the rendering is split. */
 
+#include "ail.h"
+#include "ailfx.h"
 #include "opl2.h"
+#include "queen_sound.h"
 #include "rules.h"
 #include "songs.h"
 
@@ -31,11 +34,18 @@ enum {
     /* What a front end rendering by the game's own clock (eclplay --wav,
      * krynn --no-delay) renders after the run, so that the last sound ends. */
     COK_SOUND_TAIL_MS = 1000,
+    /* Dark Queen's waits by a front end's own clock (krynn's sound()): the
+     * most it holds for one call. The longest effect is 2,128 ms; a device
+     * that takes no sound would hold the game for ever, so past this the
+     * wait is given up (54a3). */
+    COK_SOUND_HOLD_MOST = 5000,
 };
 
 /* What the game asks of the sound, as the original's calls. */
 typedef enum {
-    COK_SOUND_COMMAND,     /* 17e8:0020 with the command (value); see cok_sound_command. */
+    COK_SOUND_COMMAND,     /* 17e8:0020 with the command (value); see cok_sound_command. Dark
+                            * Queen's value is 2023:0006's number (its songs 0x20-0x27 and 0xff
+                            * too). */
     COK_SOUND_INSTALL,     /* 17e8:00da: hook the timer, as main does after the title. */
     COK_SOUND_OVERLAY,     /* Before an overlay loads: 17e8:0020(0xff) if DS:577c. */
     COK_SOUND_OVERLAY_END, /* After it: 17e8:00da unless DS:577c. */
@@ -47,6 +57,9 @@ typedef enum {
                             * 15dc:00a4). */
     COK_SOUND_QUIT,        /* Quitting to DOS (1614:0000). */
     COK_SOUND_CTRL_U,      /* A key read Ctrl-U (dkk 16ab:01d4): the songs off, or on. */
+    COK_SOUND_BEEP,         /* Dark Queen's: a key nothing takes (dqk 2102:0193). */
+    COK_SOUND_TOGGLE,       /* Dark Queen's Alt-S (dqk 2023:0247): the sounds off, or on. */
+    COK_SOUND_MUSIC_TOGGLE, /* Dark Queen's Alt-T (dqk 2023:0272): the music off, or on. */
 } cok_sound_call;
 
 /* KRYNN.CFG's sound device, DS:577a: 0 CMS, 1 an MT-32 (Roland LAPC), 2
@@ -59,6 +72,8 @@ typedef enum {
     COK_SOUND_TANDY = 3,
     COK_SOUND_SPEAKER = 4,
     COK_SOUND_NONE = 5,
+    COK_SOUND_BLASTER = 6,        /* Dark Queen's: the AdLib's music, the Sound Blaster's effects */
+    COK_SOUND_ROLAND_BLASTER = 7, /* Dark Queen's: the MT-32's music, the same effects */
 } cok_sound_device;
 
 /* Which handler the timer interrupt (INT 8) runs. */
@@ -146,10 +161,18 @@ typedef struct cok_sound {
      * (its music there not ported). */
     cok_songs songs;
     bool songs_game, songs_cms;
+    bool queen_game; /* Dark Queen's game: its calls go to queen_sound.c. */
     /* Each port write the drivers make (not 0x20, the interrupt
      * controller's), for tests and differential checks. */
     void (*trace)(void *context, uint16_t port, uint8_t value);
     void *trace_context;
+    /* The Sound Blaster's effects (SFXDQ.VOC, ailfx.h); kind NONE unless a
+     * Dark Queen game opens them. */
+    cok_ailfx ailfx;
+    /* Dark Queen's song and effect slots (queen_sound.h, part 54a2), and the
+     * AdLib's song sequencer that plays the song (ail.h). */
+    cok_queen_sound queen;
+    cok_ail ail;
 } cok_sound;
 
 /* After COK_SOUND_MUSIC: whether the title's music would play on a
@@ -173,6 +196,15 @@ void cok_sound_free(cok_sound *s);
 
 /* Carry out one of the game's calls at the current time. */
 void cok_sound_call_at(cok_sound *s, cok_sound_call call, unsigned value);
+/* Carry a call out up to its next wait and return how long that is in ms (1 or more), or 0 when
+ * the call is done. After the wait, called again with the same call and value. Dark Queen's
+ * calls wait (docs/sound.md); the other games' never do. */
+unsigned cok_sound_call_wait(cok_sound *s, cok_sound_call call, unsigned value);
+/* Dark Queen's calls (queen_sound.c, part 54a2): carry a call out up to its
+ * next wait, and return how long that is in ms (1 or more), 0 when the call
+ * is done. With wait false nothing is waited for: 0 always. After a wait, the
+ * same call comes again with the same arguments. */
+unsigned cok_queen_sound_call(cok_sound *s, cok_sound_call call, unsigned value, bool wait);
 
 /* The driver's command n (17e8:0020): ignored while the title's music
  * plays or for n outside 0-15 and 0xff; with the device on, 0 stops the
@@ -198,6 +230,8 @@ void cok_sound_render(cok_sound *s, int16_t *out, size_t frames);
 
 /* A port write as the hardware takes it (the drivers' writes go here). */
 void cok_sound_out(cok_sound *s, uint16_t port, uint8_t value);
+/* The same, for the other files' drivers (traced as the others are). */
+void cok_sound_drive(cok_sound *s, uint16_t port, uint8_t value);
 /* A port read: port 0x61 as last written, the AdLib's status at 0x388
  * on a machine with one, 0xff where the machine has nothing. */
 uint8_t cok_sound_in(const cok_sound *s, uint16_t port);

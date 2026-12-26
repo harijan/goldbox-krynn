@@ -105,6 +105,7 @@ shows its choices along the bottom of the screen.
 | Alt-Q or Alt-A | in combat, put the party on Auto (Quick) |
 | Alt-M | in combat, let Auto cast spells or not ("Magic On/Off") |
 | Ctrl-S | sound off and on |
+| Alt-S, Alt-T | Dark Queen: sounds off and on, music off and on |
 | F11 or Alt-Enter | full screen |
 | F12 | save a screenshot as `screenshots/krynnNNN.bmp` |
 
@@ -236,7 +237,7 @@ combatants are set up as in the original.
 | `--fullscreen` | start in full screen |
 | `--aspect 1:1` | square pixels. The default `4:3` stretches the picture as a 1990 monitor did, so the moons and portraits come out round. |
 | `--display ega`, `tandy` or `cga` | graphics mode for this run (The Dark Queen of Krynn is VGA alone) |
-| `--sound tandy`, `adlib`, `speaker` or `off` | sound device for this run |
+| `--sound tandy`, `adlib`, `speaker`, `off` or `blaster` | sound device for this run (`blaster`: Dark Queen's Sound Blaster, which its `DQK.CFG` names as shipped; see [Sound](docs/sound.md#dark-queens-sounds)). With `off`, Dark Queen still beeps at a wrong key, as the original does: Alt-S or `--no-sound` stops that |
 | `--volume N` | 0 to 100 |
 | `--input mouse`, `joystick` or `none` | mouse, joystick or keyboard only for this run |
 | `--saves DIR` | keep the roster and saved games in DIR instead of `saves/` |
@@ -273,7 +274,10 @@ game's memory) matches the original.
 What's different:
 
 - **No music on CMS or Roland MT-32.** Those choices play the sound
-  effects on the PC speaker, without the title music. The Tandy, AdLib and
+  effects on the PC speaker, without the title music. **No music on the
+  MT-32** in Dark Queen either: its MT-32 choices say so once (`sound: no
+  music:`) and play their effects without music, on the speaker or the
+  Sound Blaster. The Tandy, AdLib and
   PC-speaker sound is complete (the AdLib's chip is emulated by the port's
   own model of the YM3812).
 - **No copy-protection questions.** The original asks for a word from the

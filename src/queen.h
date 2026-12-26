@@ -39,6 +39,8 @@ enum {
 /* Read a key or a click: its code, 0 for a click, -1 when the keys ran out
  * (COK_KEY_TIMEOUT where a timed menu's time passed). */
 int queen_read_input(cok_adventure *game, queen_input *in);
+/* Alt-S or Alt-T (2023:0247, 0272): sent to the sound; whether the key was one of them. */
+bool queen_sound_toggle(cok_adventure *game, const queen_input *in);
 /* Whether hotkey h (2aa6:000e's '@' Return, '#' Escape, '*' any) takes key. */
 bool queen_hotkey(int h, int key);
 bool queen_inside(const queen_rect *r, int x, int y);

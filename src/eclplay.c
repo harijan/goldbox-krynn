@@ -450,10 +450,12 @@ static void usage(const char *program)
           "                  line; with --start-menu the setup asks without one, else\n"
           "                  the Tandy); --shots and --screen\n"
           "                  show CGA in its four colours\n"
-          "  --sound DEVICE  with --wav, the sound device: tandy, adlib, speaker or off,\n"
-          "                  in place of KRYNN.CFG's (the setup's, or the Tandy without\n"
-          "                  one); without the title (a block, --load) the driver is\n"
-          "                  installed first, as main does\n"
+          "  --sound DEVICE  with --wav, the sound device: tandy, adlib, speaker, off or\n"
+          "                  blaster (the Sound Blaster's effects and the AdLib's music,\n"
+          "                  Dark Queen only), in place of KRYNN.CFG's (the setup's, or\n"
+          "                  the Tandy without one; for Dark Queen DQK.CFG's, or the Sound\n"
+          "                  Blaster without one); without the title (a block, --load) the\n"
+          "                  driver is installed first, as main does\n"
           "  --sound-calls   print the game's calls to the sound driver as call: lines\n"
           "                  (17e8's commands, its installs, the overlays' uninstalls,\n"
           "                  DAX reads, Ctrl-S, the title's music, quitting)\n"
@@ -542,21 +544,27 @@ static void wav_header(uint8_t header[44], uint64_t frames)
     put32(header + 40, data);
 }
 
-/* The game's call to the sound driver. */
+/* The game's call to the sound driver. Dark Queen's calls wait where sound is
+ * rendered (--wav): the sound's time moves on by each wait (54a3). */
 static void sound(cok_adventure *game, cok_sound_call call, unsigned value, void *context)
 {
     player *p = context;
     if (p->calls) {
         static const char *const names[] = {"command", "install", "overlay", "overlay end",
                                             "record", "ctrl-s", "music", "music end", "quit",
-                                            "ctrl-u"};
+                                            "ctrl-u", "beep", "toggle", "music toggle"};
         if (call == COK_SOUND_COMMAND || (call == COK_SOUND_MUSIC && value != 0))
             printf("call: %s %u\n", names[call], value);
         else
             printf("call: %s\n", names[call]);
     }
     if (p->sound == NULL) return;
-    cok_sound_call_at(p->sound, call, value);
+    if (p->wav_path != NULL && p->sound->queen_game) {
+        unsigned ms;
+        while ((ms = cok_sound_call_wait(p->sound, call, value)) > 0) advance(p, ms);
+    } else {
+        cok_sound_call_at(p->sound, call, value);
+    }
     char text[100];
     if (call == COK_SOUND_MUSIC && (p->wav_path != NULL || p->calls) &&
         cok_sound_music_unported(p->sound, cok_game_rules(game), text, sizeof text))
@@ -1370,6 +1378,10 @@ static int run(int argc, char **argv)
         fprintf(stderr, "--sound needs --wav: eclplay renders sound only to a file\n");
         return 2;
     }
+    if (sound_given && device == COK_SOUND_BLASTER && rules->drawing != COK_DRAWING_DARK_QUEEN) {
+        fprintf(stderr, "--sound blaster: only for the Dark Queen of Krynn\n");
+        return 2;
+    }
     /* KRYNN.CFG, as startup reads it (11c7:031a): from the title, the
      * setup when there is none, and the note to Tandy users. */
     cok_config config = {.display = COK_DISPLAY_TANDY, .sound = COK_SOUND_TANDY};
@@ -1450,7 +1462,12 @@ static int run(int argc, char **argv)
         perror("eclplay");
         return 1;
     }
-    if (!sound_given && config_read) device = config.sound;
+    if (!sound_given && config_read) {
+        device = config.sound;
+    } else if (!sound_given && rules->files.config_bytes != 0) {
+        /* Dark Queen's without its file: the device the shipped DQK.CFG names. */
+        device = COK_SOUND_BLASTER;
+    }
     cok_sound_init(p.sound, device);
     bool music = cok_sound_load(p.sound, rules, argv[i]);
     if (p.wav_path != NULL) {

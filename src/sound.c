@@ -523,6 +523,11 @@ void cok_sound_out(cok_sound *s, uint16_t port, uint8_t value)
     }
 }
 
+void cok_sound_drive(cok_sound *s, uint16_t port, uint8_t value)
+{
+    cok_sound_out(s, port, value);
+}
+
 uint8_t cok_sound_in(const cok_sound *s, uint16_t port)
 {
     if (port == 0x61) return s->port61;
@@ -1847,11 +1852,20 @@ static void songs_call(cok_sound *s, cok_sound_call call, unsigned value)
         cok_songs_stop(s);
         if (s->installed) cok_sound_command(s, 0xff);
         break;
+    /* Dark Queen's calls (part 54a1); a song game's sound does nothing with them. */
+    case COK_SOUND_BEEP:
+    case COK_SOUND_TOGGLE:
+    case COK_SOUND_MUSIC_TOGGLE:
+        break;
     }
 }
 
 void cok_sound_call_at(cok_sound *s, cok_sound_call call, unsigned value)
 {
+    if (s->queen_game) {
+        cok_queen_sound_call(s, call, value, false);
+        return;
+    }
     if (s->songs_game) {
         songs_call(s, call, value);
         return;
@@ -1902,8 +1916,21 @@ void cok_sound_call_at(cok_sound *s, cok_sound_call call, unsigned value)
             title_stop(s);
         break;
     case COK_SOUND_CTRL_U:
+    /* Dark Queen's calls (part 54a1): the sound does nothing with them yet. */
+    case COK_SOUND_BEEP:
+    case COK_SOUND_TOGGLE:
+    case COK_SOUND_MUSIC_TOGGLE:
         break;
     }
+}
+
+unsigned cok_sound_call_wait(cok_sound *s, cok_sound_call call, unsigned value)
+{
+    if (!s->queen_game) {
+        cok_sound_call_at(s, call, value);
+        return 0;
+    }
+    return cok_queen_sound_call(s, call, value, true);
 }
 
 /* Time. */
@@ -1916,6 +1943,13 @@ static uint64_t tick_clocks(const cok_sound *s)
 static void interrupt(cok_sound *s)
 {
     if (s->bomb) return;
+    if (s->queen_game) {
+        /* The original's interrupts are off while a PWM effect plays (10d7:10f6), so
+         * the music's service stands still; the driver closed has none. */
+        if (s->ail.open && (s->queen.digital || !cok_ailfx_playing(&s->ailfx)))
+            cok_ail_service(s, &s->ail);
+        return;
+    }
     if (s->isr == COK_SOUND_FX)
         fx_interrupt(s);
     else if (s->isr == COK_SOUND_TITLE)
@@ -1926,6 +1960,9 @@ static void interrupt(cok_sound *s)
 
 unsigned cok_sound_clock_speed(const cok_sound *s)
 {
+    /* Dark Queen's: the BIOS's clock runs at 18.2 a second beside the driver's
+     * timer, whose period alone would give 7 (measured: 2023's rows 2 and 3). */
+    if (s->queen_game) return 1;
     uint64_t period = (uint64_t)(s->pit0 != 0 ? s->pit0 : 65536) *
                       (s->isr == COK_SOUND_FX ? 13u : s->isr == COK_SOUND_TITLE ? 3u : 1u);
     uint64_t speed = (65536 + period / 2) / period;
@@ -1959,7 +1996,19 @@ void cok_sound_render(cok_sound *s, int16_t *samples, size_t frames)
             s->frac -= SAMPLE_DEN;
             ++end;
         }
-        while (s->next_tick < end) cok_sound_tick(s);
+        /* The timer's interrupts and the Sound Blaster's effect end, in time
+         * order (the effect's first when equal to the interrupt's). */
+        for (;;) {
+            uint64_t fx = cok_ailfx_next(&s->ailfx);
+            if (fx < end && fx <= s->next_tick) {
+                if (fx > s->now) s->now = fx;
+                cok_ailfx_step(s, &s->ailfx);
+            } else if (s->next_tick < end) {
+                cok_sound_tick(s);
+            } else {
+                break;
+            }
+        }
         s->now = end;
         int64_t level = 0, sum = 0, n = 0;
         while (s->chip_next < end) {
@@ -1973,6 +2022,10 @@ void cok_sound_render(cok_sound *s, int16_t *samples, size_t frames)
         while (s->pit2_next < end) {
             pit2_clock(s);
             sum += s->pit2_out && (s->port61 & 2) != 0 ? SPEAKER_LEVEL : 0;
+            /* A PC speaker effect (SOUNDS.GLB): its level for the sample, v / 15
+             * of the speaker's (the original's pulses are not written one by one). */
+            if (s->ailfx.kind == COK_AILFX_PWM)
+                sum += SPEAKER_LEVEL * (int64_t)cok_ailfx_pwm(&s->ailfx, s->pit2_next) / 15;
             ++n;
             s->pit2_next += PIT_CLOCKS;
         }
@@ -1986,6 +2039,7 @@ void cok_sound_render(cok_sound *s, int16_t *samples, size_t frames)
             }
             if (n > 0) level += sum * OPL_GAIN / (OPL_GAIN_DIV * n);
         }
+        level += cok_ailfx_dac(&s->ailfx, end);
         /* The output's coupling capacitor: a high-pass at about 14 Hz. */
         int64_t y = level - s->dc_in + s->dc_out * 65404 / 65536;
         s->dc_in = level;
@@ -2108,10 +2162,142 @@ static bool songs_load(cok_sound *s, const cok_rules *rules, const char *assets)
     return !s->songs_cms;
 }
 
+/* Dark Queen's files (54a3): ASSETS/NAME, else ASSETS/FOLDER/NAME for each of the
+ * rules' folders (DISK1-DISK3), read whole. Missing: none there, or empty, unreadable
+ * or more than 1 MB. */
+static uint8_t *queen_read(const char *assets, const cok_rules *rules, const char *name,
+                           size_t *size)
+{
+    enum { LIMIT = 1 << 20 };
+    const char *const *folders = rules->archives.folders;
+    for (size_t i = 0;; ++i) {
+        char path[1100];
+        if (i == 0)
+            snprintf(path, sizeof path, "%.500s/%s", assets, name);
+        else if (folders != NULL && folders[i - 1] != NULL)
+            snprintf(path, sizeof path, "%.500s/%s/%s", assets, folders[i - 1], name);
+        else
+            return NULL;
+        FILE *f = fopen(path, "rb");
+        if (f == NULL) continue;
+        long end = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+        uint8_t *data = NULL;
+        if (end > 0 && end <= LIMIT && fseek(f, 0, SEEK_SET) == 0) {
+            data = malloc((size_t)end);
+            if (data != NULL && fread(data, 1, (size_t)end, f) != (size_t)end) {
+                free(data);
+                data = NULL;
+            }
+            if (data != NULL) *size = (size_t)end;
+        }
+        fclose(f);
+        return data;
+    }
+}
+
+/* The rows of Dark Queen's sound (DQK.CFG's device, DS:acd8): the hardware the
+ * machine has (the device's table of 1fd3:000b, which cok_sound_init cannot know),
+ * the music's files (prefix and driver), and the effects. */
+typedef struct {
+    cok_sound_device device, hardware;
+    bool music;              /* a driver of this port (the MT-32 is not) */
+    const char *prefix;      /* the songs: prefix 1-3 and .XMI; INSTR.AD with ADLIB */
+    cok_ail_driver driver;
+    cok_ailfx_kind effects;  /* BLASTER: SFXDQ.VOC; PWM: SOUNDS.GLB */
+} queen_row;
+
+static const queen_row queen_rows[] = {
+    {COK_SOUND_SPEAKER, COK_SOUND_SPEAKER, true, "PCDQ", COK_AIL_SPEAKER, COK_AILFX_PWM},
+    {COK_SOUND_TANDY, COK_SOUND_TANDY, true, "TYDQ", COK_AIL_TANDY, COK_AILFX_PWM},
+    {COK_SOUND_ADLIB, COK_SOUND_ADLIB, true, "ADDQ", COK_AIL_ADLIB, COK_AILFX_PWM},
+    {COK_SOUND_BLASTER, COK_SOUND_ADLIB, true, "ADDQ", COK_AIL_ADLIB, COK_AILFX_BLASTER},
+    {COK_SOUND_ROLAND, COK_SOUND_SPEAKER, false, "RODQ", COK_AIL_SPEAKER, COK_AILFX_PWM},
+    {COK_SOUND_ROLAND_BLASTER, COK_SOUND_SPEAKER, false, "RODQ", COK_AIL_SPEAKER,
+     COK_AILFX_BLASTER},
+};
+
+/* A timer count for PIT channel 0 (the writes of 1fd3:000b): mode 3, low, high. */
+static void queen_timer(cok_sound *s, unsigned count)
+{
+    cok_sound_out(s, 0x43, 0x36);
+    cok_sound_out(s, 0x40, count & 0xff);
+    cok_sound_out(s, 0x40, (count >> 8) & 0xff);
+}
+
+/* The music of a row: its files read, its driver opened, the timer at the
+ * driver's rate. False, music_error saying why, without music. */
+static bool queen_music(cok_sound *s, const cok_rules *rules, const char *assets,
+                        const queen_row *row)
+{
+    if (!row->music) {
+        s->queen.has_music = true; /* the calls go nowhere; a song still waits for an effect */
+        snprintf(s->music_error, sizeof s->music_error,
+                 "the music for the Roland MT-32 (MT32MPU.ADV, RODQ*.XMI) is not ported");
+        return false;
+    }
+    for (unsigned k = 0; k < COK_QUEEN_SONG_FILES; ++k) {
+        char name[16];
+        snprintf(name, sizeof name, "%s%u.XMI", row->prefix, k + 1);
+        s->queen.xmi[k].bytes = queen_read(assets, rules, name, &s->queen.xmi[k].size);
+        if (s->queen.xmi[k].bytes == NULL) {
+            snprintf(s->music_error, sizeof s->music_error, "%.500s/%s: not found", assets, name);
+            return false;
+        }
+    }
+    const char *driver = row->driver == COK_AIL_ADLIB ? "ADLIB.ADV"
+                         : row->driver == COK_AIL_TANDY ? "TANDY.ADV"
+                                                         : "PCSPKR.ADV";
+    if (row->driver == COK_AIL_ADLIB) {
+        s->queen.timbres.bytes = queen_read(assets, rules, "INSTR.AD", &s->queen.timbres.size);
+        if (s->queen.timbres.bytes == NULL) {
+            snprintf(s->music_error, sizeof s->music_error, "%.500s/INSTR.AD: not found", assets);
+            return false;
+        }
+    }
+    cok_ail_open(s, &s->ail, row->driver, s->queen.timbres.bytes, s->queen.timbres.size);
+    if (cok_ail_rate(&s->ail) == 0) {
+        snprintf(s->music_error, sizeof s->music_error,
+                 "the music on %s (%s) is not ported",
+                 cok_sound_device_name(row->device), driver);
+        return false;
+    }
+    queen_timer(s, COK_AIL_PIT_COUNT);
+    s->queen.has_music = true;
+    return true;
+}
+
+/* Dark Queen's load (54a3, 1fd3:000b): the table's rows; the files read once
+ * and kept. The start-up writes in 1e56:0006's order: the timer (0023-0056),
+ * the music's driver (0067-00bf), then the effects' (00e9-014c). */
+static bool queen_load(cok_sound *s, const cok_rules *rules, const char *assets)
+{
+    const queen_row *row = NULL;
+    for (size_t i = 0; i < sizeof queen_rows / sizeof *queen_rows; ++i)
+        if (queen_rows[i].device == s->device) row = &queen_rows[i];
+    cok_queen_sound_init(&s->queen);
+    s->hardware = row != NULL ? row->hardware : COK_SOUND_SPEAKER;
+    if (row == NULL) return true; /* NONE, CMS: nothing to say, it was chosen */
+    s->queen.open = true;
+    s->queen.tandy = row->device == COK_SOUND_TANDY;
+    s->queen.digital = row->effects == COK_AILFX_BLASTER;
+    s->queen.speaker_music = row->device == COK_SOUND_SPEAKER;
+    queen_timer(s, 0);
+    queen_timer(s, 0x4001); /* AIL's own, then the game's clock (1e56:0006, 100c) */
+    bool music = queen_music(s, rules, assets, row);
+    const char *effects = row->effects == COK_AILFX_BLASTER ? "SFXDQ.VOC" : "SOUNDS.GLB";
+    s->queen.effects.bytes = queen_read(assets, rules, effects, &s->queen.effects.size);
+    if (s->queen.effects.bytes != NULL)
+        s->queen.has_effects = cok_ailfx_open(s, &s->ailfx, row->effects, s->queen.effects.bytes,
+                                              s->queen.effects.size);
+    return music;
+}
+
 bool cok_sound_load(cok_sound *s, const cok_rules *rules, const char *assets)
 {
     cok_sound_free(s);
     s->music_error[0] = '\0';
+    s->queen_game = rules->drawing == COK_DRAWING_DARK_QUEEN;
+    if (s->queen_game) return queen_load(s, rules, assets);
     s->songs_game = rules->archives.music_songs != NULL;
     if (s->songs_game) return songs_load(s, rules, assets);
     const char *drivers = rules->archives.music_drivers;
@@ -2158,6 +2344,20 @@ void cok_sound_free(cok_sound *s)
     free(s->score);
     s->driver = s->score = NULL;
     s->driver_size = s->score_size = 0;
+    /* Dark Queen's files: the drivers keep pointers into them, so they are
+     * closed by clearing, not by writes. */
+    for (size_t k = 0; k < COK_QUEEN_SONG_FILES; ++k) {
+        free(s->queen.xmi[k].bytes);
+        s->queen.xmi[k].bytes = NULL;
+        s->queen.xmi[k].size = 0;
+    }
+    free(s->queen.timbres.bytes);
+    free(s->queen.effects.bytes);
+    s->queen.timbres.bytes = s->queen.effects.bytes = NULL;
+    s->queen.timbres.size = s->queen.effects.size = 0;
+    s->queen.has_music = s->queen.has_effects = s->queen.open = false;
+    memset(&s->ail, 0, sizeof s->ail);
+    memset(&s->ailfx, 0, sizeof s->ailfx);
     free(s->songs.driver);
     s->songs.driver = NULL;
     for (size_t i = 0; i < COK_SONGS_IDS; ++i) {
@@ -2170,9 +2370,11 @@ void cok_sound_free(cok_sound *s)
 
 const char *cok_sound_device_name(cok_sound_device device)
 {
-    static const char *const names[] = {"C/MS", "Roland LAPC", "AdLib", "Tandy 1000", "PC",
-                                        "Silent"};
-    return device <= COK_SOUND_NONE ? names[device] : "Silent";
+    static const char *const names[] = {
+        "C/MS", "Roland LAPC", "AdLib", "Tandy 1000", "PC", "Silent", "Sound Blaster",
+        "MT-32 and Sound Blaster",
+    };
+    return device <= COK_SOUND_ROLAND_BLASTER ? names[device] : "Silent";
 }
 
 bool cok_sound_music_unported(const cok_sound *s, const cok_rules *rules, char *text,

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -34,6 +35,15 @@ FORM_DIGESTS = ["4bdabc0f2321fa13894e7f6a39f629ce", "b2799d8d1e3148afdfaceb81182
                 "a48ac17deba6bf6d808c030b98e619a7", "013a9c8c6d86d460556ec3e8070d0ccd",
                 "afddccf7a4452e69e351c8e8ce6f7401", "df450e074f4a296cb043095b2f88eb90",
                 "60bd67b3551e42ea06c76a0f19cb022b", "d175dc92800fe291ce9b2e4985e5b392"]
+
+
+def wav_samples(path):
+    # The samples of eclplay's WAV: 16-bit mono at 44,100 Hz.
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
+        assert wav.getframerate() == 44100
+        data = wav.readframes(wav.getnframes())
+    return struct.unpack(f"<{len(data) // 2}h", data)
 
 
 def pixels(bmp, masks=()):
@@ -300,7 +310,7 @@ class DarkQueenTests(unittest.TestCase):
                            ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
-                         ["menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
+                         ["music: 32", "menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
         self.assertEqual(digest(shots / "005.bmp"), "2aafd853fbc2c01992b442bb946c2e26")
         self.assertEqual(digest(shots / "008.bmp", [POINTER]),
                          "7460a39579c08ddd2d7fadd455184740")
@@ -317,9 +327,9 @@ class DarkQueenTests(unittest.TestCase):
         alone = ("menu: Create Character Delete Character Add Character Load Saved Game "
                  "Exit From Game")
         self.assertEqual(result.stdout.splitlines(),
-                         ["menu: Play Demo Quit", "choice: 0", alone, "choice: 8",
-                          "menu: Tdqk Dkk Exit", "choice: 27", alone, "choice: 11", alone,
-                          "choice: 11", "(quit to DOS)"])
+                         ["music: 32", "menu: Play Demo Quit", "choice: 0", "music: 255", alone,
+                          "choice: 8", "menu: Tdqk Dkk Exit", "choice: 27", alone, "choice: 11",
+                          alone, "choice: 11", "(quit to DOS)"])
         self.assertEqual(digest(shots / "002.bmp", [POINTER]),
                          "efb0b5e394057e108ead812d71070c16")
         self.assertEqual(digest(shots / "003.bmp", [POINTER]),  # m: Modify is off
@@ -388,8 +398,226 @@ class DarkQueenTests(unittest.TestCase):
         result = self.play("--start-menu", "--keys", r"\k\eD\k\eQ", ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
-                         ["menu: Play Demo Quit", "choice: 1", "menu: Play Demo Quit",
+                         ["music: 32", "menu: Play Demo Quit", "choice: 1", "menu: Play Demo Quit",
                           "choice: 2", "(quit to DOS)"])
+
+    def test_sound_calls(self):
+        # The sound's calls (54a1) that eclplay --sound-calls prints, of the lines that start with
+        # call, sound and music (its overlay and record calls dropped): the title's song 32, the camp
+        # from main's 255, the beep (call: beep) for a key nothing takes, the toggles (call: toggle
+        # for Alt-S, call: music toggle for Alt-T), and a step's effect (the log's sound: 11, the
+        # call's command 11 with variable 0x3a not 3 or 6). Every line was measured: a bar without
+        # the extended keys (main's menu, the saved games' letters) and the camp's menu toggle and
+        # beep, a list menu toggles twice (its bar's filter, its own) and beeps, the bars with the
+        # extended keys (Modify's, the coin's members) toggle alone. The camp's menu beeps for
+        # another key only while no member is selected.
+        saves = self.folder / "saves"
+        shutil.copytree(ASSETS / "SAVE", saves)
+        cases = (
+            (r"\k\@s\@tx\@tq",
+             # Alt-S while the title waits (6523:000c: no beep), the rest at main's menu.
+             ["music: 32", "call: command 32", "call: toggle", "call: music toggle", "call: beep",
+              "call: beep", "call: music toggle", "call: beep", "call: quit"]),
+            (r"\k\eP\@s\@tLT\@sA",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: toggle",
+              "call: beep", "call: music toggle", "call: beep", "call: toggle", "call: beep"]),
+            (r"\k\eP\^zQ",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: beep",
+              "call: beep", "call: beep"]),
+            (r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r\^\^\^E\@s\@tzly",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255",
+              "sound: 11", "call: command 11", "sound: 11", "call: command 11",
+              "sound: 11", "call: command 11", "call: toggle", "call: music toggle",
+              "call: beep"]),
+            (r"\k\ePLTAVI\@s\@t\ee\ee",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: toggle",
+              "call: toggle", "call: beep", "call: music toggle", "call: music toggle",
+              "call: beep"]),
+            (r"\k\ePLTAXzT\r\e\@s",  # the camp with a member selected: only the toggle beeps
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: toggle",
+              "call: beep"]),
+            (r"\k\ePLTAVT\v\@s\@t",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: toggle",
+              "call: music toggle"]),
+            (r"\k\ePLTAMxab\@s\@t",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: beep",
+              "call: beep", "call: toggle", "call: music toggle"]),
+            # A coin's amount: Alt-S typed there gives one call, the amount is typed after it.
+            (r"\k\ePLTAVT\vSS\@s5\r",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255",
+              "call: toggle"]),
+        )
+        for keys, want in cases:
+            result = self.play("--start-menu", "--mouse", "--saves", saves, "--sound-calls",
+                               "--keys", keys, ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = [line for line in result.stdout.splitlines()
+                     if line.startswith(("call", "sound", "music"))
+                     and line not in ("call: overlay", "call: overlay end", "call: record")]
+            self.assertEqual(lines[:len(want)], want, keys)
+            self.assertEqual(len(lines), len(want), keys)
+        # A bar with the extended keys gives Alt-S's code after the toggle, as Alt and any letter:
+        # the rest's menu ends by it (1396:06dc) and the camp's comes again.
+        result = self.play("--start-menu", "--mouse", "--saves", saves, "--sound-calls", "--keys",
+                           r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\rER\@s", ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [line for line in result.stdout.splitlines()
+                 if line not in ("call: overlay", "call: overlay end", "call: record")]
+        camp = "menu: View Magic Rest Alt Fix Load Save Exit"
+        self.assertEqual(lines[lines.index(camp):][:4], [camp, "choice: 2", "call: toggle", camp])
+        # Block 60 (the ending) from its start: its song 39 is sent, as the ECL's music call.
+        result = self.play("--sound-calls", "--start", "9c43", "--keys", r"\r\r\r", ASSETS, 60)
+        lines = result.stdout.splitlines()
+        at = lines.index("music: 39")
+        self.assertEqual(lines[at + 1], "call: command 39")
+
+    def test_sound(self):
+        # Dark Queen's sound (54a3): --wav renders the sound as the game's time passes, and the
+        # game's waits (cok_sound_call_wait) are carried out by the front end's clock. The ending's
+        # song 39 (block 60 from 9c43, keys \r\r\r) is heard on the Sound Blaster, and is silent
+        # with --sound off. The same keys give the same log with and without --wav: the holds leave
+        # no trace in the game. The first fight's WAV is longer with the holds than with the sound
+        # off. --sound blaster is refused for another game, and a missing DQK.CFG names the Sound
+        # Blaster as the device.
+        keys = r"\r\r\r"
+        wav = self.folder / "ending.wav"
+        result = self.play("--sound-calls", "--wav", wav, "--sound", "blaster", "--start", "9c43",
+                           "--keys", keys, ASSETS, 60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("music: 39", result.stdout.splitlines())
+        self.assertTrue(any(wav_samples(wav)))
+        off = self.folder / "ending-off.wav"
+        result = self.play("--sound-calls", "--wav", off, "--sound", "off", "--start", "9c43",
+                           "--keys", keys, ASSETS, 60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(wav_samples(off)))
+        plain = self.play("--sound-calls", "--start", "9c43", "--keys", keys, ASSETS, 60)
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        with_wav = self.play("--sound-calls", "--wav", self.folder / "log.wav", "--sound",
+                             "blaster", "--start", "9c43", "--keys", keys, ASSETS, 60)
+        self.assertEqual(plain.stdout, with_wav.stdout)
+        # The first fight (test_first_fight's walk to the dragons' battle) has its step sounds
+        # (command 11, 43 ms each) 50 ms apart by the game's own delays, so no call waits for one
+        # and the WAV is as long with the Sound Blaster as with the sound off; it has sound.
+        # The waits themselves are test_sound.c's test_queen_waits.
+        walk = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r" + TO_FIGHT + r"\r"
+        fight = self.folder / "fight.wav"
+        result = self.play("--start-menu", "--wav", fight, "--sound", "blaster", "--keys", walk,
+                           ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fight_off = self.folder / "fight-off.wav"
+        result = self.play("--start-menu", "--wav", fight_off, "--sound", "off", "--keys", walk,
+                           ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(wav_samples(fight)))
+        self.assertEqual(len(wav_samples(fight)), len(wav_samples(fight_off)))
+        # Another game refuses the Sound Blaster (its file of bytes is Dark Queen's alone).
+        result = self.run_tool("eclplay", "--game", "champions", "--sound", "blaster", "--wav",
+                               self.folder / "champions.wav", "COKAssets", 0)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr, "--sound blaster: only for the Dark Queen of Krynn\n")
+        # No DQK.CFG: the device is the shipped file's, the Sound Blaster, and the note says so.
+        result = self.play("--wav", self.folder / "quiet.wav", "--config",
+                           self.folder / "missing.cfg", "--start", "9c43", "--keys", keys, ASSETS,
+                           60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stderr.endswith(": the Sound Blaster\n"), result.stderr)
+        # The same sound as with --sound blaster (a boolean: a failing assertEqual on two
+        # million samples would print a diff for minutes).
+        self.assertTrue(wav_samples(self.folder / "quiet.wav") == wav_samples(wav))
+
+    def wav_length(self, device, keys):
+        """The samples of eclplay's WAV of the start menu and keys, and its
+        log: the game's time and the holds."""
+        wav = self.folder / f"{device}.wav"
+        result = self.play("--start-menu", "--seed", 3, "--sound-calls", "--wav", wav, "--sound",
+                           device, "--keys", keys, ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with wave.open(str(wav), "rb") as file:
+            return file.getnframes(), result.stdout
+
+    def test_sound_holds(self):
+        # The game held while a sound plays. A key main's menu does not take beeps for 69 ms and
+        # holds 14 more (2102:0193: to the 5th tick and the 6th), whatever the device, off too.
+        for device in ("blaster", "tandy", "adlib", "speaker", "off"):
+            none, _ = self.wav_length(device, r"\k\e")
+            two, log = self.wav_length(device, r"\k\ezz")
+            self.assertEqual(log.count("call: beep"), 2)
+            self.assertLessEqual(abs(two - none - 2 * 83 * 44.1), 3 * 44.1, device)
+        # The dragons' battle, the party on Quick. On the AdLib every effect (SOUNDS.GLB's, by the
+        # speaker) holds the game for its own length; the Sound Blaster's hold it only where one
+        # comes while another plays. The log is the same without a sound.
+        walk = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r" + TO_FIGHT + r"\rQQQQ"
+        off, quiet = self.wav_length("off", walk)
+        adlib, log = self.wav_length("adlib", walk)
+        self.assertEqual(log, quiet)
+        lengths = [825, 695, 967, 636, 744, 281, 515, 292, 45, 1073, 65, 99, 130]  # ms, up
+        played = [int(n) - 3 for n in re.findall(r"^call: command (\d+)$", log, re.M)
+                  if 3 <= int(n) <= 15]
+        self.assertGreater(len(set(played)), 4)
+        self.assertLessEqual(abs(adlib - off - sum(lengths[n] for n in played) * 44.1), 44.1)
+        blaster, log = self.wav_length("blaster", walk)
+        self.assertEqual(log, quiet)
+        self.assertGreater(blaster, off + 4410)
+        self.assertLess(blaster, adlib)
+
+    def krynn(self, *args, driver="dummy", **more):
+        """krynn's command and environment, its saves in the test's folder."""
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
+                   SDL_AUDIODRIVER=driver, **more)
+        return [str(BUILD / "krynn"), "--saves", str(self.folder / "saves"), *args], env
+
+    def test_front_end_sound(self):
+        # krynn's sound: by the game's clock the samples eclplay --wav renders, the holds with them
+        # (the beep, the toggles, the battle's effects); in real time the holds take their time.
+        if not (BUILD / "krynn").exists():
+            self.skipTest("no build/krynn (SDL2)")
+        command, env = self.krynn("--game", "champions", "--sound", "blaster")
+        result = subprocess.run(command, capture_output=True, text=True, cwd=ROOT, env=env)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr, "--sound blaster: only for the Dark Queen of Krynn\n")
+        shutil.copytree(ASSETS / "SAVE", self.folder / "saves")
+        walk = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r" + TO_FIGHT + r"\rQQQQ"
+        raw = self.folder / "disk.raw"
+        for device, keys in (("tandy", r"\k\ezz\@Sz\@T\@Tz"), ("blaster", walk),
+                             ("speaker", walk)):
+            self.wav_length(device, keys)
+            command, env = self.krynn(*GAME, "--no-delay", "--seed", "3", "--sound", device,
+                                      "--keys", keys, driver="disk", SDL_DISKAUDIOFILE=str(raw),
+                                      SDL_DISKAUDIODELAY="0")
+            result = subprocess.run(command, capture_output=True, text=True, cwd=ROOT, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = (self.folder / f"{device}.wav").read_bytes()[44:]
+            self.assertTrue(any(expected))
+            data = raw.read_bytes()
+            at = data.find(expected)
+            self.assertGreaterEqual(at, 0, device)
+            self.assertFalse(any(data[:at]) or any(data[at + len(expected):]), device)
+
+        # The ms from main's menu to the next one, wrong keys typed between.
+        def between(keys, driver, **more):
+            command, env = self.krynn(*GAME, "--sound", "off", "--log", "--log-times", "--keys",
+                                      keys, driver=driver, **more)
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                       text=True, cwd=ROOT, env=env)
+            times = []
+            for line in process.stderr:
+                if " menu: " in line:
+                    times.append(int(line.split()[0]))
+                if len(times) == 2:
+                    break
+            process.kill()  # the disk writer would sleep on
+            process.stderr.close()
+            process.wait()
+            self.assertEqual(len(times), 2)
+            return times[1] - times[0]
+        self.assertGreaterEqual(between(r"\k\ezzzzP\e", "dummy"), 4 * 69)
+        # A device that takes no sound (the disk writer asleep after its first buffer): one wait is
+        # given up after 5 s, and the keys after it are not held.
+        late = between(r"\k\ezzzP\e", "disk", SDL_DISKAUDIOFILE=str(raw),
+                       SDL_DISKAUDIODELAY="600000")
+        self.assertGreaterEqual(late, 4900)
+        self.assertLess(late, 9000)
 
     def test_front_end(self):
         # krynn plays the title and the camp's menu in 256 colours, its
@@ -435,16 +663,18 @@ class DarkQueenTests(unittest.TestCase):
         # gives its code's low byte, not Space).
         alone = ("menu: Create Character Delete Character Add Character Load Saved Game "
                  "Exit From Game")
-        for keys, before in ((r"\k\e\eEY", ["menu: Play Demo Quit", "choice: 27"]),
-                             (r"\k\eD\k\e\eEY", ["menu: Play Demo Quit", "choice: 1",
-                                                   "menu: Play Demo Quit", "choice: 27"])):
+        for keys, before in ((r"\k\e\eEY", ["music: 32", "menu: Play Demo Quit", "choice: 27",
+                                             "music: 255"]),
+                             (r"\k\eD\k\e\eEY", ["music: 32", "menu: Play Demo Quit",
+                                                   "choice: 1", "menu: Play Demo Quit",
+                                                   "choice: 27", "music: 255"])):
             result = self.play("--start-menu", "--keys", keys, ASSETS)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(),
                              before + [alone, "choice: 11", "(quit to DOS)"])
         result = self.play("--start-menu", "--keys", r"\k\^\kQ", ASSETS)
         self.assertEqual(result.stdout.splitlines(),
-                         ["menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
+                         ["music: 32", "menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
 
     def test_input(self):
         # INPUT NUMBER as 2d84:000b reads it: up to the first other
@@ -612,11 +842,11 @@ class DarkQueenTests(unittest.TestCase):
                  "Remove Character Load Saved Game Save Current Game Begin Adventuring "
                  "Exit From Game")
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[4:15], ["menu: Tdqk Dkk Exit", "choice: 0", "menu: A",
+        self.assertEqual(lines[6:17], ["menu: Tdqk Dkk Exit", "choice: 0", "menu: A",
                                        "choice: 0", party, party, "choice: 5",
                                        "menu: Items Trade Drop Exit", "choice: 7", party,
                                        "choice: 10"])
-        self.assertEqual(lines[15], "protection: the journal's word, passed over "
+        self.assertEqual(lines[17], "protection: the journal's word, passed over "
                          "(dqk 65cc:008b)")
         self.assertEqual(digest(shots / "005.bmp"), "31f954e7a44fbb5e834220525b0c98e5")
         self.assertEqual(digest(shots / "007.bmp"), "d0577b581dae6c184f892c088927a6a7")
@@ -640,6 +870,8 @@ class DarkQueenTests(unittest.TestCase):
                            "--reads", reads, "--shots", shots, "--keys", keys, ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines()[-1], "(out of keys in the start menu)")
+        # The song's stop before each camp from main (5ebd:025e, 0331): the first, and the lost party's.
+        self.assertEqual(result.stdout.splitlines().count("music: 255"), 2)
         lines = [line.split() for line in (reads / "reads.txt").read_text().splitlines()]
         self.assertEqual(len(lines), 156)
         # number, shot, block, address, facing, x, y, round, turn: WALKER's first turn, the words, the camp
@@ -1135,10 +1367,11 @@ class DarkQueenTests(unittest.TestCase):
                 "Exit From Game")
         encamp = "menu: View Magic Rest Alt Fix Load Save Exit"
         at = lines.index(encamp)
-        self.assertEqual(lines[at:at + 7], [encamp, "choice: 5", "menu: Tdqk Dkk Exit",
-                                            "choice: 0", "menu: A", "choice: 0", camp])
-        self.assertEqual(lines[at + 7], "choice: 10")  # Begin: the block's first text next
-        self.assertTrue(lines[at + 8].startswith("print: YOU ARRIVE IN PALANTHAS"))
+        self.assertEqual(lines[at:at + 8], [encamp, "choice: 5", "menu: Tdqk Dkk Exit",
+                                            "choice: 0", "menu: A", "choice: 0", "music: 255",
+                                            camp])
+        self.assertEqual(lines[at + 8], "choice: 10")  # Begin: the block's first text next
+        self.assertTrue(lines[at + 9].startswith("print: YOU ARRIVE IN PALANTHAS"))
         self.assertEqual(sum(line.startswith("protection:") for line in lines), 1)
 
     def test_camp_alt(self):
@@ -1472,7 +1705,7 @@ class DarkQueenTests(unittest.TestCase):
         pointer = (0, 0, 24, 24)
         shots, lines = self.modify(r"m\>\>\ve")
         bar = "menu: Next Previous Add Sub Keep Exit"
-        self.assertEqual(lines[9:], ["choice: 2", bar, bar, bar, bar,
+        self.assertEqual(lines[11:], ["choice: 2", bar, bar, bar, bar,
                                      "menu: Create Character Delete Character Modify Character "
                                      "View Character Remove Character Load Saved Game Save "
                                      "Current Game Begin Adventuring Exit From Game",
@@ -2222,7 +2455,7 @@ class DarkQueenTests(unittest.TestCase):
                            r"\k\ePLDAV\e", ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[4:9], ["menu: Tdqk Dkk Exit", "choice: 1", "menu: AB",
+        self.assertEqual(lines[6:11], ["menu: Tdqk Dkk Exit", "choice: 1", "menu: AB",
                                       "choice: 0",
                                       "menu: Create Character Delete Character Modify "
                                       "Character View Character Remove Character Load Saved "

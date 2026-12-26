@@ -171,11 +171,12 @@ start.
    step 3): the tables from its data segment; every shared routine checked
    against its Dark Queen counterpart; the battlefield, rounds, AI, casting,
    effects, clouds, treasure, shops, the temple, camp, levels.
-5. **Sound:** an XMIDI sequencer with an AIL-style voice allocator and
+5. **Sound** (done, 2026-12-26, in ten parts, below; the MT-32's music is not
+   ported): an XMIDI sequencer with an AIL-style voice allocator and
    `INSTR.AD`'s timbres, on the existing OPL2 model (AdLib, and the Sound
    Blaster's music); the Sound Blaster's ADPCM effects; Tandy and the speaker
-   on the same sequencer. MT-32 last or not at all (it needs an MT-32 emulator
-   and its ROMs).
+   on the same sequencer. The MT-32 needs an emulator and its ROMs (decided by
+   the user: left out).
 6. **EGA and Tandy** (optional): one 16-colour path quantised from each
    picture's RGB, as the original does.
 7. **Checks against the original:** the full `make dqk-checks` gate, and
@@ -184,6 +185,33 @@ start.
 Steps 1 and 2 run one after another; inside step 2, characters and the start
 menu can run side by side. Step 5 can run beside step 3 or 4, since it
 touches only the sound files.
+
+### Step 5's parts: sound
+
+Scoped on 2026-12-26. The original's own drivers (`DISK1/*.ADV`) were run in an
+8086 interpreter; the port's writes to the hardware are compared with theirs.
+
+| Part | What | State |
+| --- | --- | --- |
+| 54a1 `dqk-54a1-calls` | The game's missing sound calls: the title's, the ending's and the scripts' songs, the 3D step, the stops before the camp and after the treasure, the beep, Alt-S and Alt-T | done |
+| 54a2 `dqk-54a2-slots` | What plays, what stops and what waits (`2023`, `1fd3`), by device | done |
+| 54a3 `dqk-54a3-routing` | The devices of DQK.CFG, `--sound blaster`, the files loaded, the game held while a sound plays | done |
+| 54a4 `dqk-54a4-checks` | The sequence of sound calls and the toggles beside the original in every `dqk_play` flow | done |
+| 54b1 `dqk-54b1-voices` | The AdLib music driver's voices: `ADLIB.ADV`'s opening, `INSTR.AD`'s instruments, notes and volume on the OPL2 (`16b2`, `161f`, `1a4d`, `1dbc`) | done |
+| 54b2 `dqk-54b2-sequencer` | The XMIDI sequencer, the same in all three drivers (`21c6`-`365e`): play, stop, volume, service; every song write for write | done |
+| 54b3 `dqk-54b3-check` | The title's song against DOSBox-X's capture of the chip (`dqk_music.py`) | done |
+| 54c1 `dqk-54c1-voc` | The 13 effects on the Sound Blaster: `SFXDQ.VOC` (4-bit ADPCM), `SBDIG.ADV`'s writes, mixed with the AdLib's music | done |
+| 54c2 `dqk-54c2-speaker-fx` | The 13 effects on the PC speaker, for the speaker, Tandy and AdLib rows: `SOUNDS.GLB` (4-bit samples, `28fc:0016`, `10d7:10df`) | done |
+| 54c3 `dqk-54c3-small` | The music on the Tandy and the speaker: `TANDY.ADV`'s and `PCSPKR.ADV`'s voices on the shared sequencer | done |
+
+What is not ported, and why: the MT-32's music (decided; the game says so
+once); what no shipped song sends or the game never calls (bends, the sustain
+pedal, Miles' loops, locks, callbacks, fades, tempo changes, pause;
+`SBDIG.ADV`'s buffers, pause and pan, VOC blocks other than 1 and 4;
+`28fc:035a`, `25ff:011b`); the driver's memory shortage and the two tones
+played without a driver (`2023:016f`, `DS:a846`); the ports of the command
+line (RB, SB, SI). As before, a toggle typed ahead of a cleared keyboard is
+lost.
 
 ### Step 4's remaining effects: parts 35-39
 
@@ -1113,6 +1141,9 @@ Things kept as they are on purpose, to be decided once the port is complete.
   original, read through a freed pointer. Not to be copied.
 - Quick: Alt-S, Alt-T and a mouse press thrown away with the waiting keys
   (`2093:0136`) are not followed exactly.
+- A melodic channel set to bank 127 (the drums') is moved to the drum's own note
+  by the original's AdLib driver, not by the port. The game's songs use bank 0
+  alone.
 
 ### Never compared with the original
 
@@ -1120,6 +1151,9 @@ Things kept as they are on purpose, to be decided once the port is complete.
   played both from start to end.
 - Entering a town from the overland; the numbers of magic resistance before a
   program's first spell (a chosen value, 44).
+- By ear: the music and the effects were compared by their writes to the
+  hardware, the title's song by its sound too, with the measured curves of
+  DOSBox-X; nobody has listened to both.
 - Long fights to the end; sounds in step with the picture; speed; real mice and
   joysticks; other displays than VGA.
 - Monsters: a real GHAST or VAMPIRE at work, the MUMMY past its first turn, the

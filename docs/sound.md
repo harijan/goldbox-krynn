@@ -370,6 +370,313 @@ original reads a record of 0 bytes); a tempo below 84 (a divisor of 0)
 would end the original at its next tick with a divide error, the port
 stopping the song (`songs.divide_error`); the shipped songs have neither.
 
+### Dark Queen's sounds
+
+The Dark Queen's game makes every sound through one far call, `2023:0006(n)`
+(`2023:0006`, a jump table of 0x1b values): n 3 to 0x0f is an effect (n - 3), 0x20
+to 0x27 a song, 0x28 and 0x29 the music on and off, 0xff the song's stop. The
+effect 0x0b becomes 0x0e or 0x0f when variable 0x3a is 3 or 6 (`2023:0030`-`0050`;
+`sound_number` in `src/dark_queen.c`). The port makes these calls where the
+original does, with the number as it came logged (`sound: 11`, `music: 32`):
+
+| Original | Where in the port | Sent |
+| --- | --- | --- |
+| `6523:036d` the title | `title()` | the song 0x20 |
+| `64b2:0b31` the ending, library 1 | `ending()` | the song 0x27 |
+| `5f07:143f` a script's MUSIC | `opcode()` | the script's song or sound |
+| `6fea:00ca` a step in 3D where the way is open | `step_ahead()` | the effect 0x0b (through `cok_arena_sound`) |
+| `75cc:11a6` the treasure menu's end, nothing left or No | `treasure_menu()` | the song 0xff |
+| `5ebd:025e`, `0331` the camp from main | `start()` | the song 0xff, before each camp |
+| `2102:0193` a key nothing takes | `beep()` | `COK_SOUND_BEEP` |
+| `2023:0247` Alt-S | the toggles below | `COK_SOUND_TOGGLE` (the sounds off, or on) |
+| `2023:0272` Alt-T | the toggles below | `COK_SOUND_MUSIC_TOGGLE` (the music off, or on) |
+
+The toggles are read where the original reads them: the bar menus, a timed wait
+(`6523:000c`), the demonstration's key test (`5f07:0f9a`, `5045:06ec`), the camp's
+menu (`7070:2f99`, `2fc4`), `queen_read_code` (`2093:00c2`, `00e8`, for each key
+read), the amount's prompt (`86b8:25e2`) and the edited name (`66e5:47b8`). The
+menus differ in what follows the toggle, all measured:
+
+- a bar with the extended keys (`1bdb:064f`) takes the key: the toggle alone;
+- a bar without them (`1bdb:06c6`: main's menu, the saved games' letters, the view
+  sheet's) toggles, then nothing takes the key and it beeps;
+- a list menu (`1bdb:1f25`: the coins, the items, the spells, the rosters) toggles
+  twice, in `06c6` and in the list's own filter (`1a62:1110`, `1118`), and beeps:
+  the flags end as they were, but the calls are made;
+- the camp's menu toggles and beeps. Another key it does not use beeps there only
+  while no member is selected (its filter leaves AH of `DS:ad67`'s test, `7070:2fdb`,
+  and `2aa6:11c3` tests AX).
+
+The `sound` and `music` lines of `eclplay --sound-calls` show every call.
+
+The calls reach `cok_sound_call_at`, which hands them to `cok_queen_sound_call` for
+Dark Queen's game (`queen_game`, `src/queen_sound.c`): the song and effect slots,
+the toggles and the stops, the waits (below).
+
+#### Devices, files and the start-up (part 54a3)
+
+DQK.CFG's word at 2 is INSTALL's list: 0 the PC speaker, 1 the Tandy, 2 the AdLib, 3 the
+Sound Blaster (as shipped), 4 the MT-32 with the speaker's effects, 5 the MT-32 with
+the Sound Blaster's, 6 none. The port names 3 `Sound Blaster` (`--sound blaster`, Dark
+Queen only: the other games refuse it) and 5 `MT-32 and Sound Blaster`, as the
+devices 6 and 7 of `cok_sound_device`. Each device's row, from `queen_load` (the
+original's `1fd3:000b`, by `DS:acd8`; `cok_sound_init` cannot know the game, so the
+row sets the hardware):
+
+| Device | Hardware | Music | Driver | Effects |
+| --- | --- | --- | --- | --- |
+| speaker | speaker | `PCDQ1`-`3.XMI` | `PCSPKR.ADV` (the speaker's music) | `SOUNDS.GLB` on the speaker |
+| Tandy | Tandy | `TYDQ1`-`3.XMI` | `TANDY.ADV` | `SOUNDS.GLB` on the speaker |
+| AdLib | AdLib | `ADDQ1`-`3.XMI`, `INSTR.AD` | `ADLIB.ADV` | `SOUNDS.GLB` on the speaker |
+| Sound Blaster | AdLib | as the AdLib | `ADLIB.ADV` | `SFXDQ.VOC` on the Sound Blaster |
+| MT-32 | speaker | none (`RODQ*.XMI`, `MT32MPU.ADV`: not ported) | none | `SOUNDS.GLB` |
+| MT-32 and Sound Blaster | speaker | none | none | `SFXDQ.VOC` |
+| none (and CMS) | speaker | none | none | none |
+
+The files are read whole, once, from `DQKAssets/NAME` or `DQKAssets/DISK1`-`3/NAME`;
+a file that is missing, empty, unreadable or over 1 MB is missing. A song's file
+missing (or `INSTR.AD`) says `PATH: not found` (the music is off, the effects stay).
+The MT-32 rows say once that their music is not ported and the calls go nowhere; a
+song asked for still waits for an effect there.
+
+The start-up writes are the original's: the timer's 36 00 00 and 36 01 40 (AIL's own,
+then the game's clock), the music driver's own start, the driver's timer 36 d7 26
+(9943, 120 services a second), then the effects' card (`SFXDQ.VOC`) or none. The order of
+these writes against each other is read from the original (`1e56:0006`: the timer at
+`0023`-`0056`, the music at `0067`, the effects at `00e9`), not compared with a trace.
+`cok_sound_free` clears the driver's pointers into the files instead of writing the
+driver's close, so a load after a free reads new files.
+
+#### Waits and the hold (part 54a3)
+
+Dark Queen's calls can wait: `cok_sound_call_wait` carries a call out up to its next
+wait and returns its length in ms (or 0 when the call is done); the call comes again
+with the same arguments after it. The waits are the original's (above): an effect on
+the Sound Blaster waits for the one playing, a PWM effect and the beep hold for their
+whole length, and a song or 0xff waits for an effect that plays.
+
+The front ends carry the waits out by their own clock, and only where sound is
+rendered: `eclplay --wav` advances its rendered time by each wait; `krynn` holds the
+game in its delay (keys typed ahead wait in the buffer), up to `COK_SOUND_HOLD_MOST`
+(5,000 ms, the longest effect is 2,128 ms) and then gives the wait up. The device's
+own clock ends an effect up to one buffer (23 ms) late, so the wait is asked again
+until it is over. Without a device the call goes through without a wait. The game's
+own time and log do not change: no wait line, no RandSeed draw.
+
+The DOS clock's speed (`cok_sound_clock_speed`) is 1 in Dark Queen's game: measured in
+the original, the BIOS's clock runs at 18.2 a second beside the driver's timer (on the
+AdLib and Sound Blaster rows the game's own clock runs four times as fast, 72.8 a
+second, and the BIOS's does not); the timer's period alone would give 7. The beep holds
+5 to 6 ticks of 13.7 ms, with sounds on or off. It asks for no device: with none (`--sound
+off`, DQK.CFG's 6) a wrong key still beeps, as in the original, until Alt-S. When a wait of
+`krynn`'s was given up, no call waits until the device takes sound again.
+
+Not compared here: the original's sound itself (the title's music against the chip's
+capture is part 54b3; the effects are checked in parts 54c1 and 54c2) and the sequence
+of the game's calls (part 54a4). `eclplay --sound-calls` shows the calls.
+
+### Dark Queen's music
+
+Dark Queen's music is Miles' AIL v2 again, with its drivers in
+`DQKAssets/DISK1`: `ADLIB.ADV`, `TANDY.ADV` and `PCSPKR.ADV`. Their
+sequencer is the same instruction for instruction in all three, and so
+is the allocator, with other sizes (16 notes and 9 voices on the AdLib, 4
+and 3 on the Tandy, 2 and 1 on the speaker). `src/ail.c` is the AdLib's
+voices and its instruments, and the sequencer plays the songs on them
+(below). The Tandy's and the speaker's voices are in their own part, after
+the AdLib's (below).
+
+**The chip.** Opening (`114b`, `2d00`) runs the AdLib's detection (the writes
+4<-60, 4<-80, 2<-ff, 4<-21, 4<-60, 4<-80, without the shadow), then the
+start: registers 1 to 0xf5 from a table of 245 values (`0x334 + r`). Closing is
+the same start. Opening makes 502 port writes, closing 490; the rate is
+120 services a second while open and 0 closed. The channels' volume is
+127 from channel 1 to 9 and their programs start as 0x44, 0x30, 0x5f,
+0x4e, 0x29, 0x03, 0x6e, 0x7a on channels 1 to 8. The start writes all
+of its registers; the other writes (`reg`) happen only when the value
+differs from the last one written to that register.
+
+**The instruments.** `INSTR.AD` is a list of 6-byte entries: the patch,
+the bank, and a 32-bit offset into the file. The instrument there is 14
+bytes: the drum's note (`[2]`, 0 for every melodic one), the modulator's
+0x20, 0x40, 0x60, 0x80, 0xE0 and 0xC0 values, and the carrier's five. An
+instrument is installed by a song's request (`156`, `cok_ail_install`); a
+channel takes the installed instrument for its bank and patch when it is
+programmed (controller 114 sets the bank, a program change the patch;
+none installed, the channel is silent). The original keeps 192 at most,
+throwing out the oldest (`13e2`); a whole game asks for fewer than 40,
+and the port keeps every one. Channel 9 is the drums: its note takes the
+instrument of bank 127 with the key, and its note is the drum's `[2]`.
+
+**The voices.** A note takes the first slot free (16 of them) and the
+first voice free (9); with no voice free, the note that gives its voice up
+is the sounding note of the channel with the most voices, the last of
+equals, released first (its key-off is written before the new note). A
+note off releases every slot with that key and channel. The key-on writes
+the voice's registers as the flags 0xf9 say; a voice is always written in one order: the
+operators' flags, the levels, the envelopes, the waveforms, the feedback,
+then the key and the pitch.
+
+**The level.** Volume and velocity scale in the original's way:
+`scale(x, y) = x * y * 2 >> 8`, plus 1 unless it is 0. The level is
+`scale(scale(volume, 127), velocity)`, the velocity from a 16-entry table
+(0x52 to 0x7f). An operator's loudness is 63 less the
+attenuation its instrument gives it; the carrier's is multiplied by the
+level and divided by 127, and 63 less that is the attenuation written. The
+modulator's is scaled so only when both operators are heard (the connection
+bit, `t[8] & 1`), else its own is written. Controller 7 (the volume) and a note's
+velocity are the only ways the level changes.
+
+**The pitch.** The note, less 12, is brought into 0-95 by octaves; its
+F-number is the table's entry for the note in the octave, the block the
+octave minus one, and a block below 0 is the block 0 with the F-number
+halved (so notes below 12 sound an octave up, the notes 108-119 an
+octave down, 120-127 two). The F-number's top bit adds one to the block.
+
+**The songs.** `ADDQ1.XMI` has one sequence, `ADDQ2.XMI` six and
+`ADDQ3.XMI` one. An XMIDI file: IFF chunks with big-endian lengths, the
+`FORM` of `XDIR` (an `INFO` chunk), then a `CAT ` of `XMID` with a `FORM`
+for each sequence, holding `TIMB` (a little-endian count, then patch and
+bank pairs) and `EVNT`. The file is read at the next play of another file
+(the same pointer and size are not read again), and a file that breaks the
+form has no sequences. When it is read, every instrument of every
+sequence's `TIMB` is installed (`1e56:1511`). Lengths at 120 services a
+second: ADDQ1 7,510 services (62.6 s); ADDQ2 sequences 0 to 5 1,183,
+1,597, 1,327, 2,090, 1,662 and 2,176 (9.9, 13.3, 11.1, 17.4, 13.9 and
+18.1 s); ADDQ3 5,535 (46.1 s).
+
+**The sequencer.** One sequence plays. At each service the notes it holds
+are counted down, and a note whose count falls below 0 is released; then
+the events are read up to the next wait (a byte below 0x80; 0 and 1 both
+mean the next service). A note on holds its note for its duration (a note
+of duration n sounds n services; 0 and 1 end at the next service). A
+controller 7 is remembered as the song gave it and cut to the volume;
+the other channel messages go to `cok_ail_message`. The meta type 0x2f
+ends the song, and the other metas and the f0-fe events are skipped. No
+shipped song loops, and in none does a note outlast it. Past the end the
+song has ended, as after 0x2f. The song's status is 1 playing, 2 ended,
+0 stopped; `cok_ail_stop` releases the notes it holds.
+
+**The volume given to play does not last.** `cok_ail_play` gives the volume
+to the channels as the sequence last had them (its controller 7 cut to the
+volume), and the start puts 100 back, as the original's `1e56:0265` and
+the start do. So with the music off the next song is heard in full. The
+volume of a playing song is `cok_ail_volume`: it sets the percent and cuts
+each channel's controller 7 at once.
+
+**Not ported.** A cited stop, the first one kept in `cok_ail.unported`, and
+the event skipped: the bend (`e0`-`ef`, `"ADLIB.ADV 2a46: bend"`), the note
+off (`80`-`8f`, `"ADLIB.ADV 2a46: note off"`: read as a note with a
+duration, the key, velocity and length are read and nothing is done),
+controllers 110, 111 and 115-120 (`"ADLIB.ADV 265f: controller N"`), and
+a 32nd note held (`"ADLIB.ADV 2835: 32 notes held"`: the new note is
+dropped). The original has 32 places, but measured with 32 notes held,
+the end of the note in the last place empties its count of held notes, and
+the notes left are never released; a 33rd note sounds and takes the first
+place, whose own note is then never released. The shipped songs hold 15 at
+most. In the voices, controllers 1, 11, 64, 112, 113, 121 and 123
+and the bends stop as before (`"ADLIB.ADV 1dbc: ..."`). No shipped song
+sends any of these (all nine files). The Tandy's and the speaker's rows,
+the timers and the effects are other parts.
+
+**How it was compared.** The digests in `tests/test_ail_data.h` are the
+original's: `ADLIB.ADV` run in the 8086 interpreter of the scratch tools
+(not in the repository), each scenario's opening, messages, installs and
+closing, with the port writes of each as one digest. `test_ail` runs the
+port over the same scenarios (four for the AdLib, the header generated
+from the original, not edited) and over every instrument of `INSTR.AD`,
+and checks the 502 and 490 writes, the rate, the notes' writes, and the
+cited stops. `build/test_ail TITLE` prints one scenario's port writes,
+one a line, to diff against the original's run of the same scenario; for
+the four AdLib scenarios the two are identical. The START table and the
+F-numbers are the file's bytes (their digests are in the test).
+
+The songs are compared the same way: each of the 16 AdLib scenarios of
+the header (the four instrument runs, ADDQ1, ADDQ2 0 to 5, ADDQ3, "AD as a
+game plays them", "AD made up 0" to "2") runs with its `L`, `P`, `T`, `V`,
+`X` steps, and its digest and count are the original's. The writes are
+23,986 for ADDQ1, 18,652 for ADDQ3 and 14,568 for "AD as a game plays
+them"; `build/test_ail ADDQ1` and `trace.py ADDQ1`, and `AD made up 1`,
+are identical line for line. Also in `test_ail`: where each song ends
+(the table of services above), the first 200 writes of ADDQ1, ADDQ3 at
+volume 0 and 100 giving the same writes over 2,000 services (4,952 after
+the open), a volume given while a song runs, a stop, and ADDQ1 rendered
+at 367 or 368 samples a tick: its peak is 20,481 and its RMS over the first
+60 s 2,133. (The scoping's 20,246 and 2,132, with the original's writes, had
+each tick's samples before its writes, not after: the port rendered so gives
+the same two numbers. The peak hangs on where the chip's tremolo and vibrato
+stand: 19,191 to 21,008 with the song started up to 12,000 samples later.)
+ADDQ1 is the title's song: the original in DOSBox-X made the same 11,485
+register writes from its first note on, in order. ADDQ2 and ADDQ3 were not
+recorded there.
+
+#### The Tandy's and the speaker's voices
+
+`TANDY.ADV` and `PCSPKR.ADV` hold the same sequencer and allocator as
+`ADLIB.ADV`; `src/ail.c` gives them their rows and what a voice writes.
+Their rows: the Tandy has 4 notes, 3 voices and plays channels 1 to 3;
+the speaker has 2 notes, 1 voice and plays channel 1. Channel 9 is not
+played. A new note's voice is written with the flags 0x41 (the level and
+the pitch). A steal releases the old note (its key-off written) before the
+new one is granted.
+
+**No timbres.** A program change or a bank does nothing, and a note always
+sounds: the drivers have no instruments, no envelopes, no drum channel and
+no noise, and the noise voice is never written. Installs (`156`) are
+ignored. A note's pitch is its note less 12, brought into 0-95 by octaves
+(as the AdLib's).
+
+**What a voice writes.** The Tandy: a volume change (0x40) computes the
+voice's attenuation `TANDY.ADV`'s 0x1b0 table at `scale(scale(volume, 127),
+velocity)`, and then writes the pitch as well. A pitch writes the low four
+bits of the divisor with `0x80 + 0x20h`, the high six with `c0`, and the
+attenuation with `0x90 + 0x20h` (`h` the voice, 0 to 2); a note off writes
+`0x90 + 0x20h | 15`. The divisor is `high << 4 | low`, from the tables at
+0xf0 and 0x150 (note 69 is 254). The speaker: a note on writes `43 = b6`, the
+count's low byte and then its high byte (`42`, from 0xf9 and 0x159; note 69
+is 2,711), then `61 = in(61) | 3`; a note off writes `61 = in(61) & 0xfc`.
+The speaker has no volume: a volume change writes nothing.
+
+**Volume, shut and open.** Controller 7 (the volume) is the only control
+that changes a voice: on the Tandy it is the attenuation at once, so a note
+held with volume 0 gets `c0` twice (the divisor) and then attenuation 15.
+Opening and closing are the same shut: the Tandy's `c0 = 9f, bf, df` and
+`61 = 68`, the speaker's `61 = in(61) & 0xfc`. Opening makes these writes
+and no others. Port 0x61 is read through `cok_sound_in`, so the speaker keeps the bits
+it does not change. The sound chip and the speaker take these writes as they
+are.
+
+**Not ported.** The same cited stops as the AdLib's (the bend, and the
+controllers 1, 11, 64, 112, 113, 121 and 123, each stop kept as the first).
+Controllers 10 and 114 do nothing on these two. No shipped song sends any of
+them in the nine files.
+
+**How it was compared.** The digests of the 32 scenarios of `TANDY.ADV`
+and `PCSPKR.ADV` in `tests/test_ail_data.h` are the original's (16 per
+driver: four voice runs, the eight of the songs, one song as a game plays
+them, and three made up; the header is generated, not edited). The
+`test_ail` runs every one of the 48 scenarios over the three drivers and
+checks each digest and count. Also: the first 200 writes of TYDQ1 (after
+the open's four) and PCDQ1 (after one); 600 messages from a small generator
+a run, six runs a device, against the original's digests and counts
+(1,179 Tandy writes in run 0, 1,095 on the speaker), with run 0's first
+writes given; the tables' digests and two divisors; a volume of 0 on the
+Tandy and on the speaker; and note 69 rendered for a second on each device:
+440 rising zero crossings, plus or minus 2. Recorded in DOSBox-X: no; the
+box has no Tandy.
+
+**The title's song in DOSBox-X (AdLib, part 54b3).** `tools/dosbox/checks/dqk_music.py` records
+`ADDQ1.XMI` once in a box in real time (Sound Blaster 16, OPL2, no key pressed; `DX-CAPTURE /O` for the chip's writes, and
+the WAV) and compares it with the port's writes (`build/test_ail ADDQ1`) and with `eclplay --wav`. The registers: the same
+11,485 writes, in order, from the first key-on, in the two runs with the port's own list (a slipped list fails it). The time: a service is 8.333 ms (9,943 counts); the
+capture falls behind the port by 174 to 282 ms over the song in four runs, most of it in steps while the title loads its
+pictures, and its offset falls back by 11.5 to 13.0 ms at most from its highest point. From 10 to 30 seconds, where no
+picture loads, it grew by 8 to 17 ms. The runs share the machine with other boxes, which moves these figures by about
+100 ms at the end of the song. The sound: the envelopes of the two WAVs, in 2-second windows of the first minute, correlate
+above 0.85 in 28 to 30 of the 30 windows (the lowest 0.70 to 0.90). DOSBox-X's levels are 1.36 to 1.38 times the port's
+(printed, not judged: its mixer is louder). `f_sound.compare_music`'s pitch test is not used for this song: the song doubles
+its melody on two voices and its drums are noisy, so the test disagrees in many frames where every register write is equal.
+
 ### Time
 
 The original's drivers run from the timer interrupt between any two of
@@ -592,6 +899,145 @@ AdLib and 1,456 on the Tandy (the loudest sample 7,847 and 7,993), so
 the AdLib's title sounds about as loud as the Tandy's (nine voices at
 full level could reach 18,378 at the DAC, 36,756 in the mix, which the
 mix would clip at 32,767; the title never comes near).
+
+### The Dark Queen's effects
+
+Dark Queen's sound effects are `SFXDQ.VOC` on the Sound Blaster (the device
+row 3 of `DS:acd8`, as shipped; row 5 with an MT-32) and
+`SOUNDS.GLB` on the speaker by pulse width. The Sound Blaster's effects come
+first: the card is written here as `SBDIG.ADV` writes it (`src/ailfx.c`, its
+interface in `src/ailfx.h`); what its DSP makes of the writes was measured on
+DOSBox-X's, not on a card. The speaker's are after them.
+
+#### On the Sound Blaster
+
+**The file.** A Creative Voice File: the 26-byte header, then blocks of a
+type byte, a 24-bit length (low byte first) and the data. Each effect is a
+block 4 (its marker, 0-12, a 16-bit value) and a block 1: the time constant,
+pack 1 (4-bit ADPCM with a reference byte: the next byte is the level the
+decoder starts at), the data. The next marker starts the next effect. The
+game's file has no other block type, so any other type, a marker out of
+range or used twice, a pack other than 1, a block past the file's end, or a
+file missing one of the 13 effects is refused (`cok_ailfx_open` returns
+false, with no write). That is ours: the driver (`06f2`) takes the types 2,
+3, 6 and 7 too and checks none of the rest. The data stays in the file,
+which the caller owns until the close.
+
+**The writes** (measured in the 8086 interpreter run of `SBDIG.ADV`, its
+interrupt controller's ports left out):
+
+- Open: twice the same 15 (`22c=d3 226=01 226=00 0a=05 83=00 0c=00 02=00
+  02=00 03=00 03=00 0b=49 0a=01 22c=14 22c=00 22c=00`), then `22c=d1`: 31
+  writes.
+- Play `n`: `22c=d0` (a playing effect is cut here), then `22c=40`,
+  `22c=` the time constant, DMA channel 1 (`0a=05`, `83=page`, `0c=00`,
+  `02=` the address's low byte, `02=` its high, `03=` the count's low, `03=`
+  its high, `0b=49`, `0a=01`), `22c=75` and the count again: 15 writes. The
+  address is 0x40000 plus the data's place in the file: the original's heap
+  put the file elsewhere, and 0x40000 is where the values were taken. The
+  count is the data's bytes less one.
+- The end (the IRQ handler 044a, at the sample count's clock): `22c=d0`.
+- Close: `22c=d0` (only if an effect was played since the open), `22c=d3`,
+  `22c=d0`, `226=01`, `226=00`.
+
+The volume (100, from the game) is only stored: nothing is written for it.
+
+**The decoder.** The driver decodes nothing: the card's DSP does. The rules
+were measured against DOSBox-X's sound (all 13 effects and 876 made-up
+samples), with no table or code copied from anywhere: the level starts at
+the reference byte and the step at 1. Each nibble, high first, has a size
+`m` (its low three bits) and a sign (bit 3). The level moves by `step*m +
+step/2` (whole numbers), down for a set sign and up otherwise, clamped to
+0-255; the sample is the level after the move. Then `m` 5-7 doubles the step
+(at most 8) and `m` 0 halves it (at least 1). A block of `n` bytes, the
+reference among them, gives `2 (n - 1)` samples. `test_ailfx_adpcm` checks a
+made-up block that reaches both clamps and every step.
+
+**The rate.** A sample lasts 256 - the time constant microseconds, so
+`(256 - tc) * 315 / 22` crystal clocks (the crystal is 14,318,181.8 Hz, that
+is 157.5 / 11 a microsecond). An effect's end is that times its count, rounded
+up, and `left_ms` rounds the time left up to milliseconds. An effect starts at
+the clock of its play, and a second play while one plays cuts it. The game's
+waiting for the first is 54a's, through `left_ms`; nothing here waits.
+
+**The straight line** (ours). Between two samples the DAC's output runs as a
+straight line, and that is what the port's mix takes: DOSBox-X's sound runs
+the same way, with a slight low-pass, and it agrees with the straight line
+better than with holding each sample (correlations 0.986-0.9999 against
+0.919-0.998, measured in step 5's part C).
+
+**The level: 171.** DOSBox-X's Sound Blaster 16 gives 256 of 32,768 per DAC
+step, and one OPL voice at full level (a sine) makes 4,306.6 RMS there; the
+port's OPL voice at full level makes 1,440.4 * 2 = 2,880.8 RMS (its level in
+the mix). So one DAC step is 256 * 2,880.8 / 4,306.6 = 171.2, and the port
+uses 171 (`COK_AILFX_DAC_STEP`). In the original in DOSBox-X, effect 0 alone
+runs at 251.5 a step where 256 is expected (correlation 0.992). The effects
+are quiet, at most 42 steps from the middle. The tests check the level at a
+sample's start, half way and at the end (`test_ailfx_level`), and the peaks
+of effects 9 and 0 rendered alone (8,717 and 4,695, to 2 either way).
+
+**Not modelled.** A sound whose data crosses a 64 KB page: the original sends
+it in two parts, the second with `0x74` (which goes on decoding). The other
+VOC block types, the buffers, pause and pan of `SBDIG.ADV`, and DOSBox-X's
+slight low-pass. The AdLib's chip, which the Sound Blaster row
+has as well, is 54a's (`hardware`); this part adds no device.
+
+**The check.** `tests/test_ailfx.c`: the open (31 writes, one digest, and
+the refusals), the 13 effects' samples and their 15 writes, the decoder, the
+time and the end, the end against a timer interrupt, the close, the level,
+rendering split anyhow (one piece, or 1, 7 and 500 samples: the same), and
+the silence of a game with no effects. The file is
+`DQKAssets/DISK1/SFXDQ.VOC`; the test says so and skips the file's tests
+without it. The writes are the original driver's, run in the 8086
+interpreter; the samples are those of a decode that agrees with DOSBox-X's
+sound. A test that disagrees means the code is wrong.
+
+#### On the PC speaker
+
+**The file.** `SOUNDS.GLB`: a HLIB of 13 `DIG4` records, the id being the
+index (`28fc:0016` loads it through LBLoad). A record is the rate (u16, high
+byte first), the length (u32, high byte first) and `length` bytes, each two
+4-bit samples, the low nibble first. The rate's PIT count is `(1,193,181 +
+rate / 2) / rate`: 161, 107 or 214 in the shipped file (outputs of about
+7,411, 11,151 and 5,576 Hz). The last byte's two samples never sound: a
+record plays `2 * length - 2` samples. A record of rate 0, of length under 2
+or past its end, with more than 16,384 samples, or with a count over 255 (only
+its low byte is sent, `10d7:10df`; no shipped record has one) is refused:
+`cok_ailfx_open` returns false, with no write. Opening the file writes nothing.
+
+**The writes** (the player `10d7:10df`, measured in the 8086 interpreter run):
+`43=94` (channel 2, its low byte only, mode 2), `61=(old & fc) | 1`, `42=count`,
+then `61` once more with bit 0 on. The end writes `61=old & fc`, both bits off.
+In between, the original switches bit 1 of port 0x61 on and off many times
+within each sample, for the share of time that its instruction counts decide
+(computed from the instructions' times, not measured: on an 8088 0, 0.09,
+0.13 and so on to 1 across the 16 values; a 386 or 486 has other steps). **None of those switchings is written here.** The level is ours
+instead: a sample's value `v` (0-15) is taken as `8,191 * v / 15` of the
+speaker's level, and `cok_sound_render` adds it into its loop over the PIT's
+clocks, so the mix averages it over each output sample as it averages the
+speaker's square wave. The aim is plainly `v / 15`; the original's shares
+differ from CPU to CPU, so this is the design's level, not any one machine's.
+DOSBox-X's speaker blurs pulses this short and gives less for low values and
+more for high ones, so its levels judge nothing here; its times do.
+
+**What is not here.** The song's stop before the effect and the game standing
+still while it sounds are 54a's. No key ends the effect (`28fc:035a` has no
+caller). A play while one sounds cuts it: the gate goes off, then the new one
+starts. The original's play blocks until its end, so that cannot happen in it.
+
+**The check.** `tests/test_ailfx.c` (`test_ailfx_pwm_*`): the opening and its
+refusals on copies of the file (no write, no play after a refusal); the 13
+samples' counts, digests, last values and lengths (`left_ms`), effect 0's
+first eight; the writes of one play and of the end, and the divisor after
+the one byte of `0x94`; the level at the first samples and at the end, and
+the loudest samples of effects 0, 8 and 9 rendered alone (7,377, 7,403 and
+5,765, 2 either way); rendering in pieces of 1, 7 and 500 frames (the same
+samples); a cut. `test_ailfx --wav speaker 0 FILE` writes effect 0 alone at
+full volume (40,000 frames, 44,100 Hz mono), and `test_ailfx --wav blaster 0
+FILE` 54,000 frames of the Sound Blaster's. Against DOSBox-X's recordings of
+effect 0 (`fxcmp.py`): the speaker's correlation 0.9141 (at least 0.90 is
+required), lengths 0.845 and 0.83 s; the Blaster's correlation 0.9972 (at
+least 0.99), level 1.486, lengths 1.18 and 1.185 s.
 
 ### Checks
 
