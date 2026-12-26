@@ -1778,7 +1778,10 @@ static void encounter(cok_adventure *game, uint8_t distance)
         if (!game->sprite_loaded) {
             cok_adventure_overhead_off(game); /* DS:ca07 */
             if (cok_ecl_var(vm, COK_VAR_3D) != 0) {
-                /* 53ae:0078 with mode 1: the sprite's record, its palette set. */
+                /* 53ae:0078 with mode 1: the sprite's record, its palette set. A record the
+                 * library lacks stops here; the original says "Disk read error" and asks for the
+                 * disk until C (go on without it) or Q (217e:01e3, 03f2). Block 23's 43 and 23
+                 * are such ids, but its close-ups are shown by then: they never come here. */
                 if (!sub_library(game, LIB_SPRIT, game->sprite_id, &q->sprite)) {
                     cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
                     return;
@@ -4374,6 +4377,11 @@ static bool import_game(cok_adventure *game, const char *dir, char letter)
             cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
             return false;
         }
+        if (!queen_import_ready_again(game, c)) { /* 604b:0c5e */
+            cok_character_free(c);
+            free(c);
+            return false;
+        }
         if (cok_field_u8(L, c->record, COK_FIELD_NPC) >= 0x80 ||
             !cok_party_add(&game->party, rules, c)) {
             cok_character_free(c);
@@ -4678,8 +4686,10 @@ static bool add_character(cok_adventure *game)
             /* 604b:2021: the stats (0be2) were run as it was read; the
              * levels (8bcc:07f1) follow, putting by a readied item the class
              * may not use (queen_levels). It fails the run itself, so the
-             * failure is not given again. */
-            if (ok && !queen_levels(game, c)) {
+             * failure is not given again. Before both, an import readies the
+             * Cloak of Displacement again (604b:0c5e). */
+            if (ok && ((other && !queen_import_ready_again(game, c)) || !queen_levels(game, c))) {
+                cok_character_free(c);
                 free(c);
                 return false;
             }

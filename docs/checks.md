@@ -389,12 +389,15 @@ fighter and thief (his experience held below the level after's), a kender
 cleric and thief and a character that cannot ("Not Enough Experience"), then
 Save Current Game; every screen in RGB, and the saved game written (but the
 heap's far pointers); a second run with the hall of knights alone (variable
-0x40) says "we don't train that class here". `dqk_add.py` (about four minutes)
+0x40) says "we don't train that class here". `dqk_add.py` (about two minutes)
 adds characters from the roster (Tdqk, and Dkk's imported from Death Knights'
 saved game A as roster files) in two parties, a Death Knights paladin patched
 to the twelfth level among them, and saves: the screens and the saved game
 written (from its party's size), which hold the stats and levels
-(`8bcc:07f1`) as the original computes them. Both agree (2026-10-29). They are
+(`8bcc:07f1`) as the original computes them; a third party (part 53d) has the
+Gauntlets of Ogre Power readied by a mage and a cleric who may not use them, and a
+readied Cloak of Displacement; the fourth run loads Death Knights' game with
+that cloak. All agree (2026-12-26). They are
 in `make dqk-checks`.
 
 `dqk_modify.py` (about three minutes) runs Modify Character (`6a87:1293`) on
