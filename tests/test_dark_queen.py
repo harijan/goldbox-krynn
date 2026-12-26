@@ -777,6 +777,8 @@ class DarkQueenTests(unittest.TestCase):
                            "--reads", reads, "--shots", shots, "--keys", keys, ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines()[-1], "(out of keys in the start menu)")
+        # The song's stop before each camp from main (5ebd:025e, 0331): the first, and the lost party's.
+        self.assertEqual(result.stdout.splitlines().count("music: 255"), 2)
         lines = [line.split() for line in (reads / "reads.txt").read_text().splitlines()]
         self.assertEqual(len(lines), 156)
         # number, shot, block, address, facing, x, y, round, turn: WALKER's first turn, the words, the camp

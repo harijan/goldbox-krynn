@@ -3562,6 +3562,7 @@ static void test_dark_queen_treasure_menu(void)
     CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 3);
     CHECK(dq_count(dq_quiet.log, money_menu) == 1 && dq_count(dq_quiet.log, "choice: 5;") == 1);
     CHECK(dqk.pool.coins[4] == 0);
+    CHECK(dq_count(dq_quiet.log, "music: 255;") == 1); /* the song's stop as it ends (75cc:11a6) */
 
     /* Escape is Exit. */
     dq_clear_pool(&dqk);
@@ -3577,6 +3578,15 @@ static void test_dark_queen_treasure_menu(void)
     CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 5);
     CHECK(dq_count(dq_quiet.log, money_menu) == 2 && dq_count(dq_quiet.log, "choice: 5;") == 2);
     CHECK(dqk.pool.coins[4] == 0);
+    CHECK(dq_count(dq_quiet.log, "music: 255;") == 1); /* once: not where Yes goes back */
+
+    /* Nothing left (the one coin taken): Exit ends it with no question, the song's stop sent too. */
+    dq_clear_pool(&dqk);
+    dqk.pool.coins[4] = 1;
+    dq_menu(&dqk, "t\r" "1\r" "e"); /* the list ends with its last coin */
+    CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 6);
+    CHECK(strstr(dq_quiet.log, "there is still treasure left") == NULL);
+    CHECK(dq_count(dq_quiet.log, "music: 255;") == 1);
 
     /* Items with no money: no Share; Exit asks as well. */
     dq_clear_pool(&dqk);
