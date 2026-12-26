@@ -1059,6 +1059,10 @@ Things kept as they are on purpose, to be decided once the port is complete.
 
 - **A GAS SPORE that bursts in a crowd:** with more than nine listed, the
   original hangs (`src/queen_effect.c` 2208, `78e4:3bda`; block 66 only).
+- **Aim, for a member the battle had no room for** (a fight begun in a very narrow
+  place): the member stands on no cell but has turns, and with nobody to aim at the
+  original quits to DOS (`src/queen_aim.c` 101, `52db:3465`; 3 of the bot's ~6,600
+  last fights, whose parties are put on squares by chance).
 - **Monster Summoning** when the first combatant stands at the edge of the map:
   the original looks for a free place for ever (`src/queen_band_d.c` 602,
   `7fd8:40aa`).

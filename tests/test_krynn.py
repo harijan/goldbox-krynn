@@ -1000,7 +1000,7 @@ class HeldButtonTests(unittest.TestCase):
             return subprocess.run(["xdotool", *map(str, args)], env=env, capture_output=True, text=True).stdout
         run = subprocess.Popen(
             [str(KRYNN), "--game", "dark-queen", "--assets", str(ROOT / "DQKAssets"), "--saves", str(saves),
-             "--scale", "2", "--aspect", "1:1", "--no-delay", "--log", "--continue",
+             "--scale", "2", "--aspect", "1:1", "--no-delay", "--log", "--log-times", "--continue",
              "--keys", r"\k\ePLTAB\r\r\r\rSB"], env=env, stderr=subprocess.PIPE, text=True)
         lines = []
         reader = threading.Thread(target=lambda: lines.extend(iter(run.stderr.readline, "")))
@@ -1013,14 +1013,29 @@ class HeldButtonTests(unittest.TestCase):
             while time.monotonic() < until and not any(text in line for line in lines):
                 time.sleep(0.05)
             return any(text in line for line in lines)
+
+        def presents():
+            return sum("present: " in line for line in lines)
+
+        def still():  # nothing drawn for a second: the game waits, however slow the machine
+            until, last = time.monotonic() + 60, None
+            while last != presents() and time.monotonic() < until:
+                last = presents()
+                time.sleep(1)
         self.assertTrue(logged("choice: 0", 60), lines[-5:])
-        time.sleep(1)
+        still()
         window = xdo("search", "--onlyvisible", "--name", ".").split()[-1]
+        xdo("mousemove", "--window", window, 200, 102)  # the Helm's row
         for press, bought in ((1, False), (2, True)):
-            xdo("mousemove", "--window", window, 200, 102)  # the Helm's row
-            xdo("mousedown", 1)
-            time.sleep(0.5)
-            xdo("mouseup", 1)
+            still()
+            before = presents()
+            for _ in range(5):  # a press let go before the game looked is lost: again, until it draws
+                xdo("mousedown", 1)
+                time.sleep(0.5)
+                xdo("mouseup", 1)
+                still()
+                if presents() != before:
+                    break
             self.assertEqual(logged("buys a Helm", 10 if bought else 1), bought, f"press {press}: {lines[-5:]}")
 
 
