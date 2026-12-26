@@ -1,8 +1,9 @@
 /* The Sound Blaster's effects (src/ailfx.c): SFXDQ.VOC's opening, the
  * 13 effects' samples and the writes of each play, the ADPCM decoder on a
  * made-up block, the time and the end, the DAC's level, rendering split
- * anyhow, and the silence of a game with no effects. The values are the
- * original's, measured in its driver's 8086 run (docs/sound.md, "The Dark
+ * anyhow, and the silence of a game with no effects. The writes are the
+ * original's, measured in its driver's 8086 run; the samples those of a
+ * decode that agrees with DOSBox-X's sound (docs/sound.md, "The Dark
  * Queen's effects"): a test that disagrees means the code is wrong. */
 
 #include "sound.h"
@@ -20,6 +21,7 @@ static cok_sound s;
 static int16_t rendered[96000], again[96000];
 
 typedef struct {
+    uint64_t at; /* crystal clocks */
     uint16_t port;
     uint8_t value;
 } write_t;
@@ -44,6 +46,7 @@ static void traced(void *context, uint16_t port, uint8_t value)
     feed(t, (uint8_t)(port >> 8));
     feed(t, value);
     if (t->writes < sizeof t->list / sizeof *t->list) {
+        t->list[t->writes].at = s.now;
         t->list[t->writes].port = port;
         t->list[t->writes].value = value;
     }
@@ -96,8 +99,8 @@ static uint32_t fnv_bytes(const uint8_t *p, size_t n)
     return h;
 }
 
-/* The file's values, as the original's (tests/test_ailfx.c's table: the
- * samples' digest of the decode, and the writes of one play). */
+/* The file's values: the samples' digest of the decode, and the original's
+ * writes of one play. */
 static const struct {
     uint8_t constant;
     uint32_t size, count;
@@ -154,6 +157,9 @@ static void test_ailfx_open(const uint8_t *file, size_t size)
     copy[0] = 'X';
     refused("a wrong first letter", copy, size);
     memcpy(copy, file, size);
+    copy[19] = 0;
+    refused("no 0x1a after the name", copy, size);
+    memcpy(copy, file, size);
     refused("cut at 30,000 bytes", file, 30000);
     copy[0x25] = 0;
     refused("block 1's pack byte 0", copy, size);
@@ -177,7 +183,48 @@ static void test_ailfx_open(const uint8_t *file, size_t size)
     memcpy(more + 4406, file + 0x1a, pair);
     memcpy(more + 4406 + pair, file + 4406, size - 4406);
     refused("the first pair repeated", more, size + pair);
+
+    /* The file's end after 12 effects: one is missing (the last pair starts
+     * where the walk finds it). */
+    size_t p = 0x1a, last = 0;
+    while (file[p] != 0) {
+        if (file[p] == 4) last = p;
+        p += 4 + ((size_t)file[p + 1] | (size_t)file[p + 2] << 8 | (size_t)file[p + 3] << 16);
+    }
+    memcpy(more, file, size);
+    more[last] = 0;
+    refused("effect 12 missing", more, size);
+    /* The first marker's block taken away: a block 1 with no marker before it
+     * (the header's offset now names it). */
+    memcpy(more, file, size);
+    more[20] = 0x20;
+    refused("a block 1 with no marker", more, size);
     free(more);
+
+    /* An effect too long for the samples: the first block 1 made 8,196 bytes
+     * (8,193 after the reference: 16,386 samples) is refused, and 8,195
+     * (16,384 samples) opens. */
+    size_t next = 4406, room = size + 8192;
+    for (size_t length = 8195; length <= 8196; ++length) {
+        uint8_t *longer = calloc(1, room);
+        CHECK(longer != NULL);
+        memcpy(longer, file, 0x20 + 4 + 3);
+        longer[0x21] = (uint8_t)length;
+        longer[0x22] = (uint8_t)(length >> 8);
+        longer[0x23] = 0;
+        memcpy(longer + 0x24 + length, file + next, size - next);
+        size_t whole = 0x24 + length + size - next;
+        CHECK(whole <= room);
+        if (length == 8196) {
+            refused("8,193 bytes of samples", longer, whole);
+        } else {
+            setup(&t);
+            CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_BLASTER, longer, whole));
+            CHECK(cok_ailfx_play(&s, &s.ailfx, 0, 100));
+            CHECK(s.ailfx.count == COK_AILFX_SAMPLES);
+        }
+        free(longer);
+    }
 }
 
 /* test_ailfx_samples: the 13 effects after play, each with its samples and
@@ -282,8 +329,7 @@ static void test_ailfx_time(const uint8_t *file, size_t size)
     expect_write(&t, 4, 0x226, 0x00);
     CHECK(s.ailfx.kind == COK_AILFX_NONE);
 
-    /* Opened and never played: the last four only. */
-    setup(&t);
+    /* Opened again after that and never played: the last four only. */
     CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_BLASTER, file, size));
     trace_reset(&t);
     cok_ailfx_close(&s, &s.ailfx);
@@ -292,6 +338,38 @@ static void test_ailfx_time(const uint8_t *file, size_t size)
     expect_write(&t, 1, 0x22c, 0xd0);
     expect_write(&t, 2, 0x226, 0x01);
     expect_write(&t, 3, 0x226, 0x00);
+}
+
+/* test_ailfx_order: the effect's end against a timer interrupt that writes
+ * (Champions' speaker effect 3), 1 clock before it, at the same clock and 1
+ * after: each write at its own time, the end first when they are equal. */
+static void test_ailfx_order(const uint8_t *file, size_t size)
+{
+    for (int d = -1; d <= 1; ++d) {
+        trace t;
+        setup(&t);
+        CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_BLASTER, file, size));
+        cok_sound_call_at(&s, COK_SOUND_INSTALL, 0);
+        cok_sound_call_at(&s, COK_SOUND_COMMAND, 3);
+        CHECK(cok_ailfx_play(&s, &s.ailfx, 8, 100));
+        uint64_t end = s.ailfx.end, tick = end + (uint64_t)(int64_t)d;
+        s.next_tick = tick;
+        trace_reset(&t);
+        while (s.now <= end + 1) cok_sound_render(&s, rendered, 1);
+        CHECK(!cok_ailfx_playing(&s.ailfx));
+        CHECK(t.writes >= 2 && t.writes <= sizeof t.list / sizeof *t.list);
+        unsigned dsp = t.writes, timer = t.writes;
+        for (unsigned i = t.writes; i-- > 0;) {
+            if (t.list[i].port == 0x22c)
+                dsp = i;
+            else
+                timer = i;
+        }
+        CHECK(dsp < t.writes && timer < t.writes);
+        CHECK(t.list[dsp].value == 0xd0 && t.list[dsp].at == end);
+        CHECK(t.list[timer].at == tick);
+        CHECK((dsp < timer) == (d >= 0));
+    }
 }
 
 /* test_ailfx_level: the DAC's level at the clocks of effect 0, its end, and
@@ -308,6 +386,10 @@ static void test_ailfx_level(const uint8_t *file, size_t size)
     CHECK(cok_ailfx_dac(f, 1932) == -855);
     CHECK(cok_ailfx_dac(f, f->end - 1) == 1197);
     CHECK(cok_ailfx_dac(f, f->end) == 0);
+    /* The mix takes the level at the sample's end: 324 clocks, then 325. */
+    cok_sound_render(&s, rendered, 1);
+    CHECK(s.now == 324 && rendered[0] == cok_ailfx_dac(f, 324));
+    CHECK(cok_ailfx_dac(f, 324) != cok_ailfx_dac(f, 323));
 
     /* Effect 9 alone, at full volume: the peak of the mix, the high-pass
      * included, is 8,717 in the model (allowed 2 either way). */
@@ -391,6 +473,7 @@ int main(void)
     test_ailfx_open(file, size);
     test_ailfx_samples(file, size);
     test_ailfx_time(file, size);
+    test_ailfx_order(file, size);
     test_ailfx_level(file, size);
     test_ailfx_split(file, size);
     free(file);

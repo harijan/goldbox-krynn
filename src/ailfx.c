@@ -16,7 +16,7 @@ enum {
     COK_AILFX_DMA_BASE = 0x40000,
     COK_AILFX_RATE_NUM = 315,   /* 157.5 / 11 crystal clocks a microsecond: 315 / 22 */
     COK_AILFX_RATE_DEN = 22,
-    COK_AILFX_SILENCE = 0xd0,   /* DSP: speaker off (the DMA's end) */
+    COK_AILFX_SILENCE = 0xd0,   /* DSP: the 8-bit DMA halted (029e); the speaker's off is 0xd3 */
 };
 
 static void drive(cok_sound *s, uint16_t port, uint8_t value)
@@ -46,8 +46,10 @@ static uint32_t le24(const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
 }
 
-/* The file's blocks from 0x14 on: marker blocks (type 4) and effect blocks
- * (type 1) in pairs, then the end (type 0). A rule broken: false. */
+/* The file's blocks, from the offset at 0x14 on: marker blocks (type 4) and effect blocks
+ * (type 1) in pairs, then the end (type 0). A rule broken: false. The
+ * driver refuses nothing (dqk SBDIG.ADV:06f2 also takes the types 2, 3, 6
+ * and 7, and skips others); the shipped file has only these. */
 static bool parse(cok_ailfx *f, const uint8_t *file, size_t size)
 {
     static const char signature[] = "Creative Voice File";
@@ -208,7 +210,7 @@ void cok_ailfx_step(cok_sound *s, cok_ailfx *f)
 int32_t cok_ailfx_dac(const cok_ailfx *f, uint64_t at)
 {
     if (f->kind != COK_AILFX_BLASTER || !f->playing || at < f->start || at >= f->end) return 0;
-    /* A straight line from each sample to the next (ours: the card's
+    /* A straight line from each sample to the next (ours: DOSBox-X's
      * output runs so, to within what docs/sound.md measured). */
     uint64_t x = (at - f->start) * f->den;
     uint64_t k = x / f->num, r = x % f->num;
