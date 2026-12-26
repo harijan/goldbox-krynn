@@ -125,7 +125,8 @@ bool cok_queen_arena_icon(cok_picture *screen, const uint8_t *record, size_t siz
         snprintf(error, error_size, "a combat icon is not a picture (dqk 269b:0a9c)");
         return false;
     }
-    /* 030f:0342: a facing above 3 mirrors the picture (0881 to the scratch slot, 2796:000c). */
+    /* 030f:0342: a facing above 3 mirrors the picture (0881 to the scratch slot, 2796:000c); on the
+     * Tandy (column 2) the pixels of each byte pair stay in order (10d7:1fd8, not 10d7:1f37). */
     if (facing > 3 && !cok_vga_mirror(&image, screen->column == 2)) {
         snprintf(error, error_size, "Invalid type (%x) to Mirror (dqk DS:9db6, 2796:000c)",
                  image.format);

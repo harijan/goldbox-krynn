@@ -6852,7 +6852,8 @@ static bool arena_icon(cok_adventure *game, int8_t x, int8_t y, uint8_t facing, 
 }
 
 /* A missile's frame (51c2:0005, 00be's copy): the icon table's image of slot, decoded, flipped if
- * mirror (19a4:055a), into scratch frame (0-3) for the flight to draw. */
+ * mirror (19a4:055a; the Tandy's pairs stay in order, 10d7:1fd8), into scratch frame (0-3) for the
+ * flight to draw. */
 static bool arena_missile_frame(cok_adventure *game, uint8_t slot, uint8_t image, uint8_t frame,
                                 bool mirror)
 {
