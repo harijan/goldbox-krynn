@@ -230,7 +230,7 @@ compared with the original in both displays: 0 pixels apart.
 | 55b1 `dqk-55b1-colours` | Drawing in 16 colours: libraries converted as they load, one palette, no cycles, EGA's and the Tandy's columns | done |
 | 55b2 `dqk-55b2-options` | `--display vga`, `ega`, `tandy` in `krynn` and `eclplay`, DQK.CFG's display | done |
 | 55b3 `dqk-55b3-tandy` | The Tandy's own two: mirrored pictures with their pixel pairs unswapped (`10d7:1fd8`), what the scroll bar leaves (`1b05:0055`) | done |
-| 55b4 `dqk-55b4-checks` | `dqk_display`: 9 flows beside the original in EGA and Tandy, the port on the user's own files | to do |
+| 55b4 `dqk-55b4-checks` | `dqk_display`: 9 flows beside the original in EGA and Tandy, the port on the user's own files | done |
 
 Not ported: the installer's Tandy packing (`INSTALL.EXE` `1013:000f`: the
 same pixels as EGA's), its nearest colour (`0899:0001`: only for a palette
