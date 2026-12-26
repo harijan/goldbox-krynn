@@ -7,8 +7,10 @@
 /* ADLIB.ADV's voices (docs/sound.md, Dark Queen's music): the opening
  * (101 114b, 102 2d00), the start (122b), the instruments (138d, 14ae), the
  * voices (161f, 166b, 1a4d), the notes (1f2a-2060), the channel messages
- * (1dbc) and what a voice writes (16b2-1a4c). The file's addresses are
- * as the brief gives them; the constants below are the file's values. */
+ * (1dbc) and what a voice writes (16b2-1a4c). The Tandy's and the speaker's
+ * rows (TANDY.ADV 0479, PCSPKR.ADV 03b0) are below the AdLib's: the same
+ * sequencer and allocator, their own voices and shut. The file's addresses
+ * are as the briefs give them; the constants below are the file's values. */
 
 enum {
     COK_AIL_DRUM_CHANNEL = 9,  /* MIDI channel 10: the drums, with bank 127 */
@@ -44,8 +46,60 @@ const uint16_t cok_ail_fnum_table[12] = {
     0x02b2, 0x02db, 0x0306, 0x0334, 0x0365, 0x0399, 0x03cf, 0xfe05, 0xfe23, 0xfe44, 0xfe67, 0xfe8b,
 };
 
+/* TANDY.ADV 0xf0: the Tandy's divisor, its low 4 bits (entry = note - 12 folded into 0-95) */
+const uint8_t cok_ail_tandy_low[96] = {
+    0x07, 0x07, 0x09, 0x0e, 0x06, 0x00, 0x0c, 0x0a, 0x0a, 0x08, 0x00, 0x09, 0x07, 0x07, 0x09, 0x0e,
+    0x06, 0x00, 0x0c, 0x0a, 0x0a, 0x08, 0x00, 0x09, 0x07, 0x07, 0x09, 0x0e, 0x06, 0x00, 0x0c, 0x0a,
+    0x0a, 0x08, 0x00, 0x09, 0x07, 0x07, 0x09, 0x0e, 0x06, 0x00, 0x0c, 0x0a, 0x0a, 0x0c, 0x0f, 0x05,
+    0x0b, 0x03, 0x0c, 0x07, 0x03, 0x00, 0x0e, 0x0d, 0x0d, 0x0e, 0x0f, 0x02, 0x05, 0x09, 0x0e, 0x03,
+    0x09, 0x00, 0x07, 0x0e, 0x06, 0x0f, 0x07, 0x01, 0x0a, 0x04, 0x0f, 0x09, 0x04, 0x00, 0x0b, 0x07,
+    0x03, 0x0f, 0x0b, 0x08, 0x05, 0x02, 0x0f, 0x0c, 0x0a, 0x08, 0x05, 0x03, 0x01, 0x0f, 0x0d, 0x0c,
+};
+
+/* TANDY.ADV 0x150: the divisor's upper 6 bits */
+const uint8_t cok_ail_tandy_high[96] = {
+    0x35, 0x32, 0x2f, 0x2c, 0x2a, 0x28, 0x25, 0x23, 0x21, 0x3f, 0x3c, 0x38, 0x35, 0x32, 0x2f, 0x2c,
+    0x2a, 0x28, 0x25, 0x23, 0x21, 0x3f, 0x3c, 0x38, 0x35, 0x32, 0x2f, 0x2c, 0x2a, 0x28, 0x25, 0x23,
+    0x21, 0x3f, 0x3c, 0x38, 0x35, 0x32, 0x2f, 0x2c, 0x2a, 0x28, 0x25, 0x23, 0x21, 0x1f, 0x1d, 0x1c,
+    0x1a, 0x19, 0x17, 0x16, 0x15, 0x14, 0x12, 0x11, 0x10, 0x0f, 0x0e, 0x0e, 0x0d, 0x0c, 0x0b, 0x0b,
+    0x0a, 0x0a, 0x09, 0x08, 0x08, 0x07, 0x07, 0x07, 0x06, 0x06, 0x05, 0x05, 0x05, 0x05, 0x04, 0x04,
+    0x04, 0x03, 0x03, 0x03, 0x03, 0x03, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x01, 0x01,
+};
+
+/* TANDY.ADV 0x1b0: the level (0 loudest, 15 quietest) of attenuation 0-127 */
+const uint8_t cok_ail_tandy_attenuation[128] = {
+    0x0f, 0x0e, 0x0e, 0x0e, 0x0e, 0x0e, 0x0e, 0x0e, 0x0d, 0x0d, 0x0d, 0x0d, 0x0d, 0x0d, 0x0d, 0x0d,
+    0x0c, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+    0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09, 0x09,
+    0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07,
+    0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05,
+    0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
+    0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+
+/* PCSPKR.ADV 0xf9: the PIT count's low byte */
+const uint8_t cok_ail_speaker_low[96] = {
+    0x32, 0x6a, 0x4e, 0x40, 0x41, 0xcd, 0xc4, 0x3d, 0x43, 0x7c, 0x2a, 0xd6, 0x88, 0xb5, 0xff, 0xd1,
+    0x20, 0xa7, 0xe2, 0x1e, 0xce, 0xbe, 0xf2, 0x8a, 0x44, 0x41, 0x7f, 0xe8, 0x90, 0x63, 0x63, 0x8f,
+    0xe7, 0x5f, 0x01, 0xbd, 0xa2, 0xa0, 0xbf, 0xf4, 0x48, 0xb1, 0x31, 0xc7, 0x70, 0x2f, 0xfe, 0xe0,
+    0xd1, 0xd0, 0xde, 0xfb, 0x24, 0x58, 0x98, 0xe3, 0x39, 0x97, 0xff, 0x6f, 0xe8, 0x68, 0xef, 0x7d,
+    0x11, 0xac, 0x4c, 0xf1, 0x9c, 0x4b, 0xff, 0xb7, 0x74, 0x34, 0xf7, 0xbe, 0x88, 0x56, 0x26, 0xf8,
+    0xce, 0xa5, 0x7f, 0x5b, 0x3a, 0x1a, 0xfb, 0xdf, 0xc4, 0xab, 0x93, 0x7c, 0x67, 0x52, 0x3f, 0x2d,
+};
+
+/* PCSPKR.ADV 0x159: the PIT count's high byte */
+const uint8_t cok_ail_speaker_high[96] = {
+    0x1c, 0x0d, 0xfd, 0xf0, 0xe2, 0xd5, 0xc9, 0xbe, 0xb3, 0xa9, 0xa0, 0x96, 0x8e, 0x86, 0x7e, 0x77,
+    0x71, 0x6a, 0x64, 0x5f, 0x59, 0x54, 0x4f, 0x4b, 0x47, 0x43, 0x3f, 0x3b, 0x38, 0x35, 0x32, 0x2f,
+    0x2c, 0x2a, 0x28, 0x25, 0x23, 0x21, 0x1f, 0x1d, 0x1c, 0x1a, 0x19, 0x17, 0x16, 0x15, 0x13, 0x12,
+    0x11, 0x10, 0x0f, 0x0e, 0x0e, 0x0d, 0x0c, 0x0b, 0x0b, 0x0a, 0x09, 0x09, 0x08, 0x08, 0x07, 0x07,
+    0x07, 0x06, 0x06, 0x05, 0x05, 0x05, 0x04, 0x04, 0x04, 0x04, 0x03, 0x03, 0x03, 0x03, 0x03, 0x02,
+    0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+};
+
 /* VELOCITY (0x42a): a note's velocity (its 0-127 over 8) as the level's. */
-static const uint8_t velocity_table[16] = {
+const uint8_t cok_ail_velocity_table[16] = {
     0x52, 0x55, 0x58, 0x5b, 0x5e, 0x61, 0x64, 0x67, 0x6a, 0x6d, 0x70, 0x73, 0x76, 0x79, 0x7c, 0x7f,
 };
 
@@ -60,19 +114,33 @@ static const uint8_t default_patch[8] = {0x44, 0x30, 0x5f, 0x4e, 0x29, 0x03, 0x6
 struct cok_ail_device {
     unsigned slots, voices, last; /* last: the highest MIDI channel it plays */
     uint8_t fresh;                /* the flags a new note's voice is written with */
-    void (*start)(struct cok_sound *s, cok_ail *a);
+    bool instruments;             /* the AdLib's: INSTR.AD's timbres, the detection at open */
+    void (*start)(struct cok_sound *s, cok_ail *a);   /* the shut: at open and at close */
     void (*update)(struct cok_sound *s, cok_ail *a, cok_ail_slot *slot);
 };
 
 static void adlib_start(struct cok_sound *s, cok_ail *a);
 static void adlib_update(struct cok_sound *s, cok_ail *a, cok_ail_slot *slot);
+static void tandy_start(struct cok_sound *s, cok_ail *a);
+static void tandy_update(struct cok_sound *s, cok_ail *a, cok_ail_slot *slot);
+static void speaker_start(struct cok_sound *s, cok_ail *a);
+static void speaker_update(struct cok_sound *s, cok_ail *a, cok_ail_slot *slot);
 
 /* The AdLib: 16 notes, 9 voices, channels 1-9. */
-static const cok_ail_device adlib_device = {16, 9, 9, 0xf9, adlib_start, adlib_update};
+static const cok_ail_device adlib_device = {16, 9, 9, 0xf9, true, adlib_start, adlib_update};
+/* The Tandy: 4 notes, 3 voices, channels 1-3, no timbres. */
+static const cok_ail_device tandy_device = {4, 3, 3, 0x41, false, tandy_start, tandy_update};
+/* The PC speaker: 2 notes, 1 voice, channel 1, no timbres, no volume. */
+static const cok_ail_device speaker_device = {2, 1, 1, 0x41, false, speaker_start, speaker_update};
 
 static const cok_ail_device *device_for(cok_ail_driver driver)
 {
-    return driver == COK_AIL_ADLIB ? &adlib_device : NULL;
+    switch (driver) {
+    case COK_AIL_ADLIB: return &adlib_device;
+    case COK_AIL_TANDY: return &tandy_device;
+    case COK_AIL_SPEAKER: return &speaker_device;
+    }
+    return NULL;
 }
 
 /* One register written (put, 1094) and one only when it changes (reg, 107f). */
@@ -104,6 +172,16 @@ static unsigned scale(unsigned x, unsigned y)
 {
     unsigned r = x * y * 2 >> 8;
     return r != 0 ? r + 1 : 0;
+}
+
+/* The note, brought into 12-95 by octaves (194f, 050b, 0401): the entry of
+ * the drivers' tables for it, the F-number's or the divisor's. */
+static unsigned pitch_of(unsigned note)
+{
+    int n = (int)note - 12;
+    while (n < 0) n += 12;
+    while (n > 95) n -= 12;
+    return (unsigned)n;
 }
 
 /* What a voice writes (16b2). The slot's dirty flags say what changed:
@@ -142,10 +220,7 @@ static void adlib_update(struct cok_sound *s, cok_ail *a, cok_ail_slot *slot)
         if (!slot->on) {
             reg(s, a, 0xb0 + v, slot->high & 0xdf);
         } else {
-            /* The note, brought into 12-95 by octaves (194f). */
-            int n = (int)slot->note - 12;
-            while (n < 0) n += 12;
-            while (n > 95) n -= 12;
+            int n = (int)pitch_of(slot->note);
             unsigned f = cok_ail_fnum_table[(unsigned)n % 12];
             int block = n / 12 - 1;
             if (f & 0x8000) ++block;
@@ -157,6 +232,66 @@ static void adlib_update(struct cok_sound *s, cok_ail *a, cok_ail_slot *slot)
             reg(s, a, 0xa0 + v, f & 0xff);
             slot->high = (uint8_t)(0x20 | ((unsigned)block << 2) | ((f >> 8) & 3));
             reg(s, a, 0xb0 + v, slot->high);
+        }
+    }
+    slot->dirty = 0;
+}
+
+/* The Tandy's shut (032f, at open and at close): the three voices silenced, port 0x61 at 0x68. */
+static void tandy_start(struct cok_sound *s, cok_ail *a)
+{
+    (void)a;
+    cok_sound_out(s, 0xc0, 0x9f);
+    cok_sound_out(s, 0xc0, 0xbf);
+    cok_sound_out(s, 0xc0, 0xdf);
+    cok_sound_out(s, 0x61, 0x68);
+}
+
+/* What a Tandy voice writes (16b2's counterpart, TANDY.ADV 0479): the level
+ * from the volume and velocity (0x40), then the divisor and the level. */
+static void tandy_update(struct cok_sound *s, cok_ail *a, cok_ail_slot *slot)
+{
+    unsigned h = (unsigned)slot->voice;
+    if (slot->dirty & 0x40) {
+        unsigned x = scale(scale(a->volume[slot->channel], 127), slot->velocity);
+        slot->level = cok_ail_tandy_attenuation[x];
+        slot->dirty |= 1;
+    }
+    if (slot->dirty & 1) {
+        if (!slot->on) {
+            cok_sound_out(s, 0xc0, (uint8_t)((0x90 + 0x20 * h) | 15));
+        } else {
+            unsigned n = pitch_of(slot->note);
+            cok_sound_out(s, 0xc0, (uint8_t)((0x80 + 0x20 * h) | cok_ail_tandy_low[n]));
+            cok_sound_out(s, 0xc0, cok_ail_tandy_high[n]);
+            cok_sound_out(s, 0xc0, (uint8_t)((0x90 + 0x20 * h) | slot->level));
+        }
+    }
+    slot->dirty = 0;
+}
+
+/* The speaker's shut (0270, at open and at close): port 0x61 keeps its
+ * other bits, the gate off. */
+static void speaker_start(struct cok_sound *s, cok_ail *a)
+{
+    (void)a;
+    cok_sound_out(s, 0x61, (uint8_t)(cok_sound_in(s, 0x61) & 0xfc));
+}
+
+/* What a speaker voice writes (PCSPKR.ADV 03b0): a note's count on PIT
+ * channel 2, the gate on; off, the gate off. A volume change writes nothing. */
+static void speaker_update(struct cok_sound *s, cok_ail *a, cok_ail_slot *slot)
+{
+    (void)a;
+    if (slot->dirty & 1) {
+        if (!slot->on) {
+            cok_sound_out(s, 0x61, (uint8_t)(cok_sound_in(s, 0x61) & 0xfc));
+        } else {
+            unsigned n = pitch_of(slot->note);
+            cok_sound_out(s, 0x43, 0xb6);
+            cok_sound_out(s, 0x42, cok_ail_speaker_low[n]);
+            cok_sound_out(s, 0x42, cok_ail_speaker_high[n]);
+            cok_sound_out(s, 0x61, (uint8_t)(cok_sound_in(s, 0x61) | 3));
         }
     }
     slot->dirty = 0;
@@ -211,6 +346,7 @@ static const uint8_t *installed_timbre(const cok_ail *a, unsigned bank, unsigned
 
 void cok_ail_install(cok_ail *a, unsigned bank, unsigned patch)
 {
+    if (a->device == NULL || !a->device->instruments) return; /* no timbres: none wanted */
     int e = entry_of(a, bank, patch);
     if (e < 0) return;
     a->installed[e] = 1;
@@ -287,8 +423,11 @@ static void note_off(struct cok_sound *s, cok_ail *a, unsigned c, unsigned key)
 static void note_on(struct cok_sound *s, cok_ail *a, unsigned c, unsigned key, unsigned vel)
 {
     const cok_ail_device *d = a->device;
-    const uint8_t *t = c == COK_AIL_DRUM_CHANNEL ? installed_timbre(a, 127, key) : a->timbre[c];
-    if (t == NULL) return;
+    const uint8_t *t = NULL;
+    if (d->instruments) {
+        t = c == COK_AIL_DRUM_CHANNEL ? installed_timbre(a, 127, key) : a->timbre[c];
+        if (t == NULL) return; /* no instrument: silent, nothing written */
+    }
     /* The first slot free: voices are fewer than slots, so there is one. */
     cok_ail_slot *n = NULL;
     for (unsigned i = 0; i < d->slots && n == NULL; ++i) {
@@ -296,9 +435,9 @@ static void note_on(struct cok_sound *s, cok_ail *a, unsigned c, unsigned key, u
     }
     n->channel = (uint8_t)c;
     n->key = (uint8_t)key;
-    n->note = (uint8_t)(c == COK_AIL_DRUM_CHANNEL ? t[2] : key);
+    n->note = (uint8_t)(t != NULL && c == COK_AIL_DRUM_CHANNEL ? t[2] : key);
     n->timbre = t;
-    n->velocity = velocity_table[vel >> 3];
+    n->velocity = cok_ail_velocity_table[vel >> 3];
     n->on = true;
     /* The first voice free; else the sounding note of the channel with the
      * most voices, the last of equals, gives its voice up (1a4d). */
@@ -654,13 +793,17 @@ void cok_ail_open(struct cok_sound *s, cok_ail *a, cok_ail_driver driver, const 
     memset(a->patch, 0xff, sizeof a->patch);
     a->device = device_for(driver);
     if (a->device == NULL) return;
-    /* The detection (114b): the AdLib's six, without the shadow. */
-    static const uint8_t detect[6][2] = {{4, 0x60}, {4, 0x80}, {2, 0xff}, {4, 0x21}, {4, 0x60}, {4, 0x80}};
-    for (unsigned i = 0; i < 6; ++i) port_write(s, detect[i][0], detect[i][1]);
+    if (a->device->instruments) {
+        /* The detection (114b): the AdLib's six, without the shadow. */
+        static const uint8_t detect[6][2] = {{4, 0x60}, {4, 0x80}, {2, 0xff}, {4, 0x21}, {4, 0x60}, {4, 0x80}};
+        for (unsigned i = 0; i < 6; ++i) port_write(s, detect[i][0], detect[i][1]);
+    }
     a->open = true;
     a->device->start(s, a);
     for (unsigned c = 1; c <= a->device->last; ++c) a->volume[c] = 127;
-    for (unsigned c = 1; c <= 8; ++c) a->patch[c] = default_patch[c - 1];
+    if (a->device->instruments) {
+        for (unsigned c = 1; c <= 8; ++c) a->patch[c] = default_patch[c - 1];
+    }
 }
 
 void cok_ail_close(struct cok_sound *s, cok_ail *a)
