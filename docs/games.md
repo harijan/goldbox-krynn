@@ -1820,6 +1820,27 @@ its flag a holder of 0xd7 is not healed. The temple's cures that call them (`782
 `00b8`, `0193`, `0394`) run them too (part 51b, `queen_temple.c`). A removal of 0x3e runs its handler (`78e4:0df6`, part 38d's
 mending): the node is added again for 60 minutes, so a constitution that drops below 20 leaves 0x3e held.
 
+#### The art for EGA
+
+The installer (`DQKAssets/INSTALL.EXE`) rewrites every `.TLB` library when the game is installed for EGA or the Tandy (`0899:1616`, the library walk `129e:0ba4`; each rule's address is at its code in `src/ega.c`, `cok_ega_convert`). The port keeps the user's VGA files and converts them in memory, a whole library at a time, as it loads them: a palette holds for the records after it. It converts for EGA on both displays. The EGA and the Tandy files hold the same picture, pixel for pixel, and only the packing differs, so one conversion serves both (`src/vga.c` reads the EGA and Tandy formats too). A library that is already EGA's or the Tandy's passes through unchanged.
+
+The picture records, by the VGA format (the header keeps its height and position; byte 6 becomes the width in bytes of one plane's row, a pixel per bit, so pixels / 8):
+
+| VGA | EGA | What |
+| --- | --- | --- |
+| 0x10 | 0x00 | raw: plane 0's whole picture, then planes 1, 2 and 3 |
+| 0x11, 0x15 | 0x01 | a mask (1 transparent), then the raw planes; 0x15's 0xff is transparent, 0x11's mask byte's top bit is the mask |
+| 0x12 | 0xd2 | PackBits, each row (its four planes) packed alone; 8 zero bytes after |
+| 0x17 | 0x03 | masked runs: R (code bytes), D (data bytes of each plane), the codes, then the planes' data |
+| 0x18 | 0x08 | a palette: its type becomes 0, the first, count and cycles kept, then the 48 bytes of RGB at 8 |
+| 0x19 | 0x19 | composed pictures: untouched |
+
+A format below 0x10 and from 0xb0 on is copied as it is. A format that is none of these is refused.
+
+A colour becomes one of the 16 by a table of 256, with no dithering and no nearest colour. Each palette record with type bit 2 gives the EGA colour of its entries as nibbles, the high nibble first, from `first` on (`count` of them, or all 256 when type bit 0 is clear; type bit 1 puts 4 bytes of cycles per cycle before them). At each palette the table starts as 0..15 themselves, then the nibbles set the rest. The table is kept from palette to palette, from a nested library to its parent and from file to file. TOPVIEW.TLB's palette (type bit 2 clear) gives the 16 standard colours instead, and sets no nibbles: its pictures use 0..15 only, so the original's nearest-colour search for other colours is left out. Only CPIC.TLB's colour 0x56 (288 pixels) and CBODY.TLB's 0x92 (4 pixels) reach back to an earlier file. The port starts the table with 0x56 at 6: with that and the rest as above, a file converted alone gives what the original gives over all the files in name order.
+
+Of the bytes the original leaves unset, the port writes 0: the pad byte that makes an odd record even, and the 8 bytes after a 0x12 record (the original counts that record's header twice; nothing reads them). Libraries the installer would not convert are refused (`COK_EGA_INVALID`; on them the original hangs or reads on into the next record): not `HLIB`, offsets outside the library or out of order, nesting deeper than 4, a picture with an odd r[6] or more than 320 pixels a row, data short of its pixels, a PackBits or run input that ends early, and R or D over 0xffff. The tests are in `tests/test_ega.c`.
+
 ### The character record's layout
 
 A character stays a record of raw bytes (`cok_character.record`), as the
