@@ -22,7 +22,8 @@ SAVES = [cokbox.ROOT / "SAVE"]
 # ------------------------------------------------------- the probe build
 
 # src/eclplay.c's key read, before its shot (next_key).
-KEY_READ = "    release(p);\n    if (!cok_key_script_owed(&p->keys) && p->shots != NULL) {\n"
+KEY_READ = ("    release(p);\n    if (!cok_key_script_owed(&p->keys)) save_read(p);\n"
+            "    if (!cok_key_script_owed(&p->keys) && p->shots != NULL) {\n")
 SOUND_CALL = "    cok_sound_call_at(p->sound, call, value);\n"
 
 

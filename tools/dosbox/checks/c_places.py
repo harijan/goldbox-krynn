@@ -152,6 +152,7 @@ def box_state(box):
 
 
 STATE_HOOK = ("    release(p);\n"
+              "    if (!cok_key_script_owed(&p->keys)) save_read(p);\n"
               "    if (!cok_key_script_owed(&p->keys) && p->shots != NULL) {\n")
 STATE_PRINT = r"""    if (p->game != NULL) { /* checks: the state at this key read */
         const cok_adventure *g = p->game;
