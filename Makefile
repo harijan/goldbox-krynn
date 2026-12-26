@@ -68,7 +68,7 @@ build/DQK_FULL.EXE: tools/dqkmerge.py tools/ovrmerge.py $(DQK)/DQK.EXE | build
 # The games' descriptors (rules.h) and the data they hold.
 RULES_SRC = src/rules.c src/data_champions.c src/rules_death_knights.c src/data_death_knights.c src/rules_dark_queen.c src/rules_dark_queen_magic.c src/data_dark_queen.c
 
-ADVENTURE_SRC = src/adventure.c src/debug.c src/devices.c src/input.c src/ai.c src/cloud.c src/command.c src/start.c src/roster.c src/create.c src/train.c src/modify.c src/icon.c src/arena.c src/attack.c src/combat.c src/round.c src/monster.c src/treasure.c src/shop.c src/camp.c src/magic.c src/cast.c src/items.c src/sheet.c src/effect.c src/party.c src/ecl.c src/menu.c src/screen.c src/text.c src/view.c src/picture.c src/image.c src/sound.c src/ailfx.c src/songs.c src/opl2.c src/ail.c src/config.c src/crt.c src/setup.c src/dax.c src/hlib.c src/vga.c src/dark_queen.c src/queen_create.c src/queen_create_data.c src/queen_items.c src/queen_view.c src/data_dark_queen_items.c src/queen_levels.c src/queen_train.c src/queen_modify.c src/data_dark_queen_modify.c src/queen_arena.c src/queen_commands.c src/queen_aim.c src/queen_ai.c src/queen_spells.c src/queen_cast.c src/queen_area.c src/queen_band_c.c src/queen_band_d.c src/queen_lists.c src/queen_cloud.c src/queen_camp.c src/queen_shop.c src/queen_vault.c src/queen_magic.c src/queen_effect.c src/queen_script.c src/queen_temple.c $(RULES_SRC) src/step.c
+ADVENTURE_SRC = src/adventure.c src/debug.c src/devices.c src/input.c src/ai.c src/cloud.c src/command.c src/start.c src/roster.c src/create.c src/train.c src/modify.c src/icon.c src/arena.c src/attack.c src/combat.c src/round.c src/monster.c src/treasure.c src/shop.c src/camp.c src/magic.c src/cast.c src/items.c src/sheet.c src/effect.c src/party.c src/ecl.c src/menu.c src/screen.c src/text.c src/view.c src/picture.c src/image.c src/sound.c src/ailfx.c src/songs.c src/opl2.c src/ail.c src/queen_sound.c src/config.c src/crt.c src/setup.c src/dax.c src/hlib.c src/vga.c src/dark_queen.c src/queen_create.c src/queen_create_data.c src/queen_items.c src/queen_view.c src/data_dark_queen_items.c src/queen_levels.c src/queen_train.c src/queen_modify.c src/data_dark_queen_modify.c src/queen_arena.c src/queen_commands.c src/queen_aim.c src/queen_ai.c src/queen_spells.c src/queen_cast.c src/queen_area.c src/queen_band_c.c src/queen_band_d.c src/queen_lists.c src/queen_cloud.c src/queen_camp.c src/queen_shop.c src/queen_vault.c src/queen_magic.c src/queen_effect.c src/queen_script.c src/queen_temple.c $(RULES_SRC) src/step.c
 
 # The original in DOSBox-X (tools/dosbox, see docs/dosbox.md's "DOSBox-X
 # harness"): boot it to the title's menu and compare its screens with
@@ -161,7 +161,7 @@ $(ADVENTURE_TESTS:%=build/%_sanitize): build/%_sanitize: build/obj-asan/tests/%.
 # The other tests and tools, each with the sources it needs: build/NAME from
 # NAME_SRC, build/NAME_sanitize too for those make sanitize runs.
 # The sound and all it calls: every program that links sound.c takes these.
-SOUND_SRC = src/sound.c src/ailfx.c src/songs.c src/opl2.c src/dax.c src/hlib.c $(RULES_SRC)
+SOUND_SRC = src/sound.c src/queen_sound.c src/ail.c src/ailfx.c src/songs.c src/opl2.c src/dax.c src/hlib.c $(RULES_SRC)
 test_sound_SRC = tests/test_sound.c $(SOUND_SRC)
 test_config_SRC = tests/test_config.c src/config.c $(RULES_SRC)
 test_setup_SRC = tests/test_setup.c src/setup.c src/input.c src/crt.c src/config.c src/text.c src/picture.c src/image.c src/dax.c $(RULES_SRC)
@@ -195,7 +195,7 @@ test_opl2_SRC = tests/test_opl2.c src/opl2.c
 test_ailfx_SRC = tests/test_ailfx.c $(SOUND_SRC)
 test_ailfx_LIBS = -lm
 test_opl2_LIBS = -lm
-test_ail_SRC = tests/test_ail.c src/ail.c $(SOUND_SRC)
+test_ail_SRC = tests/test_ail.c $(SOUND_SRC)
 test_queen_sound_SRC = tests/test_queen_sound.c src/queen_sound.c
 test_ail_LIBS = -lm
 

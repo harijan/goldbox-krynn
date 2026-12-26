@@ -34,6 +34,7 @@ timed menu runs out or the small picture's next frame is due.
 | `--no-delay` | do not wait where the game waits (for tests); a rest keeps the front end's pace (see below); the sound then goes by the game's clock (see [Sound](sound.md#sound)) |
 | `--display ega`, `--display tandy`, `--display cga` | the display mode in place of the one `KRYNN.CFG` names (its first line: `E`, `T`, anything else CGA, see Display modes): EGA and the Tandy's look the same; CGA shows four colours |
 | `--sound tandy`, `--sound adlib`, `--sound speaker`, `--sound off` | the sound device in place of the one `KRYNN.CFG` names (its second line: `T`, `A`, `P`, `S`; `C` and `R` play the effects on the speaker and no music, see [Sound](sound.md#sound)): the Tandy's three voices and noise, the AdLib's music with the effects on the PC speaker, the PC speaker, or none |
+| `--sound blaster` | Dark Queen only (refused for another game, exit status 2): the Sound Blaster's effects with the AdLib's music, in place of the device `DQK.CFG` names (the shipped file's, 3); see [Dark Queen's sounds](sound.md#dark-queens-sounds) |
 | `--no-sound` | open no audio device |
 | `--volume N` | 0-100 (default 100) |
 | `--sound-clock real`, `--sound-clock game` | what times the sound drivers: the audio device as it plays (the default; with `--no-delay`, `game`), or the game's delays and `\pN.` pauses, as `eclplay --wav` renders them |

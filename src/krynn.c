@@ -192,8 +192,9 @@ static void usage(const char *program)
             "                  names\n"
             "  --sound DEVICE  tandy (the Tandy's three voices and noise), adlib (the\n"
             "                  AdLib's music, the effects on the PC speaker), speaker\n"
-            "                  (the PC speaker) or off, in place of the device KRYNN.CFG\n"
-            "                  names\n"
+            "                  (the PC speaker), off, or blaster (the Sound Blaster's\n"
+            "                  effects and the AdLib's music, Dark Queen only), in place of\n"
+            "                  the device KRYNN.CFG names (DQK.CFG for Dark Queen)\n"
             "  --no-sound      open no audio device\n"
             "  --sound-clock C real (the default without --no-delay): the device's\n"
             "                  playing times the drivers; game (with it): the game's\n"
@@ -993,6 +994,9 @@ static void audio_advance(frontend *f, uint64_t ms)
     SDL_UnlockMutex(a->lock);
 }
 
+/* The game's delays (below). */
+static void delay(cok_adventure *game, unsigned ms, void *context);
+
 static void sound(cok_adventure *game, cok_sound_call call, unsigned value, void *context)
 {
     frontend *f = context;
@@ -1003,7 +1007,24 @@ static void sound(cok_adventure *game, cok_sound_call call, unsigned value, void
     if (a->sound == NULL) return;
     char text[100];
     SDL_LockMutex(a->lock);
-    cok_sound_call_at(a->sound, call, value);
+    if (a->device != 0 && a->sound->queen_game) {
+        /* Dark Queen's waits (54a3): the game waits for the sound by the device's
+         * own clock, through the delays (keys typed ahead meanwhile). An effect's
+         * end comes up to a buffer late, so the wait is asked again until it is
+         * over. A device that takes no sound gives its wait up at the hold's end. */
+        unsigned waited = 0, ms;
+        while (waited < COK_SOUND_HOLD_MOST &&
+               (ms = cok_sound_call_wait(a->sound, call, value)) > 0) {
+            SDL_UnlockMutex(a->lock);
+            delay(game, ms, f);
+            if (f->closing) return;
+            SDL_LockMutex(a->lock);
+            waited += ms;
+        }
+        if (waited >= COK_SOUND_HOLD_MOST) cok_sound_call_at(a->sound, call, value);
+    } else {
+        cok_sound_call_at(a->sound, call, value);
+    }
     bool unported = call == COK_SOUND_MUSIC &&
                     cok_sound_music_unported(a->sound, f->rules, text, sizeof text);
     SDL_UnlockMutex(a->lock);
@@ -1602,6 +1623,10 @@ int main(int argc, char **argv)
     if (display_given && f.rules->setup.display == NULL) {
         /* Dark Queen: VGA alone (DARK-QUEEN.md's step 6). */
         fprintf(stderr, "--display: %s is drawn in VGA alone\n", f.rules->text.name);
+        return 2;
+    }
+    if (sound_given && device == COK_SOUND_BLASTER && f.rules->drawing != COK_DRAWING_DARK_QUEEN) {
+        fprintf(stderr, "--sound blaster: only for the Dark Queen of Krynn\n");
         return 2;
     }
     if (woof && f.rules->saves.debug == NULL) {
