@@ -3,13 +3,15 @@
  * (tests/test_ail_data.h: the scenarios of made-up and shipped runs, and the
  * digests of the original's writes); the instruments of INSTR.AD, every
  * one played; the opening and closing (START, FNUM, 502 and 490 writes, the
- * rate); the notes' writes; and the cited stops. Skipped, saying so,
- * without DQKAssets/. `build/test_ail TITLE` prints one scenario's writes,
- * to diff against the original's (docs/sound.md, Dark Queen's music). */
+ * rate); the notes' writes; the songs (their ends, play, volume, stop, the
+ * sound they render); and the cited stops. Skipped, saying so, without
+ * DQKAssets/. `build/test_ail TITLE` prints one scenario's writes, to diff
+ * against the original's (docs/sound.md, Dark Queen's music). */
 
 #include "ail.h"
 #include "sound.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +40,15 @@ static const char *const instruments = "DQKAssets/DISK1/INSTR.AD";
 static uint8_t *timbres;
 static size_t timbres_size;
 
+/* ADDQ1.XMI, ADDQ2.XMI, ADDQ3.XMI, read once. */
+static const char *const songs_path[3] = {
+    "DQKAssets/DISK1/ADDQ1.XMI", "DQKAssets/DISK1/ADDQ2.XMI", "DQKAssets/DISK1/ADDQ3.XMI"};
+static uint8_t *songs_file[3];
+static size_t songs_size[3];
+/* The file an 'L' step named, the next 'P' plays. */
+static const uint8_t *pending_xmi;
+static size_t pending_size;
+
 static cok_sound sound;
 static cok_ail ail;
 
@@ -52,6 +63,7 @@ static unsigned captured;
 static bool printing;
 static int print_step;
 static char print_op;
+static unsigned print_tick;
 
 static void feed(uint8_t b)
 {
@@ -69,7 +81,7 @@ static void traced(void *context, uint16_t port, uint8_t value)
         captured_value[captured] = value;
         ++captured;
     }
-    if (printing) printf("%d %c %u %x %02x\n", print_step, print_op, 0u, (unsigned)port, value);
+    if (printing) printf("%d %c %u %x %02x\n", print_step, print_op, print_tick, (unsigned)port, value);
     ++writes;
 }
 
@@ -91,31 +103,65 @@ static void clear_captured(void)
     captured = 0;
 }
 
+/* A step: L names the file the next P takes (0-2 ADDQ1-3.XMI, 3 and up the
+ * made-up ones); P plays (sequence a, volume b); T serves a times (each
+ * with its mark); V volume(a); X stop; I, M, C as before. */
 static void run_step(const ail_step *st)
 {
     switch (st->op) {
+    case 'L':
+        if (st->a < 3) {
+            pending_xmi = songs_file[st->a];
+            pending_size = songs_size[st->a];
+        } else {
+            pending_xmi = ail_made[st->a - 3];
+            pending_size = ail_made_size[st->a - 3];
+        }
+        break;
     case 'I': cok_ail_install(&ail, st->a, st->b); break;
     case 'M': cok_ail_message(&sound, &ail, st->a, st->b, st->c); break;
+    case 'P': cok_ail_play(&sound, &ail, pending_xmi, pending_size, st->a, st->b); break;
+    case 'T':
+        for (unsigned n = 0; n < st->a; ++n) {
+            print_tick = n;
+            cok_ail_service(&sound, &ail);
+            mark();
+        }
+        break;
+    case 'V': cok_ail_volume(&sound, &ail, st->a); break;
+    case 'X': cok_ail_stop(&sound, &ail); break;
     case 'C': cok_ail_close(&sound, &ail); break;
-    default: CHECK(!"a step of a driver not ported yet");
+    default: CHECK(!"a step not known");
     }
 }
 
-/* A scenario: the open, then its steps, each with its mark. */
+/* A scenario: the open, then its steps; each has its mark, but L and T
+ * (each service its own). */
 static void run_scenario(const ail_scenario *sc)
 {
     reset_run();
     print_step = -1;
     print_op = 'O';
+    print_tick = 0;
     cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
     mark();
     for (size_t k = 0; k < sc->count; ++k) {
         print_step = (int)k;
         print_op = sc->steps[k].op;
+        print_tick = 0;
         run_step(&sc->steps[k]);
-        mark();
+        if (sc->steps[k].op != 'L' && sc->steps[k].op != 'T') mark();
     }
     printing = false;
+}
+
+static const ail_scenario *scenario(const char *name)
+{
+    for (size_t i = 0; i < sizeof ail_scenarios / sizeof *ail_scenarios; ++i) {
+        if (strcmp(ail_scenarios[i].name, name) == 0) return &ail_scenarios[i];
+    }
+    CHECK(!"no such scenario");
+    return NULL;
 }
 
 /* The writes since the last clear, against a spec of "reg<value" pairs in
@@ -155,7 +201,7 @@ static void test_original(void)
     unsigned ran = 0;
     for (size_t i = 0; i < sizeof ail_scenarios / sizeof *ail_scenarios; ++i) {
         const ail_scenario *sc = &ail_scenarios[i];
-        if (sc->driver != COK_AIL_ADLIB || sc->songs) continue;
+        if (sc->driver != COK_AIL_ADLIB) continue;
         run_scenario(sc);
         if (digest != sc->digest || writes != sc->writes) {
             fprintf(stderr, "%s: digest %08x, %u writes; the original's %08x, %u\n", sc->name,
@@ -165,13 +211,190 @@ static void test_original(void)
         CHECK(ail.unported == NULL);
         ++ran;
     }
-    CHECK(ran == 4);
-    /* The tables the songs' scenarios and the others use, not yet. */
-    (void)ail_first_ad;
+    CHECK(ran == 16);
+    /* The tables the other drivers' scenarios use (54c3's). */
     (void)ail_first_ty;
     (void)ail_first_pc;
-    (void)ail_made;
-    (void)ail_made_size;
+}
+
+/* The first 200 writes of ADDQ1 after the open's 502. */
+static void test_first(void)
+{
+    run_scenario(scenario("ADDQ1"));
+    CHECK(captured >= 502 + 200);
+    for (unsigned i = 0; i < 200; ++i) {
+        CHECK(captured_port[502 + i] == ail_first_ad[i][0] && captured_value[502 + i] == ail_first_ad[i][1]);
+    }
+}
+
+/* Each song's sequence, played until it is no longer playing: the services
+ * it takes, its status, no slot active, no note held. */
+static void test_ends(void)
+{
+    static const struct { unsigned file, seq, services; } ends[] = {
+        {0, 0, 7510}, {1, 0, 1183}, {1, 1, 1597}, {1, 2, 1327}, {1, 3, 2090}, {1, 4, 1662}, {1, 5, 2176}, {2, 0, 5535},
+    };
+    for (size_t i = 0; i < sizeof ends / sizeof *ends; ++i) {
+        reset_run();
+        cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+        CHECK(cok_ail_play(&sound, &ail, songs_file[ends[i].file], songs_size[ends[i].file], ends[i].seq, 100));
+        unsigned n = 0;
+        while (cok_ail_playing(&ail) && n < 100000) {
+            cok_ail_service(&sound, &ail);
+            ++n;
+        }
+        CHECK(n == ends[i].services);
+        CHECK(ail.status == COK_AIL_ENDED);
+        for (unsigned v = 0; v < COK_AIL_SLOTS; ++v) CHECK(!ail.slot[v].active);
+        for (unsigned h = 0; h < COK_AIL_HELD; ++h) CHECK(!ail.held[h].used);
+        cok_ail_close(&sound, &ail);
+    }
+}
+
+/* ADDQ3 at volume 0 and at volume 100: the same writes over 2,000 services;
+ * the volume given does not last. Then the refusals. */
+static void test_play(void)
+{
+    uint32_t d[2];
+    unsigned w[2];
+    for (unsigned k = 0; k < 2; ++k) {
+        reset_run();
+        cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+        CHECK(cok_ail_play(&sound, &ail, songs_file[2], songs_size[2], 0, k == 0 ? 0 : 100));
+        CHECK(cok_ail_playing(&ail));
+        for (unsigned n = 0; n < 2000; ++n) {
+            cok_ail_service(&sound, &ail);
+            mark();
+        }
+        CHECK(ail.percent == 100);
+        CHECK(writes - 502 == 4952);
+        d[k] = digest;
+        w[k] = writes;
+        cok_ail_close(&sound, &ail);
+    }
+    CHECK(d[0] == d[1] && w[0] == w[1]);
+
+    /* Seq 1 of ADDQ1 and seq 6 of ADDQ2 do not exist: false, no write. */
+    reset_run();
+    cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+    CHECK(!cok_ail_play(&sound, &ail, songs_file[0], songs_size[0], 1, 100));
+    CHECK(!cok_ail_playing(&ail) && writes == 502);
+    CHECK(!cok_ail_play(&sound, &ail, songs_file[1], songs_size[1], 6, 100));
+    CHECK(!cok_ail_playing(&ail) && writes == 502);
+
+    /* Twenty zero bytes: no file. */
+    static const uint8_t zeros[20];
+    CHECK(!cok_ail_play(&sound, &ail, zeros, sizeof zeros, 0, 100));
+    CHECK(!cok_ail_playing(&ail) && writes == 502);
+
+    /* ADDQ2 cut short, every size from 0 up, stepping 37: no crash. */
+    for (size_t n = 0; n < songs_size[1]; n += 37) {
+        if (cok_ail_play(&sound, &ail, songs_file[1], n, 0, 100)) {
+            for (unsigned k = 0; k < 50 && cok_ail_playing(&ail); ++k) cok_ail_service(&sound, &ail);
+        }
+    }
+    cok_ail_close(&sound, &ail);
+}
+
+/* ADDQ3, 1,000 services, then volume(0): the levels go to 63, volume(100)
+ * puts back the levels there were, volume(200) keeps the volumes at 127 or
+ * below. */
+static void test_volume_running(void)
+{
+    /* The carriers' register offsets of the nine voices (ail.c's CAR). */
+    static const unsigned car[COK_AIL_VOICES] = {3, 4, 5, 11, 12, 13, 19, 20, 21};
+    reset_run();
+    cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+    CHECK(cok_ail_play(&sound, &ail, songs_file[2], songs_size[2], 0, 100));
+    for (unsigned n = 0; n < 1000; ++n) {
+        cok_ail_service(&sound, &ail);
+        mark();
+    }
+    uint8_t before[0x16];
+    memcpy(before, &ail.shadow[0x40], sizeof before);
+
+    clear_captured();
+    cok_ail_volume(&sound, &ail, 0);
+    CHECK(cok_ail_playing(&ail));
+    CHECK(captured > 0);
+    for (unsigned i = 0; i + 1 < captured; i += 2) {
+        CHECK(captured_port[i] == 0x388 && captured_value[i] >= 0x40 && captured_value[i] <= 0x55);
+        CHECK(captured_port[i + 1] == 0x389);
+    }
+    for (unsigned i = 0; i < COK_AIL_SLOTS; ++i) {
+        if (ail.slot[i].active) CHECK((ail.shadow[0x40 + car[ail.slot[i].voice]] & 0x3f) == 63);
+    }
+
+    clear_captured();
+    cok_ail_volume(&sound, &ail, 100);
+    CHECK(memcmp(&ail.shadow[0x40], before, sizeof before) == 0);
+
+    cok_ail_volume(&sound, &ail, 200);
+    CHECK(cok_ail_playing(&ail));
+    for (unsigned c = 0; c < COK_AIL_CHANNELS; ++c) CHECK(ail.volume[c] <= 127);
+    cok_ail_close(&sound, &ail);
+}
+
+/* ADDQ1, 1,000 services, then stop: nothing sounds, the song is stopped, and
+ * a service or a second stop writes nothing. */
+static void test_stop(void)
+{
+    reset_run();
+    cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+    CHECK(cok_ail_play(&sound, &ail, songs_file[0], songs_size[0], 0, 100));
+    for (unsigned n = 0; n < 1000; ++n) {
+        cok_ail_service(&sound, &ail);
+        mark();
+    }
+    cok_ail_stop(&sound, &ail);
+    for (unsigned v = 0; v < COK_AIL_SLOTS; ++v) CHECK(!ail.slot[v].active);
+    for (unsigned h = 0; h < COK_AIL_HELD; ++h) CHECK(!ail.held[h].used);
+    CHECK(!cok_ail_playing(&ail) && ail.status == COK_AIL_STOPPED);
+    unsigned before = writes;
+    cok_ail_service(&sound, &ail);
+    CHECK(writes == before);
+    cok_ail_stop(&sound, &ail);
+    CHECK(writes == before);
+    cok_ail_close(&sound, &ail);
+}
+
+/* ADDQ1 rendered: a service, then the tick's samples (367 or 368, the
+ * fraction kept), the whole song. The peak stays below full scale and the
+ * sound is not silent. */
+static cok_sound render_sound;
+static cok_ail render_ail;
+
+static void test_render(void)
+{
+    static int16_t buf[400];
+    cok_sound_init(&render_sound, COK_SOUND_ADLIB);
+    cok_ail_open(&render_sound, &render_ail, COK_AIL_ADLIB, timbres, timbres_size);
+    CHECK(cok_ail_play(&render_sound, &render_ail, songs_file[0], songs_size[0], 0, 100));
+    const double per_tick = 44100.0 * 9943 / 1193181.8;
+    double due = 0;
+    size_t emitted = 0;
+    double sum = 0;
+    int peak = 0;
+    for (;;) {
+        cok_ail_service(&render_sound, &render_ail);
+        due += per_tick;
+        size_t frames = (size_t)due - emitted;
+        CHECK(frames == 367 || frames == 368);
+        emitted += frames;
+        cok_sound_render(&render_sound, buf, frames);
+        for (size_t i = 0; i < frames; ++i) {
+            int v = buf[i];
+            sum += (double)v * v;
+            if (v < 0) v = -v;
+            if (v > peak) peak = v;
+        }
+        if (!cok_ail_playing(&render_ail)) break;
+    }
+    double rms = sqrt(sum / (double)emitted);
+    CHECK(peak < 32767);
+    CHECK(rms > 1000);
+    cok_ail_close(&render_sound, &render_ail);
+    cok_sound_free(&render_sound);
 }
 
 /* The first 192 instruments of INSTR.AD, each installed and then played,
@@ -378,8 +601,8 @@ static int print_scenario(const char *title)
     for (size_t i = 0; i < sizeof ail_scenarios / sizeof *ail_scenarios; ++i) {
         const ail_scenario *sc = &ail_scenarios[i];
         if (strcmp(sc->name, title) != 0) continue;
-        if (sc->driver != COK_AIL_ADLIB || sc->songs) {
-            fprintf(stderr, "%s: the sequencer and the other drivers are not ported yet\n", title);
+        if (sc->driver != COK_AIL_ADLIB) {
+            fprintf(stderr, "%s: the other drivers are not ported yet\n", title);
             return 1;
         }
         printing = true;
@@ -403,6 +626,17 @@ int main(int argc, char **argv)
     timbres = malloc(timbres_size);
     CHECK(timbres != NULL && fread(timbres, 1, timbres_size, f) == timbres_size);
     fclose(f);
+    for (unsigned k = 0; k < 3; ++k) {
+        FILE *g = fopen(songs_path[k], "rb");
+        CHECK(g != NULL);
+        CHECK(fseek(g, 0, SEEK_END) == 0);
+        long len = ftell(g);
+        CHECK(len > 0 && fseek(g, 0, SEEK_SET) == 0);
+        songs_size[k] = (size_t)len;
+        songs_file[k] = malloc(songs_size[k]);
+        CHECK(songs_file[k] != NULL && fread(songs_file[k], 1, songs_size[k], g) == songs_size[k]);
+        fclose(g);
+    }
     cok_sound_init(&sound, COK_SOUND_ADLIB);
     sound.trace = traced;
     sound.trace_context = NULL;
@@ -411,15 +645,23 @@ int main(int argc, char **argv)
         int rc = print_scenario(argv[1]);
         cok_sound_free(&sound);
         free(timbres);
+        for (unsigned k = 0; k < 3; ++k) free(songs_file[k]);
         return rc;
     }
     test_original();
+    test_first();
+    test_ends();
+    test_play();
+    test_volume_running();
+    test_stop();
+    test_render();
     test_every();
     test_open();
     test_notes();
     test_unported();
     cok_sound_free(&sound);
     free(timbres);
+    for (unsigned k = 0; k < 3; ++k) free(songs_file[k]);
     puts("ail: ok");
     return 0;
 }

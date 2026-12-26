@@ -411,8 +411,8 @@ Dark Queen's music is Miles' AIL v2 again, with its drivers in
 sequencer is the same instruction for instruction in all three, and so
 is the allocator, with other sizes (16 notes and 9 voices on the AdLib, 4
 and 3 on the Tandy, 2 and 1 on the speaker). `src/ail.c` is the AdLib's
-voices and its instruments; the sequencer is the next part, and the
-Tandy's and the speaker's rows come with theirs.
+voices and its instruments, and the sequencer plays the songs on them
+(below). The Tandy's and the speaker's rows come with theirs.
 
 **The chip.** Opening (`114b`, `2d00`) runs the AdLib's detection (the writes
 4<-60, 4<-80, 2<-ff, 4<-21, 4<-60, 4<-80, without the shadow), then the
@@ -459,12 +459,48 @@ octave minus one, and a block below 0 is the block 0 with the F-number
 halved (so notes below 12 sound an octave up, and the notes above 107 an
 octave down). The F-number's top bit adds one to the block.
 
-**Not ported.** A cited stop: the bends, and controllers 1, 11, 64 (the
-sustain), 112 and 113 (voice protection, patch bank lock), 121 and 123.
-No shipped song sends them (all nine files); a message of those kinds
-sets `cok_ail.unported` to its text and writes nothing. The Tandy's and
-the speaker's rows, the sequencer, the timers and the effects are other
-parts.
+**The songs.** `ADDQ1.XMI` has one sequence, `ADDQ2.XMI` six and
+`ADDQ3.XMI` one. An XMIDI file: IFF chunks with big-endian lengths, the
+`FORM` of `XDIR` (an `INFO` chunk), then a `CAT ` of `XMID` with a `FORM`
+for each sequence, holding `TIMB` (a little-endian count, then patch and
+bank pairs) and `EVNT`. The file is read at the next play of another file
+(the same pointer and size are not read again), and a file that breaks the
+form has no sequences. When it is read, every instrument of every
+sequence's `TIMB` is installed (`1e56:1511`). Lengths at 120 services a
+second: ADDQ1 7,510 services (62.6 s); ADDQ2 sequences 0 to 5 1,183,
+1,597, 1,327, 2,090, 1,662 and 2,176 (9.9, 13.3, 11.1, 17.4, 13.9 and
+18.1 s); ADDQ3 5,535 (46.1 s).
+
+**The sequencer.** One sequence plays. At each service the notes it holds
+are counted down, and a note whose count falls below 0 is released; then
+the events are read up to the next wait (a byte below 0x80; 0 and 1 both
+mean the next service). A note on holds its note for its duration (a note
+of duration n sounds n services; 0 and 1 end at the next service). A
+controller 7 is remembered as the song gave it and cut to the volume;
+the other channel messages go to `cok_ail_message`. The meta type 0x2f
+ends the song, and the other metas and the f0-fe events are skipped. No
+shipped song loops, and in none does a note outlast it. Past the end the
+song has ended, as after 0x2f. The song's status is 1 playing, 2 ended,
+0 stopped; `cok_ail_stop` releases the notes it holds.
+
+**The volume given to play does not last.** `cok_ail_play` gives the volume
+to the channels as the sequence last had them (its controller 7 cut to the
+volume), and the start puts 100 back, as the original's `1e56:0265` and
+the start do. So with the music off the next song is heard in full. The
+volume of a playing song is `cok_ail_volume`: it sets the percent and cuts
+each channel's controller 7 at once.
+
+**Not ported.** A cited stop, the first one kept in `cok_ail.unported`, and
+the event skipped: the bend (`e0`-`ef`, `"ADLIB.ADV 2a46: bend"`), the note
+off (`80`-`8f`, `"ADLIB.ADV 2a46: note off"`: read as a note with a
+duration, the key, velocity and length are read and nothing is done),
+controllers 110, 111 and 115-120 (`"ADLIB.ADV 265f: controller N"`), and
+a 33rd note held (`"ADLIB.ADV 2835: 33 notes held"`: the new note is
+dropped, with no message; this is as the brief has it and has not been
+measured). In the voices, controllers 1, 11, 64, 112, 113, 121 and 123
+and the bends stop as before (`"ADLIB.ADV 1dbc: ..."`). No shipped song
+sends any of these (all nine files). The Tandy's and the speaker's rows,
+the timers and the effects are other parts.
 
 **How it was compared.** The digests in `tests/test_ail_data.h` are the
 original's: `ADLIB.ADV` run in the 8086 interpreter of the scratch tools
@@ -477,6 +513,21 @@ cited stops. `build/test_ail TITLE` prints one scenario's port writes,
 one a line, to diff against the original's run of the same scenario; for
 the four AdLib scenarios the two are identical. The START table and the
 F-numbers are the file's bytes (their digests are in the test).
+
+The songs are compared the same way: each of the 16 AdLib scenarios of
+the header (the four instrument runs, ADDQ1, ADDQ2 0 to 5, ADDQ3, "AD as a
+game plays them", "AD made up 0" to "2") runs with its `L`, `P`, `T`, `V`,
+`X` steps, and its digest and count are the original's. The writes are
+23,986 for ADDQ1, 18,652 for ADDQ3 and 14,568 for "AD as a game plays
+them"; `build/test_ail ADDQ1` and `trace.py ADDQ1`, and `AD made up 1`,
+are identical line for line. Also in `test_ail`: where each song ends
+(the table of services above), the first 200 writes of ADDQ1, ADDQ3 at
+volume 0 and 100 giving the same writes over 2,000 services (4,952 after
+the open), a volume given while a song runs, a stop, and ADDQ1 rendered
+at 367 or 368 samples a tick: its peak is 20,481 (the scoping measured
+20,246 with the original's writes; not settled) and its RMS over the first
+60 s 2,133 (the scoping: 2,132). ADDQ1 to ADDQ3 were not recorded in
+DOSBox-X; the title's song was.
 
 ### Time
 
