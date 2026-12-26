@@ -126,7 +126,7 @@ bool cok_queen_arena_icon(cok_picture *screen, const uint8_t *record, size_t siz
         return false;
     }
     /* 030f:0342: a facing above 3 mirrors the picture (0881 to the scratch slot, 2796:000c). */
-    if (facing > 3 && !cok_vga_mirror(&image)) {
+    if (facing > 3 && !cok_vga_mirror(&image, screen->column == 2)) {
         snprintf(error, error_size, "Invalid type (%x) to Mirror (dqk DS:9db6, 2796:000c)",
                  image.format);
         cok_vga_free(&image);

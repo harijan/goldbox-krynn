@@ -546,7 +546,7 @@ static void test_mirror(void)
     memcpy(pixels, image.pixels, sizeof pixels);
     memcpy(mask, image.mask, sizeof mask);
     CHECK(mask[8] && !mask[0]);
-    CHECK(cok_vga_mirror(&image));
+    CHECK(cok_vga_mirror(&image, false));
     CHECK(image.width == 8 && image.height == 2 && image.x == 3 && image.y == 4 &&
           image.format == COK_VGA_CLEAR);
     for (unsigned j = 0; j < 2; ++j)
@@ -561,7 +561,7 @@ static void test_mirror(void)
     const uint8_t masked[] = {0, 0xff, 0, 0xff, 1, 2, 3, 4};
     memcpy(record + n, masked, sizeof masked);
     CHECK(cok_vga_decode(record, n + sizeof masked, NULL, &image) == COK_VGA_OK);
-    CHECK(cok_vga_mirror(&image) && image.and_xor);
+    CHECK(cok_vga_mirror(&image, false) && image.and_xor);
     CHECK(image.pixels[0] == 4 && image.mask[0] == 0xff && image.pixels[3] == 1 &&
           image.mask[3] == 0);
     CHECK(image.pixels[1] == 3 && image.mask[1] == 0 && image.pixels[2] == 2 &&
@@ -570,8 +570,61 @@ static void test_mirror(void)
     /* 0x12 (packed) is refused, and its pixels are kept. */
     uint8_t packed[4] = {1, 2, 3, 4};
     cok_vga_image refused = {.width = 4, .height = 1, .format = COK_VGA_PACKED, .pixels = packed};
-    CHECK(!cok_vga_mirror(&refused));
+    CHECK(!cok_vga_mirror(&refused, false));
     CHECK(packed[0] == 1 && packed[3] == 4);
+}
+
+/* cok_vga_mirror with pairs (the Tandy's, 10d7:1fd8): each row's bytes turn, and the two pixels of
+ * each byte pair are swapped back, so they stay in order; the mask alike; an odd row keeps its last
+ * pixel; 0x12 is refused with pairs too, its pixels kept. */
+static void test_tandy_mirror(void)
+{
+    /* 8 by 2 0x10: pixel x of row j holds 1 + 8 j + x, at the plane-row layout's place. */
+    uint8_t record[COK_VGA_HEADER + 16];
+    size_t n = header(record, 8, 2, 0, 0, COK_VGA_RAW);
+    for (unsigned j = 0; j < 2; ++j)
+        for (unsigned x = 0; x < 8; ++x)
+            record[n + (x % 4) * 4 + j * 2 + x / 4] = (uint8_t)(1 + 8 * j + x);
+    static const uint8_t with_pairs[16] = {7, 8, 5, 6, 3, 4, 1, 2, 15, 16, 13, 14, 11, 12, 9, 10};
+    static const uint8_t without[16] = {8, 7, 6, 5, 4, 3, 2, 1, 16, 15, 14, 13, 12, 11, 10, 9};
+    cok_vga_image image = {0};
+    CHECK(cok_vga_decode(record, n + 16, NULL, &image) == COK_VGA_OK);
+    for (unsigned j = 0; j < 2; ++j)
+        for (unsigned x = 0; x < 8; ++x) CHECK(image.pixels[j * 8 + x] == 1 + 8 * j + x);
+    CHECK(cok_vga_mirror(&image, true));
+    CHECK(memcmp(image.pixels, with_pairs, sizeof with_pairs) == 0);
+    cok_vga_free(&image);
+    CHECK(cok_vga_decode(record, n + 16, NULL, &image) == COK_VGA_OK);
+    CHECK(cok_vga_mirror(&image, false));
+    CHECK(memcmp(image.pixels, without, sizeof without) == 0);
+    cok_vga_free(&image);
+    /* 4 by 1 0x11: mask 0 ff 0 ff, pixels 1 2 3 4: with pairs the pixels are 3 4 1 2 and the mask
+     * 0 ff 0 ff (without, the flip's 4 3 2 1 and ff 0 ff 0). */
+    n = header(record, 4, 1, 0, 0, COK_VGA_MASKED);
+    const uint8_t masked[] = {0, 0xff, 0, 0xff, 1, 2, 3, 4};
+    memcpy(record + n, masked, sizeof masked);
+    CHECK(cok_vga_decode(record, n + sizeof masked, NULL, &image) == COK_VGA_OK);
+    CHECK(cok_vga_mirror(&image, true) && image.and_xor);
+    const uint8_t pairs_pixels[4] = {3, 4, 1, 2}, pairs_mask[4] = {0, 0xff, 0, 0xff};
+    CHECK(memcmp(image.pixels, pairs_pixels, 4) == 0 && memcmp(image.mask, pairs_mask, 4) == 0);
+    cok_vga_free(&image);
+    CHECK(cok_vga_decode(record, n + sizeof masked, NULL, &image) == COK_VGA_OK);
+    CHECK(cok_vga_mirror(&image, false) && image.and_xor);
+    CHECK(image.pixels[0] == 4 && image.pixels[1] == 3 && image.pixels[2] == 2 &&
+          image.pixels[3] == 1);
+    CHECK(image.mask[0] == 0xff && image.mask[1] == 0 && image.mask[2] == 0xff &&
+          image.mask[3] == 0);
+    cok_vga_free(&image);
+    /* An odd row (3 pixels) turns, its pair swapped, and its last pixel stays: 1 2 3 -> 2 3 1. */
+    uint8_t odd[3] = {1, 2, 3};
+    cok_vga_image three = {.width = 3, .height = 1, .format = COK_VGA_RAW, .pixels = odd};
+    CHECK(cok_vga_mirror(&three, true));
+    CHECK(odd[0] == 2 && odd[1] == 3 && odd[2] == 1);
+    /* 0x12 (packed) is refused with pairs too, and its pixels are kept. */
+    uint8_t packed[4] = {1, 2, 3, 4};
+    cok_vga_image refused = {.width = 4, .height = 1, .format = COK_VGA_PACKED, .pixels = packed};
+    CHECK(!cok_vga_mirror(&refused, true));
+    CHECK(packed[0] == 1 && packed[1] == 2 && packed[2] == 3 && packed[3] == 4);
 }
 
 /* FNV-1a, 32 bits, over n bytes. */
@@ -852,7 +905,7 @@ static void test_ega_mirror(void)
         CHECK(pixels != NULL && mask != NULL);
         memcpy(pixels, image.pixels, count);
         memcpy(mask, image.mask, count);
-        CHECK(cok_vga_mirror(&image));
+        CHECK(cok_vga_mirror(&image, false));
         for (size_t j = 0; j < image.height; ++j)
             for (size_t c = 0; c < w; ++c) {
                 CHECK(image.pixels[j * w + c] == pixels[j * w + w - 1 - c]);
@@ -875,7 +928,7 @@ static void test_ega_mirror(void)
         uint8_t *kept = malloc(count);
         CHECK(kept != NULL);
         memcpy(kept, image.pixels, count);
-        CHECK(!cok_vga_mirror(&image));
+        CHECK(!cok_vga_mirror(&image, false));
         CHECK(memcmp(kept, image.pixels, count) == 0);
         free(kept);
         cok_vga_free(&image);
@@ -946,6 +999,7 @@ int main(int argc, char **argv)
     test_library();
     test_pictures();
     test_mirror();
+    test_tandy_mirror();
     test_composed();
     test_column();
     test_palette();
