@@ -185,6 +185,33 @@ Steps 1 and 2 run one after another; inside step 2, characters and the start
 menu can run side by side. Step 5 can run beside step 3 or 4, since it
 touches only the sound files.
 
+### Step 5's parts: sound
+
+Scoped on 2026-12-26. The original's own drivers (`DISK1/*.ADV`) were run in an
+8086 interpreter; the port's writes to the hardware are compared with theirs.
+
+| Part | What | State |
+| --- | --- | --- |
+| 54a1 `dqk-54a1-calls` | The game's missing sound calls: the title's, the ending's and the scripts' songs, the 3D step, the stops before the camp and after the treasure, the beep, Alt-S and Alt-T | to do |
+| 54a2 `dqk-54a2-slots` | What plays, what stops and what waits (`2023`, `1fd3`), by device | to do |
+| 54a3 `dqk-54a3-routing` | The devices of DQK.CFG, `--sound blaster`, the files loaded, the game held while a sound plays | to do |
+| 54a4 `dqk-54a4-checks` | The sequence of sound calls and the toggles beside the original in every `dqk_play` flow | to do |
+| 54b1 `dqk-54b1-voices` | The AdLib music driver's voices: `ADLIB.ADV`'s opening, `INSTR.AD`'s instruments, notes and volume on the OPL2 (`16b2`, `161f`, `1a4d`, `1dbc`) | to do |
+| 54b2 `dqk-54b2-sequencer` | The XMIDI sequencer, the same in all three drivers (`21c6`-`365e`): play, stop, volume, service; every song write for write | to do |
+| 54b3 `dqk-54b3-check` | The title's song against DOSBox-X's capture of the chip (`dqk_music.py`) | to do |
+| 54c1 `dqk-54c1-voc` | The 13 effects on the Sound Blaster: `SFXDQ.VOC` (4-bit ADPCM), `SBDIG.ADV`'s writes, mixed with the AdLib's music | to do |
+| 54c2 `dqk-54c2-speaker-fx` | The 13 effects on the PC speaker, for the speaker, Tandy and AdLib rows: `SOUNDS.GLB` (4-bit samples, `28fc:0016`, `10d7:10df`) | to do |
+| 54c3 `dqk-54c3-small` | The music on the Tandy and the speaker: `TANDY.ADV`'s and `PCSPKR.ADV`'s voices on the shared sequencer | to do |
+
+What is not ported, and why: the MT-32's music (decided; the game says so
+once); what no shipped song sends or the game never calls (bends, the sustain
+pedal, Miles' loops, locks, callbacks, fades, tempo changes, pause;
+`SBDIG.ADV`'s buffers, pause and pan, VOC blocks other than 1 and 4;
+`28fc:035a`, `25ff:011b`); the driver's memory shortage and the two tones
+played without a driver (`2023:016f`, `DS:a846`); the ports of the command
+line (RB, SB, SI). As before, a toggle typed ahead of a cleared keyboard is
+lost.
+
 ### Step 4's remaining effects: parts 35-39
 
 Measured on 2026-12-01. After part 34, 130 rows of the effects' handler table
