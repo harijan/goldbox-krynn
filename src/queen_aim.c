@@ -92,7 +92,8 @@ static void advance(aim_targets *t, uint8_t step)
  * cursor flying from the one shown to it when it is on the map (51c2:00df, one frame, no delay).
  * On a step the party's side (+0x66 0) is passed over while an enemy is listed; an entry off the
  * map keeps the one shown (the one before the step; c for none). With no entry the original quits
- * to DOS (2093:002d): the port's fail, unreachable (c is always listed). */
+ * to DOS (2093:002d): the port's fail. c is listed, but where the setup found it no place: its size is
+ * 0 then (59c7:1d34), no cell holds it, and it has its turns all the same (random play, part 53). */
 static bool next_target(cok_adventure *game, cok_character *c, aim_targets *t, uint8_t step,
                         cok_character **result)
 {

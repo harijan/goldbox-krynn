@@ -1036,7 +1036,8 @@ footprints; a direction past `DS:1ed6`; a missile's line of more than 147
 steps (its list of directions is 148 bytes), a fifth picture, a walk back
 past the line's start, or a missile that keeps leaving the view, as one
 to a target on an edge of the map from more than 6 cells away can (the
-original never ends); a status whose
+original never ends; Dark Queen's port shows it at its target instead,
+`fight.missile_lands`); a status whose
 name is not one the original can show; a ninth body; the missile's
 picture slot not 24 by 24; an icon size past 2 (the letter is read from the
 strings after `DS:0877`); a head or body record that is not there to lay

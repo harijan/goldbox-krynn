@@ -391,61 +391,112 @@ static void end_log(cok_adventure *game, const char *kind, const char *text, voi
  * the colour cycles), the round's end (5045:0f6c: the clouds, the teammate's text, the Continue
  * question) and the battle's end (5045:0001: effect 0xb0, the charm test, the icons), on the
  * first turn's one party member (CINDER). Each stop is one the port cites; the rest runs. */
-/* 1396:019f's walk past a removal (dark_queen.c's pass_time): the chain is P (0x13, 5 minutes,
- * kept), E (0x72, one minute, flag 1: the handler is death throes, COK_FX_DEATH_THROES, which on
- * its removal removes the effects its names give, then adds 0x70 and 0x71), N (0x60, 5 minutes)
- * and Z (0x05, 3 minutes). The test's names make 0x72's removal take BOLTS as N's id (case
- * "next") or as P's (case "kept"). The walk must not follow N once the removal freed it; after
- * "next" it goes on from P to Z, after "kept" it stops, cited. */
-static void timer_walk(bool kept_removed)
+/* 1396:019f's walk past a removal (dark_queen.c's timer_ends), a round's minute in a battle: the node after the removed one is
+ * read before the removal, whatever the handler does to the rest of the chain. */
+static cok_character *timer_walk(cok_adventure *game, const uint8_t (*nodes)[3], size_t count, bool *ok)
 {
+    cok_keyboard keys = {no_keys, NULL, NULL, NULL};
+    cok_adventure_hooks hooks = {0};
+    /* No removal of the game's frees the next node and makes none, so Slow Poison's routine (0x16, which takes the first
+     * 0x0f away) is let run at its removal here, as the original's does not. */
     static cok_rules rules;
-    static uint8_t ids[COK_EFFECT_NAMES];
     static cok_rules_effect handlers[0xe6];
     rules = *R;
-    memcpy(ids, cok_dark_queen_effect_ids, sizeof ids);
-    ids[COK_EFFECT_BOLTS] = kept_removed ? 0x13 : 0x60;
-    ids[COK_EFFECT_MAD] = 0x6e;
-    ids[COK_EFFECT_IMMOLATE] = 0x6d;
-    ids[COK_EFFECT_PLUS_TWO] = 0x6c;
-    ids[COK_EFFECT_IMMUNE] = 0x70;
-    ids[COK_EFFECT_BURST] = 0x71;
     memcpy(handlers, R->effects.handlers, sizeof handlers);
-    handlers[0x72].handler = COK_FX_DEATH_THROES;
-    handlers[0x72].unported = NULL;
-    handlers[0x72].applied_only = false; /* part 38e: the row is the paralysing gaze's, applied_only */
-    rules.effects.ids = ids;
+    handlers[0x16].applied_only = false;
     rules.effects.handlers = handlers;
+    CHECK(cok_adventure_open(game, &rules, "DQKAssets", &keys, &hooks));
+    cok_character *c = calloc(1, sizeof *c);
+    CHECK(c != NULL && cok_party_add(&game->party, R, c));
+    cok_field_set8(R->character, c->record, COK_FIELD_HIT_POINTS, 20);
+    cok_field_set8(R->character, c->record, COK_FIELD_ACTIVE, 1);
+    for (size_t i = 0; i < count; ++i)
+        CHECK(cok_character_add_effect(c, nodes[i][0], nodes[i][1], 0xff, nodes[i][2] != 0) != NULL);
+    game->vm.mode = 4;
+    *ok = cok_dark_queen_round_clock(game);
+    return c;
+}
+
+/* c's chain is the count (id, minutes) of want. */
+static bool timer_chain(const cok_character *c, const uint8_t (*want)[2], size_t count)
+{
+    const cok_effect *e = c->effects;
+    for (size_t i = 0; i < count; ++i, e = e->next)
+        if (e == NULL || e->id != want[i][0] || e->duration != want[i][1]) return false;
+    return e == NULL;
+}
+
+static void timer_close(cok_adventure *game)
+{
+    game->vm.status = COK_ECL_OK;
+    game->vm.abort = false;
+    cok_adventure_close(game);
+}
+
+#define TIMER_WALK(...) timer_walk(&game, (const uint8_t[][3])__VA_ARGS__, sizeof((const uint8_t[][3])__VA_ARGS__) / 3, &ok)
+#define TIMER_CHAIN(c, ...) timer_chain(c, (const uint8_t[][2])__VA_ARGS__, sizeof((const uint8_t[][2])__VA_ARGS__) / 2)
+
+static void test_timer_walk(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the timers' walk not checked");
+        return;
+    }
+    static cok_adventure game;
+    bool ok = false;
+    /* The AURAK's spent rage (0xa3, 78e4:30c2) removes the four nodes before its own (0x97, 0xa0, 0xa1, 0xa2) and appends 0xa5,
+     * 0xa6 and 0xd5. The walk goes on to the node after 0xa3 (0x1e, two minutes: one left), then to the three new ones: 0xa6's
+     * three minutes are two after the same walk. Mutants: the walk ended there; begun again at the head (0x18's 5 minutes 3). */
+    cok_character *c = TIMER_WALK({{0x18, 5, 0}, {0x97, 0, 0}, {0xa0, 0, 0}, {0xa1, 0, 0}, {0xa2, 0, 0}, {0xa3, 1, 1}, {0x1e, 2, 0}});
+    CHECK(ok && game.vm.status == COK_ECL_OK);
+    CHECK(TIMER_CHAIN(c, {{0x18, 4}, {0x1e, 1}, {0xa5, 0}, {0xa6, 2}, {0xd5, 0}}));
+    timer_close(&game);
+    /* 0xa3 the last node: the next read is NULL, and the new ones wait for the next minute (0xa6 keeps its three). */
+    c = TIMER_WALK({{0x18, 5, 0}, {0x97, 0, 0}, {0xa0, 0, 0}, {0xa1, 0, 0}, {0xa2, 0, 0}, {0xa3, 1, 1}});
+    CHECK(ok && TIMER_CHAIN(c, {{0x18, 4}, {0xa5, 0}, {0xa6, 3}, {0xd5, 0}}));
+    timer_close(&game);
+    /* 0x16 (as let above) removes the first 0x0f, here the next node: its freed bytes are read (its 5 minutes, its own
+     * next), and the walk goes on to 0x05. */
+    c = TIMER_WALK({{0x18, 5, 0}, {0x16, 1, 1}, {0x0f, 5, 0}, {0x05, 3, 0}});
+    CHECK(ok && game.vm.status == COK_ECL_OK && TIMER_CHAIN(c, {{0x18, 4}, {0x05, 2}}));
+    timer_close(&game);
+    /* The freed next node with a minute of its own: the original would remove it a second time. Cited. */
+    (void)TIMER_WALK({{0x16, 1, 1}, {0x0f, 1, 0}, {0x05, 3, 0}});
+    CHECK(!ok && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "own minutes") != NULL);
+    timer_close(&game);
+    /* The next node freed and others made in the same removal (0xa3 with 0x97 after it): a new node may stand in the freed slot,
+     * cited. */
+    (void)TIMER_WALK({{0xa3, 1, 1}, {0x97, 0, 0}, {0x05, 3, 0}});
+    CHECK(!ok && game.vm.status == COK_ECL_UNPORTED && strstr(game.error, "in its place") != NULL);
+    timer_close(&game);
+}
+
+/* 1396:019f past the memset's 0x35 flags (DS:a260 on to 0x4a bytes, the array's): 58 records (the party's 8 and
+ * the monsters after them, as in a battle). Place 52 has a timer and its flag from the memset, so it runs down;
+ * place 53 has none (the original's zero bytes there), so its timer does not run down. Before the array grew it
+ * stopped at place 53 ("the timers' flags past 0x35"). */
+static void test_timers_past_fifty_three(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the timers past 0x35 not checked");
+        return;
+    }
     static cok_adventure game;
     cok_keyboard keys = {no_keys, NULL, NULL, NULL};
     cok_adventure_hooks hooks = {0};
-    CHECK(cok_adventure_open(&game, &rules, "DQKAssets", &keys, &hooks));
-    cok_character *c = calloc(1, sizeof *c);
-    CHECK(c != NULL && cok_party_add(&game.party, &rules, c));
-    cok_character_add_effect(c, 0x13, 5, 0, false);
-    cok_character_add_effect(c, 0x72, 1, 0, true);
-    cok_character_add_effect(c, 0x60, 5, 0, false);
-    cok_character_add_effect(c, 0x05, 3, 0, false);
-    game.vm.mode = 4;
-    bool ok = cok_dark_queen_round_clock(&game);
-    if (kept_removed) {
-        /* The kept node is gone: the walk stops, cited (1396:019f's kept next, 031c). */
-        CHECK(!ok && game.vm.status == COK_ECL_UNPORTED);
-        CHECK(strstr(game.error, "dqk 1396:019f") != NULL);
-    } else {
-        /* N is removed by the handler; the walk goes on from P to Z (3 minutes less one) and
-         * on to the 0x70 and 0x71 death throes added: 0x71 counts down too. */
-        CHECK(ok && game.vm.status == COK_ECL_OK);
-        const cok_effect *p = c->effects;
-        CHECK(p != NULL && p->id == 0x13 && p->duration == 4);
-        CHECK(p->next != NULL && p->next->id == 0x05 && p->next->duration == 2);
-        CHECK(p->next->next != NULL && p->next->next->id == 0x70 && p->next->next->duration == 0);
-        CHECK(p->next->next->next != NULL && p->next->next->next->id == 0x71 &&
-              p->next->next->next->duration == 2);
-        CHECK(p->next->next->next->next == NULL);
+    CHECK(cok_adventure_open(&game, R, "DQKAssets", &keys, &hooks));
+    enum { FIFTY_EIGHT = 58 };
+    for (unsigned r = 0; r < FIFTY_EIGHT; ++r) {
+        cok_character *c = calloc(1, sizeof *c);
+        CHECK(c != NULL && cok_party_add(&game.party, R, c));
     }
+    cok_character_add_effect(game.party.members[51], 0x05, 5, 0, false); /* place 52 */
+    cok_character_add_effect(game.party.members[52], 0x05, 5, 0, false); /* place 53 */
+    game.vm.mode = 4;
+    CHECK(queen_pass_time(&game, 1, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(game.party.members[51], 0x05)->duration == 4);
+    CHECK(cok_character_find_effect(game.party.members[52], 0x05)->duration == 5);
     game.vm.status = COK_ECL_OK;
-    game.vm.abort = false;
     cok_adventure_close(&game);
 }
 
@@ -500,16 +551,6 @@ static void test_tails_timers_camp(void)
     e = cok_character_find_effect(c[4], 0xc4);
     CHECK(e != NULL && e->duration == 10 && cok_field_u8(L, c[4]->record, COK_FIELD_HIT_POINTS) < 9);
     cok_adventure_close(&game);
-}
-
-static void test_timer_walk(void)
-{
-    if (!have_assets()) {
-        puts("dark queen: DQKAssets not found; the timers' walk not checked");
-        return;
-    }
-    timer_walk(false);
-    timer_walk(true);
 }
 
 static void test_round_end(void)
@@ -5236,6 +5277,306 @@ static int bar_thumb(const uint8_t *before)
     return 50;
 }
 
+/* A list's scroll bar with the mouse (21e9:0a0f's zones): test_list_scroll's list, 24
+ * items in 17 rows, the bar at column 296: its up arrow takes rows 38 to 49, the track 50 to 169 (the thumb 8
+ * pixels at 50 + top * 110 / 7), the down arrow 170 to 179. A click on an arrow is a row, on the track above
+ * the thumb a page (rows - 1) up, below it a page down, all kept to 0 to 7; the thumb, the pixels beside the
+ * bar and past its arrows take nothing. The clicks are one call's keys: the list's top is kept only within a
+ * call, so bar_look checks the thumb after each click, before the next key is read. */
+static const struct { int x, y, thumb; } bar_steps[] = {
+    {299, 172, 65},  /* the down arrow: top 1 */
+    {299, 179, 81},  /* its last pixel: top 2 */
+    {299, 180, 81},  /* past it: nothing */
+    {299, 43, 65},   /* the up arrow: top 1 */
+    {299, 37, 65},   /* the pixel above it: nothing */
+    {299, 38, 50},   /* its first pixel: top 0 */
+    {299, 49, 50},   /* its last pixel at the top: nothing */
+    {299, 50, 50},   /* the track's first pixel: the thumb, nothing */
+    {299, 50, 50},   /* the thumb's first pixel at the top: nothing */
+    {299, 57, 50},   /* its last */
+    {299, 58, 160},  /* the track below the thumb: a page down, kept to 7 */
+    {299, 169, 160}, /* the track's last pixel, below the thumb: nothing more */
+    {299, 165, 160}, /* the thumb (160 to 167) takes nothing */
+    {299, 120, 50},  /* the track above the thumb: a page up, to 0 */
+    {299, 43, 50},   /* the up arrow at the top: nothing */
+    {299, 170, 65},  /* the down arrow's first pixel: top 1 */
+    {299, 52, 50},   /* the track above the thumb (65): a page up */
+    {304, 172, 50},  /* beside the bar: nothing */
+    {303, 172, 65},  /* the bar's last column: the arrow, top 1 */
+};
+static size_t bar_clicks;
+static bool bar_failed;
+static uint8_t bar_top[320 * 200];
+
+static void bar_look(void)
+{
+    size_t n = sizeof bar_steps / sizeof bar_steps[0];
+    if (bar_clicks > 0 && bar_thumb(bar_top) != bar_steps[bar_clicks - 1].thumb) {
+        fprintf(stderr, "click %zu at %d,%d: thumb %d, not %d\n", bar_clicks, bar_steps[bar_clicks - 1].x,
+                bar_steps[bar_clicks - 1].y, bar_thumb(bar_top), bar_steps[bar_clicks - 1].thumb);
+        bar_failed = true;
+    }
+    if (bar_clicks < n && script.keys[script.at] == '\x01') {
+        click_x = (int16_t)bar_steps[bar_clicks].x;
+        click_y = (int16_t)bar_steps[bar_clicks].y;
+        ++bar_clicks;
+    }
+}
+
+/* The button held: what the game's polls of it give, in order; after them it is up where the pointer
+ * was last. The thumb and the pixel's rows of the up arrow seen at a delay (a poll with the button down)
+ * are kept. */
+typedef struct {
+    int x, y, polls;
+} hold_at;
+static hold_at hold_script[4];
+static size_t hold_count;
+static int hold_thumbs[200], hold_polls;
+static bool hold_down[200], hold_sword[200];
+static uint8_t hold_arrows[2][64]; /* the down arrow drawn: up, pressed */
+
+static void arrow_pixels(uint8_t out[64])
+{
+    for (int y = 0; y < 8; ++y) memcpy(out + 8 * y, menu_game.screen.pixels + (170 + y) * 320 + 296, 8);
+}
+
+static void hold_wait(cok_adventure *game, unsigned ms, void *context)
+{
+    (void)ms;
+    (void)context;
+    cok_mouse_driver *d = &game->mouse.driver;
+    static size_t at;
+    if (hold_polls == 0) at = 0;
+    while (at < hold_count && hold_script[at].polls == 0) ++at;
+    if (at == hold_count) {
+        d->buttons = 0;
+        return;
+    }
+    --hold_script[at].polls;
+    d->x = hold_script[at].x * 2;
+    d->y = hold_script[at].y;
+    d->buttons = 1;
+    ++hold_polls;
+}
+
+static void hold_probe(void)
+{
+    static uint8_t shown[320 * 200], arrow[64];
+    if (hold_polls == 0 || hold_polls > 200) return;
+    int n = hold_polls - 1;
+    hold_thumbs[n] = bar_thumb(bar_top);
+    arrow_pixels(arrow);
+    hold_down[n] = memcmp(arrow, hold_arrows[1], sizeof arrow) == 0;
+    if (!hold_down[n]) CHECK(memcmp(arrow, hold_arrows[0], sizeof arrow) == 0);
+    memcpy(shown, menu_game.screen.pixels, sizeof shown);
+    cok_adventure_cursor(&menu_game, shown);
+    /* The shield, 16 wide, covers the pointer's own 7 left of it; the sword only 2. */
+    int x = menu_game.mouse.driver.x / 2 - 5, y = menu_game.mouse.driver.y;
+    hold_sword[n] = true;
+    for (int k = -3; k < 8; ++k)
+        if (y + k >= 0 && y + k < 200 && shown[(y + k) * 320 + x] != menu_game.screen.pixels[(y + k) * 320 + x])
+            hold_sword[n] = false;
+}
+
+/* The list with keys, the last of them a click at x, y held as hold says (ended by polls 0); the thumb it leaves. */
+static int hold_run(const char *keys, int x, int y, const hold_at *hold)
+{
+    hold_count = 0;
+    while (hold_count < 4 && hold[hold_count].polls > 0) {
+        hold_script[hold_count] = hold[hold_count];
+        ++hold_count;
+    }
+    hold_polls = 0;
+    click_x = (int16_t)x;
+    click_y = (int16_t)y;
+    CHECK(spell_pick_keys(keys) == -1 && menu_game.mouse.driver.buttons == 0);
+
+    return bar_thumb(bar_top);
+}
+
+/* 21e9:02f3 and 0570: the button held on the list's scroll bar. */
+static void test_list_scroll_held(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the lists' scroll bar held not checked");
+        return;
+    }
+    static const uint8_t bytes[] = {0x39, 0x01, 0x03, 0x05, 0x06, 0x08, 0x09, 0x0a, 0x0b, 0x0c,
+                                    0x0d, 0x0e, 0x0f, 0x10, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+                                    0x1c};
+    static const uint8_t lv[7] = {1, 0, 0, 0, 9, 0, 0};
+    menu_open();
+    menu_game.vm.mode = 0;
+    spell_stats(9, 9, 0, lv);
+    memset(menu_c->record + 0xce, 0, 0x89);
+    memcpy(menu_c->record + 0xce, bytes, sizeof bytes);
+    menu_game.mouse.driver.installed = true;
+    menu_game.hooks.device_wait = hold_wait;
+    CHECK(spell_pick_keys("") == -1);
+    memcpy(bar_top, menu_game.screen.pixels, sizeof bar_top);
+    CHECK(bar_thumb(bar_top) == 50);
+    arrow_pixels(hold_arrows[0]);
+    /* The arrow pressed is ALWAYS 15. */
+    uint8_t *data = NULL;
+    size_t size;
+    hlib_library always;
+    const uint8_t *record;
+    size_t length;
+    CHECK(hlib_read_file("DQKAssets/DISK1/ALWAYS.TLB", &data, &size) == HLIB_OK &&
+          hlib_parse(data, size, &always) == HLIB_OK && hlib_record(&always, 15, &record, &length) == HLIB_OK);
+    static uint8_t kept[320 * 200];
+    memcpy(kept, menu_game.screen.pixels, sizeof kept);
+    cok_vga_draw_record(&menu_game.screen, &always, 15, 170, 296, NULL, NULL);
+    arrow_pixels(hold_arrows[1]);
+    memcpy(menu_game.screen.pixels, kept, sizeof kept);
+    free(data);
+    CHECK(memcmp(hold_arrows[0], hold_arrows[1], sizeof hold_arrows[0]) != 0);
+    delay_probe = hold_probe;
+    /* The down arrow for 35 polls of 10 ms: a row at once, then one each 7 ticks (96 ms); pressed all along. */
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{299, 172, 35}}) == 50 + 4 * 110 / 7);
+    CHECK(hold_polls == 35 && hold_thumbs[0] == 65 && hold_thumbs[8] == 65 && hold_thumbs[11] == 81);
+    CHECK(hold_down[0] && hold_down[34]);
+    /* Held on, it stops at the last row. */
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{299, 172, 150}}) == 160);
+    /* The pointer off the arrow (its gap below, 178, is no longer it): drawn as it was, no more rows; back on it,
+     * pressed, and the row that is due. The bar's cursor stays the sword. */
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{299, 172, 2}, {299, 178, 20}, {299, 172, 2}}) == 81);
+    CHECK(hold_down[1] && !hold_down[3] && !hold_down[21] && hold_down[23]);
+    CHECK(hold_thumbs[21] == 65 && hold_thumbs[23] == 81);
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{250, 100, 20}}) == 65);
+    CHECK(hold_sword[2] && hold_sword[19]);
+    /* A press in the gap past the arrow: one row, whatever the time. */
+    CHECK(hold_run("\x01", 299, 179, (hold_at[4]){{299, 179, 60}}) == 65);
+    /* The track: a page at once (the list has only 7 rows more than it shows), then none, the thumb past the
+     * pointer; the up arrow's row, held. */
+    CHECK(hold_run("\x01", 299, 100, (hold_at[4]){{299, 100, 60}}) == 160);
+    /* The thumb dragged from 52 to 106: 54 of 110 pixels, 7 rows, rounded to 3 (47); seen under the pointer. */
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 106, 5}}) == 50 + 3 * 110 / 7);
+    CHECK(hold_thumbs[1] == 104);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 108, 5}}) == 50 + 4 * 110 / 7);
+    /* Past the track's end, kept on it; 12 pixels left of the bar still a drag, 13 back where it was; so
+     * 40 rows past the end, and one more. */
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 190, 5}}) == 160);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{284, 150, 5}}) == 50 + 6 * 110 / 7);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 150, 5}, {283, 150, 5}}) == 50);
+    CHECK(hold_thumbs[4] == 148 && hold_thumbs[9] == 50);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{315, 150, 5}}) == 50 + 6 * 110 / 7);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{316, 150, 5}}) == 50);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 199, 5}}) == 160);
+    delay_probe = NULL;
+    /* One row more than fit (18): the thumb at one end or the other. */
+    memset(menu_c->record + 0xce + 15, 0, sizeof bytes - 15);
+    menu_game.hooks.device_wait = NULL;
+    CHECK(hold_run("", 0, 0, (hold_at[4]){{0, 0, 0}}) == 50);
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{0, 0, 0}}) == 160);
+    CHECK(hold_run("\x01\x01", 299, 100, (hold_at[4]){{0, 0, 0}}) == 50);
+    menu_close();
+    /* 300 items in 10 rows (the track 52 pixels, a page 9 rows): the pages of a held track end once the thumb is
+     * past the pointer, 74 from above (row 135), 79 from the list's end (Up from its first row; row 164). */
+    menu_open();
+    menu_game.mouse.driver.installed = true;
+    static const char *const bar[] = {"Select"};
+    static const char *items[300];
+    for (size_t i = 0; i < 300; ++i) items[i] = "x";
+    for (int up = 0; up < 2; ++up) {
+        size_t at = 0;
+        menu_game.hooks.device_wait = NULL;
+        script.keys = "";
+        script.at = 0;
+        CHECK(queen_list_menu(&menu_game, "", bar, 1, items, 300, &at, 1, 5, 15, 0x26) == -1);
+        memcpy(bar_top, menu_game.screen.pixels, sizeof bar_top);
+        menu_game.hooks.device_wait = hold_wait;
+        hold_script[0] = (hold_at){299, 80, 500};
+        hold_count = 1;
+        hold_polls = 0;
+        click_x = 299;
+        click_y = 80;
+        script.keys = up ? "~H\x01" : "\x01";
+        script.at = 0;
+        menu_game.vm.abort = false;
+        at = 0;
+        CHECK(queen_list_menu(&menu_game, "", bar, 1, items, 300, &at, 1, 5, 15, 0x26) == -1);
+        CHECK(bar_thumb(bar_top) == (up ? 79 : 74) && at == (up ? 299 : 0));
+    }
+    menu_close();
+}
+
+/* 2aa6:15e3 reads the mouse and the keyboard apart: a key typed as a click comes waits for the next read
+ * (the earlier games' 1614:025b reads it in the click's place). */
+static int click_then_key[2], click_key_at;
+
+static int click_key_read(void *context)
+{
+    (void)context;
+    return click_key_at < 2 ? click_then_key[click_key_at++] : -1;
+}
+
+static bool click_key_pending(cok_adventure *game, void *context)
+{
+    (void)game;
+    (void)context;
+    return click_key_at == 1;
+}
+
+static void test_click_then_key(void)
+{
+    if (!have_assets()) return;
+    menu_open();
+    menu_game.mouse.driver.installed = menu_game.mouse.on = true;
+    menu_game.keys.read = click_key_read;
+    menu_game.hooks.key_pending = click_key_pending;
+    click_then_key[0] = COK_KEY_DEVICE;
+    click_then_key[1] = 'x';
+    click_key_at = 0;
+    menu_game.mouse.driver.buttons = 1;
+    cok_keyboard k = cok_adventure_keyboard(&menu_game);
+    CHECK(k.read(k.context) == 13 && menu_game.pointer.clicked);
+    CHECK(k.read(k.context) == 'x' && !menu_game.pointer.clicked);
+    menu_close();
+}
+
+static void test_list_scroll_mouse(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the lists' scroll bar with the mouse not checked");
+        return;
+    }
+    static const uint8_t bytes[] = {0x39, 0x01, 0x03, 0x05, 0x06, 0x08, 0x09, 0x0a, 0x0b, 0x0c,
+                                    0x0d, 0x0e, 0x0f, 0x10, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+                                    0x1c};
+    static const uint8_t lv[7] = {1, 0, 0, 0, 9, 0, 0};
+    static char keys[sizeof bar_steps / sizeof bar_steps[0] + 1];
+    menu_open();
+    menu_game.vm.mode = 0;
+    spell_stats(9, 9, 0, lv);
+    memset(menu_c->record + 0xce, 0, 0x89);
+    memcpy(menu_c->record + 0xce, bytes, sizeof bytes);
+    CHECK(spell_pick_keys("") == -1);
+    memcpy(bar_top, menu_game.screen.pixels, sizeof bar_top);
+    CHECK(bar_thumb(bar_top) == 50);
+    size_t n = sizeof bar_steps / sizeof bar_steps[0];
+    memset(keys, '\x01', n);
+    keys[n] = '\0';
+    bar_clicks = 0;
+    bar_failed = false;
+    script.look = bar_look;
+    CHECK(spell_pick_keys(keys) == -1);
+    script.look = NULL;
+    CHECK(bar_clicks == n);
+    CHECK(!bar_failed);
+    /* A list too short to scroll has no bar: the list's rows run to the bar's column, so a click there is a
+     * row's (the list is as wide as with a bar), and the screen gets no bar. */
+    menu_close();
+    menu_open();
+    menu_game.vm.mode = 0;
+    spell_list_set();
+    CHECK(spell_pick_keys("") == -1 && bar_ink(40, 175) == 0);
+    click_x = 299;
+    click_y = 172;
+    CHECK(spell_pick_keys("\x01") == -1 && bar_ink(40, 175) == 0);
+    menu_close();
+}
+
 /* A list longer than its rows (1bdb:1f25, 1b05:0055, 0b03, 0ca2): the scroll bar (21e9:082d) beside
  * it, the rows where the keys left them, and a list that comes back at a row kept as it was. The
  * list is test_spell_list_long's: 24 rows in 17, headings at 0, 2 and 16. */
@@ -5523,6 +5864,40 @@ static void test_cast_targets(void)
     done = true;
     CHECK(queen_cast(&menu_game, 3, false, true, &done) && done && menu_game.vm.status == COK_ECL_OK);
     CHECK(menu_game.effects.rolls.spell == 0 && menu_game.effects.rolls.images == 0);
+    menu_close();
+}
+
+/* Part 53a: a whole cast of Bestow Curse (0x2c) or Cause Disease (0x28) by a cleric on herself, seen, and with an invisibility
+ * (0x19) the cast ends (148f:1b2a): the level left on the stack is then another (queen_cast.c's stale levels). */
+static uint8_t stale_cast_level(uint8_t spell, uint8_t id, bool invisible)
+{
+    const cok_character_layout *L = R->character;
+    for (uint32_t seed = 1; seed < 400; ++seed) {
+        cast_open(false);
+        cok_field_set8_at(L, menu_c->record, COK_FIELD_CLASS_LEVEL, 0, 12);
+        for (unsigned k = 0; k < 5; ++k) cok_field_set8_at(L, menu_c->record, COK_FIELD_SAVING_THROW, k, 21);
+        if (invisible) CHECK(cok_character_add_effect(menu_c, 0x19, 9, 0, false) != NULL);
+        cast_keys("T");
+        menu_game.vm.seed = seed;
+        bool done = false;
+        CHECK(queen_cast(&menu_game, spell, false, true, &done) && done && menu_game.vm.status == COK_ECL_OK);
+        CHECK(cok_character_find_effect(menu_c, 0x19) == NULL);
+        const cok_effect *e = cok_character_find_effect(menu_c, id);
+        if (e != NULL) return e->value;
+    }
+    return 0;
+}
+
+static void test_stale_revealed(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the stale levels of a cast not checked");
+        return;
+    }
+    CHECK(stale_cast_level(0x2c, 0x24, true) == 0x87);
+    CHECK(stale_cast_level(0x2c, 0x24, false) == 31);
+    CHECK(stale_cast_level(0x28, 0x22, true) == 0x8b);
+    CHECK(stale_cast_level(0x28, 0x22, false) == 10);
     menu_close();
 }
 
@@ -12316,7 +12691,7 @@ static int list52_bar(int list, size_t first, int16_t x, int16_t y, const char *
 {
     static const char *const items[] = {"Select", "Exit"};
     menu_game.mouse.on = true;
-    menu_game.vm.character = menu_game.party.members[first]->record;
+    menu_game.vm.character = first < menu_game.party.count ? menu_game.party.members[first]->record : NULL;
     click_x = x;
     click_y = y;
     script.keys = keys;
@@ -12771,7 +13146,8 @@ static void test_list_area_who(void)
             CHECK(who52_prompt(2, "~P\x01", hi, given ? sizeof hi : 0) == COK_ECL_OK);
             bool taken = given == right;
             CHECK(menu_game.vm.abort == !taken && (script.whos[0] != '\0') == taken);
-            CHECK(menu_game.vm.character == menu_game.party.members[taken ? 3 : 2]->record);
+            /* Down has moved the selected member itself (6c70:304d), taken or not. */
+            CHECK(menu_game.vm.character == menu_game.party.members[3]->record);
         }
     /* The keys out: the run stops there, the member selected and moving as they were, no "who" line. */
     menu_game.moving = true;
@@ -12813,6 +13189,7 @@ int main(void)
     test_auto_seed_line();
     test_timer_walk();
     test_tails_timers_camp();
+    test_timers_past_fifty_three();
     test_tails_party_row();
     test_command_menu_items();
     test_command_turn();
@@ -12839,6 +13216,9 @@ int main(void)
     test_spell_list();
     test_spell_list_long();
     test_list_scroll();
+    test_list_scroll_mouse();
+    test_list_scroll_held();
+    test_click_then_key();
     test_memo_left();
     test_memo_sort();
     test_memo_table();
@@ -12911,6 +13291,7 @@ int main(void)
     test_cast_command();
     test_cast_targets();
     test_command_aim_empty();
+    test_stale_revealed();
     test_cast_forget();
     test_direction_picture();
     test_burst();

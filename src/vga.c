@@ -471,7 +471,10 @@ static bool draw_bytes(const surface *to, const hlib_library *library, const uin
     }
     cok_vga_image image;
     if (decode(record, size, library, &image, depth + 1) != COK_VGA_OK) return false;
-    place(to, &image, snap(col), row, clip, remap);
+    /* 269b:0901-0971: from left of the clip, (left - x) / 4 byte columns are left out and the
+     * rest starts at the clip's edge: x goes up to its column there, not down. */
+    int left = clip != NULL && clip->left > 0 ? clip->left : 0;
+    place(to, &image, col < left ? left - ((left - col) & ~3) : snap(col), row, clip, remap);
     cok_vga_free(&image);
     return true;
 }

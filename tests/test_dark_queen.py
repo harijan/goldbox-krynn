@@ -622,6 +622,36 @@ class DarkQueenTests(unittest.TestCase):
         self.assertEqual(digest(shots / "007.bmp"), "d0577b581dae6c184f892c088927a6a7")
         self.assertEqual(digest(shots / "009.bmp"), "3b674649f17f2d0b8e5eaa1fe11117ca")
 
+    def test_new_party_to_a_lost_battle(self):
+        # dqk_play's newgame flow up to its battle's end, typed from the title with RandSeed set once: a new party of
+        # the six saved characters, Palanthas, Caergoth, the three dragons (block 4 at 8b54) and the party lost.
+        # --reads gives the state at each key wait. The lost party's words are typed, a draw a letter (DS:ae65, set
+        # again by the battle's end, 5045:0781), and main's camp after it keeps the block's frame colours: a new
+        # game's clear of variable 0x3a does not set them (64b2:0500). Seeds and screens are the original's.
+        saves, reads, shots = (self.folder / name for name in ("saves", "reads", "shots"))
+        saves.mkdir()
+        reads.mkdir()
+        for name in (ASSETS / "SAVE").iterdir():
+            (saves / name.name).write_bytes(name.read_bytes())
+        keys = (r"\k\ePAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rBDTTLI\rVI\v\r\eEMD\eERHHAREET\vVE\^H\v\v\rN\eEYSB"
+                r"\v\v\v\v\v\r\eVI\v\v\v\eEEH\v\vVEBP\r\r\r\r\rL\r\r\^\^\^\^\^\^\^\^\^\^\>\^\^\^\>\^\^\<\^\^\^\^\>"
+                r"\^\>\^\r\>\>\^\>\^\>\^\rV\eU\eANT\v\v\vDANE\eGANE\e\^\^\>BSFE\@q\r")
+        result = self.play("--start-menu", "--seed", 105927430, "--mouse", "--still", "--saves", saves,
+                           "--reads", reads, "--shots", shots, "--keys", keys, ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "(out of keys in the start menu)")
+        lines = [line.split() for line in (reads / "reads.txt").read_text().splitlines()]
+        self.assertEqual(len(lines), 156)
+        # number, shot, block, address, facing, x, y, round, turn: WALKER's first turn, the words, the camp
+        self.assertEqual(lines[127], ["127", "128", "4", "8c20", "0", "9", "8", "0", "1"])
+        self.assertTrue((reads / "127.field").exists() and (reads / "127.blocks").exists())
+        self.assertFalse((reads / "154.field").exists())
+        self.assertEqual((reads / "154.state").read_text().splitlines()[:2], ["mode 6", "seed 55a167d7"])
+        self.assertEqual(digest(shots / "155.bmp"), "0f48e113ead883f72fb9738624ca7d2d")
+        self.assertEqual((reads / "155.state").read_text().splitlines()[0], "mode 0")
+        self.assertEqual((reads / "155.vars").stat().st_size, 0x400)
+        self.assertEqual(digest(shots / "156.bmp"), "feef44d4177828d2233e900decf15259")
+
     # The adventure's menu (part 52b): a saved game in 3D, block 1 replaced by a test block that shows the view
     # and ends; Return is its PRESS KEY's.
     CAMP = ("menu: Create Character Delete Character Modify Character View Character Remove Character "
@@ -629,10 +659,11 @@ class DarkQueenTests(unittest.TestCase):
     NO_PARTY = "menu: Create Character Delete Character Add Character Load Saved Game Exit From Game"
 
     def menu52(self, name, keys, body=None, start_menu=True, block=1, fallen=False, variables=(),
-               loaded=True, members=None):
+               loaded=True, members=None, shots=False):
         """eclplay's run from saved game A changed: its block, 3D, the variables; body adds the test block's ops
         (None: the shipped block). loaded False: the block entered by a new game's lone member instead. members:
-        the characters' bytes changed, {index: {offset: byte}}."""
+        the characters' bytes changed, {index: {offset: byte}}. shots: the screen at each key read too, with
+        a mouse."""
         folder = self.folder / name
         assets = folder / "assets"
         (assets / "DISK3").mkdir(parents=True)
@@ -672,7 +703,8 @@ class DarkQueenTests(unittest.TestCase):
             start = ["--character", saves / "BALTHIRN.QCH", "--play", "--set", "22=1", "--set", "24=1"]
         result = self.play(*start, "--saves", saves, "--keys", (r"\k\ePLTAB" if start_menu else "") + keys,
                            "--screen", folder / "end.bmp", "--vars", folder / "vars", "--state",
-                           folder / "state", "--records", folder / "records", assets,
+                           folder / "state", "--records", folder / "records",
+                           *(["--shots", folder / "shots", "--mouse"] if shots else []), assets,
                            *([] if loaded else [block]))
         return result, folder
 
@@ -755,6 +787,191 @@ class DarkQueenTests(unittest.TestCase):
         lines = result.stdout.splitlines()
         self.assertEqual(sum(line.startswith("protection:") for line in lines), 2, lines)
         self.assertTrue(any(line.startswith("print: YOU ARRIVE IN PALANTHAS") for line in lines), lines)
+
+    def test_menu52_script_menu_picks_a_member(self):
+        # A script's menu moves the selected member with Down, End, Up and Home, wrapping, and asks again
+        # (6c70:0ec2-0f06); Left and Escape only ask again, and so do all of them on the overland and with variable 0x22 not 1. WHO's
+        # list moves the selected member itself with each key (6c70:304d). dqk_play's walk under the sea.
+        def ask(b):
+            b.op("HORIZONTAL_MENU", dqkecl.var(0x100), dqkecl.imm(2), dqkecl.text("GO"), dqkecl.text("STAY"))
+            b.op("ASK_MENU", dqkecl.var(0x100), dqkecl.imm(2), dqkecl.text("GO"), dqkecl.text("STAY"))
+
+        def outside(value):
+            def body(b):
+                b.op("SAVE", dqkecl.imm(value), dqkecl.var(0x22))
+                ask(b)
+            return body
+
+        def who(b):
+            b.op("WHO", dqkecl.text("WHO?"))
+
+        for name, keys, body, selected in (
+                ("none", r"\r", ask, 0), ("down", r"\r\v", ask, 1), ("up", r"\r\^", ask, 5),
+                ("around", r"\r\^\v\v", ask, 1), ("others", r"\r\v\<\e", ask, 1),
+                ("ask", r"\r\vg\v", ask, 2), ("overland", r"\r\v", outside(0), 0),
+                ("other", r"\r\v", outside(2), 0),
+                ("who", r"\r\v\v", who, 2)):
+            result, folder = self.menu52(name, keys, body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.splitlines()[-1].startswith("(out of keys in block 1"), result.stdout)
+            self.assertIn(f"selected {selected}", (folder / "state").read_text().splitlines(), name)
+
+    def test_menu52_any_key_draws_the_list_again(self):
+        # A script's LOAD CHARACTER before its CLEAR BOX leaves another member's name bright at its end (block 26's
+        # hunger). In the adventure's menu a key that does nothing there (Alt-Q) draws the list again (6fea:05f2); in
+        # a script's menu it only draws the selected member's row (6c70:0eda-0f06).
+        def loaded(b):
+            b.op("LOAD_CHARACTER", dqkecl.imm(5))
+            b.op("CLEAR_BOX")
+
+        def asked(b):
+            loaded(b)
+            b.op("LOAD_CHARACTER", dqkecl.imm(0))
+            b.op("HORIZONTAL_MENU", dqkecl.var(0x100), dqkecl.imm(2), dqkecl.text("GO"), dqkecl.text("STAY"))
+
+        def bright(bmp):
+            data = pixels(bmp)
+            rows = [data[3 * (320 * y + 136):3 * (320 * y + 256)] for y in range(32, 80)]
+            cyan = bytes((0xFF, 0xFF, 0x55))
+            return [k for k in range(6) if any(row[i:i + 3] in (cyan, cyan[::-1])
+                                               for row in rows[8 * k:8 * k + 8] for i in range(0, len(row), 3))]
+
+        for name, keys, body, expected in (
+                ("left", r"\r", loaded, [5]), ("alt-q", r"\r\@q", loaded, [0]), ("down", r"\r\v", asked, [1, 5]),
+                ("menu", r"\r", asked, [5]), ("menu-alt-q", r"\r\@q", asked, [0, 5]),
+                ("menu-escape", r"\r\e", asked, [5])):
+            result, folder = self.menu52(name, keys, body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(bright(folder / "end.bmp"), expected, name)
+
+    def test_menu52_moving_picture_leaves_the_frame_whole(self):
+        # A picture whose loop does not go back to its first frame (0x87) and which moves in a menu is drawn over
+        # the view's frame: the next picture, or the view, draws the frame and its lamps again (20b2:022c, DS:58ca).
+        # Block 15's journey from the DARGONESTI's city (PICTURE 135, then 239), in one of dqk_play's walks.
+        def shown(*pictures):
+            def body(b):
+                for n in pictures:
+                    b.op("PICTURE", dqkecl.imm(n))
+                    b.op("PRESS_KEY")
+            return body
+
+        def border(bmp):
+            data = pixels(bmp)
+            return b"".join(data[3 * (320 * y + 8):3 * (320 * y + 128)] for y in range(112, 128))
+
+        for last in (239, 255):
+            ends = {}
+            for name, pictures in (("moved", (135, last)), ("alone", (239, last))):
+                result, folder = self.menu52(f"{name}{last}", r"\r\r", shown(*pictures))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(result.stdout.splitlines()[-1].startswith("(out of keys in block 1"), result.stdout)
+                ends[name] = border(folder / "end.bmp")
+            self.assertEqual(ends["moved"], ends["alone"], last)
+
+    # Part 53c's review: what its random walks beside the original found.
+    def draws53(self, before, after):
+        """RandSeed's draws from one run's --state to another's."""
+        seeds = [int((folder / "state").read_text().splitlines()[1].split()[1], 16) for folder in (before, after)]
+        for count in range(100):
+            if seeds[0] == seeds[1]:
+                return count
+            seeds[0] = (seeds[0] * 0x6D25 + 1) % (1 << 32)
+        return None
+
+    def test_walk53_trade_ends_at_an_exit_before_any_coin(self):
+        # View's Trade: Exit from "select type of coin " ends it (86b8:2bb8's byte is set by nothing before), but
+        # once an amount was asked and coins are left it asks "trade to? " again. "Overloaded" is on the bar for the
+        # speed's wait and then the speed's pause (1a62:0960, 0949): two draws, where a trade makes none.
+        members = {0: {0x4C: 200, 0x4D: 0}}  # ROLAND: 200 steel
+        rich = {0: {0x4C: 0x60, 0x4D: 0xEA}}  # 60000: more than TIMASALIN can carry
+        select, sheet = "menu: Select Exit", "menu: Items Trade Drop Exit"
+        folders = {}
+        for name, keys, who, picks, last in (
+                ("exit", r"\rVT\vSE", members, 1, sheet), ("escape", r"\rVT\vS\e", members, 1, sheet),
+                ("amount", r"\rVT\vS\r5", members, 1, select), ("traded", r"\rVT\vS\r5\r", members, 1, select),
+                ("again", r"\rVT\vS\r5\rE", members, 2, select), ("out", r"\rVT\vS\r5\rEE", members, 2, sheet),
+                ("asked", r"\rVT\vS\r60000", rich, 1, select), ("heavy", r"\rVT\vS\r60000\r", rich, 1, select)):
+            result, folders[name] = self.menu52(name, keys, self.shown53, members=who)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = [line for line in result.stdout.splitlines() if not line.startswith(("choice", "message"))]
+            self.assertEqual(lines[-2], last, name)
+            self.assertEqual("message: Overloaded" in result.stdout, name == "heavy", name)
+        self.assertEqual(self.draws53(folders["amount"], folders["traded"]), 0)
+        self.assertEqual(self.draws53(folders["asked"], folders["heavy"]), 2)
+        names = {name: self.view_of(folders[name] / "end.bmp") for name in ("traded", "again", "exit", "out")}
+        self.assertNotEqual(names["traded"], names["again"])  # the sheet, and the adventure's screen under "trade to? "
+        self.assertEqual(names["exit"], names["traded"])
+        self.assertEqual(names["out"], names["exit"])
+
+    @staticmethod
+    def shown53(b):
+        b.op("CLEAR_BOX")
+
+    def test_walk53_new_file_name_is_the_fields_prompt(self):
+        # Remove (BALTHIR, whose .QCH is there): No asks "New file name:" in the field itself (604b:24ed), black on
+        # grey, 15 characters at most: the caret starts at cell 16 and a 16th character changes nothing.
+        def row(name, keys):
+            result, folder = self.menu52(name, r"\r\v\v\vRN" + keys, self.hall, start_menu=False, shots=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = pixels(max((folder / "shots").iterdir()))
+            return [[data[3 * (320 * y + x):3 * (320 * y + x) + 3] for y in range(189, 197) for x in range(8 * c, 8 * c + 8)]
+                    for c in range(1, 39)]
+        black, asked = bytes(3), row("asked", "")
+        self.assertEqual([c + 1 for c, cell in enumerate(asked) if set(cell) == {black}], [16])
+        self.assertTrue(all(len(set(asked[c])) == 2 and black in asked[c] for c in range(14) if c not in (3, 8)))
+        self.assertEqual(row("most", "A" * 15), row("more", "A" * 16))
+        self.assertNotEqual(row("fewer", "A" * 14), row("most-again", "A" * 15))
+
+    def test_walk53_drop_says_it_from_the_left(self):
+        # Items' Drop clears its two rows and starts at their first cell (86b8:15d7: the clear argument is 1), where
+        # the last text ended there too: the question a second time looks as it did the first.
+        rows = []
+        for name, keys in (("once", r"\rVI\v\v\v\rD"), ("twice", r"\rVI\v\v\v\rDND")):
+            result, folder = self.menu52(name, keys, self.shown53)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = pixels(folder / "end.bmp")
+            rows.append(data[3 * 320 * 16:3 * 320 * 32] + data[3 * 320 * 165:])
+        self.assertEqual(rows[0], rows[1])
+
+    def test_walk53_vault_trade_starts_on_nobody(self):
+        # The vault's Items' Trade opens its list on the member last given to (DS:c3eb), which only View sets: before
+        # any View no row is bright, and Select gives nothing; Up goes to the last member (86b8:3cb6), a click to its
+        # row's. After a View it opens on the member viewed.
+        def vault(b):
+            b.op("CLEARMONSTERS")
+            b.op("SAVE", dqkecl.imm(1), dqkecl.var(0x31))
+            b.op("COMBAT")
+
+        def bright(bmp):
+            data = pixels(bmp)
+            rows = [data[3 * (320 * y + 136):3 * (320 * y + 256)] for y in range(32, 80)]
+            cyan = bytes((0xFF, 0xFF, 0x55))
+            return [k for k in range(6) if any(row[i:i + 3] in (cyan, cyan[::-1])
+                                               for row in rows[8 * k:8 * k + 8] for i in range(0, len(row), 3))]
+
+        items = "menu: Rdy Trade Deposit Halve Join Exit"
+        for name, keys, expected in (("first", r"\rI\v\v\v\rT", []), ("up", r"\rI\v\v\v\rT\^", [5]),
+                                     ("click", r"\rI\v\v\v\rT\m270,52,1.", [2]),
+                                     ("viewed", r"\rVEI\v\v\v\rT", [0])):
+            result, folder = self.menu52(name, keys, vault, shots=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(bright(max((folder / "shots").iterdir())), expected, name)
+        for name, keys, given in (("nobody", r"\rI\v\v\v\rTS", False), ("last", r"\rI\v\v\v\rT\^S", True)):
+            result, folder = self.menu52(name, keys, vault)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(items, result.stdout.splitlines()[-3:], name)
+            listed = result.stdout.splitlines()[-6:]
+            self.assertEqual(sum("Solamnic Plate" in line for line in listed), 0 if given else 1, name)
+
+    def test_walk53_newecl_from_a_loaded_games_block(self):
+        # A saved game's block keeps its variables 0x97-0xc8 as it is entered; a NEWECL there clears them for the
+        # next block (6c70:1dc1 clears DS:b1ed before 6c70:0001).
+        def on(b):
+            b.op("NEWECL", dqkecl.imm(4))
+        for name, body, kept in (("stays", self.shown53, 7), ("moves", on, 0)):
+            result, folder = self.menu52(name, r"\r", body, variables={0xBF: 7})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((folder / "vars").read_bytes()[0xBF - 1], kept, name)
 
     def test_menu52_area_off(self):
         # Area's map goes off with a script's store to variable 0x1a that is not 0, the view drawn at once
@@ -867,6 +1084,11 @@ class DarkQueenTests(unittest.TestCase):
             self.assertTrue(lines[-2].startswith("menu: Create Character Delete Character Modify"), lines[-3:])
             lines, folder, state = run(name + "-begun", keys + "B")
             self.assertEqual((protections(lines), state["b7a7"]), (1, "0"), name)
+        # The camp's list keys: Down and End the next member, Up and Home the one before (7368:00e6).
+        for name, keys, selected in (("down", r"\v", "1"), ("end", r"\#4F", "1"), ("up", r"\^", "5"),
+                                     ("home", r"\#47", "5"), ("around", r"\#47\#4F\#4F", "1")):
+            lines, folder, state = run("list-" + name, "LTA" + keys)
+            self.assertEqual(state["selected"], selected, name)
 
     def test_roster_icon(self):
         # Alt's Icon (7070:1da5) in the camp of PROGRAM 9: Done keeps the picked icon and the colour, Exit and
@@ -2007,11 +2229,137 @@ class DarkQueenTests(unittest.TestCase):
                                       "Game Save Current Game Begin Adventuring Exit From "
                                       "Game"])
 
+    # Death Knights' ITEM0.DAX, entries 71 and 78, as an item holds them from +0x2e: the
+    # Gauntlets of Ogre Power (+0x3e 0x83: power 3) and the Cloak of Displacement (type 0x3a,
+    # its effect 0x59, +0x3e 0x80).
+    GAUNTLETS = bytes.fromhex("484e5a4803000006000200004c1d000083")
+    CLOAK = bytes.fromhex("3a3a5a2c02020006000100002e22005980")
+
+    def death_knight(self, folder, number, entry, base=None, class_=None, cursed=False):
+        """Death Knights' saved character CHRDATA<NUMBER> in FOLDER, as a roster's (BASE.PC) or,
+        without BASE, a saved game's, with one more item, ENTRY, readied; CLASS_: of that class
+        alone, level 9."""
+        folder.mkdir(exist_ok=True)
+        source, to = ROOT / "DKKAssets" / "SAVE", base or f"CHRDATA{number}"
+        for extension in ("GAM", "WIZ", "JNK", "EFF"):
+            path = source / f"CHRDATA{number}.{extension}"
+            data = bytearray(path.read_bytes() if path.exists() else b"")
+            if extension == "GAM":
+                if class_ is not None:
+                    data[0x21] = class_
+                    for at in (0x45, 0x4D):
+                        data[at:at + 8] = bytes(9 if i == class_ else 0 for i in range(8))
+                if entry == self.GAUNTLETS:
+                    data[0x11], data[0x1C] = 18, 100  # strength 18(00) now, its own beside it
+            elif extension == "JNK":
+                item = bytearray(63)
+                item[:5] = b"\x04Test"
+                item[0x2E:0x3F] = entry
+                item[0x34], item[0x36] = 1, cursed
+                data += item
+            elif extension == "EFF" and entry == self.CLOAK:
+                data[:0] = bytes([0x59, 0, 0, 0x1F, 1, 0, 0, 0, 0])  # as a battle leaves it
+            (folder / f"{to}.{'PC' if base and extension == 'GAM' else extension}").write_bytes(data)
+
+    def camp_saved(self, keys, folder):
+        """The camp played with KEYS, Death Knights' files in FOLDER, then the game saved as J:
+        each character's record, items (17 bytes, +0x28 on) and effects (id, minutes, value,
+        flag), and --state's lines."""
+        saves = self.folder / "camp_saved"
+        shutil.rmtree(saves, ignore_errors=True)
+        saves.mkdir()
+        state = self.folder / "state"
+        result = self.play("--start-menu", "--import", folder, "--saves", saves, "--state", state,
+                           "--keys", r"\k\ep" + keys + "sj", ASSETS)
+        self.assertEqual(result.returncode, 0, result.stdout[-500:] + result.stderr)
+        self.assertNotIn("Cursed", result.stdout)  # a cursed item is passed over, not tried
+        data, out = (saves / "SAVGAMJ.QSV").read_bytes(), []
+        for at, size in characters(data):
+            items = at + 0x19E
+            effects = items + 17 * struct.unpack_from("<H", data, at + 8)[0]
+            out.append((data[at:items], [data[i:i + 17] for i in range(items, effects, 17)],
+                        [struct.unpack_from("<BHBB", data, e) for e in range(effects, at + size, 9)]))
+        return out, state.read_text().splitlines()
+
+    @unittest.skipUnless((ROOT / "DKKAssets" / "SAVE" / "SAVGAMA.PTY").exists(),
+                         "needs Death Knights' saved games in DKKAssets/SAVE")
+    def test_added_with_gauntlets(self):
+        # Add Character, Dkk (7368:08dc, 604b:2198): a readied item with a power that the class
+        # may not use is put by by the levels (8bcc:0a3b, 86b8:1965), its power taken off (16f7:
+        # power 3, the strength again); a class that may use it keeps it, and a cursed one stays
+        # (8bcc:09f7). dqk_add.py's run c compares such records with the original's.
+        for name, number, class_, cursed, kept in (
+                ("a mage", 6, 5, False, False), ("a cleric", 2, 0, False, False),
+                ("a fighter too", 4, None, False, True), ("cursed", 6, 5, True, True)):
+            with self.subTest(name):
+                folder = self.folder / name
+                self.death_knight(folder, number, self.GAUNTLETS, "HOLDER", class_, cursed)
+                source = (ROOT / "DKKAssets" / "SAVE" / f"CHRDATA{number}.GAM").read_bytes()
+                party, state = self.camp_saved("adae", folder)
+                self.assertEqual(len(party), 1)
+                record, items, _ = party[0]
+                self.assertEqual([i[0x32 - 0x28] for i in items if i[0] == 0x48], [int(kept)])
+                # The strength, its own and now (+0x78, 79), the exceptional one now and its own (+0x84, 85).
+                own = (source[0x10], source[0x1D])
+                self.assertEqual((record[0x78], record[0x85]), own)
+                self.assertEqual((record[0x79], record[0x84]), (18, 100) if kept else own)
+                self.assertIn("selected 0", state)
+        # Two of them: the first stays the selected one (DS:ad67, put back at 8bcc:0a45) until
+        # the second joins (604b:3491).
+        folder = self.folder / "both"
+        self.death_knight(folder, 6, self.GAUNTLETS, "HOLDER", 5)
+        self.death_knight(folder, 2, self.GAUNTLETS, "SECOND", 0)
+        party, state = self.camp_saved(r"ada\vae", folder)
+        self.assertEqual(len(party), 2)
+        self.assertIn("selected 1", state)
+
+    @unittest.skipUnless((ROOT / "DKKAssets" / "SAVE" / "SAVGAMA.PTY").exists(),
+                         "needs Death Knights' saved games in DKKAssets/SAVE")
+    def test_imported_cloak(self):
+        # The import's end (604b:0c5e-0cb3): a readied Cloak of Displacement is put by and
+        # readied again, so its effect goes last, its value 0xff again; a cursed one is left. By
+        # Add Character and by Load's Dkk (604b:2bcf), as dqk_add.py's runs c and d measured.
+        own = [(0x5C, 0, 0xFF, 0), (0x5E, 0, 0xFF, 0), (0x83, 0, 0xFF, 1)]
+        again = own + [(0x59, 0, 0xFF, 1)]
+        for cursed, chain in ((False, again), (True, [(0x59, 0, 0x1F, 1)] + own)):
+            with self.subTest(cursed=cursed):
+                folder = self.folder / f"cloak-{cursed}"
+                self.death_knight(folder, 5, self.CLOAK, "HOLDER", None, cursed)
+                party, _ = self.camp_saved("adae", folder)
+                self.assertEqual(len(party), 1)
+                self.assertEqual([i[0x32 - 0x28] for i in party[0][1] if i[0] == 0x3A], [1])
+                self.assertEqual(party[0][2], chain)
+        folder = self.folder / "game"
+        shutil.copytree(ROOT / "DKKAssets" / "SAVE", folder)
+        self.death_knight(folder, 5, self.CLOAK)
+        party, _ = self.camp_saved("lda", folder)
+        self.assertEqual(len(party), 6)
+        self.assertEqual(party[4][2], again)
+
     def saved_game(self, data, name="SAVGAMA.QSV"):
         saves = self.folder / "edited"
         saves.mkdir(exist_ok=True)
         (saves / name).write_bytes(bytes(data))
         return saves
+
+    def test_missing_sprites(self):
+        # Block 23's SETUP MONSTERS name sprites 43 and 23, which SPRIT.TLB lacks, but the SETUP
+        # before each has shown its close-up by then, so neither is looked up (6c70:0266, 02f8):
+        # MOVE FORWARD at the chest (21,14) goes on to the battle, at the golems' door (10,23)
+        # to the second menu, as in the original.
+        for x, y, end, pc in ((21, 15, "round: 1:", "a413"), (10, 24, "SILENT, UNMOVING", "a6e7")):
+            with self.subTest(x=x, y=y):
+                data = bytearray((ASSETS / "SAVE" / "SAVGAMA.QSV").read_bytes())
+                for at, value in ((0x16, 23), (0x15, 23), (0x13, 22), (0xC6, 22), (0x22, 1),
+                                  (0x24, 0), (0x11, 0)):
+                    data[at - 1] = value
+                data[0x400:0x40D] = bytes([x, y, 0, 0, 0, 4, 0, 4, 0, 1, 0, 1, 0])
+                saves = self.saved_game(data, "S.QSV")
+                result = self.play("--seed", 3, "--load", saves / "S.QSV", "--play", "--saves", saves,
+                                   "--keys", r"\^\r\rm\r\r", ASSETS)
+                self.assertEqual(result.returncode, 0, result.stdout[-300:] + result.stderr)
+                self.assertIn(end, result.stdout)
+                self.assertIn(f"in block 23 at {pc})", result.stdout)
 
     def test_loaded_locals(self):
         # A loaded game's first block keeps its locals 0x97-0xc8 (6c70:0001

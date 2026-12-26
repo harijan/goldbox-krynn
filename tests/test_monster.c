@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L /* mkdtemp, symlink */
 #include "dark_queen.h"
 #include "hlib.h"
+#include "arena.h"
 #include "monster.h"
 #include "queen.h"
 #include "queen_shop.h"
@@ -1942,11 +1943,34 @@ static void test_dark_queen_after_combat(void)
     cok_field_set8(L, a->record, COK_FIELD_ACTIVE, 0);
     cok_field_set8(L, b->record, COK_FIELD_STATUS, 2);
     cok_field_set8(L, b->record, COK_FIELD_ACTIVE, 0);
+    /* The selection a block's entry keeps (DS:acc0) names a record removed here: the port selects none
+     * after it, not the freed record. */
+    dqk.vm.character = b->record;
+    cok_ecl_keep_selection(&dqk.vm);
     dq_combat(&dqk);
     st = cok_dark_queen_end_state_of(&dqk);
     CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 1); /* the continue prompt's key */
     CHECK(!st.standing && !st.fled && st.out == 2 && st.b7a7);
     CHECK(dqk.party.count == 0 && cok_ecl_var(&dqk.vm, COK_VAR_PARTY_SIZE) == 0);
+    cok_ecl_restore_selection(&dqk.vm);
+    CHECK(dqk.vm.character == NULL && !cok_ecl_selection_freed(&dqk.vm));
+
+    /* Fled with b left behind: kept, b is a freed record after it (none selected, and a script that
+     * reads it stops); a, who fled, stays selected. */
+    for (int kept = 0; kept < 2; ++kept) {
+        a = dq_member(&dqk, 3, 1);
+        b = dq_member(&dqk, 2, 0);
+        dqk.vm.character = kept == 0 ? b->record : a->record;
+        cok_ecl_keep_selection(&dqk.vm);
+        dq_combat(&dqk);
+        CHECK(dqk.vm.status == COK_ECL_OK && dqk.party.count == 1);
+        cok_ecl_restore_selection(&dqk.vm);
+        CHECK(dqk.vm.character == (kept == 0 ? NULL : a->record));
+        CHECK(cok_ecl_selection_freed(&dqk.vm) == (kept == 0));
+        cok_party_free(&dqk.party);
+    }
+    dqk.vm.character = NULL;
+    dqk.vm.selection_freed = dqk.vm.saved_freed = false;
     a = dq_member(&dqk, 2, 0);
     b = dq_member(&dqk, 2, 0);
 
@@ -5719,6 +5743,7 @@ static void test_dark_queen_demo_treasure(void)
         cok_field_set8(L, m->record, COK_FIELD_HOSTILE, 1);
         m->combat = calloc(1, sizeof *m->combat);
         CHECK(m->combat != NULL);
+        dqk.combat.throes[1][1] = m; /* the last one also waits in a pending list no guard ran */
     }
     cok_field_set8(L, a->record, COK_FIELD_STATUS, 5);
     cok_field_set32(L, a->record, COK_FIELD_EXPERIENCE, 77);
@@ -5753,6 +5778,7 @@ static void test_dark_queen_demo_treasure(void)
     /* 11b0: the enemies are gone, the one down counted in variable 0x15; the member is selected. */
     CHECK(dqk.party.count == 1 && dqk.party.members[0] == a && dqk.vm.character == a->record);
     CHECK(cok_ecl_load_var(&dqk.vm, 0x15) == 1);
+    CHECK(dqk.combat.throes[1][1] == &cok_arena_freed); /* part 53a: the list keeps no freed record */
     CHECK(cok_field_u8(L, a->record, COK_FIELD_STATUS) == 5);
     CHECK(cok_field_u32(L, a->record, COK_FIELD_EXPERIENCE) == 77);
     /* No experience, no statuses, no DS:b7a7: the end state and the experience are as they were. */
@@ -5760,6 +5786,7 @@ static void test_dark_queen_demo_treasure(void)
     CHECK(after.b7a7 == st.b7a7 && after.out == st.out && dqk.experience == experience);
     CHECK(dqk.vm.seed == seed);
     dqk.demo = false;
+    dqk.combat.throes[1][1] = NULL;
     cok_party_free(&dqk.party);
 }
 

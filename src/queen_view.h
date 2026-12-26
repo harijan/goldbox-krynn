@@ -67,6 +67,10 @@ bool queen_new_order(cok_adventure *game, cok_character *character);
  * (ad67's record). False where the run stopped. */
 bool queen_item_ready(cok_adventure *game, cok_character *character, size_t index);
 
+/* 604b:0c5e-0cb3: a Death Knights character just imported (cok_character_import), not yet in the party: its readied Cloak of
+ * Displacement put by and readied again. False where the run stopped. */
+bool queen_import_ready_again(cok_adventure *game, cok_character *c);
+
 /* What dark_queen.c's window library lends them beyond queen.h. */
 
 /* 1bdb:1f25: the list menu of a bar of items (list_menu): the prompt on the

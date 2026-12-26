@@ -339,6 +339,17 @@ static void test_script(void)
     CHECK(!cok_key_script_device(&s) && cok_key_script_read(&s) == 'x');
     CHECK(cok_key_script_moves_stick("ab\\[\\j1,2.\\]") && cok_key_script_moves_stick("\\j9,9,1."));
     CHECK(!cok_key_script_moves_stick("\\\\j1,2.") && !cok_key_script_moves_stick("\\m1,2.j"));
+    /* \h: a click's buttons held for N polls (1 left out), then up; a read
+     * passes over it, and over what is left of one. */
+    s = cok_key_script_start("\\m1,2,1.\\h3,4,2.\\h5,6.x");
+    CHECK(!cok_key_script_hold(&s) && cok_key_script_read(&s) == COK_KEY_DEVICE);
+    CHECK(cok_key_script_hold(&s) && s.event.x == 3 && s.event.y == 4);
+    CHECK(cok_key_script_hold(&s) && s.event.x == 3);
+    CHECK(cok_key_script_hold(&s) && s.event.x == 5 && s.event.y == 6);
+    CHECK(!cok_key_script_hold(&s) && cok_key_script_read(&s) == 'x');
+    s = cok_key_script_start("\\h1,2,9.a\\h3,4,9.b");
+    CHECK(cok_key_script_read(&s) == 'a' && cok_key_script_hold(&s));
+    CHECK(cok_key_script_read(&s) == 'b' && !cok_key_script_hold(&s));
 }
 
 /* What the BIOS's INT 9 keeps between keys (cok_keymap_event): NumLock

@@ -1337,6 +1337,10 @@ bool cok_arena_missile(cok_adventure *game, int x0, int y0, int x1, int y1, uint
     uint8_t shown = 0, i = 0;
     int ox = 0, oy = 0;
     for (unsigned round = 0;; ++round) {
+        /* Every round after the first starts from the same walk back, so one that leaves again leaves for
+         * ever. The original hangs there; Dark Queen's port shows it at its target instead (the user's
+         * decision, part 53). */
+        if (round == 2 && cok_game_rules(game)->fight.missile_lands) break;
         if (round == MISSILE_ROUNDS)
             return fail(game, "a missile that keeps leaving the view never lands (6346:1ba6)");
         /* Toward the target from the cell x0, y0 holds and the part of a

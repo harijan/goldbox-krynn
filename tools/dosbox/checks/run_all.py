@@ -189,7 +189,9 @@ DQK_SPLIT = {
                   # part 50b (dqk-50b-powers): the battle's Use and the powers in a battle
                   "useitem", "eyes",
                   # part 50c (dqk-50c-aging): the aging report at a battle's end
-                  "aging"],
+                  "aging",
+                  # part 53a (dqk-53a-stops): the reversed cleric spells' levels, the timers' walk past 0xa3
+                  "reversed", "spentwalk"],
     "dqk_treasure": ["won", "fled", "lost", "pool", "bonus", "zero", "negative", "rest", "gentle",
                      "fledmix", "enemy", "enemyout", "enemyhigh", "take", "share", "gather", "overload",
                      "takeall", "items", "takeitems", "takeboth", "detect", "lost9"],
@@ -215,7 +217,8 @@ DQK_SPLIT = {
     # part 52b (dqk-52b-menu): Area, Inv, the view of a loaded game's entry, the menu after a lost party (dqk_area.py)
     "dqk_area": ["area", "area2", "hall", "loaded", "off", "battle"],
     # part 52e (dqk-52e-list): the party's list's clicks in the bars, the camp's, and WHO's Escape and mouse (dqk_list.py)
-    "dqk_list": ["menus", "treasure", "who", "who2", "camp", "alt", "magic", "take", "shop", "temple", "vault"],
+    "dqk_list": ["menus", "treasure", "who", "who2", "camp", "alt", "magic", "take", "shop", "temple", "vault",
+                 "scroll"],
     # part 51d (dqk-51d-roster): the treasure's Detect (dqk_treasure's detect), the camp's Icon, an NPC removed and the
     # party emptied in a hall (dqk_roster.py)
     "dqk_roster": ["icon", "npc", "emptied"],
@@ -243,13 +246,15 @@ DQK_SPLIT = {
     "dqk_pointer": ["walk", "strips", "own", "own_away", "own_foe"],
     # part 51f (dqk-51f-demo): the demonstration's battle, lost, won and broken off by Escape (dqk_demo.py)
     "dqk_demo": ["whole", "won", "escape", "begin"],
+    # part 53c (dqk-53c-play): long stretches of play from main's menu, compared at every key (dqk_play.py)
+    "dqk_play": ["newgame", "fight", "overland", "saves", "views", "ending", "walks"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
                "dqk_ecl_input", "dqk_ecl_text", "dqk_ecl_flow", "dqk_ecl_misc", "dqk_ecl_party", "dqk_ecl_items",
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
                "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_fallen", "dqk_road", "dqk_script", "dqk_area", "dqk_list", "dqk_roster",
-               "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo"]
+               "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo", "dqk_play"]
 DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
               for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
@@ -277,7 +282,7 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dkk_fight-mage": 3, "dkk_start": 3, "dkk_mouse": 3, "dkk_items": 3, "dkk_sound": 5,
         "dqk_boot": 1, "dqk_views": 1, "dqk_menus": 1, "dqk_party": 1, "dqk_view_mouse": 1,
         "dqk_ecl": 1, "dqk_ecl_input": 3, "dqk_ecl_text": 1, "dqk_ecl_flow": 2, "dqk_ecl_misc": 1, "dqk_ecl_party": 1, "dqk_ecl_items": 1, "dqk_program0": 1, "dqk_camp": 1, "dqk_shops-temple": 1, "dqk_shops-wounded": 1, "dqk_shops-stoned": 1, "dqk_shops-cures": 1, "dqk_shops-cures2": 1, "dqk_shops-cures3": 1, "dqk_shops-repair": 1, "dqk_shops-repair2": 1,
-        "dqk_items": 2, "dqk_train": 2, "dqk_add": 4, "dqk_modify": 3, "dqk_stats": 1,
+        "dqk_items": 2, "dqk_train": 2, "dqk_add": 2, "dqk_modify": 3, "dqk_stats": 1,
         "dqk_create-fighter": 2, "dqk_create-cleric": 2, "dqk_create-dwarf": 2,
         "dqk_create-kender": 3, "dqk_create-multi": 2, "dqk_create-modify": 2, "dqk_create-knights": 4,
         "dqk_create-casters": 4, "dqk_create-exits": 3,
@@ -317,6 +322,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dqk_magic-powers": 1, "dqk_fight-useitem": 1, "dqk_fight-eyes": 1,
         # part 50c (dqk-50c-aging): its five cases (measured alone: 1.0 minute)
         "dqk_fight-aging": 1,
+        # part 53a (dqk-53a-stops): its flows (measured four at a time: 3.8 and 0.5 minutes)
+        "dqk_fight-reversed": 4, "dqk_fight-spentwalk": 1,
         # part 52a (dqk-52a-overland): not yet measured in a full run (a guess of 1 each)
         "dqk_road-walk": 1, "dqk_road-ev": 1, "dqk_road-mouse": 1, "dqk_road-treas": 1, "dqk_road-event": 1,
         # part 52c (dqk-52c-script): not yet measured in a full run (a guess of 1 each)
@@ -329,14 +336,17 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 52e (dqk-52e-list): not yet measured in a full run (a guess of 1 each)
         "dqk_list-menus": 1, "dqk_list-treasure": 1, "dqk_list-who": 1, "dqk_list-who2": 1, "dqk_list-camp": 1,
         "dqk_list-alt": 1, "dqk_list-magic": 1, "dqk_list-take": 1, "dqk_list-shop": 1, "dqk_list-temple": 1,
-        "dqk_list-vault": 1,
+        "dqk_list-vault": 1, "dqk_list-scroll": 4,
         # part 51d (dqk-51d-roster): not yet measured in a full run (a guess of 1 each)
         "dqk_treasure-detect": 1, "dqk_roster-icon": 1, "dqk_roster-npc": 1, "dqk_roster-emptied": 1,
         # part 51e (dqk-51e-pointer): measured in its run, 0.3 to 0.4 minutes each
         "dqk_pointer-walk": 1, "dqk_pointer-strips": 1, "dqk_pointer-own": 1,
         "dqk_pointer-own_away": 1, "dqk_pointer-own_foe": 1,
         # part 51f (dqk-51f-demo): measured one at a time, 0.9, 1.0, 0.6 and 0.4 minutes
-        "dqk_demo-whole": 1, "dqk_demo-won": 1, "dqk_demo-escape": 1, "dqk_demo-begin": 1}
+        "dqk_demo-whole": 1, "dqk_demo-won": 1, "dqk_demo-escape": 1, "dqk_demo-begin": 1,
+        # part 53c (dqk-53c-play): measured in its runs, 1.1, 2.1, 1.1, 1.3, 0.8, 1.6 and 1.7 minutes
+        "dqk_play-newgame": 1, "dqk_play-fight": 2, "dqk_play-overland": 1, "dqk_play-saves": 1,
+        "dqk_play-views": 1, "dqk_play-ending": 2, "dqk_play-walks": 2}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 
@@ -499,6 +509,7 @@ def self_test():
     import dqk_vault
     import dqk_fallen
     import dqk_demo
+    import dqk_play
     split_bad = 0
     for script, flows in (split := (("dqk_fight", dqk_fight.DEFAULT_FLOWS), ("dqk_treasure", dqk_treasure.FLOWS),
                           ("dqk_rest", dqk_rest.FLOWS), ("dqk_magic", dqk_magic.FLOWS),
@@ -507,7 +518,7 @@ def self_test():
                           ("dqk_road", dqk_road.FLOWS), ("dqk_script", dqk_script.FLOWS),
                           ("dqk_area", dqk_area.FLOWS), ("dqk_list", dqk_list.FLOWS),
                           ("dqk_roster", dqk_roster.FLOWS), ("dqk_fallen", dqk_fallen.FLOWS),
-                          ("dqk_demo", dqk_demo.FLOWS))):
+                          ("dqk_demo", dqk_demo.FLOWS), ("dqk_play", dqk_play.FLOWS))):
         if DQK_SPLIT[script] != list(flows):
             split_bad += 1
             diff = sorted(set(DQK_SPLIT[script]) ^ set(flows)) or "the same names, in another order"

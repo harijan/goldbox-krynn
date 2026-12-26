@@ -163,11 +163,11 @@ start.
    blocks run in the original and the port, `dqk_ecl*.py`; left for step 4:
    LOAD MONSTER, SETUP MONSTERS, APPROACH, COMBAT, DAMAGE, SPELL, TREASURE
    ITEMS, STOCK TREASURE, ADD NPC, PROGRAM 3 and 9, PROGRAM 0's redraw in
-   modes 1, 2, 6 and 10, the party list's mouse control (part 52e) and the mouse
-   branches of YES NO and the bar menus): each handler of `dqk 5f07:0d34`
+   modes 1, 2, 6 and 10, the party list's mouse control (part 52e) and the mouse branches of YES NO and the bar menus; all done in step 4): each handler of `dqk 5f07:0d34`
    checked against the port's, the 52 IF-skip differences explained, changed
    handlers ported.
-4. **Combat and the rules** (the biggest step, split like Death Knights'
+4. **Combat and the rules** (done, 2026-12-26, in 53 parts; what is left is in
+   [Left for after the port](#left-for-after-the-port)) (the biggest step, split like Death Knights'
    step 3): the tables from its data segment; every shared routine checked
    against its Dark Queen counterpart; the battlefield, rounds, AI, casting,
    effects, clouds, treasure, shops, the temple, camp, levels.
@@ -188,7 +188,7 @@ touches only the sound files.
 ### Step 4's remaining effects: parts 35-39
 
 Measured on 2026-12-01. After part 34, 130 rows of the effects' handler table
-(`cok_dark_queen_effect_handlers`) are still `COK_FX_MISSING`. They cover 121
+(`cok_dark_queen_effect_handlers`) were `COK_FX_MISSING` (none is left after part 39). They cover 121
 routines and about 20 KB of the original: 99 routines in 78e4, 22 in 7e76 and
 `52db:4fd1` (0x75's, which the handler table reaches through the stub
 `2d99:10a3`). 112 of the 130 are on an event list (`cok_dark_queen_event_lists`).
@@ -247,8 +247,6 @@ helpers in between. They are rough.
 - **Cited labels move with this split.** In the code: 0x40 (`78e4:0e7d`) is
   part 37, not 35; 0x70 (`78e4:1b39`) is part 37 (ported in 37a), not 36;
   0x65 (`7e76:093b`) is part 35, not 38. 0x41 stays part 38.
-- **Cited labels move with this split.** In the code: 0x70 (`78e4:1b39`) is
-  part 37, not 36; 0x65 (`7e76:093b`) is part 35, not 38. 0x41 stays part 38.
 - **Part 36's sub-parts** (scoped 2026-12-06). The part's 16 ids run 12
   routines of about 3.2 KB, not 2.3: 736 bytes of that is 0x97, which nothing
   reaches. All six sub-parts run in parallel and are merged in pairs: a with
@@ -359,8 +357,7 @@ helpers in between. They are rough.
   the stop today. The full notes are in `.claude/scope/dqk-38/scope.md`.
 
 - **Part 39's sub-parts** (scoped 2026-12-07). Each id's source was found
-  first, as for part 38. The twelve ids are all the rows still
-  `COK_FX_MISSING`. Event 0x0d's list (a death: `148f:00d4` and the
+  first, as for part 38. The twelve ids were all the rows then `COK_FX_MISSING`. Event 0x0d's list (a death: `148f:00d4` and the
   goes-down path) holds the draconians' ids, so most of the part hangs off
   a death. The cloud spells' lay `7fd8:09c4` (Stinking Cloud 0x22, Cloud
   Kill 0x5b, Blade Barrier 0x65) joins the part: no part owned it, and
@@ -374,7 +371,7 @@ helpers in between. They are rough.
 
   | Sub-part | Ids, stops (event lists) | Routines, bytes | Flow's fixture |
   | --- | --- | --- | --- |
-  | 39a `dqk-39a-throes`: the hooks, the pending lists, the death throes (DONE 2026-12-07 on branch `dqk-39a-throes`, not merged) | 0x9a 0xbc 0xbd (0x0d); the stop `148f:2ab8, 2c4f, 2d9b` | `849a:000c`, `148f:2ab8` `2c4f` `2d9b`, `78e4:2b1e` `4147` `41a7`: 7, ~1.4 KB; three `cok_drawing` hooks (shared: golden-gated) | ROARK's node 2 = the id, at 1 hit point, struck to death by TIMASALIN |
+  | 39a `dqk-39a-throes`: the hooks, the pending lists, the death throes (DONE 2026-12-07, merged in 5f01ca9) | 0x9a 0xbc 0xbd (0x0d); the stop `148f:2ab8, 2c4f, 2d9b` | `849a:000c`, `148f:2ab8` `2c4f` `2d9b`, `78e4:2b1e` `4147` `41a7`: 7, ~1.4 KB; three `cok_drawing` hooks (shared: golden-gated) | ROARK's node 2 = the id, at 1 hit point, struck to death by TIMASALIN |
   | 39b `dqk-39b-aurak`: the AURAK's revivals | 0x98 (0x0d, 0x0e), 0xa0 (0x0d), 0xa2 (0x0a), 0xa3 (flag-1 removal) | `78e4:287d` `2e60` `30a9` `30c2`: 4, ~660 (`148f:26c1` reused) | ROARK's node 2 = 0x98 or 0xa0, struck to death |
   | 39c `dqk-39c-blast`: the AURAK's blast and zap | 0xa6 (flag-1 removal), 0xa7 (0x0f) | `78e4:317f` `3441`: 2, ~1.1 KB | ROARK's node (0xa6, 1 minute, flag 1) at the round's end; (0xa7) at his turn |
   | 39d `dqk-39d-qclouds`: the cloud spells and their aging | spells 0x22 0x5b 0x65 (the stop `7fd8:09c4`); the stop `148f:2817` | `7fd8:09c4`, `148f:2817` `2766`: 3, ~1.5 KB | BALTHIR's memorised cloud spell on an empty cell, E to the end |
@@ -414,10 +411,10 @@ menu, Alt, Order and the commands stop today.
 | 45a `dqk-45a-rest`: rest itself, the say and clear of the camp (shared code) | stop `7070:0aac`; `7070:0001`, `1396:041c 04de 05aa 05e7 06dc 07f6 0d7d 0f69`, `7fd8:45d7`'s camp branch, `5f07:0b5a` (vectors 4 and 5) | ~2.4 KB | saved game A; two members hurt (`day`); eclplay's `--seed 3` (`broken`) |
 | 45b `dqk-45b-study`: learning at rest | `1396:089b 0995 0c2c 0cda 0f69`, `7fd8:442e`; stop `1396:09e2` (a bundle's scrolls) | ~1.8 KB | `dqk_rest`: `study` (marks written into TIMASALIN's record) |
 | 45c `dqk-45c-tails`: effects, damage and deaths outside a battle | stops `148f:2214`, `177e:156e`, `5e22:0065`, `78e4:382a` (all removed in 45c) | ~0.6 KB of tails | members' nodes 0x3e 0x2b 0x2c 0x16; 0xac 0xc4 |
-| 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells (checked: `dqk_magic.py`'s `memorize`, `view`, `refuse` agree; with the lists' scroll bar, `21e9:082d`, but not its mouse zones) | stops `7070:0688`, `0e63`, `12b6` (the menu's Cast, Scribe, Display, left to 46b and 46c); `7070:01d4 0328 05b1 073b 0b64 0c33 1671`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A (`memorize`); fixtures: marks only and a long list (`view`), a used-up level and an inactive member (`refuse`) |
-| 46b `dqk-46b-scribe`: Scribe and Display (checked: `dqk_magic.py`'s `scribe` and `display` agree; the scrolls' lists, the marks forgotten and the learning at rest in `scribe`; a bundle with contents stays a stop, left for part 50) | `7070:0e63 12b6 0218 1246`, `849a:08cb 0a4a 03e6`; a bundle with contents stops at `7070:0e63`, `0218` and `849a:0a4a` | ~3.0 KB | a scroll written into TIMASALIN's items |
+| 46a `dqk-46a-memorize`: the Magic menu, Memorize, View's Spells (checked: `dqk_magic.py`'s `memorize`, `view`, `refuse` agree; with the lists' scroll bar, `21e9:082d`; its mouse zones are part 53e's) | stops `7070:0688`, `0e63`, `12b6` (the menu's Cast, Scribe, Display, left to 46b and 46c); `7070:01d4 0328 05b1 073b 0b64 0c33 1671`, `849a:2080`'s modes 0 2 5 8 | ~4.4 KB, half of it new | saved game A (`memorize`); fixtures: marks only and a long list (`view`), a used-up level and an inactive member (`refuse`) |
+| 46b `dqk-46b-scribe`: Scribe and Display (checked: `dqk_magic.py`'s `scribe` and `display` agree; the scrolls' lists, the marks forgotten and the learning at rest in `scribe`; a bundle with contents is a stop no play reaches, as the game has no bundle, type 0x49) | `7070:0e63 12b6 0218 1246`, `849a:08cb 0a4a 03e6`; a bundle with contents stops at `7070:0e63`, `0218` and `849a:0a4a` | ~3.0 KB | a scroll written into TIMASALIN's items |
 | 46c `dqk-46c-cast`: Cast in camp and from the commands (repo tests pass; flows `cast`, `heal` and `command` agree, three runs each: `dqk_magic.py`) | stops `849a:145b` (outside a battle) and `7fd8:0e9f` (Heal out of combat) removed; the commands' Cast (`6fea:0476`) ported; `7070:0688`, `849a:135e`, `7fd8:1044` (Cure Disease) ported; the eight ids with no handler are part 46d's (the row below) | ~1.6 KB | memorised spells written into TIMASALIN's record; the picker's last pick |
-| 46d `dqk-46d-raise`: the camp's spells with no handler: Friends, Slow Poison, Strength, Neutralize Poison (0x43, 0x6b), Raise Dead, Restoration, Resurrection (repo tests pass; flows `raise` (26 steps) and `restore` (7 casts) agree: `dqk_magic.py`) | stops `7fd8:04cd`, `0778`, `0c83`, `1e5d`, `219f`, `2ccc`, `2f60` removed; the temple's stops stay (the open point "The temple's cures and Repair" below) | ~230 lines | memorised spells, marks and drained levels written into the members' records; the picker's last pick |
+| 46d `dqk-46d-raise`: the camp's spells with no handler: Friends, Slow Poison, Strength, Neutralize Poison (0x43, 0x6b), Raise Dead, Restoration, Resurrection (repo tests pass; flows `raise` (26 steps) and `restore` (7 casts) agree: `dqk_magic.py`) | stops `7fd8:04cd`, `0778`, `0c83`, `1e5d`, `219f`, `2ccc`, `2f60` removed; the temple's cures: part 51b (see "The temple's cures and Repair" below) | ~230 lines | memorised spells, marks and drained levels written into the members' records; the picker's last pick |
 
 - **45a: done (2026-12-23, `dqk-45a-rest`).** The rest is ported in `src/queen_camp.c`, with the camp's
   say and clear as two hooks of `cok_drawing` (`camp_say`, `camp_clear_text`; NULL for Champions).
@@ -451,7 +448,7 @@ menu, Alt, Order and the commands stop today.
   Resurrection 0x69 in Repair). Stone to Flesh moved there unchanged. Fix (`7070:2664`, part 47) is
   not changed: the camp's Fix dispatches 0x66 only, the temple's Repair 0x69 (`7825:0a18`) and 0x66 (`0a7d`).
 - **Fix** (`7070:2ad0`) is part 47's, below.
-- **Left for part 50**: a filled bundle of scrolls (the port keeps no bundle's
+- **A stop no play reaches**: the game has no bundle of scrolls (type 0x49), so a filled one (the port keeps no bundle's
   contents; a bundle's contents stop Scribe, the marks forgotten and the scroll lists at `7070:0e63`, `0218` and
   `849a:0a4a`, part 46b). A combat-only item used in camp is part 50a's, done.
 
@@ -508,7 +505,7 @@ contents stay, as cited and unreachable.
   readied, and the next effect handler of anyone is replaced by the item power's (`78e4:4f34`),
   which reads the effect's node as an item. It depends on the order of the original's
   memory (measured once: the handler was skipped, nothing was added).
-- **Stays a stop**: the bundles' (above); the potion of Giant Strength on a base strength of
+- **Stays a stop**: the bundles' (above, which no play reaches: the game has no bundle, type 0x49); the potion of Giant Strength on a base strength of
   21 or more (`7fd8:1cdd`, an unset local); an item gone after its own cast; the levels'
   put-by of a power when a character joins from the roster.
 - `6fea:0241`, the adventure's Inv, lists the party's plot items, not the members': not
@@ -567,7 +564,7 @@ of the original.
   last vault's in a new game, so "Vault is full!" can come early.
 - **A known difference** (decision 1, left as it is): Items' Trade in the vault when nobody has been
   viewed since the program started lights the first member; the original lights no name.
-- **Stays a stop**: a marked bundle of scrolls and a filled one in the file (not in play). The
+- **Stays a stop**: a marked bundle of scrolls and a filled one in the file, which no play reaches (the game has no bundle, type 0x49). The
   camp's Load asked in PROGRAM 0 (`5f07:11f3`, DS:b7a7 set after the entry's run) was a cited
   stop until part 52b, which takes it on (the load, then main's camp); `load` still compares Load B by a second run.
 
@@ -599,10 +596,10 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/51`. Order: a, e, b, c, 
 
 | Part | What | State |
 | --- | --- | --- |
-| 51a `dqk-51a-spoils` | The battle's end: a computer's surrender (`148f:1a69`), effects 0xb0 and 0xd0 removed (`5045:0051`), a crash with a monster of race 7 standing at the results (`177e:1fe5`), the lost weapons back (`75cc:1297`). Golden gate | done (branch `dqk-51a-spoils`: code 0143f5b, 1931842, 471642f; `dqk_spoils` ab710c1 with 28765b1; docs f8edfb7, 4af09ec). Golden at 471642f: 506 eclplay runs identical; krynn runs: none seeded differing (the 12 that differ are unseeded or real-time); `dqk_spoils` (4 flows) and the flows that reach the removed stops agree |
+| 51a `dqk-51a-spoils` | The battle's end: a computer's surrender (`148f:1a69`), effects 0xb0 and 0xd0 removed (`5045:0051`), a crash with a monster of race 7 standing at the results (`177e:1fe5`), the lost weapons back (`75cc:1297`). Golden gate | done, merged in 18fc241 (code 0143f5b, 1931842, 471642f; `dqk_spoils` ab710c1 with 28765b1; docs f8edfb7, 4af09ec). Golden at 471642f: 506 eclplay runs identical; krynn runs: none seeded differing (the 12 that differ are unseeded or real-time); `dqk_spoils` (4 flows) and the flows that reach the removed stops agree |
 | 51b `dqk-51b-cures` | The temple's ten other cures (`7825:0001`-`0614`) and Repair (`7825:08fa`); both free | done 2026-12-25: `queen_temple.c`; repo tests `test_temple_*`; `dqk_shops`' `temple`, `wounded`, `stoned`, `cures`, `cures2`, `cures3`, `repair` and `repair2`, and `dqk_rest`'s `fix`, agree with the original |
 | 51c `dqk-51c-lay` | View's Lay and Cure (`86b8:3200`, `3319`), the former paladin (`177e:21bd`), the temple's View that ends on a key (DS:c2f5) | code and repo tests done: `queen_view_lay`, `queen_view_cure` and `queen_former_paladin` (`queen_view.c`); the temple's View ends on a filtered key (`bar_key` and `temple_view` in `dark_queen.c`, `queen_view_ended`); repo tests `test_lay_former_paladin`, `test_lay_view` and `test_lay_temple_view` (`test_monster.c`); `dqk_lay.py`'s flows `lay`, `lay2` and `temple` agree with the original |
-| 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | done (2026-12-25, branch `dqk-51d-roster`): tests `test_dark_queen_treasure_menu` (Detect), `test_roster_icon` (C and Python) and `test_camp_alt_icon` (the Icon), `test_roster_npc_removed`, `test_roster_emptied` and `test_program_0` (Python); `dqk_treasure` `detect` and `dqk_roster` `icon`, `npc` and `emptied` agree with the original and the measured seeds |
+| 51d `dqk-51d-roster` | The treasure's Detect (`75cc:10da`), Icon in the camp (`7070:1da5`), Remove of an NPC (`7368:06b2`), the party emptied (`5ebd:039b`: the camp from main) | done, merged in 18fc241 (2026-12-25): tests `test_dark_queen_treasure_menu` (Detect), `test_roster_icon` (C and Python) and `test_camp_alt_icon` (the Icon), `test_roster_npc_removed`, `test_roster_emptied` and `test_program_0` (Python); `dqk_treasure` `detect` and `dqk_roster` `icon`, `npc` and `emptied` agree with the original and the measured seeds |
 | 51e `dqk-51e-pointer` | Aim's Manual with the mouse (`52db:40a7`, `40d6`) | done: `queen_manual_menu` and `manual_walk` (`queen_aim.c`); `dqk_pointer` walk, strips, own, own_away and own_foe, and `dqk_fight` aim and mouse, agree with the original |
 | 51f `dqk-51f-demo` | The demonstration's battle (`5045:06cf`, `75cc:1390`). Golden gate; after 52's ADD NPC | done (2026-12-25): `demo_key`, `demo_halt` and `startup_state` (`dark_queen.c`), `demo_ended` (`round.c`), `drop_key` (`combat.c`); DELAY's draw (`5f07:0a26`); tests `test_demo_key`, `test_demo_battle`, `test_dark_queen_demo_treasure`, `test_demo_rounds` (Death Knights') and `test_demonstration` (Python); `dqk_demo`'s `whole`, `won`, `escape` and `begin` agree with the original. Left: about 1 demonstration in 500 stops at an older part's stop (8 of 3,999 seeds: 5 at the FIRESHADOW's immolation over more than 9 combatants, `78e4:2f61`, where the original, run from two of the five, hangs in the same turn; 3 at a timer's kept node removed with an AURAK's effects, `1396:019f`) |
 
@@ -615,12 +612,26 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; 
 | Part | What | State |
 | --- | --- | --- |
 | 52a `dqk-52a-overland` | The overland: its commands and mouse (`6fea:0605`), when its picture is drawn (`5e22:0000`), Encamp there (`5f07:01ae`), the mark after a fight (`7065:0011`). Golden gate | done 2026-12-25: `dqk_road`'s five flows agree with the original; golden gate clean |
-| 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | done (2026-12-25, branch `dqk-52b-menu`): tests `test_menu52_*`, `dqk_area` (`area`, `area2`, `hall`, `loaded`, `off`, `battle`) |
-| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | done (2026-12-25, branch `dqk-52c-script`): tests `test_script_*`; `dqk_script`'s nine flows agree with the original, `lost` and `lost2` (after 52b's merge) too |
+| 52b `dqk-52b-menu` | Area (`6fea:0427`, `8a8b:000d`), Inv (`6fea:0241`), the black view of a loaded game (`5f07:11bb`), the menu after a lost party and main again (`5f07:11f3`, `5ebd:039b`), PRINT of a number from 32768 up (`6c70:1d18`) | done, merged in 18fc241 (2026-12-25): tests `test_menu52_*`, `dqk_area` (`area`, `area2`, `hall`, `loaded`, `off`, `battle`) |
+| 52c `dqk-52c-script` | DAMAGE (`6c70:22ac`), SPELL (`6c70:260f`), ADD NPC (`6c70:307b`) | done, merged in 18fc241 (2026-12-25): tests `test_script_*`; `dqk_script`'s nine flows agree with the original, `lost` and `lost2` (after 52b's merge) too |
 | 52d `dqk-52d-fallen` | A battle with a fallen member (`59c7:1c0d`), magic resistance before the first spell (`177e:1900`), the armour a BLACK PUDDING dissolves (`78e4:3f30`). Golden gate | done 2026-12-25: `dqk_fallen`'s `bodies` agrees with the original; the body table and the spell being cast cleared at each battle's setup; golden gate clean |
-| 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | done (branch `dqk-52e-list`): the bars that show the list take a click on a row (`bar_menu_list`: Encamp, Alt, Order with its move, the commands in 3D, Magic, Take, the treasure's end, the temple, the shop and the vault); the camp's list too (a click on the one selected is View); WHO picks with Select alone, Escape taking the member shown (`queen_pick_member`). `dqk_list`'s eleven flows agree with the original; `test_list_area_*` in `test_dark_queen.c`. No shared code, so no golden gate |
+| 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | done, merged in 18fc241: the bars that show the list take a click on a row (`bar_menu_list`: Encamp, Alt, Order with its move, the commands in 3D, Magic, Take, the treasure's end, the temple, the shop and the vault); the camp's list too (a click on the one selected is View); WHO picks with Select alone, Escape taking the member shown (`queen_pick_member`). `dqk_list`'s eleven flows agree with the original; `test_list_area_*` in `test_dark_queen.c`. No shared code, so no golden gate |
 
 Closed without code: the party's list takes no click in YES NO (`1bdb:0424`), View, Speed, Rest, Appraise (`74b9:0b2b`) and on the overland, as in the original. The stops that stay are listed in `scope.md`; what part 53 runs is in `53-gate.md`.
+
+### Step 4's gate: part 53
+
+| Part | What | State |
+| --- | --- | --- |
+| 53a `dqk-53a-stops` | The two stops random play reached: a spell of kind above 4, the timers' kept node | done: `dqk_fight`'s `reversed` and `spentwalk` agree with the original |
+| 53b | An audit of the opcodes and effects against the original | done: none unported; its findings are 53d's and 53e's |
+| 53c `dqk-53c-play` | Long plays beside the original (below) | done: `dqk_play`'s seven flows agree |
+| 53d `dqk-53d-gaps` | A battle of more than 53 records, an import's gauntlets and cloak, block 23's missing sprites | done: `dqk_add`'s four runs agree |
+| 53e `dqk-53e-scroll` | A list's scroll bar with the mouse, held and dragged; `krynn` gives Dark Queen a press once | done: `dqk_list`'s `scroll` agrees |
+
+On the gate itself: random play with memory checks found a selected member read after a lost battle freed it (mended), and a missile that never lands now lands (the user's decision, 2026-12-26).
+
+Part 53c `dqk-53c-play` (2026-12-25): long plays beside the original from main's menu, compared at every key (`dqk_play`'s seven flows: a new party to its first battle, that battle won and the way on, the overland, saves exchanged, five blocks' views, the ending's battle, random walks). Six differences, mended: two after a lost battle (`DS:ae65` at `5045:0781`; the frame's colours after `64b2:0500`), the member picked in a script's menu (`6c70:0ec2`) and in WHO (`6c70:304d`), the view's frame after a moving picture (`20b2:022c`), and the list drawn again after any key in the adventure's menu (`6fea:05f2`). Its review's walks (2026-12-26) found nine more, mended: a NEWECL in the block a saved game was in kept that block's variables 0x97-0xc8 (`DS:b1ed` cleared at `6c70:1dc1`); View's Trade left at the first list of coins asked for a member again (`86b8:2bb8`); "Overloaded" there without its pause's draw (`86b8:285e`); the vault's Items' Trade opened on the first member before any View, where the original marks nobody (`DS:c3eb` 0, `86b8:3ae5`); FIND NPC stored one byte where the original stores a word, the name's type giving the width (`6c70:329a`), so the next variable kept its value; Items' Drop said "Your ... will be gone forever" from where the last text ended (`86b8:15d7`); the camp's menu took Up and Down but not Home and End (`7368:00e6`); Remove's "New file name:" was not in the field it asks in, which holds 15 characters (`604b:24ed`); and a picture clipped at the left started a byte column (4 pixels) too far left where its place is no multiple of 4 (`269b:0906-0971`: one door of wall set 7, in 23 views of blocks 10, 26 and 50). Left: a click while an amount is typed (`86b8:2586`) is not lost in the original but taken by the next menu (`22b7:235f`); the port drops it, and draws the pointer's shape anew there; the side panel of a member whose items went (`7fd8:3245`, Disintegrate) still names the weapon, read through a freed pointer (+0xc), in the original alone.
 
 ## Size
 
@@ -641,6 +652,12 @@ The user chose on 2026-10-26:
    DOSBox-X box answers or patches it.
 
 ## Open findings
+
+From part 53a (dqk-53a-stops, 2026-12-25), the stops random play reached:
+
+- **Cause Blindness's and Bestow Curse's effect level is a chosen value, 31** (`STALE_LEVEL_LOADED`, `queen_cast.c`). The original's is a byte of the address DOS loads the game at (`177e:1900`'s unset `[bp-2]`: the overlay manager's segment), which the port does not have. 31 is the byte in the checks' box (`HOOK.COM` resident, PSP 087b), so `dqk_fight`'s `reversed` compares it, and that of 97 of the 256 bytes. DOSBox-X without `HOOK.COM` loads the game at PSP 0813: 0xbc there, 28 to Dispel Magic. Only Dispel Magic (`7fd8:114e`) reads it: at level 10 it takes the blindness or the curse away 8 times in 100 with 31, 14 with 28. Left for after the port: whether to take the value of the plain DOSBox-X instead.
+- **Magic resistance for these spells rolls at 44** (`queen_resist_level`, part 52d's value for spell 0), but the original's byte differs by the spell and the caster (the party given a resistance of 1 and the calls logged). At event 9: 0 for 0x26, 0x28 and 0x2c cast by a THENOL PRIEST, 0 for 0x2c by a SAHGN PRIESTESS, 250 for 0x26 by a FIRE GNT SHAMAN, 245 for 0x44's own and 68 for its poison's, 10 for 0x4c's and 0x68's, and no fixed value for 0x02 (0x24, 0x2c, 0xb0, 0xdc). For the damage: 0 for 0x04, 0x20 for 0x42, 0x20 or 0 for 0x4c. It matters only where a holder of magic resistance is the target of a monster's reversed spell; no member of the saved party has any.
+- **An ENCHANTED BOZAK left in its pending list past the battle** (`148f:2c4f`) is a freed record in the next one (only the lists' own runners empty them, `148f:2ab8`, `2c4f` and `2d9b`: neither the battle's end nor the next setup does, and the next guard reads the freed record): a cited stop (block 36, seed 268 of random play; one run in some 12000). Before part 53a the port read freed memory there.
 
 From part 48a (dqk-48a-levels, 2026-12-25):
 
@@ -712,8 +729,7 @@ From part 37h (dqk-37h-sea, 2026-12-06):
 - **The stun's value 6** at the flow's 3 E is not the EYE's ray: it is the EYE's own Hold Person (0x17, round 1), whose node value is the caster level (849a:1e0d), as band c1's [0x34, 14, 10, 0] is BALTHIR's level 10. The ray (0xd1) never fires in that fight (its aim is not done at either EYE's turns, in both): it is repo-tested only.
 - **148f:16b4** is the square test's acid (12ab's last branch), closed by part 39e: `queen_square`'s acid uses `queen_cast_damage_typed` (type 0x100, the byte 0).
 
-Things the step 4 reviews found that no part has taken yet, each with the part
-that should pick it up. Planned stops (cited in the code) are not repeated
+Findings from the parts (state on 2026-12-25). Each names the part that should pick it up. Planned stops (cited in the code) are not repeated
 here; search for their `dqk SEG:OFF`.
 
 From part 37d (`dqk-37d-shadow`, 2026-12-06):
@@ -741,11 +757,8 @@ From part 37e (the FIRESHADOW's skin, green touch and green fire, 2026-12-06):
   every menu): one burn a round for a member whose 0xc4 is its only node, two
   for one with a node after it; eclplay agrees on RandSeed, records, blocks,
   turn list and chains at the menus after 5, 6 and 12 E (round 1 and 2), and
-  the old walk does not (every 0xc4 member at 0 after round 1). A handler that
-  removes the next node is still followed from the kept node's link (the
-  original reads the freed node, whose bytes `1df9:03c1` leaves, and goes on to
-  its next: the same place unless that freed node's own handler would run
-  again).
+  the old walk does not (every 0xc4 member at 0 after round 1). Since part 53a
+  the walk goes on from the next node itself, a freed one by its bytes.
 - **The FIRESHADOW's melee** (0xc9 the touch, 0xc4 on the victim): flow
   `greenfire`'s melee case, after the 37d+37e merge, measures it: FIRESHADOW x2,
   E at every menu, the first member struck at 12 E (record 5 gets 0xc4, one
@@ -886,8 +899,7 @@ From part 35 (the undead, 2026-12-05):
   (`78e4:12b5`, event 0x0e) fails WALKER's save only after the 15th E, and
   the cruel blow that follows ends the battle, so no menu is compared; the
   repo tests pin the 0x34 node and the words. The real GHAST (0x89, 0x8d,
-  0x8f) and MUMMY (0xab at the setup) wait for the pair merges with 35a and
-  35d; 0x84 and 0xaa are run from BALTHIR's node 1 in the flow.
+  0x8f) and MUMMY (0xab at the setup) have no flow yet; 35a and 35d are merged; 0x84 and 0xaa are run from BALTHIR's node 1 in the flow.
 - **35b: the MUMMY's 0xd7 and 0xac are added raw** (`78e4:3620`, flag 1).
   Ported in part 38d (`78e4:4ee7` the mending, `37aa` the rot, queen_effect.c): each re-adds itself when it counts down (10 and 30 days).
 - **38d: the camp's rot drew RandSeed in the original, not in eclplay: fixed** (flow `timers`, checks.md). 8 draws (0x3039 ->
@@ -901,8 +913,7 @@ From part 35 (the undead, 2026-12-05):
   clamp (`queen_effect.c`'s `drain_forget`, measured in the `moons` flow: order 0 keeps five, order 7 keeps four).
   Party mages have orders 1-3.
 - 35c: **The real MUMMY flow** (MONCHA 38: 0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9
-  0xaa 0xab) waits for parts 35a (0x62, event 6) and 35d (0xab, the battle's
-  setup). `undead_c` puts 0xa8 and 0xa9 on party members with `dqk_modify`
+  0xaa 0xab) has no flow yet; parts 35a (0x62, event 6) and 35d (0xab, the battle's setup) are merged. `undead_c` puts 0xa8 and 0xa9 on party members with `dqk_modify`
   (a SHARKMAN's chain comes from MONCHA, which no flow patches); once the
   pairs merge, a melee and a Fireball on MUMMIES can replace those cases.
 - 35c: **0xa8 at event 5 is unmeasured with a type set**: `52db:01dd` clears
@@ -944,7 +955,7 @@ From part 35 (the undead, 2026-12-05):
 - **35d: the GHAST's stench puts 0x94 on the GHAST**, not on the one that
   failed the save (`78e4:247f` pushes the holder), one node per failure; only
   the first counts at event 0x0a. Reproduced.
-- **35d: the flows that wait for the pair merges:** a real GHAST (52: 0x84
+- **35d: no flow yet; the parts are merged:** a real GHAST (52: 0x84
   0x8d 0x8f, 35a/35b), a VAMPIRE (32: 0x62 0x06 0x67 0x7e 0x66 0x5c, 35a-c)
   and the MUMMY past its first turn (0xa8 0x62 0x9e 0x8f 0x8d 0x67 0xa9 0xaa).
   `undead_d`'s stench on BALTHIR reaches only the say and an empty list (no
@@ -1024,3 +1035,111 @@ From part 37b (the spiders' poison and the UMBER HULK's gaze, 2026-12-06):
 - **37b: the gaze's distance-2 branch has no test.** `queen_targets` for 0x44 never picked a victim two squares away over 300 seeds (along a row and a diagonal), so the real aim never reaches the distance test (`51c2:0b26`, below 2).
 - **37b: two cases are repo tests only.** The UMBER HULK on a 0x7e holder (the save rolls 20, no 0x23) and the ENORMOUS SPIDER's 0x40 in the second slot (event 3) are not in flow `spiders`.
 - **37b: the failed bite's exact draw count is not pinned.** `cok_cast_add_effect`'s say and the kill's waits draw, so `test_spiders_bite` asserts the outcome and the save roll, not the RandSeed after a failed save.
+
+## Left for after the port
+
+Things kept as they are on purpose, to be decided once the port is complete.
+
+- **The FIRESHADOW's fire with nine or more combatants beside it**
+  (`78e4:2f61`, effect 0xa1; `src/queen_effect.c`, "copies more than 8
+  listed records into its frame"). At the start of its turn a FIRESHADOW
+  "immolates": every enemy beside it takes 1d6 of fire. The original copies the
+  combatants it lists there (the FIRESHADOW itself first, which is left out)
+  into a frame of eight words, so a ninth one beside it overwrites the routine's saved BP and the
+  game hangs (measured in the demonstration, 2026-12-25: RandSeed 200 and 3307
+  at main's menu, the CPU stuck at `0ddd:ff90`). The port stops there with a
+  message instead. It needs a crowded fight: about 1 demonstration in 800
+  reaches it (5 of the seeds 1-3999). *Decided by the user on 2026-12-25: the
+  stop stays for now.* To go on instead, the port needs no more than a longer
+  list (the ninth and later ones burnt as the first eight are), which is a
+  choice and not the original's behaviour: the extra ones' damage
+  draws from RandSeed, so nothing after it can be compared.
+
+### Where the original itself fails, and the port stops and says so
+
+- **A GAS SPORE that bursts in a crowd:** with more than nine listed, the
+  original hangs (`src/queen_effect.c` 2208, `78e4:3bda`; block 66 only).
+- **Aim, for a member the battle had no room for** (a fight begun in a very narrow
+  place): the member stands on no cell but has turns, and with nobody to aim at the
+  original quits to DOS (`src/queen_aim.c` 101, `52db:3465`; 3 of the bot's ~6,600
+  last fights, whose parties are put on squares by chance).
+- **Monster Summoning** when the first combatant stands at the edge of the map:
+  the original looks for a free place for ever (`src/queen_band_d.c` 602,
+  `7fd8:40aa`).
+- **Cone of Cold or Fear aimed at the caster:** the direction is whatever lay in
+  memory (`src/queen_area.c` 305, `849a:1a9d`).
+- **A ranger drained of a level** with two mage spells memorised: which one goes
+  depends on a byte never set (`src/queen_effect.c` 790, `78e4:158d`).
+- **The Hoopak's effect** when TASSLEHOFF or DAWNSHINE has no weapon readied:
+  the original reads an unset local (`src/queen_effect.c` 3143, `7e76:0c28`).
+- **A potion of Giant Strength** on one whose base strength is 21 or more: an
+  unset local (`src/queen_band_c.c` 1164, `7fd8:1cdd`).
+- **A sweep** at a target that is not among the neighbours it counted: a byte
+  never set (`src/attack.c` 865, `432f:110b`). **A second drain** on one who has
+  no level left (`src/queen_effect.c` 843, `78e4:18ac`).
+
+### Where the port stops and the original goes on
+
+- **Dispel Magic on a higher-level Stinking Cloud** of an enemy's, with no
+  effect on anyone in the area: the run ends, because the byte an earlier spell
+  left is not kept (`src/queen_band_c.c` 727, `7fd8:10d9`). Uncommon. Kept by
+  the user's decision in part 39. No check of the original reaches it.
+
+### Where the port goes on and the original does not
+
+- **A missile that never lands:** a long shot at someone on the very edge of the
+  battlefield can fly for ever in the original (`51c2:00df`; about 2 of 1,000
+  random shots). By the user's decision the port lets it leave the view twice,
+  as the original does, then shows it at its target (`fight.missile_lands`,
+  `src/arena.c`). Every other shot is unchanged. Champions and Death Knights
+  still stop there.
+- **Death from old age:** the original crashes after its last message; the port
+  lets the member stay dead.
+
+### Known differences, small
+
+- The cursed Eyes: the original then skips or garbles the next effect of
+  someone. Left out by decision.
+- A picture of several frames is not drawn over the sheet after Sell and Id (the
+  debug shop only).
+- A mouse button held on a list's row and moved: the original's current row
+  follows the pointer and the list scrolls past its ends (`1b05:0579`), at the
+  machine's speed; the port keeps the row clicked. The scroll bar itself can be
+  held and dragged in both.
+- A click made while the game is busy, or while an amount is typed: the original
+  keeps it for the next menu (`22b7:178c`, `235f`, `DS:cb49`); the port loses it.
+  At the amount's prompt the original's pointer keeps its last shape.
+- The panel of a member whom Disintegrate killed still names the weapon in the
+  original, read through a freed pointer. Not to be copied.
+- Quick: Alt-S, Alt-T and a mouse press thrown away with the waiting keys
+  (`2093:0136`) are not followed exactly.
+
+### Never compared with the original
+
+- The story as one chain: each block was run and compared by itself; nobody has
+  played both from start to end.
+- Entering a town from the overland; the numbers of magic resistance before a
+  program's first spell (a chosen value, 44).
+- Long fights to the end; sounds in step with the picture; speed; real mice and
+  joysticks; other displays than VGA.
+- Monsters: a real GHAST or VAMPIRE at work, the MUMMY past its first turn, the
+  LICH's paralysis failed; the DISIR's venom; the breath of WHITE, BLACK, DEATH,
+  GREEN and SEA DRAGONs, and where a breath's missile ends; the grip's loss.
+- Spells, tested in the port only: Slow, Reduce, Entangle, Confusion, Fear with
+  a failed save, Feeblemind, Destruction, Disintegrate's kill, Flesh to Stone,
+  Stone to Flesh in battle, Death Spell and Power Word Kill with a kill, Otto's,
+  Mass Charm, Slay Living, Harm, Poison, Cause Disease, Energy Drain as a spell.
+- The burn of green fire at a round's end, Berserk at a battle's end, Iron Skin
+  wearing off.
+
+### Checks that cover nothing, and code that nothing reaches
+
+- Effects no monster, item or spell of the game gives: 0x3a, 0x41, 0x43, 0x50,
+  0x51, 0x52, 0x63, 0x72, 0x7c, 0x85, 0x91, 0x97. Ported and tested in the port;
+  no play shows them.
+- Bundles of scrolls: ten stops and a few texts, and no bundle in the game
+  (`src/queen_camp.c` 223, 338, 412; `src/queen_magic.c` 311, 338, 360;
+  `src/queen_spells.c` 188; `src/queen_view.c` 98, 487, 555).
+- NPC 140 in block 4: the variable that asks for it is never set by any script.
+- Dispel Magic on a higher-level cloud (`src/queen_band_c.c` 727): no check of
+  the original reaches it today.

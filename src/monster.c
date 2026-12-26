@@ -485,10 +485,9 @@ static void battle(cok_adventure *game);
  * 5f07:081b 88a-8f0): COMBAT lowers var COK_VAR_DISTANCE (dqk 0x37) to the open
  * squares (dqk 5f07:088f-08ba: 6c70:01c3, through 1d99:1247); then 5e98:0200(4)
  * loads the overlay, the text "A battle begins..." (1a62:0046), the appends, and
- * the battle, which the port does not carry out yet for Dark Queen (battle).
+ * the battle, which the port carries out for Dark Queen too (`battle`).
  * 63ae:02b0, before the open squares, frees the small picture (DS:c2f0, not an
- * overlay load): no call here; picture_loaded false is moot until the battle is
- * ported. */
+ * overlay load): no call here, so picture_loaded stays as it was. */
 static void queen_monsters(cok_adventure *game)
 {
     const cok_rules_combat *R = &cok_game_rules(game)->combat;
@@ -1142,8 +1141,10 @@ static void battle(cok_adventure *game)
     }
     if (!cok_combat_battle(game) || game->vm.abort) return;
     /* Dark Queen's end of combat is 75cc:135c, the same branch as with no monsters
-     * (dark_queen.c), called with no sound call around it (5f07:08f0-08f5). */
+     * (dark_queen.c), called with no sound call around it (5f07:08f0-08f5). The battle's last act
+     * sets the text's delay again (5045:0781), which its setup cleared. */
     if (cok_game_rules(game)->combat.no_monsters_treasure == COK_NO_MONSTERS_TREASURE_DARK_QUEEN) {
+        cok_dark_queen_text_delay_on(game);
         cok_dark_queen_no_monsters_treasure(game);
         return;
     }

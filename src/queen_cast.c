@@ -168,6 +168,9 @@ static bool moon_level(cok_adventure *game, const uint8_t *r, uint8_t *level)
     return true;
 }
 
+static const char stale_stop[] =
+    "a spell kind above 4 leaves 177e:1900's level unset (dqk 177e:1900's [bp-2])";
+
 /* 177e:1900 with the stop left to the caller: *unset is set where the kind is above 4 and no item
  * gives 6 (the switch's default, which leaves [bp-2] unset), and then *level is not set. */
 static bool caster_level(cok_adventure *game, const uint8_t *r, uint8_t spell, bool capped,
@@ -226,8 +229,7 @@ bool queen_caster_level(cok_adventure *game, const uint8_t *r, uint8_t spell, bo
     bool unset;
     if (!caster_level(game, r, spell, capped, level, &unset)) return false;
     if (unset)
-        return undefined(game, "a spell kind above 4 leaves 177e:1900's level unset (dqk 177e:1900's "
-                               "[bp-2])");
+        return undefined(game, stale_stop);
     return true;
 }
 
@@ -257,6 +259,75 @@ bool queen_resist_level(cok_adventure *game, uint8_t spell, uint8_t *level)
     return true;
 }
 
+static cok_character *caster_member(cok_adventure *game);
+
+/* Part 53a: what 177e:1900 returns for the reversed cleric spells the computer casts (kind 255: 0x02, 0x04, 0x07, 0x26,
+ * 0x28, 0x2c, 0x38, 0x42, 0x44, 0x48, 0x4c, 0x67, 0x68), whose [bp-2] is what the calls before left at that place of the
+ * stack. Each value below is measured in the original and its writer read:
+ * - the range (849a:0f34) and most durations (101b) multiply it by 0 minutes or cells a level: dropped;
+ * - Bestow Curse's duration (10 a level): 207, the last id (0xcf) of event 0x10's list, pushed by 148f:0512 for the touch's
+ *   hit roll (148f:1771). A roll of 1 ends 1771 before that event, but then the target counts as saved and gets no effect;
+ * - the apply (849a:10f9) of a spell with no effect of its own: dropped;
+ * - Curse's effect: 0x37, the return address 0237 in the overlay manager's exit (2d99:0234) from 51c2:08fd, capped to 31;
+ * - the touches' (Cause Blindness, Bestow Curse; Cause Disease one frame deeper): by the last call before the handler that
+ *   reached the place. The flight poses its caster (5837:09ab) where the caster is on the screen, not where it is off; the
+ *   end of the caster's invisibility (148f:1b2a) comes after either.
+ * One of them the port cannot have: posed, Cause Blindness's and Bestow Curse's is the low byte of the overlay manager's own
+ * segment (2d99:0720's DS), so of the address DOS loaded the game at. STALE_LEVEL_LOADED is a CHOSEN value: the byte in the
+ * checks' box (HOOK.COM resident, the game's PSP 087b, the manager at 2624: 0x24, capped to 31), which the reversed flow
+ * compares, and what 97 of the 256 bytes give. DOSBox-X without HOOK.COM loads the game at PSP 0813, where the byte is 0xbc
+ * (negative, not capped: 28 to Dispel Magic). Only Dispel Magic (7fd8:114e) reads the level of these nodes, as & 0x1f. */
+enum {
+    STALE_CURSE = 0x02,
+    STALE_BLINDNESS = 0x26,
+    STALE_DISEASE = 0x28,
+    STALE_BESTOW = 0x2c,
+    STALE_DURATION_BESTOW = 0xcf,
+    STALE_LEVEL_CURSE = 0x1f,      /* 0x37 capped */
+    STALE_LEVEL_LOADED = 0x1f,     /* chosen: see above */
+    STALE_LEVEL_UNSEEN = 0x1f,     /* no pose: 0x37, the return address 0237 of 5837:0626's exit, capped */
+    STALE_LEVEL_REVEALED = 0x87,   /* 148f:017d's return address 0287 from 1df9:03c1: negative, not capped */
+    STALE_DISEASE_LEVEL = 0x0a,    /* the number of the cast's overlay, pushed by the exit from the pose */
+    STALE_DISEASE_UNSEEN = 0x00,   /* the number of 5837's overlay, pushed by the entry to 5837:0626 */
+    STALE_DISEASE_REVEALED = 0x8b, /* 1df9:03c1's push of SI, 0x8b at every cast logged: negative, not capped */
+};
+
+/* Whether the cast under way ended its caster's invisibility (148f:1b2a), whose removal writes the stack too: set by
+ * queen_cast before each handler, read by it alone. */
+static bool stale_revealed;
+
+/* The level 849a:10f9 gives the effect of spell, one of a kind above 4, cast in a battle. */
+static bool stale_apply_level(cok_adventure *game, uint8_t spell, uint8_t *level)
+{
+    cok_character *c = caster_member(game);
+    if (game->vm.mode != 5 || c == NULL) return undefined(game, stale_stop);
+    if (spell == STALE_CURSE) {
+        *level = STALE_LEVEL_CURSE;
+        return true;
+    }
+    if (spell != STALE_DISEASE && spell != STALE_BLINDNESS && spell != STALE_BESTOW) return undefined(game, stale_stop);
+    bool disease = spell == STALE_DISEASE, shown = false;
+    if (!cok_combat_visible(&game->combat, cok_game_rules(game), c->record, false, &shown))
+        return undefined(game, "a size past the footprints is read after them (5837:0626)");
+    if (stale_revealed) *level = disease ? STALE_DISEASE_REVEALED : STALE_LEVEL_REVEALED;
+    else if (!shown) *level = disease ? STALE_DISEASE_UNSEEN : STALE_LEVEL_UNSEEN;
+    else *level = disease ? STALE_DISEASE_LEVEL : STALE_LEVEL_LOADED;
+    return true;
+}
+
+/* The level of spell for the selected character where it is only multiplied by per: for a kind above 4 the value of
+ * stale (0: none known), or none at all where per is 0. */
+static bool level_times(cok_adventure *game, uint8_t spell, uint8_t per, uint8_t stale, uint8_t *level)
+{
+    uint8_t *caster = caster_of(game);
+    bool unset;
+    if (caster == NULL || !caster_level(game, caster, spell, false, level, &unset)) return false;
+    if (!unset) return true;
+    if (per != 0 && stale == 0) return undefined(game, stale_stop);
+    *level = stale;
+    return true;
+}
+
 bool queen_spell_range(cok_adventure *game, uint8_t spell, uint8_t *range)
 {
     uint8_t base = queen_spell_byte(game, spell, SPELL_RANGE);
@@ -266,7 +337,7 @@ bool queen_spell_range(cok_adventure *game, uint8_t spell, uint8_t *range)
         r = (uint8_t)(per * 6 + base);
     } else {
         uint8_t lv;
-        if (!level_of(game, spell, false, &lv)) return false;
+        if (!level_times(game, spell, per, 0, &lv)) return false;
         r = (uint8_t)(lv * per + base);
     }
     if (spell == SPELL_HALF_RANGE) r = (uint8_t)(r / 4);
@@ -296,9 +367,10 @@ bool queen_spell_duration(cok_adventure *game, uint8_t spell, uint16_t *minutes)
         *minutes = (uint16_t)(roll(game, 1, 4) * 10 + 40);
         return true;
     default: {
-        uint8_t lv;
-        if (!level_of(game, spell, false, &lv)) return false;
-        *minutes = (uint16_t)(lv * queen_spell_byte(game, spell, SPELL_DURATION_LEVEL) +
+        uint8_t lv, per = queen_spell_byte(game, spell, SPELL_DURATION_LEVEL);
+        uint8_t stale = spell == STALE_BESTOW && game->vm.mode == 5 ? STALE_DURATION_BESTOW : 0;
+        if (!level_times(game, spell, per, stale, &lv)) return false;
+        *minutes = (uint16_t)(lv * per +
                               queen_spell_byte(game, spell, SPELL_DURATION));
         return true;
     }
@@ -494,8 +566,6 @@ bool queen_save(cok_adventure *game, cok_character *t, uint8_t type, uint8_t bon
     return true;
 }
 
-static cok_character *caster_member(cok_adventure *game);
-
 /* 849a:10f9's touch on *slot: the stats recomputed (0be2), the event 0x0b on the slot, then the hit roll (148f:1771) of the
  * caster against the target's armour class (*hit). False where the run stopped (the slot NULL after the event, or the caster
  * with no combatant, undefined). Otto's Irresistible Dance calls it on a copy of its target (queen_band_d.c). */
@@ -525,9 +595,15 @@ bool queen_spell_apply(cok_adventure *game, uint8_t spell, uint8_t value, bool o
     cok_rolls *r = &game->effects.rolls;
     r->damage_type = amount != 0 ? type : 0;
     if (game->spell_target_count == 0) return true;
-    if (value == 0 && !level_of(game, spell, true, &value)) return false;
     uint8_t save_kind = (uint8_t)queen_spell_word(game, spell, SPELL_SAVE_KIND);
     uint8_t effect = queen_spell_byte(game, spell, SPELL_EFFECT);
+    if (value == 0) {
+        uint8_t *caster = caster_of(game);
+        bool unset;
+        if (caster == NULL || !caster_level(game, caster, spell, true, &value, &unset)) return false;
+        /* The level is only the effect's: with no effect it is dropped. */
+        if (unset && effect != 0 && !stale_apply_level(game, spell, &value)) return false;
+    }
     /* The count and each target are read again at every use: the touch's event may swap a slot. */
     for (uint8_t i = 1; i <= game->spell_target_count; ++i) {
         if (game->spell_targets[i] == NULL) continue;
@@ -1618,6 +1694,7 @@ bool queen_cast(cok_adventure *game, uint8_t spell, bool ai, bool announce, bool
         if (*done) {
             go = false;
             if (spell != 0x7c && !flight(game, c, spell)) return false;
+            stale_revealed = cok_character_find_effect(c, cok_game_effect(game, COK_EFFECT_INVISIBLE)) != NULL;
             if (!cok_combat_reveal(game, c)) return false; /* 148f:1b2a */
             if (!item && spell > 0) cok_combat_forget(rules, c->record, spell);
             game->effects.rolls.spell = spell;

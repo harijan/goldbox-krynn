@@ -651,7 +651,7 @@ static bool dark_queen_import(cok_character *character, const cok_rules *rules, 
     memset(c + cok_field_offset(L, COK_FIELD_FORMER_LEVEL), 0,
            cok_field_size(L, COK_FIELD_FORMER_LEVEL));
     /* 86b8:354b's caps on the hit points (+0x89, +0xbe, +0xc0, +0x198) and
-     * the recompute 66e5:0001 are not ported. */
+     * the body icon (66e5:0001) are made at the end, below. */
     clear_pointers(L, c);
     /* The effects (604b:16f8): at most 0x8c bytes ("Too many effects"
      * leaves none), each id by its map, its next pointer nil. */
@@ -674,7 +674,8 @@ static bool dark_queen_import(cok_character *character, const cok_rules *rules, 
     /* The items (604b:181b): at most 0x3f0 bytes ("Too many items!"
      * leaves none), each converted; those of type 0x36 then taken away
      * (177e:13d2). The original then readies again each readied one of
-     * type 0x3a whose +0x34 is 0 (86b8:1965 twice), not ported. */
+     * type 0x3a whose +0x34 is 0 (604b:0c5e, 86b8:1965 twice), which
+     * needs the game: queen_import_ready_again (queen_view.c). */
     if (!read_sibling(dir, base, S->items, &data, &size, error, error_size)) return false;
     if (size <= 0x3f0) {
         size_t n = import_count(size, COK_ITEM_SIZE);

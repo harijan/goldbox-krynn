@@ -51,6 +51,9 @@ typedef struct {
     cok_game_port port;
     /* --battle-polls' file, and --escape-at's round and turn. */
     FILE *polls;
+    /* --reads' folder and the reads made so far. */
+    const char *reads;
+    unsigned read;
     enum { ESCAPE_NONE, ESCAPE_GIVEN, ESCAPE_WAITS, ESCAPE_READ } escape;
     unsigned escape_round, escape_turn;
 } player;
@@ -347,7 +350,8 @@ static void usage(const char *program)
             "                  read, into the buffer, where a flush drops them (logged as\n"
             "                  flush:); \\wN. holds what follows back for N of the game's\n"
             "                  waits; \\mX,Y,B. clicks the mouse's buttons B at pixel X, Y\n"
-            "                  (B left out: a move), \\jX,Y,B. puts the stick at counts X, Y\n"
+            "                  (B left out: a move), \\hX,Y,N. then holds them there for N\n"
+            "                  polls of the game's, \\jX,Y,B. puts the stick at counts X, Y\n"
             "                  with buttons B. In a battle the player's turns read them\n"
             "                  (3995:0573) unless --combat says otherwise\n"
             "  --start-menu    play the game from startup: the title, its menu, the start\n"
@@ -389,10 +393,10 @@ static void usage(const char *program)
             "  --seed N        start Turbo Pascal's Random from N (default 0)\n"
             "  --shots DIR     save DIR/NNN.bmp each time the game waits for a key, and\n"
             "                  when a battle has been set up\n"
-            "  --screen FILE   save the final screen as FILE (BMP)\n"
-            "  --file N        ECL file 1-3 (default: the first holding BLOCK)\n",
+            "  --screen FILE   save the final screen as FILE (BMP)\n",
             program, program, program);
-    fputs("  --vars FILE     save the variables 0x4b00-0x4eff (Dark Queen's\n"
+    fputs("  --file N        ECL file 1-3 (default: the first holding BLOCK)\n"
+          "  --vars FILE     save the variables 0x4b00-0x4eff (Dark Queen's\n"
           "                  0x0001-0x0400), a byte or word each, as FILE at the end\n"
           "  --icons FILE    save the combat icons' table (Dark Queen's), one line per slot\n"
           "                  (0-0x25) and image (0-1): \"slot image hex\" (\"-\" when empty)\n"
@@ -418,6 +422,9 @@ static void usage(const char *program)
           "  --battle-polls FILE  write a line at each poll for a key in a battle: the round\n"
           "                  (from 0), the turn (from 1) and RandSeed; Dark Queen's\n"
           "                  demonstration polls after each turn too\n"
+          "  --reads DIR     write the state at each key read to DIR, not as the run left it: a\n"
+          "                  line a read in reads.txt, and N.vars, N.records, N.state, N.effects\n"
+          "                  and N.items (in a battle N.blocks and N.field) as the options have them\n"
           "  --escape-at R,T Escape typed in the battle's round R, turn T (as --battle-polls\n"
           "                  counts them; T 0 the first battle's setup), read at the next poll\n"
           "  --vector N      run only vector N (0-4) instead of entering the block\n"
@@ -433,7 +440,8 @@ static void usage(const char *program)
           "                  it is removed, in hex, as a saved game's .SFX holds it\n"
           "                  (repeatable)\n",
           stderr);
-    fputs("  --still         load only the first frame of each picture\n"
+    fputs("  --still         load only the first frame of each picture; Dark Queen's colours do not\n"
+          "                  cycle in its waits either\n"
           "  --wav FILE      render the sound to FILE (16-bit mono WAV, 44,100 Hz) as\n"
           "                  the game's time passes: its delays and \\pN. in the keys\n"
           "                  (N hundredths of a second); key reads take none; a second\n"
@@ -631,12 +639,59 @@ static bool stick_read(void *context, unsigned stick, uint16_t *x, uint16_t *y,
     return true;
 }
 
+/* --reads: the state as the game waits for its next key (not as the run left it): in reads.txt a line
+ * a read (its number, the shot of it, the block, its address, the facing, the square and the round
+ * and turn of a battle, 0 0 outside one), and beside it NUMBER.vars, .records,
+ * .state, .effects and .items, and in a battle .blocks and .field, as the options of those names have them. */
+static void save_read(player *p)
+{
+    const cok_adventure *game = p->game;
+    if (p->reads == NULL || game == NULL) return;
+    char path[4096];
+    snprintf(path, sizeof path, "%s/reads.txt", p->reads);
+    FILE *f = fopen(path, "a");
+    if (f == NULL) {
+        perror(path);
+        return;
+    }
+    bool battle = game->combat_targets;
+    fprintf(f, "%u %u %u %04x %u %d %d %u %u\n", p->read, p->shot, game->vm.block, game->vm.ip,
+            game->vm.direction, game->vm.map_x, game->vm.map_y, battle ? game->effects.rolls.round : 0,
+            battle ? game->combat.turn_index : 0);
+    fclose(f);
+    snprintf(path, sizeof path, "%s/%u.vars", p->reads, p->read);
+    save_vars(game, path);
+    snprintf(path, sizeof path, "%s/%u.records", p->reads, p->read);
+    save_records(game, path);
+    snprintf(path, sizeof path, "%s/%u.state", p->reads, p->read);
+    save_state(p->game, path);
+    snprintf(path, sizeof path, "%s/%u.effects", p->reads, p->read);
+    save_effects(game, path);
+    snprintf(path, sizeof path, "%s/%u.items", p->reads, p->read);
+    save_items(game, path);
+    if (battle) {
+        snprintf(path, sizeof path, "%s/%u.blocks", p->reads, p->read);
+        save_blocks(p->game, path);
+        snprintf(path, sizeof path, "%s/%u.field", p->reads, p->read);
+        save_field(game, path);
+    }
+    ++p->read;
+}
+
 /* The game polls the mouse or the stick in a loop: a click's buttons come
- * up, and a \m or \j next in the keys comes; the keys' end ends the run. */
+ * up (or stay down where a \h next in the keys holds them), and a \m or \j
+ * next in the keys comes; the keys' end ends the run. */
 static void stick_wait(void *context, unsigned ms)
 {
     (void)ms;
     player *p = context;
+    if (p->tapped && p->game != NULL && cok_key_script_hold(&p->keys)) {
+        cok_device_event e = p->keys.event;
+        e.kind = 'm';
+        e.buttons = p->game->mouse.driver.buttons;
+        apply(p, &e);
+        return;
+    }
     bool released = p->tapped;
     release(p);
     if (cok_key_script_device(&p->keys)) {
@@ -672,6 +727,7 @@ static int next_key(void *context)
         return 0x1b;
     }
     release(p);
+    if (!cok_key_script_owed(&p->keys)) save_read(p);
     if (!cok_key_script_owed(&p->keys) && p->shots != NULL) {
         char path[4096];
         snprintf(path, sizeof path, "%s/%03u.bmp", p->shots, p->shot++);
@@ -1221,6 +1277,8 @@ static int run(int argc, char **argv)
                    sscanf(argv[i + 1], "%u,%u", &p.escape_round, &p.escape_turn) == 2) {
             p.escape = ESCAPE_GIVEN;
             ++i;
+        } else if (strcmp(option, "--reads") == 0 && has_value) {
+            p.reads = argv[++i];
         } else if (strcmp(option, "--battle-polls") == 0 && has_value) {
             polls = argv[++i];
         } else if (strcmp(option, "--set") == 0 && has_value && set_count < 64) {
@@ -1425,6 +1483,7 @@ static int run(int argc, char **argv)
         cok_adventure_close(&game);
         return 1;
     }
+    if (still && rules == &cok_rules_dark_queen) cok_dark_queen_still_cycles(&game);
     if (import == NULL) import = saves;
     if ((saves != NULL && strlen(saves) >= sizeof game.save_dir) ||
         (import != NULL && strlen(import) >= sizeof game.import_dir)) {

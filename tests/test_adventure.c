@@ -2900,10 +2900,12 @@ static void test_dark_queen_party(void)
                  "Who will try to disarm?") == 0);
     CHECK(cok_rules_who_prompt(&cok_rules_champions, prompt) == prompt);
     /* FIND NPC: the name "AB" (case-blind) with bit 7 of +0x9b, into variable 0x100
-     * (ECL address 0x0100). None has it yet. */
-    const uint8_t find[] = {DQK_FIND_NPC, 0x80, 3, 0x04, 0x20, 0x00, 2, 0x00, 0x01, DQK_EXIT};
+     * (ECL address 0x0100). None has it yet. The variable's own type is a byte's (1), but the
+     * name's type is the store's width (6c70:329a, DS:b216): 0x101 is set to 0 with it. */
+    const uint8_t find[] = {DQK_FIND_NPC, 0x80, 3, 0x04, 0x20, 0x00, 1, 0x00, 0x01, DQK_EXIT};
+    cok_ecl_store(vm, 0x101, 7);
     CHECK(run_code(&game, &s, find, sizeof find, "") == COK_ECL_OK &&
-          cok_ecl_load_var(vm, 0x100) == 0xff);
+          cok_ecl_load_var(vm, 0x100) == 0xff && cok_ecl_load_var(vm, 0x101) == 0);
     a->record[0x9b] = 0x80;
     CHECK(run_code(&game, &s, find, sizeof find, "") == COK_ECL_OK &&
           cok_ecl_load_var(vm, 0x100) == 0);
