@@ -227,7 +227,7 @@ compared with the original in both displays: 0 pixels apart.
 | 55a1 `dqk-55a1-convert` | The installer's art converter in memory: VGA libraries to EGA, byte for byte (`INSTALL.EXE` `0899:14f8`, `129e:0ba4`) | done |
 | 55a2 `dqk-55a2-read16` | The picture decoder reads EGA's and the Tandy's records and palettes | done |
 | 55a3 `dqk-55a3-check` | `dqk_art`: the converter against INSTALL.EXE's own, run in DOSBox-X, EGA and Tandy | done |
-| 55b1 `dqk-55b1-colours` | Drawing in 16 colours: libraries converted as they load, one palette, no cycles, EGA's and the Tandy's columns | to do |
+| 55b1 `dqk-55b1-colours` | Drawing in 16 colours: libraries converted as they load, one palette, no cycles, EGA's and the Tandy's columns | done |
 | 55b2 `dqk-55b2-options` | `--display vga`, `ega`, `tandy` in `krynn` and `eclplay`, DQK.CFG's display | to do |
 | 55b3 `dqk-55b3-tandy` | The Tandy's own two: mirrored pictures with their pixel pairs unswapped (`10d7:1fd8`), what the scroll bar leaves (`1b05:0055`) | to do |
 | 55b4 `dqk-55b4-checks` | `dqk_display`: 9 flows beside the original in EGA and Tandy, the port on the user's own files | to do |
