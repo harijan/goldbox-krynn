@@ -4,8 +4,8 @@
 /* The AdLib music driver's voices: Miles' AIL v2 driver ADLIB.ADV, its
  * lower half as Dark Queen of Krynn calls it. Opening and closing the chip,
  * the instruments of INSTR.AD, and the MIDI channel messages turned into
- * notes on the OPL2 (opl2.h, written through cok_sound_out). Nothing here
- * plays a song: the sequencer calls these. Every write is the original's,
+ * notes on the OPL2 (opl2.h, written through cok_sound_out); then its upper
+ * half, the sequencer that plays the songs. Every write is the original's,
  * in its order (docs/sound.md, Dark Queen's music). */
 
 #include <stdbool.h>
@@ -26,7 +26,7 @@ enum {
     COK_AIL_RATE = 120,      /* services a second, open (0 closed) */
     COK_AIL_PIT_COUNT = 9943, /* PIT count for 120 services a second (8,333 us), set by the sequencer */
     COK_AIL_SEQUENCES = 6,   /* a song's sequences, at most */
-    COK_AIL_HELD = 32,       /* notes the sequencer holds at once */
+    COK_AIL_HELD = 31,       /* notes the sequencer holds at once (a 32nd: ail.c, sequence_note) */
 };
 
 /* A song's status. */
@@ -121,7 +121,7 @@ extern const uint16_t cok_ail_fnum_table[12];
 /* VELOCITY (0x42a, both the AdLib's and the Tandy's), the Tandy's and the
  * speaker's divisors (their notes' entries, 0-95), and the Tandy's
  * attenuation (0-127), from the files (docs/sound.md). */
-extern const uint8_t cok_ail_velocity_table[16];
+extern const uint8_t cok_ail_velocity_table[32];
 extern const uint8_t cok_ail_tandy_low[96], cok_ail_tandy_high[96], cok_ail_tandy_attenuation[128];
 extern const uint8_t cok_ail_speaker_low[96], cok_ail_speaker_high[96];
 

@@ -6,7 +6,7 @@
 
 /* ADLIB.ADV's voices (docs/sound.md, Dark Queen's music): the opening
  * (101 114b, 102 2d00), the start (122b), the instruments (138d, 14ae), the
- * voices (161f, 166b, 1a4d), the notes (1f2a-2060), the channel messages
+ * voices (161f, 166b, 1a4d), the notes (1c24, 1c89), the channel messages
  * (1dbc) and what a voice writes (16b2-1a4c). The Tandy's and the speaker's
  * rows (TANDY.ADV 0479, PCSPKR.ADV 03b0) are below the AdLib's: the same
  * sequencer and allocator, their own voices and shut. The file's addresses
@@ -98,9 +98,12 @@ const uint8_t cok_ail_speaker_high[96] = {
     0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
 };
 
-/* VELOCITY (0x42a): a note's velocity (its 0-127 over 8) as the level's. */
-const uint8_t cok_ail_velocity_table[16] = {
+/* VELOCITY (0x42a): a note's velocity over 8 as the level's. 16 values; a
+ * damaged song's velocity past 127 reads the bytes after them (0x43a), as
+ * ADLIB.ADV does (the other two drivers have other bytes there). */
+const uint8_t cok_ail_velocity_table[32] = {
     0x52, 0x55, 0x58, 0x5b, 0x5e, 0x61, 0x64, 0x67, 0x6a, 0x6d, 0x70, 0x73, 0x76, 0x79, 0x7c, 0x7f,
+    0x00, 0x01, 0x02, 0x06, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x03, 0x04, 0x05, 0x09, 0x0a, 0x0b, 0x0f,
 };
 
 /* MOD and CAR (0x44c, 0x43a and 0x443): a voice's modulator and carrier,
@@ -419,7 +422,7 @@ static void note_off(struct cok_sound *s, cok_ail *a, unsigned c, unsigned key)
     }
 }
 
-/* A note on (1f2a-2060). The velocity is a data byte, below 128. */
+/* A note on (1c89). */
 static void note_on(struct cok_sound *s, cok_ail *a, unsigned c, unsigned key, unsigned vel)
 {
     const cok_ail_device *d = a->device;
@@ -437,7 +440,7 @@ static void note_on(struct cok_sound *s, cok_ail *a, unsigned c, unsigned key, u
     n->key = (uint8_t)key;
     n->note = (uint8_t)(t != NULL && c == COK_AIL_DRUM_CHANNEL ? t[2] : key);
     n->timbre = t;
-    n->velocity = cok_ail_velocity_table[vel >> 3];
+    n->velocity = cok_ail_velocity_table[(vel & 0xff) >> 3];
     n->on = true;
     /* The first voice free; else the sounding note of the channel with the
      * most voices, the last of equals, gives its voice up (1a4d). */
@@ -658,15 +661,14 @@ void cok_ail_volume(cok_sound *s, cok_ail *a, unsigned percent)
 bool cok_ail_play(cok_sound *s, cok_ail *a, const uint8_t *xmi, size_t size, unsigned seq, unsigned volume)
 {
     if (!a->open) return false;
+    cok_ail_stop(s, a); /* 1fd3:0439: before anything can refuse the new one */
     if (xmi != a->xmi || size != a->size) {
-        cok_ail_stop(s, a);
         a->xmi = xmi;
         a->size = size;
         memset(a->seven, 0xff, sizeof a->seven);
         load_file(a, xmi, size);
     }
     if (seq >= a->sequences) return false;
-    cok_ail_stop(s, a);
     a->current = seq;
     cok_ail_volume(s, a, volume);
     memset(a->seven[seq], 0xff, sizeof a->seven[seq]);
@@ -679,7 +681,10 @@ bool cok_ail_play(cok_sound *s, cok_ail *a, const uint8_t *xmi, size_t size, uns
 }
 
 /* A note on the sequencer (2835): its key, velocity and duration are read.
- * With all 32 held, the new one is dropped (a cited stop). */
+ * The original has 32 places, but once the last is taken its end (2b3c,
+ * the scan at 2b25 run out) empties the count of held notes, and the others
+ * are never released. So the note that would take it is a cited stop, and
+ * is dropped. */
 static void sequence_note(cok_sound *s, cok_ail *a, unsigned b, unsigned c)
 {
     unsigned key = next_byte(a);
@@ -691,7 +696,7 @@ static void sequence_note(cok_sound *s, cok_ail *a, unsigned b, unsigned c)
         if (!a->held[i].used) h = &a->held[i];
     }
     if (h == NULL) {
-        stop_at(a, "ADLIB.ADV 2835: 33 notes held");
+        stop_at(a, "ADLIB.ADV 2835: 32 notes held");
         return;
     }
     h->used = true;

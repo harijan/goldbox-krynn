@@ -319,11 +319,27 @@ static void test_play(void)
     CHECK(!cok_ail_play(&sound, &ail, zeros, sizeof zeros, 0, 100));
     CHECK(!cok_ail_playing(&ail) && writes == 502);
 
-    /* ADDQ2 cut short, every size from 0 up, stepping 37: no crash. */
+    /* The same file, a sequence it has not: the one that plays is stopped
+     * all the same (1fd3:0439). */
+    CHECK(cok_ail_play(&sound, &ail, songs_file[1], songs_size[1], 0, 100));
+    for (unsigned n = 0; n < 300; ++n) cok_ail_service(&sound, &ail);
+    CHECK(cok_ail_playing(&ail));
+    CHECK(!cok_ail_play(&sound, &ail, songs_file[1], songs_size[1], 6, 100));
+    CHECK(!cok_ail_playing(&ail));
+    for (unsigned i = 0; i < COK_AIL_SLOTS; ++i) CHECK(!ail.slot[i].active);
+
+    /* ADDQ2 cut short, every size from 0 up, stepping 37: no crash. A copy
+     * of just that size, so that make sanitize sees a read past it. */
     for (size_t n = 0; n < songs_size[1]; n += 37) {
-        if (cok_ail_play(&sound, &ail, songs_file[1], n, 0, 100)) {
+        uint8_t *cut = malloc(n == 0 ? 1 : n);
+        CHECK(cut != NULL);
+        memcpy(cut, songs_file[1], n);
+        if (cok_ail_play(&sound, &ail, cut, n, 0, 100)) {
             for (unsigned k = 0; k < 50 && cok_ail_playing(&ail); ++k) cok_ail_service(&sound, &ail);
         }
+        cok_ail_stop(&sound, &ail);
+        ail.xmi = NULL;
+        free(cut);
     }
     cok_ail_close(&sound, &ail);
 }
@@ -364,6 +380,13 @@ static void test_volume_running(void)
     cok_ail_volume(&sound, &ail, 200);
     CHECK(cok_ail_playing(&ail));
     for (unsigned c = 0; c < COK_AIL_CHANNELS; ++c) CHECK(ail.volume[c] <= 127);
+
+    /* Played again: until the song sets its volumes there are none to cut. */
+    CHECK(cok_ail_play(&sound, &ail, songs_file[2], songs_size[2], 0, 100));
+    uint8_t volume[COK_AIL_CHANNELS];
+    memcpy(volume, ail.volume, sizeof volume);
+    cok_ail_volume(&sound, &ail, 50);
+    CHECK(memcmp(volume, ail.volume, sizeof volume) == 0);
     cok_ail_close(&sound, &ail);
 }
 
@@ -784,6 +807,165 @@ static void test_small_heard(void)
     }
 }
 
+/* A made-up XMI of one sequence, its TIMB (0, 0) alone, with these events. */
+static size_t made_song(uint8_t *out, const uint8_t *events, size_t count)
+{
+    static const uint8_t head[] = {
+        'F', 'O', 'R', 'M', 0, 0, 0, 14, 'X', 'D', 'I', 'R', 'I', 'N', 'F', 'O', 0, 0, 0, 2, 1, 0,
+        'C', 'A', 'T', ' ', 0, 0, 0, 0,  'X', 'M', 'I', 'D',
+        'F', 'O', 'R', 'M', 0, 0, 0, 0,  'X', 'M', 'I', 'D',
+        'T', 'I', 'M', 'B', 0, 0, 0, 4,  1,   0,   0,   0,
+        'E', 'V', 'N', 'T', 0, 0, 0, 0};
+    memcpy(out, head, sizeof head);
+    memcpy(out + sizeof head, events, count);
+    static const size_t length_at[3] = {26, 38, 62};
+    for (unsigned i = 0; i < 3; ++i) {
+        size_t n = sizeof head + count - length_at[i] - 4;
+        out[length_at[i] + 2] = (uint8_t)(n >> 8);
+        out[length_at[i] + 3] = (uint8_t)n;
+    }
+    return sizeof head + count;
+}
+
+/* The cited stops of the sequencer: each skips its event whole, so the note
+ * after it sounds; the 32nd note held; and a velocity past 127, which reads
+ * the bytes after the driver's table (ADLIB.ADV run on the same song: the
+ * levels are its). */
+static void test_sequence_stops(void)
+{
+    static const struct {
+        const char *text;
+        uint8_t event[5];
+        size_t size;
+    } stops[] = {
+        {"ADLIB.ADV 2a46: bend", {0xe1, 1, 64}, 3},
+        {"ADLIB.ADV 2a46: note off", {0x81, 60, 0, 0x81, 0x00}, 5},
+        {"ADLIB.ADV 265f: controller 110", {0xb1, 110, 127}, 3},
+        {"ADLIB.ADV 265f: controller 111", {0xb1, 111, 127}, 3},
+        {"ADLIB.ADV 265f: controller 115", {0xb1, 115, 0}, 3},
+        {"ADLIB.ADV 265f: controller 116", {0xb1, 116, 2}, 3},
+        {"ADLIB.ADV 265f: controller 117", {0xb1, 117, 127}, 3},
+        {"ADLIB.ADV 265f: controller 118", {0xb1, 118, 0}, 3},
+        {"ADLIB.ADV 265f: controller 119", {0xb1, 119, 0}, 3},
+        {"ADLIB.ADV 265f: controller 120", {0xb1, 120, 0}, 3},
+        {NULL, {0xb1, 91, 0}, 3},
+    };
+    static const uint8_t setup[] = {0xb1, 114, 0, 0xc1, 0};
+    uint8_t events[512], file[600];
+    for (size_t i = 0; i < sizeof stops / sizeof *stops; ++i) {
+        size_t n = 0;
+        memcpy(events, setup, sizeof setup);
+        n = sizeof setup;
+        memcpy(events + n, stops[i].event, stops[i].size);
+        n += stops[i].size;
+        static const uint8_t rest[] = {0x91, 60, 100, 5, 10, 0xff, 0x2f, 0};
+        memcpy(events + n, rest, sizeof rest);
+        size_t size = made_song(file, events, n + sizeof rest);
+        reset_run();
+        cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+        CHECK(cok_ail_play(&sound, &ail, file, size, 0, 100));
+        clear_captured();
+        cok_ail_service(&sound, &ail);
+        expect("the note after the stop", "23<11 40<4b 43<05 60<f1 63<f1 80<53 83<74 c0<06 a0<b2 b0<2e");
+        if (stops[i].text == NULL) {
+            CHECK(ail.unported == NULL);
+        } else {
+            CHECK(ail.unported != NULL && strcmp(ail.unported, stops[i].text) == 0);
+        }
+        cok_ail_close(&sound, &ail);
+    }
+
+    /* 31 notes held, then 32: the last is dropped, and the stop kept. */
+    for (unsigned notes = 31; notes <= 32; ++notes) {
+        size_t n = sizeof setup;
+        memcpy(events, setup, sizeof setup);
+        for (unsigned k = 0; k < notes; ++k) {
+            events[n++] = 0x91;
+            events[n++] = (uint8_t)(40 + k);
+            events[n++] = 100;
+            events[n++] = 50;
+        }
+        events[n++] = 100;
+        events[n++] = 0xff;
+        events[n++] = 0x2f;
+        events[n++] = 0;
+        size_t size = made_song(file, events, n);
+        cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+        CHECK(cok_ail_play(&sound, &ail, file, size, 0, 100));
+        cok_ail_service(&sound, &ail);
+        if (notes == 31) {
+            CHECK(ail.unported == NULL);
+        } else {
+            CHECK(ail.unported != NULL && strcmp(ail.unported, "ADLIB.ADV 2835: 32 notes held") == 0);
+        }
+        for (unsigned k = 0; k < 50; ++k) cok_ail_service(&sound, &ail);
+        for (unsigned i = 0; i < COK_AIL_SLOTS; ++i) CHECK(!ail.slot[i].active);
+        cok_ail_close(&sound, &ail);
+    }
+
+    /* A TIMB that names more pairs than it holds: no sequence. A meta longer
+     * than the song: it has ended. Copies of just the size, as above. */
+    static const uint8_t long_meta[] = {0xff, 1, 0x87, 0x7f, 0};
+    size_t made = made_song(file, long_meta, sizeof long_meta);
+    uint8_t *exact = malloc(made);
+    CHECK(exact != NULL);
+    memcpy(exact, file, made);
+    cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+    CHECK(cok_ail_play(&sound, &ail, exact, made, 0, 100));
+    cok_ail_service(&sound, &ail);
+    CHECK(!cok_ail_playing(&ail) && ail.status == COK_AIL_ENDED);
+    cok_ail_close(&sound, &ail);
+    CHECK(exact[54] == 1 && exact[46] == 'T');
+    exact[54] = 2;
+    cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+    CHECK(!cok_ail_play(&sound, &ail, exact, made, 0, 100));
+    cok_ail_close(&sound, &ail);
+    free(exact);
+
+    static const struct {
+        uint8_t velocity;
+        const char *writes;
+    } loud[] = {
+        {0x80, "23<11 40<4b 60<f1 63<f1 80<53 83<74 c0<06 a0<b2 b0<2e"},
+        {0xff, "23<11 40<4b 43<38 60<f1 63<f1 80<53 83<74 c0<06 a0<b2 b0<2e"},
+    };
+    for (size_t i = 0; i < sizeof loud / sizeof *loud; ++i) {
+        const uint8_t note[] = {0xb1, 114, 0, 0xc1, 0, 0x91, 60, loud[i].velocity, 5, 10, 0xff, 0x2f, 0};
+        size_t size = made_song(file, note, sizeof note);
+        cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+        CHECK(cok_ail_play(&sound, &ail, file, size, 0, 100));
+        clear_captured();
+        cok_ail_service(&sound, &ail);
+        expect("a velocity past 127", loud[i].writes);
+        cok_ail_close(&sound, &ail);
+    }
+}
+
+/* INSTR.AD cut short at each size (a copy of just that size, for make
+ * sanitize): the entries whose instrument is gone are as if not there. */
+static void test_instruments_cut(void)
+{
+    for (size_t n = 0; n < timbres_size; n += 13) {
+        uint8_t *cut = malloc(n == 0 ? 1 : n);
+        CHECK(cut != NULL);
+        memcpy(cut, timbres, n);
+        cok_ail_open(&sound, &ail, COK_AIL_ADLIB, cut, n);
+        for (unsigned p = 0; p < 128; ++p) {
+            cok_ail_install(&ail, 0, p);
+            cok_ail_install(&ail, 127, p);
+            cok_ail_message(&sound, &ail, 0xc1, p, 0);
+            const uint8_t *t = ail.timbre[1];
+            CHECK(t == NULL || (t >= cut && (size_t)(t - cut) + 14 <= n));
+            cok_ail_message(&sound, &ail, 0x91, 60, 100);
+            cok_ail_message(&sound, &ail, 0x99, p, 100);
+            cok_ail_message(&sound, &ail, 0x81, 60, 0);
+            cok_ail_message(&sound, &ail, 0x89, p, 0);
+        }
+        cok_ail_close(&sound, &ail);
+        free(cut);
+    }
+}
+
 /* build/test_ail TITLE: the scenario's writes, one a line. */
 static int print_scenario(const char *title)
 {
@@ -846,6 +1028,8 @@ int main(int argc, char **argv)
     test_small_messages();
     test_small_volume();
     test_small_heard();
+    test_sequence_stops();
+    test_instruments_cut();
     cok_sound_free(&sound);
     free(timbres);
     for (unsigned k = 0; k < 9; ++k) free(songs_file[k]);

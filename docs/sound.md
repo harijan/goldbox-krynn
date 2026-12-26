@@ -449,16 +449,18 @@ then the key and the pitch.
 **The level.** Volume and velocity scale in the original's way:
 `scale(x, y) = x * y * 2 >> 8`, plus 1 unless it is 0. The level is
 `scale(scale(volume, 127), velocity)`, the velocity from a 16-entry table
-(0x52 to 0x7f). The carrier's attenuation is `(63 - level) * vol / 127`;
-the modulator's only when both operators are heard (the connection bit,
-`t[8] & 1`), else its own. Controller 7 (the volume) and a note's
+(0x52 to 0x7f). An operator's loudness is 63 less the
+attenuation its instrument gives it; the carrier's is multiplied by the
+level and divided by 127, and 63 less that is the attenuation written. The
+modulator's is scaled so only when both operators are heard (the connection
+bit, `t[8] & 1`), else its own is written. Controller 7 (the volume) and a note's
 velocity are the only ways the level changes.
 
 **The pitch.** The note, less 12, is brought into 0-95 by octaves; its
 F-number is the table's entry for the note in the octave, the block the
 octave minus one, and a block below 0 is the block 0 with the F-number
-halved (so notes below 12 sound an octave up, and the notes above 107 an
-octave down). The F-number's top bit adds one to the block.
+halved (so notes below 12 sound an octave up, the notes 108-119 an
+octave down, 120-127 two). The F-number's top bit adds one to the block.
 
 **The songs.** `ADDQ1.XMI` has one sequence, `ADDQ2.XMI` six and
 `ADDQ3.XMI` one. An XMIDI file: IFF chunks with big-endian lengths, the
@@ -496,9 +498,12 @@ the event skipped: the bend (`e0`-`ef`, `"ADLIB.ADV 2a46: bend"`), the note
 off (`80`-`8f`, `"ADLIB.ADV 2a46: note off"`: read as a note with a
 duration, the key, velocity and length are read and nothing is done),
 controllers 110, 111 and 115-120 (`"ADLIB.ADV 265f: controller N"`), and
-a 33rd note held (`"ADLIB.ADV 2835: 33 notes held"`: the new note is
-dropped, with no message; this is as the brief has it and has not been
-measured). In the voices, controllers 1, 11, 64, 112, 113, 121 and 123
+a 32nd note held (`"ADLIB.ADV 2835: 32 notes held"`: the new note is
+dropped). The original has 32 places, but measured with 32 notes held,
+the end of the note in the last place empties its count of held notes, and
+the notes left are never released; a 33rd note sounds and takes the first
+place, whose own note is then never released. The shipped songs hold 15 at
+most. In the voices, controllers 1, 11, 64, 112, 113, 121 and 123
 and the bends stop as before (`"ADLIB.ADV 1dbc: ..."`). No shipped song
 sends any of these (all nine files). The Tandy's and the speaker's rows,
 the timers and the effects are other parts.
@@ -525,10 +530,14 @@ are identical line for line. Also in `test_ail`: where each song ends
 (the table of services above), the first 200 writes of ADDQ1, ADDQ3 at
 volume 0 and 100 giving the same writes over 2,000 services (4,952 after
 the open), a volume given while a song runs, a stop, and ADDQ1 rendered
-at 367 or 368 samples a tick: its peak is 20,481 (the scoping measured
-20,246 with the original's writes; not settled) and its RMS over the first
-60 s 2,133 (the scoping: 2,132). ADDQ1 to ADDQ3 were not recorded in
-DOSBox-X; the title's song was.
+at 367 or 368 samples a tick: its peak is 20,481 and its RMS over the first
+60 s 2,133. (The scoping's 20,246 and 2,132, with the original's writes, had
+each tick's samples before its writes, not after: the port rendered so gives
+the same two numbers. The peak hangs on where the chip's tremolo and vibrato
+stand: 19,191 to 21,008 with the song started up to 12,000 samples later.)
+ADDQ1 is the title's song: the original in DOSBox-X made the same 11,485
+register writes from its first note on, in order. ADDQ2 and ADDQ3 were not
+recorded there.
 
 #### The Tandy's and the speaker's voices
 
@@ -915,11 +924,11 @@ its low byte is sent, `10d7:10df`; no shipped record has one) is refused:
 
 **The writes** (the player `10d7:10df`, measured in the 8086 interpreter run):
 `43=94` (channel 2, its low byte only, mode 2), `61=(old & fc) | 1`, `42=count`,
-then `61` once more with bit 1 on. The end writes `61=old & fc`, both bits off.
+then `61` once more with bit 0 on. The end writes `61=old & fc`, both bits off.
 In between, the original switches bit 1 of port 0x61 on and off many times
 within each sample, for the share of time that its instruction counts decide
-(on an 8088, from 0.09 to 1 across the 16 values; a 386 or 486 has other
-steps). **None of those switchings is written here.** The level is ours
+(computed from the instructions' times, not measured: on an 8088 0, 0.09,
+0.13 and so on to 1 across the 16 values; a 386 or 486 has other steps). **None of those switchings is written here.** The level is ours
 instead: a sample's value `v` (0-15) is taken as `8,191 * v / 15` of the
 speaker's level, and `cok_sound_render` adds it into its loop over the PIT's
 clocks, so the mix averages it over each output sample as it averages the

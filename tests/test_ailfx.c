@@ -558,6 +558,29 @@ static void test_ailfx_pwm_open(const uint8_t *glb, size_t size)
     copy[at + 1] = 0xa0;
     refused_pwm("rate 4000", copy, size);
     free(copy);
+
+    /* The last record grown to one byte more than the samples have room for. */
+    const size_t bytes = COK_AILFX_SAMPLES / 2 + 2;
+    const size_t last = 16 + 4 * library.count; /* the last offset: the file's end */
+    CHECK(library.count == COK_AILFX_EFFECTS);
+    CHECK(hlib_record(&library, COK_AILFX_EFFECTS - 1, &record, &rsize) == HLIB_OK);
+    at = (size_t)(record - glb);
+    const size_t grown = at + 6 + bytes;
+    copy = calloc(1, grown);
+    CHECK(copy != NULL && grown > size);
+    memcpy(copy, glb, size);
+    for (unsigned i = 0; i < 4; ++i) {
+        copy[last + i] = (uint8_t)(grown >> (8 * i));
+        copy[at + 2 + i] = (uint8_t)(bytes >> (8 * (3 - i)));
+    }
+    refused_pwm("more samples than there is room for", copy, grown);
+    copy[at + 5] = (uint8_t)(copy[at + 5] - 1);
+    setup(&t);
+    CHECK(cok_ailfx_open(&s, &s.ailfx, COK_AILFX_PWM, copy, grown));
+    CHECK(cok_ailfx_play(&s, &s.ailfx, COK_AILFX_EFFECTS - 1, 100));
+    CHECK(s.ailfx.count == COK_AILFX_SAMPLES);
+    cok_ailfx_close(&s, &s.ailfx);
+    free(copy);
 }
 
 /* test_ailfx_pwm_samples: the 13 effects after play: the count, the samples
@@ -707,6 +730,15 @@ static void test_ailfx_pwm_cut(const uint8_t *glb, size_t size)
     expect_write(&t, 3, 0x42, 0xa1);
     expect_write(&t, 4, 0x61, 0x69);
     CHECK(cok_ailfx_left_ms(&s, &s.ailfx) == 45);
+
+    /* Closed while it plays: its end's write; closed again: none. */
+    trace_reset(&t);
+    cok_ailfx_close(&s, &s.ailfx);
+    CHECK(t.writes == 1);
+    expect_write(&t, 0, 0x61, 0x68);
+    CHECK(s.ailfx.kind == COK_AILFX_NONE && !cok_ailfx_playing(&s.ailfx));
+    cok_ailfx_close(&s, &s.ailfx);
+    CHECK(t.writes == 1);
 }
 
 static void test_ailfx_pwm(void)
