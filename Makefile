@@ -96,7 +96,7 @@ dkk-checks: build/eclplay build/krynn build/death-START_FULL.EXE
 # The Dark Queen of Krynn's checks (the dqk_* scripts: the original, and eclplay
 # --game dark-queen against it).
 .PHONY: dqk-checks
-dqk-checks: build/eclplay build/DQK_FULL.EXE
+dqk-checks: build/eclplay build/DQK_FULL.EXE build/test_ega build/test_vga
 	$(PYTHON) tools/dosbox/checks/run_all.py --set dqk --out build/dqk-checks $(ARGS)
 
 # The SDL2 front end (build/krynn) and its tests, only where pkg-config finds
