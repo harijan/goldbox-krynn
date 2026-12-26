@@ -344,6 +344,307 @@ void cok_ail_message(struct cok_sound *s, cok_ail *a, unsigned status, unsigned 
     }
 }
 
+/* The sequencer (21c6-365e, docs/sound.md, Dark Queen's music): one XMI
+ * file in memory at a time, one of its sequences playing. Its events go
+ * out as channel messages; the notes it holds are counted down at each
+ * service. */
+
+static uint32_t be32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static uint32_t le16(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8;
+}
+
+/* The chunk at p, inside limit: its data starts at *d and ends at *e.
+ * false: no room for its header, or its length runs past limit. */
+static bool chunk_at(const uint8_t *x, size_t p, size_t limit, size_t *d, size_t *e)
+{
+    if (p > limit || limit - p < 8) return false;
+    uint32_t n = be32(x + p + 4);
+    if (n > limit - p - 8) return false;
+    *d = p + 8;
+    *e = p + 8 + n;
+    return true;
+}
+
+/* The cited stops of the sequencer. */
+static const char *sequence_controller_stop(unsigned n)
+{
+    switch (n) {
+    case 110: return "ADLIB.ADV 265f: controller 110";
+    case 111: return "ADLIB.ADV 265f: controller 111";
+    case 115: return "ADLIB.ADV 265f: controller 115";
+    case 116: return "ADLIB.ADV 265f: controller 116";
+    case 117: return "ADLIB.ADV 265f: controller 117";
+    case 118: return "ADLIB.ADV 265f: controller 118";
+    case 119: return "ADLIB.ADV 265f: controller 119";
+    case 120: return "ADLIB.ADV 265f: controller 120";
+    default: return NULL;
+    }
+}
+
+/* The file's sequences: its XDIR's chunks up to the CAT, then the CAT's
+ * FORMs (XMID), six at most, each with its TIMB and EVNT. A file that breaks
+ * the form has none. Installs every TIMB pair once the file is read (1e56:1511). */
+static void load_file(cok_ail *a, const uint8_t *x, size_t size)
+{
+    size_t d, e, p, cat_end;
+    a->sequences = 0;
+    if (size < 12 || memcmp(x, "FORM", 4) != 0 || memcmp(x + 8, "XDIR", 4) != 0) return;
+    /* FORM XDIR (its INFO), then the CAT after it. */
+    if (!chunk_at(x, 0, size, &d, &e)) return;
+    p = e;
+    if (!chunk_at(x, p, size, &d, &e) || memcmp(x + p, "CAT ", 4) != 0) return;
+    if (e - d < 4 || memcmp(x + d, "XMID", 4) != 0) return;
+    cat_end = e;
+    p = d + 4;
+    unsigned n = 0;
+    size_t events[COK_AIL_SEQUENCES], ends[COK_AIL_SEQUENCES];
+    size_t timb[COK_AIL_SEQUENCES];
+    unsigned timb_count[COK_AIL_SEQUENCES];
+    while (p < cat_end && n < COK_AIL_SEQUENCES) {
+        if (!chunk_at(x, p, cat_end, &d, &e) || memcmp(x + p, "FORM", 4) != 0) return;
+        if (e - d < 4 || memcmp(x + d, "XMID", 4) != 0) return;
+        bool has_events = false;
+        timb[n] = 0;
+        timb_count[n] = 0;
+        size_t q = d + 4;
+        while (q < e) {
+            size_t qd, qe;
+            if (!chunk_at(x, q, e, &qd, &qe)) return;
+            if (memcmp(x + q, "TIMB", 4) == 0) {
+                if (qe - qd < 2 || (size_t)le16(x + qd) * 2 > qe - qd - 2) return;
+                timb[n] = qd;
+                timb_count[n] = (unsigned)le16(x + qd);
+            } else if (memcmp(x + q, "EVNT", 4) == 0) {
+                events[n] = qd;
+                ends[n] = qe;
+                has_events = true;
+            }
+            q = qe;
+        }
+        if (!has_events) return;
+        ++n;
+        p = e;
+    }
+    /* The file read whole: its sequences are kept, and every instrument they name installed. */
+    a->sequences = n;
+    for (unsigned k = 0; k < n; ++k) {
+        a->events[k] = events[k];
+        a->end[k] = ends[k];
+        for (unsigned j = 0; j < timb_count[k]; ++j) {
+            /* A TIMB pair is patch, then bank. */
+            const uint8_t *pair = x + timb[k] + 2 + 2 * j;
+            cok_ail_install(a, pair[1], pair[0]);
+        }
+    }
+}
+
+/* Stop the song (1fd3:0439's stop, 3119): the notes it holds are released. */
+void cok_ail_stop(cok_sound *s, cok_ail *a)
+{
+    if (a->status != COK_AIL_PLAYING) return;
+    for (unsigned i = 0; i < COK_AIL_HELD; ++i) {
+        cok_ail_held *h = &a->held[i];
+        if (h->used) {
+            h->used = false;
+            cok_ail_message(s, a, 0x80u | h->channel, h->key, 0);
+        }
+    }
+    a->status = COK_AIL_STOPPED;
+}
+
+bool cok_ail_playing(const cok_ail *a)
+{
+    return a->status == COK_AIL_PLAYING;
+}
+
+/* The next byte of the sequence; past its end the song has ended. */
+static unsigned next_byte(cok_ail *a)
+{
+    if (a->at >= a->end[a->current]) {
+        a->status = COK_AIL_ENDED;
+        return 0;
+    }
+    return a->xmi[a->at++];
+}
+
+/* A variable-length quantity (7 bits a byte, the high bit: more). */
+static uint32_t read_vlq(cok_ail *a)
+{
+    uint32_t v = 0;
+    unsigned b;
+    do {
+        b = next_byte(a);
+        v = v << 7 | (b & 0x7f);
+    } while (b & 0x80);
+    return v;
+}
+
+/* n bytes skipped; past the end, the song has ended. */
+static void skip_bytes(cok_ail *a, uint32_t n)
+{
+    size_t left = a->end[a->current] - a->at;
+    if (n > left) {
+        a->at = a->end[a->current];
+        a->status = COK_AIL_ENDED;
+    } else {
+        a->at += n;
+    }
+}
+
+/* A controller's value as the song sets it: cut to the volume in percent. */
+static unsigned cut(const cok_ail *a, unsigned v)
+{
+    unsigned r = v * a->percent / 100;
+    return r < 127 ? r : 127;
+}
+
+/* The volume given to play (1e56:0265): percent = p, and each channel the
+ * song set a volume on gets it at once. Nothing before any file was played. */
+void cok_ail_volume(cok_sound *s, cok_ail *a, unsigned percent)
+{
+    if (a->xmi == NULL) return;
+    a->percent = percent;
+    for (unsigned c = 0; c < COK_AIL_CHANNELS; ++c) {
+        uint8_t v = a->seven[a->current][c];
+        if (v != 0xff) cok_ail_message(s, a, 0xb0 | c, 7, cut(a, v));
+    }
+}
+
+bool cok_ail_play(cok_sound *s, cok_ail *a, const uint8_t *xmi, size_t size, unsigned seq, unsigned volume)
+{
+    if (!a->open) return false;
+    if (xmi != a->xmi || size != a->size) {
+        cok_ail_stop(s, a);
+        a->xmi = xmi;
+        a->size = size;
+        memset(a->seven, 0xff, sizeof a->seven);
+        load_file(a, xmi, size);
+    }
+    if (seq >= a->sequences) return false;
+    cok_ail_stop(s, a);
+    a->current = seq;
+    cok_ail_volume(s, a, volume);
+    memset(a->seven[seq], 0xff, sizeof a->seven[seq]);
+    memset(a->held, 0, sizeof a->held);
+    a->wait = 0;
+    a->percent = 100;
+    a->at = a->events[seq];
+    a->status = COK_AIL_PLAYING;
+    return true;
+}
+
+/* A note on the sequencer (2835): its key, velocity and duration are read.
+ * With all 32 held, the new one is dropped (a cited stop). */
+static void sequence_note(cok_sound *s, cok_ail *a, unsigned b, unsigned c)
+{
+    unsigned key = next_byte(a);
+    unsigned vel = next_byte(a);
+    uint32_t n = read_vlq(a);
+    if (a->status != COK_AIL_PLAYING) return;
+    cok_ail_held *h = NULL;
+    for (unsigned i = 0; i < COK_AIL_HELD && h == NULL; ++i) {
+        if (!a->held[i].used) h = &a->held[i];
+    }
+    if (h == NULL) {
+        stop_at(a, "ADLIB.ADV 2835: 33 notes held");
+        return;
+    }
+    h->used = true;
+    h->channel = (uint8_t)c;
+    h->key = (uint8_t)key;
+    /* n - 1 is kept: a note of duration n sounds n ticks. */
+    h->left = (n > 0x7fffffffu ? 0x7fffffff : (int32_t)n) - 1;
+    cok_ail_message(s, a, b, key, vel);
+}
+
+/* One service (2a46, function 103): the held notes, then the song's events
+ * up to its next wait. */
+void cok_ail_service(cok_sound *s, cok_ail *a)
+{
+    if (a->status != COK_AIL_PLAYING) return;
+    for (unsigned i = 0; i < COK_AIL_HELD; ++i) {
+        cok_ail_held *h = &a->held[i];
+        if (h->used && --h->left < 0) {
+            h->used = false;
+            cok_ail_message(s, a, 0x80u | h->channel, h->key, 0);
+        }
+    }
+    if (--a->wait > 0) return;
+    while (a->status == COK_AIL_PLAYING) {
+        unsigned b = next_byte(a);
+        if (a->status != COK_AIL_PLAYING) return;
+        if (b < 0x80) {
+            a->wait = (int32_t)b;
+            return;
+        }
+        unsigned c = b & 15;
+        switch (b >> 4) {
+        case 0x8: /* read as a note with a duration: not ported */
+            next_byte(a);
+            next_byte(a);
+            read_vlq(a);
+            stop_at(a, "ADLIB.ADV 2a46: note off");
+            break;
+        case 0x9:
+            sequence_note(s, a, b, c);
+            break;
+        case 0xa:
+            next_byte(a);
+            next_byte(a);
+            break;
+        case 0xb: {
+            unsigned n = next_byte(a);
+            unsigned v = next_byte(a);
+            if (a->status != COK_AIL_PLAYING) return;
+            if (n == 7) {
+                a->seven[a->current][c] = (uint8_t)v;
+                v = cut(a, v);
+            }
+            const char *text = sequence_controller_stop(n);
+            if (text != NULL) {
+                stop_at(a, text);
+                break;
+            }
+            cok_ail_message(s, a, b, n, v);
+            break;
+        }
+        case 0xc: {
+            unsigned p = next_byte(a);
+            if (a->status != COK_AIL_PLAYING) return;
+            cok_ail_message(s, a, b, p, 0);
+            break;
+        }
+        case 0xd:
+            next_byte(a);
+            break;
+        case 0xe:
+            next_byte(a);
+            next_byte(a);
+            stop_at(a, "ADLIB.ADV 2a46: bend");
+            break;
+        case 0xf:
+            if (b == 0xff) {
+                unsigned type = next_byte(a);
+                uint32_t n = read_vlq(a);
+                skip_bytes(a, n);
+                if (type == 0x2f) a->status = COK_AIL_ENDED;
+            } else {
+                uint32_t n = read_vlq(a);
+                skip_bytes(a, n);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+}
+
 void cok_ail_open(struct cok_sound *s, cok_ail *a, cok_ail_driver driver, const uint8_t *timbres, size_t timbres_size)
 {
     memset(a, 0, sizeof *a);
@@ -365,6 +666,7 @@ void cok_ail_open(struct cok_sound *s, cok_ail *a, cok_ail_driver driver, const 
 void cok_ail_close(struct cok_sound *s, cok_ail *a)
 {
     if (!a->open) return;
+    cok_ail_stop(s, a);
     a->device->start(s, a);
     a->open = false;
 }

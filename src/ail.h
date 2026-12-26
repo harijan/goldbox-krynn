@@ -26,7 +26,19 @@ enum {
     COK_AIL_CHANNELS = 16,   /* MIDI channels */
     COK_AIL_RATE = 120,      /* services a second, open (0 closed) */
     COK_AIL_PIT_COUNT = 9943, /* PIT count for 120 services a second (8,333 us), set by the sequencer */
+    COK_AIL_SEQUENCES = 6,   /* a song's sequences, at most */
+    COK_AIL_HELD = 32,       /* notes the sequencer holds at once */
 };
+
+/* A song's status. */
+enum { COK_AIL_STOPPED, COK_AIL_PLAYING, COK_AIL_ENDED };
+
+/* A note the sequencer holds: its note off is sent when `left` falls below 0. */
+typedef struct {
+    bool used;
+    uint8_t channel, key;
+    int32_t left;
+} cok_ail_held;
 
 /* A note held: its slot is active from its key-on to its release. */
 typedef struct {
@@ -53,6 +65,21 @@ typedef struct cok_ail {
     uint8_t patch[COK_AIL_CHANNELS];
     uint8_t bank[COK_AIL_CHANNELS];
     const uint8_t *timbre[COK_AIL_CHANNELS]; /* its instrument, NULL: silent */
+    /* The song: the file (kept, not copied), its sequences, for each the
+     * start and end of its EVNT data, and the last controller 7 of each
+     * channel as the song gave it (0xff none). */
+    const uint8_t *xmi;
+    size_t size;
+    unsigned sequences;
+    size_t events[COK_AIL_SEQUENCES], end[COK_AIL_SEQUENCES];
+    uint8_t seven[COK_AIL_SEQUENCES][COK_AIL_CHANNELS];
+    /* The song playing: its status, its sequence, the next byte, the
+     * services until its next events, the volume in percent, its notes. */
+    unsigned status, current;
+    size_t at;
+    int32_t wait;
+    unsigned percent;
+    cok_ail_held held[COK_AIL_HELD];
     /* The first thing the port does not carry out (section 6 of the brief):
      * NULL until one is asked. */
     const char *unported;
@@ -71,6 +98,21 @@ unsigned cok_ail_rate(const cok_ail *a);
 void cok_ail_install(cok_ail *a, unsigned bank, unsigned patch);
 /* A channel message (status, data1, data2) on an open driver. */
 void cok_ail_message(struct cok_sound *s, cok_ail *a, unsigned status, unsigned data1, unsigned data2);
+
+/* Play sequence seq of the XMI file (xmi, size bytes: kept until another is
+ * played or the driver closed; the same pointer and size as last time are
+ * not read again). The song that plays is stopped first. The volume is
+ * given to the channels as that sequence last had them, and the start puts
+ * 100 back. false: nothing plays (closed, or no such sequence). */
+bool cok_ail_play(struct cok_sound *s, cok_ail *a, const uint8_t *xmi, size_t size, unsigned seq, unsigned volume);
+/* The volume of the song, in percent (the channels' controller 7 at once). */
+void cok_ail_volume(struct cok_sound *s, cok_ail *a, unsigned percent);
+/* Stop the song: its notes are released. */
+void cok_ail_stop(struct cok_sound *s, cok_ail *a);
+/* Whether the song is playing (not ended, not stopped). */
+bool cok_ail_playing(const cok_ail *a);
+/* One service: one tick of the song, 120 a second (the driver's timer). */
+void cok_ail_service(struct cok_sound *s, cok_ail *a);
 
 /* The driver's tables, for tests: START (the registers' values at the
  * start, index 1-245; [0] unused) and FNUM (the 12 notes' F-numbers). */
