@@ -267,7 +267,10 @@ are no faster, as the part side by side then lasts about as long as
 `a_demo`, its longest), and prints one line per script: the checks it covers, its
 verdict, and whether that is the verdict recorded (agrees, or new for a
 port difference found and not yet fixed, of which none is left), an ERROR
-for anything else. A script not as recorded runs once more at the end,
+for anything else. The folder of a script that agrees (`OUT/NAME`: its screenshots,
+memory and copies of the game, 32 GB in all for Champions') is deleted as it ends, its
+log and trace kept; `ARGS="--keep"` keeps the folders too, and one that differs or
+fails always keeps its own. A script not as recorded runs once more at the end,
 alone, and that verdict counts, the first shown beside it and the script
 named in the summary (`--no-again` keeps the first): at 10 at a time
 about one run in three had one script differ, a different one each time
@@ -320,7 +323,7 @@ minutes, 10 at a time, all as recorded twice running (2026-10-23).
 needing `build/DQK_FULL.EXE` and `build/eclplay`) runs The Dark Queen of
 Krynn's `dqk_*` scripts: `dqk_boot.py` (about a minute) records the
 original's start, from the logos to the first screen of the game, its
-screens as `OUT/dqk_boot/original/NN-NAME.png` and a few of its variables
+screens as `OUT/dqk_boot/original/NN-NAME.png` (kept with `--keep`) and a few of its variables
 in `memory.json` (`dqk_lib.py`: the adapter, the party's list, the
 protection's question, the ECL's buffer, address and opcode), judges that
 the original's run reached each step, and compares its first screen of
