@@ -281,7 +281,7 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         "dkk_fight-mage": 3, "dkk_start": 3, "dkk_mouse": 3, "dkk_items": 3, "dkk_sound": 5,
         "dqk_boot": 1, "dqk_views": 1, "dqk_menus": 1, "dqk_party": 1, "dqk_view_mouse": 1,
         "dqk_ecl": 1, "dqk_ecl_input": 3, "dqk_ecl_text": 1, "dqk_ecl_flow": 2, "dqk_ecl_misc": 1, "dqk_ecl_party": 1, "dqk_ecl_items": 1, "dqk_program0": 1, "dqk_camp": 1, "dqk_shops-temple": 1, "dqk_shops-wounded": 1, "dqk_shops-stoned": 1, "dqk_shops-cures": 1, "dqk_shops-cures2": 1, "dqk_shops-cures3": 1, "dqk_shops-repair": 1, "dqk_shops-repair2": 1,
-        "dqk_items": 2, "dqk_train": 2, "dqk_add": 4, "dqk_modify": 3, "dqk_stats": 1,
+        "dqk_items": 2, "dqk_train": 2, "dqk_add": 2, "dqk_modify": 3, "dqk_stats": 1,
         "dqk_create-fighter": 2, "dqk_create-cleric": 2, "dqk_create-dwarf": 2,
         "dqk_create-kender": 3, "dqk_create-multi": 2, "dqk_create-modify": 2, "dqk_create-knights": 4,
         "dqk_create-casters": 4, "dqk_create-exits": 3,

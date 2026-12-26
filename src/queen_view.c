@@ -442,6 +442,30 @@ bool queen_item_ready(cok_adventure *game, cok_character *character, size_t inde
     return true;
 }
 
+/* 604b:0c5e-0cb3, the end of the import of a Death Knights character (0b82): each readied item of type 0x3a (the Cloak of
+ * Displacement) with +0x34 0 is put by and readied again (86b8:1965 twice, c as the selected member): its effect is taken off
+ * and added anew, last in the chain, its value 0xff. The original's record has no slots yet (0d65 clears them and 177e:0be2
+ * sets them later), so the second call never finds another item in the way: the slots are put aside here, as the port's import
+ * has run the stats. */
+bool queen_import_ready_again(cok_adventure *game, cok_character *c)
+{
+    enum { CLOAK = 0x3a };
+    uint8_t *before = game->vm.character;
+    size_t slots[COK_ITEM_SLOTS];
+    memcpy(slots, c->slots, sizeof slots);
+    memset(c->slots, 0, sizeof c->slots);
+    game->vm.character = c->record;
+    bool ok = true;
+    for (size_t i = 0; ok && i < c->item_count; ++i) {
+        uint8_t *item = c->items[i];
+        if (item[ITEM_TYPE] != CLOAK || item[ITEM_READIED] == 0 || item[ITEM_FLAG] != 0) continue;
+        ok = queen_item_put_by(game, c, item) && queen_item_ready(game, c, i);
+    }
+    game->vm.character = before;
+    memcpy(c->slots, slots, sizeof slots);
+    return ok;
+}
+
 /* 86b8:1d13: the count of item halved, the half a new item after it ("Can't
  * halve that" for one). */
 static bool halve_item(cok_adventure *game, cok_character *character, size_t index)

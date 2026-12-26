@@ -2117,11 +2117,137 @@ class DarkQueenTests(unittest.TestCase):
                                       "Game Save Current Game Begin Adventuring Exit From "
                                       "Game"])
 
+    # Death Knights' ITEM0.DAX, entries 71 and 78, as an item holds them from +0x2e: the
+    # Gauntlets of Ogre Power (+0x3e 0x83: power 3) and the Cloak of Displacement (type 0x3a,
+    # its effect 0x59, +0x3e 0x80).
+    GAUNTLETS = bytes.fromhex("484e5a4803000006000200004c1d000083")
+    CLOAK = bytes.fromhex("3a3a5a2c02020006000100002e22005980")
+
+    def death_knight(self, folder, number, entry, base=None, class_=None, cursed=False):
+        """Death Knights' saved character CHRDATA<NUMBER> in FOLDER, as a roster's (BASE.PC) or,
+        without BASE, a saved game's, with one more item, ENTRY, readied; CLASS_: of that class
+        alone, level 9."""
+        folder.mkdir(exist_ok=True)
+        source, to = ROOT / "DKKAssets" / "SAVE", base or f"CHRDATA{number}"
+        for extension in ("GAM", "WIZ", "JNK", "EFF"):
+            path = source / f"CHRDATA{number}.{extension}"
+            data = bytearray(path.read_bytes() if path.exists() else b"")
+            if extension == "GAM":
+                if class_ is not None:
+                    data[0x21] = class_
+                    for at in (0x45, 0x4D):
+                        data[at:at + 8] = bytes(9 if i == class_ else 0 for i in range(8))
+                if entry == self.GAUNTLETS:
+                    data[0x11], data[0x1C] = 18, 100  # strength 18(00) now, its own beside it
+            elif extension == "JNK":
+                item = bytearray(63)
+                item[:5] = b"\x04Test"
+                item[0x2E:0x3F] = entry
+                item[0x34], item[0x36] = 1, cursed
+                data += item
+            elif extension == "EFF" and entry == self.CLOAK:
+                data[:0] = bytes([0x59, 0, 0, 0x1F, 1, 0, 0, 0, 0])  # as a battle leaves it
+            (folder / f"{to}.{'PC' if base and extension == 'GAM' else extension}").write_bytes(data)
+
+    def camp_saved(self, keys, folder):
+        """The camp played with KEYS, Death Knights' files in FOLDER, then the game saved as J:
+        each character's record, items (17 bytes, +0x28 on) and effects (id, minutes, value,
+        flag), and --state's lines."""
+        saves = self.folder / "camp_saved"
+        shutil.rmtree(saves, ignore_errors=True)
+        saves.mkdir()
+        state = self.folder / "state"
+        result = self.play("--start-menu", "--import", folder, "--saves", saves, "--state", state,
+                           "--keys", r"\k\ep" + keys + "sj", ASSETS)
+        self.assertEqual(result.returncode, 0, result.stdout[-500:] + result.stderr)
+        self.assertNotIn("Cursed", result.stdout)  # a cursed item is passed over, not tried
+        data, out = (saves / "SAVGAMJ.QSV").read_bytes(), []
+        for at, size in characters(data):
+            items = at + 0x19E
+            effects = items + 17 * struct.unpack_from("<H", data, at + 8)[0]
+            out.append((data[at:items], [data[i:i + 17] for i in range(items, effects, 17)],
+                        [struct.unpack_from("<BHBB", data, e) for e in range(effects, at + size, 9)]))
+        return out, state.read_text().splitlines()
+
+    @unittest.skipUnless((ROOT / "DKKAssets" / "SAVE" / "SAVGAMA.PTY").exists(),
+                         "needs Death Knights' saved games in DKKAssets/SAVE")
+    def test_added_with_gauntlets(self):
+        # Add Character, Dkk (7368:08dc, 604b:2198): a readied item with a power that the class
+        # may not use is put by by the levels (8bcc:0a3b, 86b8:1965), its power taken off (16f7:
+        # power 3, the strength again); a class that may use it keeps it, and a cursed one stays
+        # (8bcc:09f7). dqk_add.py's run c compares such records with the original's.
+        for name, number, class_, cursed, kept in (
+                ("a mage", 6, 5, False, False), ("a cleric", 2, 0, False, False),
+                ("a fighter too", 4, None, False, True), ("cursed", 6, 5, True, True)):
+            with self.subTest(name):
+                folder = self.folder / name
+                self.death_knight(folder, number, self.GAUNTLETS, "HOLDER", class_, cursed)
+                source = (ROOT / "DKKAssets" / "SAVE" / f"CHRDATA{number}.GAM").read_bytes()
+                party, state = self.camp_saved("adae", folder)
+                self.assertEqual(len(party), 1)
+                record, items, _ = party[0]
+                self.assertEqual([i[0x32 - 0x28] for i in items if i[0] == 0x48], [int(kept)])
+                # The strength, its own and now (+0x78, 79), the exceptional one now and its own (+0x84, 85).
+                own = (source[0x10], source[0x1D])
+                self.assertEqual((record[0x78], record[0x85]), own)
+                self.assertEqual((record[0x79], record[0x84]), (18, 100) if kept else own)
+                self.assertIn("selected 0", state)
+        # Two of them: the first stays the selected one (DS:ad67, put back at 8bcc:0a45) until
+        # the second joins (604b:3491).
+        folder = self.folder / "both"
+        self.death_knight(folder, 6, self.GAUNTLETS, "HOLDER", 5)
+        self.death_knight(folder, 2, self.GAUNTLETS, "SECOND", 0)
+        party, state = self.camp_saved(r"ada\vae", folder)
+        self.assertEqual(len(party), 2)
+        self.assertIn("selected 1", state)
+
+    @unittest.skipUnless((ROOT / "DKKAssets" / "SAVE" / "SAVGAMA.PTY").exists(),
+                         "needs Death Knights' saved games in DKKAssets/SAVE")
+    def test_imported_cloak(self):
+        # The import's end (604b:0c5e-0cb3): a readied Cloak of Displacement is put by and
+        # readied again, so its effect goes last, its value 0xff again; a cursed one is left. By
+        # Add Character and by Load's Dkk (604b:2bcf), as dqk_add.py's runs c and d measured.
+        own = [(0x5C, 0, 0xFF, 0), (0x5E, 0, 0xFF, 0), (0x83, 0, 0xFF, 1)]
+        again = own + [(0x59, 0, 0xFF, 1)]
+        for cursed, chain in ((False, again), (True, [(0x59, 0, 0x1F, 1)] + own)):
+            with self.subTest(cursed=cursed):
+                folder = self.folder / f"cloak-{cursed}"
+                self.death_knight(folder, 5, self.CLOAK, "HOLDER", None, cursed)
+                party, _ = self.camp_saved("adae", folder)
+                self.assertEqual(len(party), 1)
+                self.assertEqual([i[0x32 - 0x28] for i in party[0][1] if i[0] == 0x3A], [1])
+                self.assertEqual(party[0][2], chain)
+        folder = self.folder / "game"
+        shutil.copytree(ROOT / "DKKAssets" / "SAVE", folder)
+        self.death_knight(folder, 5, self.CLOAK)
+        party, _ = self.camp_saved("lda", folder)
+        self.assertEqual(len(party), 6)
+        self.assertEqual(party[4][2], again)
+
     def saved_game(self, data, name="SAVGAMA.QSV"):
         saves = self.folder / "edited"
         saves.mkdir(exist_ok=True)
         (saves / name).write_bytes(bytes(data))
         return saves
+
+    def test_missing_sprites(self):
+        # Block 23's SETUP MONSTERS name sprites 43 and 23, which SPRIT.TLB lacks, but the SETUP
+        # before each has shown its close-up by then, so neither is looked up (6c70:0266, 02f8):
+        # MOVE FORWARD at the chest (21,14) goes on to the battle, at the golems' door (10,23)
+        # to the second menu, as in the original.
+        for x, y, end, pc in ((21, 15, "round: 1:", "a413"), (10, 24, "SILENT, UNMOVING", "a6e7")):
+            with self.subTest(x=x, y=y):
+                data = bytearray((ASSETS / "SAVE" / "SAVGAMA.QSV").read_bytes())
+                for at, value in ((0x16, 23), (0x15, 23), (0x13, 22), (0xC6, 22), (0x22, 1),
+                                  (0x24, 0), (0x11, 0)):
+                    data[at - 1] = value
+                data[0x400:0x40D] = bytes([x, y, 0, 0, 0, 4, 0, 4, 0, 1, 0, 1, 0])
+                saves = self.saved_game(data, "S.QSV")
+                result = self.play("--seed", 3, "--load", saves / "S.QSV", "--play", "--saves", saves,
+                                   "--keys", r"\^\r\rm\r\r", ASSETS)
+                self.assertEqual(result.returncode, 0, result.stdout[-300:] + result.stderr)
+                self.assertIn(end, result.stdout)
+                self.assertIn(f"in block 23 at {pc})", result.stdout)
 
     def test_loaded_locals(self):
         # A loaded game's first block keeps its locals 0x97-0xc8 (6c70:0001

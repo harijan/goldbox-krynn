@@ -471,6 +471,35 @@ static void test_timer_walk(void)
     timer_close(&game);
 }
 
+/* 1396:019f past the memset's 0x35 flags (DS:a260 on to 0x4a bytes, the array's): 58 records (the party's 8 and
+ * the monsters after them, as in a battle). Place 52 has a timer and its flag from the memset, so it runs down;
+ * place 53 has none (the original's zero bytes there), so its timer does not run down. Before the array grew it
+ * stopped at place 53 ("the timers' flags past 0x35"). */
+static void test_timers_past_fifty_three(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the timers past 0x35 not checked");
+        return;
+    }
+    static cok_adventure game;
+    cok_keyboard keys = {no_keys, NULL, NULL, NULL};
+    cok_adventure_hooks hooks = {0};
+    CHECK(cok_adventure_open(&game, R, "DQKAssets", &keys, &hooks));
+    enum { FIFTY_EIGHT = 58 };
+    for (unsigned r = 0; r < FIFTY_EIGHT; ++r) {
+        cok_character *c = calloc(1, sizeof *c);
+        CHECK(c != NULL && cok_party_add(&game.party, R, c));
+    }
+    cok_character_add_effect(game.party.members[51], 0x05, 5, 0, false); /* place 52 */
+    cok_character_add_effect(game.party.members[52], 0x05, 5, 0, false); /* place 53 */
+    game.vm.mode = 4;
+    CHECK(queen_pass_time(&game, 1, 1) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_character_find_effect(game.party.members[51], 0x05)->duration == 4);
+    CHECK(cok_character_find_effect(game.party.members[52], 0x05)->duration == 5);
+    game.vm.status = COK_ECL_OK;
+    cok_adventure_close(&game);
+}
+
 /* 1396:019f in camp (mode 2, the timers' flags set by queen_camp_timers_on), one minute, each member's node running out:
  * 0x3e (60 minutes again, a hit point back), 0x2b (60 again, strength 10 to 9), 0x2c (10 again, a hit point off), 0x0f (0x1a for
  * 10 minutes, a point off) and 0xc4 (10 again, the burn). Each is a member of its own; the state is checked, the texts and the
@@ -12860,6 +12889,7 @@ int main(void)
     test_auto_seed_line();
     test_timer_walk();
     test_tails_timers_camp();
+    test_timers_past_fifty_three();
     test_tails_party_row();
     test_command_menu_items();
     test_command_turn();

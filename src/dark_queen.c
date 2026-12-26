@@ -159,9 +159,11 @@ typedef struct {
     uint8_t frame_style;
     bool still_cycles; /* step_cycles does nothing: eclplay's --still */
     uint8_t out;
-    /* DS:a260: the timers' flags, by the record's list index (1-based; 0x35 bytes, 1396:019f):
-     * set outside camp by the memset, and in camp left by the last pass. */
-    uint8_t timed[0x35];
+    /* DS:a260: the timers' flags, by the record's list index (1-based; 1396:019f reads 0x4a bytes,
+     * to DS:a2a9, the next variable a2aa). The memset (1396:0d7d) sets 0x35 of them, outside camp,
+     * and the rest are zero, as the original's bytes are, so the records from 53 on have no
+     * timer running down. Left in camp by the last pass. */
+    uint8_t timed[0x4a];
     /* DS:ae4f: the share of the experience (01fb's, 414-41c), which 0427 gives out. */
     uint32_t share;
     /* DS:acc4: a load asked from the adventure's camp (5f07:0004 sets it to 1;
@@ -1823,7 +1825,10 @@ static void encounter(cok_adventure *game, uint8_t distance)
         if (!game->sprite_loaded) {
             cok_adventure_overhead_off(game); /* DS:ca07 */
             if (cok_ecl_var(vm, COK_VAR_3D) != 0) {
-                /* 53ae:0078 with mode 1: the sprite's record, its palette set. */
+                /* 53ae:0078 with mode 1: the sprite's record, its palette set. A record the
+                 * library lacks stops here; the original says "Disk read error" and asks for the
+                 * disk until C (go on without it) or Q (217e:01e3, 03f2). Block 23's 43 and 23
+                 * are such ids, but its close-ups are shown by then: they never come here. */
                 if (!sub_library(game, LIB_SPRIT, game->sprite_id, &q->sprite)) {
                     cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
                     return;
@@ -2703,11 +2708,12 @@ void queen_camp_party_list(cok_adventure *game)
     party_list(game);
 }
 
-/* Every timed effect's flag set (1396:0d7d's memset of DS:a260, 0x35 bytes). */
+/* Every timed effect's flag set (1396:0d7d's memset of DS:a260, 0x35 bytes: the rest of timed
+ * stays zero, as in the original's bytes past 0x35, which nothing sets). */
 void queen_camp_timers_on(cok_adventure *game)
 {
     queen *q = own(game);
-    memset(q->timed, 1, sizeof q->timed);
+    memset(q->timed, 1, 0x35);
 }
 
 /* Set the speed: the variable 0x12 the Speed menu reads and the text's delay reads
@@ -4430,6 +4436,11 @@ static bool import_game(cok_adventure *game, const char *dir, char letter)
             cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
             return false;
         }
+        if (!queen_import_ready_again(game, c)) { /* 604b:0c5e */
+            cok_character_free(c);
+            free(c);
+            return false;
+        }
         if (cok_field_u8(L, c->record, COK_FIELD_NPC) >= 0x80 ||
             !cok_party_add(&game->party, rules, c)) {
             cok_character_free(c);
@@ -4732,11 +4743,15 @@ static bool add_character(cok_adventure *game)
                                                      sizeof game->error);
             }
             /* 604b:2021: the stats (0be2) were run as it was read; the
-             * levels (8bcc:07f1) follow. */
-            if (ok &&
-                !cok_character_levels(c, rules, &game->item_types, game->error,
-                                      sizeof game->error))
-                ok = false;
+             * levels (8bcc:07f1) follow, putting by a readied item the class
+             * may not use (queen_levels). It fails the run itself, so the
+             * failure is not given again. Before both, an import readies the
+             * Cloak of Displacement again (604b:0c5e). */
+            if (ok && ((other && !queen_import_ready_again(game, c)) || !queen_levels(game, c))) {
+                cok_character_free(c);
+                free(c);
+                return false;
+            }
             if (!ok) {
                 free(c);
                 cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
@@ -5463,7 +5478,7 @@ static bool pass_time(cok_adventure *game, unsigned count, unsigned unit)
         for (unsigned i = 2; i <= last && !any; ++i) any = q->timed[i] != 0;
         if (!any) return true;
     } else {
-        memset(q->timed, 1, sizeof q->timed);
+        memset(q->timed, 1, 0x35); /* 1396:0d7d's 0x35 bytes, not the array's 0x4a (see timed) */
     }
     while (minutes > 0) {
         uint16_t step = (uint16_t)(minutes < 11 ? minutes : 10);
