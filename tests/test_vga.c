@@ -787,6 +787,11 @@ static void test_ega_palette(void)
     memset(&pal, 0, sizeof pal);
     CHECK(!cok_vga_load_palette(&pal, record, COK_VGA_HEADER + 47));
     CHECK(cok_vga_load_palette(&pal, record, sizeof record));
+    /* As a screen sets it: 16 colours too, moved shift entries on. */
+    record[COK_VGA_HEADER + 45] = 0xfc;
+    CHECK(!cok_vga_apply_palette(&pal, record, COK_VGA_HEADER + 47, 0, 0, NULL));
+    CHECK(cok_vga_apply_palette(&pal, record, sizeof record, 32, 0, NULL));
+    CHECK(pal.dac[47][0] == 0x3f && pal.dac[15][0] == 0 && pal.dac[48][0] == 0);
 }
 
 /* The pictures that are cut short are INVALID: the masked, packed and runs 1 of each display
@@ -818,6 +823,7 @@ static void test_ega_refusals(void)
         {{1, 0, 0, 0, 0x41}, 5, COK_VGA_INVALID},          /* no mask byte */
         {{2, 0, 0, 0, 0xc1, 0x00}, 6, COK_VGA_INVALID},    /* a data byte, D 0 */
         {{2, 0, 0, 0, 0x81, 0x00}, 6, COK_VGA_INVALID},    /* a repeat, D 0 */
+        {{2, 0, 1, 0, 0xc1, 0x00, 0xff}, 7, COK_VGA_INVALID}, /* one plane's data of four */
         {{2, 0, 0, 0, 0x01, 0x00}, 6, COK_VGA_OK},        /* a skip, all transparent */
     };
     for (size_t i = 0; i < sizeof runs / sizeof *runs; ++i) {
@@ -833,6 +839,26 @@ static void test_ega_refusals(void)
         }
         cok_vga_free(&image);
     }
+}
+
+/* Records one byte short, and whole: a masked EGA byte is its mask and four planes; a run of two
+ * masked bytes has both masks among the codes (the data after them is not one). */
+static void test_ega_limits(void)
+{
+    uint8_t record[COK_VGA_HEADER + 16] = {0};
+    cok_vga_image image = {0};
+    size_t n = ega_header(record, 1, 1, COK_VGA_EGA_MASKED);
+    CHECK(cok_vga_decode(record, n + 4, NULL, &image) == COK_VGA_INVALID);
+    CHECK(cok_vga_decode(record, n + 5, NULL, &image) == COK_VGA_OK);
+    cok_vga_free(&image);
+    static const uint8_t short_masks[] = {2, 0, 2, 0, 0x42, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0};
+    static const uint8_t masks[] = {4, 0, 2, 0, 0x42, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    n = ega_header(record, 1, 2, COK_VGA_EGA_RUNS);
+    memcpy(record + n, short_masks, sizeof short_masks);
+    CHECK(cok_vga_decode(record, n + sizeof short_masks, NULL, &image) == COK_VGA_INVALID);
+    memcpy(record + n, masks, sizeof masks);
+    CHECK(cok_vga_decode(record, n + sizeof masks, NULL, &image) == COK_VGA_OK);
+    cok_vga_free(&image);
 }
 
 /* cok_vga_mirror: masked 1 turns in each display (the pixels and the mask of each row
@@ -957,6 +983,7 @@ int main(int argc, char **argv)
     test_ega_hidden();
     test_ega_palette();
     test_ega_refusals();
+    test_ega_limits();
     test_ega_mirror();
     test_game_ega();
     puts("test_vga: ok");

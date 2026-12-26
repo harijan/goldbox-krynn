@@ -96,8 +96,9 @@ static void eight(const uint8_t px[8], uint8_t *out, size_t stride)
 
 /* Raw pixels (051e, 0496, 03e3): VGA holds plane by plane; plane k has pixels
  * k, k + 4, ... and its rows are 2 * width bytes, n = height * width. The
- * colours go through the table; 0x15's 0xff is transparent before it (mask
- * bit 1 here, colour 0) and 0x11's mask byte's bit 7 is the mask. A mask bit
+ * colours go through the table; 0x15's 0xff is transparent (mask bit 1
+ * here) and becomes 0 before it (051e:0552), so entry 0's colour lies under
+ * the mask; 0x11's mask byte's bit 7 is the mask. A mask bit
  * of 1 is TRANSPARENT in EGA's raw formats. Output: the masks (0x11, 0x15),
  * then plane 0's n bytes, 1's, 2's, 3's. */
 static void raw(cok_ega_conv *c, const uint8_t *d, size_t size, uint8_t vga, size_t n)
@@ -120,7 +121,7 @@ static void raw(cok_ega_conv *c, const uint8_t *d, size_t size, uint8_t vga, siz
             uint8_t bit = 0;
             if (vga == 0x15) {
                 bit = v == 0xff;
-                px[k] = bit ? 0 : c->table[v];
+                px[k] = c->table[bit ? 0 : v];
             } else {
                 if (vga == 0x11) bit = mask[at] >> 7;
                 px[k] = c->table[v];
@@ -231,7 +232,7 @@ static size_t alike(uint8_t rowpx[4][COK_EGA_MAX_WIDTH], const uint8_t *mask, si
     return n;
 }
 
-/* The data bytes of n pixels from a, of each plane (into the planes). */
+/* The n data bytes from a (8 pixels each), of each plane (into the planes). */
 static void emit(uint8_t *plane[4], size_t *data, uint8_t rowpx[4][COK_EGA_MAX_WIDTH], size_t a,
                  size_t n)
 {

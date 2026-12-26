@@ -40,7 +40,7 @@ bool cok_vga_is_palette(const uint8_t *record, size_t size)
 }
 
 /* The pixels a unit of a picture's width byte (record[6]) holds: 8 for EGA's
- * formats, 2 for the Tandy's, 1 for 0xb9 (VGA's 0x19 and VGA's 4). */
+ * formats, 2 for the Tandy's, 1 for 0xb9 (0x19's byte times 4), 4 for VGA's and 0x19. */
 static size_t pixels_a_unit(uint8_t f)
 {
     if (ega_format(f)) return 8;
@@ -182,7 +182,7 @@ static cok_vga_status decode16(const uint8_t *body, size_t size, size_t height, 
                 uint8_t hidden = kind == 1 ? bit16(body + j * w, c, tandy) : 0;
                 if (kind == 1) image->mask[at] = hidden;
                 /* A pixel under the mask is 0: the data there is what the original XORs
-                 * on the screen, and it is 0 in every shipped picture (formats.md). */
+                 * on the screen, and it is 0 in all 1,179 shipped ones. */
                 image->pixels[at] = hidden ? 0 : colour16(pixels + j * w, n, c, tandy);
             }
         return COK_VGA_OK;

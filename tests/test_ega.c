@@ -109,18 +109,45 @@ static void test_cases(void)
     }
 }
 
-/* Each case's EGA bytes convert to themselves: nothing is left to do. */
+/* Each case's EGA and Tandy bytes convert to themselves: nothing is left to do. */
 static void test_twice(void)
 {
     for (size_t i = 0; i < sizeof ega_cases / sizeof *ega_cases; ++i) {
-        uint8_t *out = NULL;
-        size_t out_size = 0;
-        CHECK(cok_ega_convert(ega_cases[i].ega, ega_cases[i].ega_size, &out, &out_size) ==
-              COK_EGA_OK);
-        CHECK(out_size == ega_cases[i].ega_size);
-        CHECK(memcmp(out, ega_cases[i].ega, out_size) == 0);
-        free(out);
+        expect_ok(ega_cases[i].ega, ega_cases[i].ega_size, ega_cases[i].ega, ega_cases[i].ega_size);
+        expect_ok(ega_cases[i].tandy, ega_cases[i].tandy_size, ega_cases[i].tandy,
+                  ega_cases[i].tandy_size);
     }
+}
+
+/* Entry 0's colour lies under a 0x15's transparent pixels (0899:051e turns 0xff
+ * into 0, then every colour through the table): a palette that makes 0 the EGA
+ * colour 5, then ff 00 01 ff 03 ff 02 04. The bytes are INSTALL.EXE's own. */
+static void test_hidden_colour(void)
+{
+    uint8_t rec[2][64], lib[200], want[200];
+    static const uint8_t nibbles[8] = {0x51, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef};
+    static const uint8_t pixels[8] = {0xff, 0x03, 0x00, 0xff, 0x01, 0x02, 0xff, 0x04};
+    static const uint8_t ega[14] = {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01,
+                                    0x94, 0xfc, 0x0a, 0xd5, 0x00, 0x00};
+    CHECK(palette_record(rec[0], 5, 0, 16, 56) == 64);
+    memcpy(rec[0] + 56, nibbles, 8);
+    CHECK(picture(rec[1], 1, 2, 0x15, pixels, 8, 0) == 16);
+    one_record(lib, "TILE", NULL, 0);
+    put16(lib + 8, 2);
+    put32(lib + 16, 28);
+    put32(lib + 20, 92);
+    put32(lib + 24, 108);
+    put32(lib + 4, 108);
+    memcpy(lib + 28, rec[0], 64);
+    memcpy(lib + 92, rec[1], 16);
+    memcpy(want, lib, 84); /* the palette's header and 48 bytes */
+    put32(want + 4, 98);
+    put32(want + 20, 84);
+    put32(want + 24, 98);
+    put16(want + 28, 0);
+    want[35] = 0x08;
+    memcpy(want + 84, ega, sizeof ega);
+    expect_ok(lib, 108, want, 98);
 }
 
 static void test_palette_limits(void)
@@ -135,6 +162,11 @@ static void test_palette_limits(void)
     expect_invalid(lib, one_record(lib, "TILE", rec, n));
     n = palette_record(rec, 5, 32, 4, 14);
     expect_invalid(lib, one_record(lib, "TILE", rec, n));
+    /* 17 colours have 9 bytes of nibbles. */
+    n = palette_record(rec, 5, 32, 17, 59);
+    expect_invalid(lib, one_record(lib, "TILE", rec, n));
+    n = palette_record(rec, 5, 32, 17, 60);
+    expect_ok(lib, one_record(lib, "TILE", rec, n), NULL, 80);
     n = palette_record(rec, 4, 0, 0, 895);
     expect_invalid(lib, one_record(lib, "TILE", rec, n));
     n = palette_record(rec, 4, 9, 9, 896);
@@ -238,7 +270,7 @@ static void test_refusals(void)
     n = picture(rec, 1, 80, 0x10, NULL, 0, 320);
     expect_ok(lib, one_record(lib, "TILE", rec, n), NULL, 192);
 
-    /* Too few bytes for the pixels: 8 per pixel of 0x10 and 0x15, 16 of 0x11. */
+    /* Too few bytes: a plane's byte (8 pixels) needs 8 of 0x10 and 0x15, 16 of 0x11. */
     n = picture(rec, 1, 2, 0x10, NULL, 0, 7);
     expect_invalid(lib, one_record(lib, "TILE", rec, n));
     n = picture(rec, 1, 2, 0x11, NULL, 0, 15);
@@ -246,16 +278,19 @@ static void test_refusals(void)
     n = picture(rec, 1, 2, 0x15, NULL, 0, 7);
     expect_invalid(lib, one_record(lib, "TILE", rec, n));
 
-    /* PackBits: a literal or a run past the row's end (8 bytes), a run with no
-     * byte, a row that stops short. */
+    /* PackBits: a row that stops short (4 of its 8 bytes), a literal past the
+     * input's end, a run with no byte. */
     static const uint8_t p1[] = {0x03, 0x05, 0x05, 0x05, 0x05};
     static const uint8_t p2[] = {0x07, 0x05, 0x05};
     static const uint8_t p3[] = {0xf9};
+    static const uint8_t p5[] = {0x07, 1, 2, 3, 4, 5, 6, 7}; /* one byte short */
     n = picture(rec, 1, 2, 0x12, p1, sizeof p1, 0);
     expect_invalid(lib, one_record(lib, "TILE", rec, n));
     n = picture(rec, 1, 2, 0x12, p2, sizeof p2, 0);
     expect_invalid(lib, one_record(lib, "TILE", rec, n));
     n = picture(rec, 1, 2, 0x12, p3, sizeof p3, 0);
+    expect_invalid(lib, one_record(lib, "TILE", rec, n));
+    n = picture(rec, 1, 2, 0x12, p5, sizeof p5, 0);
     expect_invalid(lib, one_record(lib, "TILE", rec, n));
     /* f9 05: eight 5s; the planes are ff 00 ff 00, one literal; the record's
      * 8 zero bytes and the pad. */
@@ -266,7 +301,7 @@ static void test_refusals(void)
     size = one_record(want, "TILE", p4_out, 22);
     expect_ok(lib, one_record(lib, "TILE", rec, n), want, size);
 
-    /* Runs: a row's codes end before the input does, and every plane has its rows. */
+    /* Runs: the input ends before the fourth plane's row, or inside a literal. */
     static const uint8_t r1[] = {0x00, 0x00, 0x00};
     static const uint8_t r2[] = {0x05, 0x05, 0x00, 0x00, 0x00};
     n = picture(rec, 1, 2, 0x17, r1, sizeof r1, 0);
@@ -286,6 +321,20 @@ static void test_refusals(void)
     n = picture(rec, 1, 2, 0x17, r4, sizeof r4, 0);
     size = one_record(want, "TILE", r4_out, 18);
     expect_ok(lib, one_record(lib, "TILE", rec, n), want, size);
+
+    /* The widest row (80 pixels a plane), the last plane's literal one pixel
+     * past it: the pixel is dropped. */
+    memset(flat, 0, sizeof flat);
+    flat[3] = 80;
+    n = picture(rec, 1, 80, 0x17, flat, 85, 0);
+    size = one_record(lib, "TILE", rec, n);
+    uint8_t *whole = NULL;
+    size_t whole_size = 0;
+    CHECK(cok_ega_convert(lib, size, &whole, &whole_size) == COK_EGA_OK);
+    flat[3] = 81;
+    n = picture(rec, 1, 80, 0x17, flat, 86, 0);
+    expect_ok(lib, one_record(lib, "TILE", rec, n), whole, whole_size);
+    free(whole);
 
     /* A palette: the kinds and the limits (the record's size is its data's). */
     test_palette_limits();
@@ -425,6 +474,7 @@ int main(int argc, char **argv)
     }
     test_cases();
     test_twice();
+    test_hidden_colour();
     test_refusals();
     test_convert_cli();
     test_game();

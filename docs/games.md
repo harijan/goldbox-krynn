@@ -1829,7 +1829,7 @@ The picture records, by the VGA format (the header keeps its height and position
 | VGA | EGA | What |
 | --- | --- | --- |
 | 0x10 | 0x00 | raw: plane 0's whole picture, then planes 1, 2 and 3 |
-| 0x11, 0x15 | 0x01 | a mask (1 transparent), then the raw planes; 0x15's 0xff is transparent, 0x11's mask byte's top bit is the mask |
+| 0x11, 0x15 | 0x01 | a mask (1 transparent), then the raw planes; 0x15's 0xff is transparent (entry 0's colour lies under the mask), 0x11's mask byte's top bit is the mask |
 | 0x12 | 0xd2 | PackBits, each row (its four planes) packed alone; 8 zero bytes after |
 | 0x17 | 0x03 | masked runs: R (code bytes), D (data bytes of each plane), the codes, then the planes' data |
 | 0x18 | 0x08 | a palette: its type becomes 0, the first, count and cycles kept, then the 48 bytes of RGB at 8 |
@@ -1849,7 +1849,7 @@ The port reads both packings (`cok_vga_decode`, `src/vga.c`) to the same image: 
 | 0x19 (EGA), 0xb9 (Tandy) | composed, as 0x19 always was: the entries are drawn from the library. Byte 6 is the width in bytes at 4 pixels (0x19) or the width in pixels (0xb9) |
 | 0x08, 0xb8 | a palette of 16 colours: 48 bytes of 8-bit RGB after the 8-byte header (the game's format & 0xf == 8, and the colours of type bit 0 clear are 16) |
 
-0xd2 is EGA's packing, not the Tandy's, though its byte is above 0xb0. The EGA and Tandy files of a library hold the same pictures, so `tests/test_vga.c` and the decoder give each picture the same pixels for both. The shipped files give 1,827 pictures (7 composed), 1,179 of them masked, none refused.
+0xd2 is EGA's packing, not the Tandy's, though its byte is above 0xb0. The EGA and Tandy files of a library hold the same pictures, so `tests/test_vga.c` and the decoder give each picture the same pixels for both. The shipped files give 1,827 pictures (7 composed, 1,179 of 0x01 and 197 of 0x03), none refused.
 
 A colour becomes one of the 16 by a table of 256, with no dithering and no nearest colour. Each palette record with type bit 2 gives the EGA colour of its entries as nibbles, the high nibble first, from `first` on (`count` of them, or all 256 when type bit 0 is clear; type bit 1 puts 4 bytes of cycles per cycle before them). At each palette the table starts as 0..15 themselves, then the nibbles set the rest. The table is kept from palette to palette, from a nested library to its parent and from file to file. TOPVIEW.TLB's palette (type bit 2 clear) gives the 16 standard colours instead, and sets no nibbles: its pictures use 0..15 only, so the original's nearest-colour search for other colours is left out. Only CPIC.TLB's colour 0x56 (288 pixels) and CBODY.TLB's 0x92 (4 pixels) reach back to an earlier file. The port starts the table with 0x56 at 6: with that and the rest as above, a file converted alone gives what the original gives over all the files in name order.
 

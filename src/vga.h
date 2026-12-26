@@ -41,7 +41,7 @@ enum {
     COK_VGA_EGA_RAW = 0x00,
     COK_VGA_EGA_MASKED = 0x01,  /* a mask (bit 1: transparent), then the pixels */
     COK_VGA_EGA_PACKED = 0xd2,  /* PackBits of each row's four plane-rows */
-    COK_VGA_EGA_RUNS = 0x03,    /* masked runs, one plane's data for all four */
+    COK_VGA_EGA_RUNS = 0x03,    /* masked runs: one row of codes for the four planes' data */
     COK_VGA_EGA_PALETTE = 0x08, /* a palette: 16 colours */
     /* The Tandy display's: two pixels a byte, the high nibble the left one. */
     COK_VGA_TANDY_RAW = 0xb0,
@@ -78,7 +78,8 @@ typedef struct {
 
 /* A decoded picture: width x height pixels, row by row, and where each is
  * transparent (mask non-zero), or no mask where none is; x and y are its
- * header's. Initialize to {0}; free before reuse. */
+ * header's words at 2 and 4, which are its hotspot's row and column (x is
+ * taken from a row, y from a column). Initialize to {0}; free before reuse. */
 typedef struct {
     uint16_t width, height;
     int16_t x, y;
