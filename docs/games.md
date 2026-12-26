@@ -1235,7 +1235,7 @@ each a rectangle the mouse hits and hotkeys, polled for a key or a click
   0x106, Right 0x102, F1 0x110, Alt and a letter 0xff + the letter), a
   hotkey taking its letter in either case, `@` Return (0x0d or 0x0a), `#`
   Escape (or `` ` ``) (`2aa6:000e`); a key or click nothing takes beeps
-  (`2102:0193`, not sounded yet);
+  (`2102:0193`);
 - the bottom bar's menu (`1bdb:1e29`, `0d26`, `08ef`, `0801`, `1206`): a
   prompt boxed from cell 1 (`1a62:0046`; a blank added unless it ends in
   `:`), a framed button an item after it, read by its first letter or a

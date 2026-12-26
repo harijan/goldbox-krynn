@@ -171,11 +171,12 @@ start.
    step 3): the tables from its data segment; every shared routine checked
    against its Dark Queen counterpart; the battlefield, rounds, AI, casting,
    effects, clouds, treasure, shops, the temple, camp, levels.
-5. **Sound:** an XMIDI sequencer with an AIL-style voice allocator and
+5. **Sound** (done, 2026-12-26, in ten parts, below; the MT-32's music is not
+   ported): an XMIDI sequencer with an AIL-style voice allocator and
    `INSTR.AD`'s timbres, on the existing OPL2 model (AdLib, and the Sound
    Blaster's music); the Sound Blaster's ADPCM effects; Tandy and the speaker
-   on the same sequencer. MT-32 last or not at all (it needs an MT-32 emulator
-   and its ROMs).
+   on the same sequencer. The MT-32 needs an emulator and its ROMs (decided by
+   the user: left out).
 6. **EGA and Tandy** (optional): one 16-colour path quantised from each
    picture's RGB, as the original does.
 7. **Checks against the original:** the full `make dqk-checks` gate, and
@@ -1140,6 +1141,9 @@ Things kept as they are on purpose, to be decided once the port is complete.
   original, read through a freed pointer. Not to be copied.
 - Quick: Alt-S, Alt-T and a mouse press thrown away with the waiting keys
   (`2093:0136`) are not followed exactly.
+- A melodic channel set to bank 127 (the drums') is moved to the drum's own note
+  by the original's AdLib driver, not by the port. The game's songs use bank 0
+  alone.
 
 ### Never compared with the original
 
@@ -1147,6 +1151,9 @@ Things kept as they are on purpose, to be decided once the port is complete.
   played both from start to end.
 - Entering a town from the overland; the numbers of magic resistance before a
   program's first spell (a chosen value, 44).
+- By ear: the music and the effects were compared by their writes to the
+  hardware, the title's song by its sound too, with the measured curves of
+  DOSBox-X; nobody has listened to both.
 - Long fights to the end; sounds in step with the picture; speed; real mice and
   joysticks; other displays than VGA.
 - Monsters: a real GHAST or VAMPIRE at work, the MUMMY past its first turn, the
