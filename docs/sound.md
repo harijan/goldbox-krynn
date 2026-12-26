@@ -401,8 +401,68 @@ measured in the coins' and the items' lists. The `sound` and `music` lines of
 `eclplay --sound-calls` show every call. The ending's 0x27 is read from the
 disassembly only (the scoping pass); the others were measured.
 
-The calls reach `cok_sound_call_at`, which drops them for Dark Queen's game
-(`queen_game`): nothing is audible until part 54a3 routes them there.
+The calls reach `cok_sound_call_at`, which hands them to `cok_queen_sound_call` for
+Dark Queen's game (`queen_game`, `src/queen_sound.c`): the song and effect slots,
+the toggles and the stops, the waits (below).
+
+#### Devices, files and the start-up (part 54a3)
+
+DQK.CFG's word at 2 is INSTALL's list: 0 the PC speaker, 1 the Tandy, 2 the AdLib, 3 the
+Sound Blaster (as shipped), 4 the MT-32 with the speaker's effects, 5 the MT-32 with
+the Sound Blaster's, 6 none. The port names 3 `Sound Blaster` (`--sound blaster`, Dark
+Queen only: the other games refuse it) and 5 `MT-32 and Sound Blaster`, as the
+devices 6 and 7 of `cok_sound_device`. Each device's row, from `queen_load` (the
+original's `1fd3:000b`, by `DS:acd8`; `cok_sound_init` cannot know the game, so the
+row sets the hardware):
+
+| Device | Hardware | Music | Driver | Effects |
+| --- | --- | --- | --- | --- |
+| speaker | speaker | `PCDQ1`-`3.XMI` | `PCSPKR.ADV` (the speaker's music) | `SOUNDS.GLB` on the speaker |
+| Tandy | Tandy | `TYDQ1`-`3.XMI` | `TANDY.ADV` | `SOUNDS.GLB` on the speaker |
+| AdLib | AdLib | `ADDQ1`-`3.XMI`, `INSTR.AD` | `ADLIB.ADV` | `SOUNDS.GLB` on the speaker |
+| Sound Blaster | AdLib | as the AdLib | `ADLIB.ADV` | `SFXDQ.VOC` on the Sound Blaster |
+| MT-32 | speaker | none (`RODQ*.XMI`, `MT32MPU.ADV`: not ported) | none | `SOUNDS.GLB` |
+| MT-32 and Sound Blaster | speaker | none | none | `SFXDQ.VOC` |
+| none (and CMS) | speaker | none | none | none |
+
+The files are read whole, once, from `DQKAssets/NAME` or `DQKAssets/DISK1`-`3/NAME`;
+a file that is missing, empty, unreadable or over 1 MB is missing. A song's file
+missing (or `INSTR.AD`) says `PATH: not found` (the music is off, the effects stay).
+The MT-32 rows say once that their music is not ported and the calls go nowhere; a
+song asked for still waits for an effect there.
+
+The start-up writes are the original's: the timer's 36 00 00 and 36 01 40 (AIL's own,
+then the game's clock), the effects' card (`SFXDQ.VOC`) or none, the music driver's
+own start, then the driver's timer 36 d7 26 (9943, 120 services a second). The order of
+these writes against each other is read from the original, not compared with a trace.
+`cok_sound_free` clears the driver's pointers into the files instead of writing the
+driver's close, so a load after a free reads new files.
+
+#### Waits and the hold (part 54a3)
+
+Dark Queen's calls can wait: `cok_sound_call_wait` carries a call out up to its next
+wait and returns its length in ms (or 0 when the call is done); the call comes again
+with the same arguments after it. The waits are the original's (above): an effect on
+the Sound Blaster waits for the one playing, a PWM effect and the beep hold for their
+whole length, and a song or 0xff waits for an effect that plays.
+
+The front ends carry the waits out by their own clock, and only where sound is
+rendered: `eclplay --wav` advances its rendered time by each wait; `krynn` holds the
+game in its delay (keys typed ahead wait in the buffer), up to `COK_SOUND_HOLD_MOST`
+(5,000 ms, the longest effect is 2,128 ms) and then gives the wait up. The device's
+own clock ends an effect up to one buffer (23 ms) late, so the wait is asked again
+until it is over. Without a device the call goes through without a wait. The game's
+own time and log do not change: no wait line, no RandSeed draw.
+
+The DOS clock's speed (`cok_sound_clock_speed`) is 1 in Dark Queen's game: measured in
+the original, the BIOS's clock runs at 18.2 a second beside the driver's timer (on the
+AdLib and Sound Blaster rows the game's own clock runs four times as fast, 72.8 a
+second, and the BIOS's does not); the timer's period alone would give 7. The beep holds
+5 to 6 ticks of 13.7 ms, with sounds on or off.
+
+Not compared here: the original's sound itself (the title's music against the chip's
+capture is part 54b3; the effects are checked in parts 54c1 and 54c2) and the sequence
+of the game's calls (part 54a4). `eclplay --sound-calls` shows the calls.
 
 ### Dark Queen's music
 
