@@ -228,7 +228,7 @@ compared with the original in both displays: 0 pixels apart.
 | 55a2 `dqk-55a2-read16` | The picture decoder reads EGA's and the Tandy's records and palettes | done |
 | 55a3 `dqk-55a3-check` | `dqk_art`: the converter against INSTALL.EXE's own, run in DOSBox-X, EGA and Tandy | done |
 | 55b1 `dqk-55b1-colours` | Drawing in 16 colours: libraries converted as they load, one palette, no cycles, EGA's and the Tandy's columns | done |
-| 55b2 `dqk-55b2-options` | `--display vga`, `ega`, `tandy` in `krynn` and `eclplay`, DQK.CFG's display | to do |
+| 55b2 `dqk-55b2-options` | `--display vga`, `ega`, `tandy` in `krynn` and `eclplay`, DQK.CFG's display | done |
 | 55b3 `dqk-55b3-tandy` | The Tandy's own two: mirrored pictures with their pixel pairs unswapped (`10d7:1fd8`), what the scroll bar leaves (`1b05:0055`) | done |
 | 55b4 `dqk-55b4-checks` | `dqk_display`: 9 flows beside the original in EGA and Tandy, the port on the user's own files | to do |
 
@@ -699,7 +699,8 @@ three times Death Knights' work.
 The user chose on 2026-10-26:
 
 1. Shared logic in one executable, as in [The design](#the-design).
-2. VGA only first; EGA and Tandy come after it as the optional step 6, chosen by `DQK.CFG`'s word 0 or `--display`.
+2. VGA only first; EGA and Tandy stay the optional step 6. (Done after step 5,
+   as the user asked on 2026-12-26.)
 3. Sound: AdLib and the Sound Blaster (music and effects) first, then Tandy
    and the speaker; no MT-32.
 4. Copy protection: logged and skipped, as for Champions' camp Save; the
