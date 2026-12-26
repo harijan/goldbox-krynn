@@ -194,9 +194,14 @@ bool cok_config_parse_bytes(const uint8_t *bytes, size_t size, cok_config *confi
         COK_SOUND_ROLAND,  COK_SOUND_ROLAND_BLASTER, COK_SOUND_NONE,
     };
     cok_config c = {.display = COK_DISPLAY_TANDY, .input = 'N'};
-    c.video = (uint16_t)(bytes[0] | bytes[1] << 8);
-    /* 6478:00e2: 1 EGA, 2 the Tandy, any other word VGA (3 and up are not checked there). */
-    c.display = c.video == 1 ? COK_DISPLAY_EGA : c.video == 2 ? COK_DISPLAY_TANDY : COK_DISPLAY_VGA;
+    /* 6478:00e2: 1 EGA, 2 the Tandy, any other word VGA (3 and up are not checked there). The
+     * game refuses an adapter it was not installed for with "Installed for EGA only!" (DS:611a)
+     * or "Installed for TANDY 16 color only!" (DS:6133), and ends; the port has every display
+     * and adapter, so it refuses nothing and neither text is said. */
+    unsigned video = bytes[0] | bytes[1] << 8;
+    c.display = video == 1   ? COK_DISPLAY_EGA
+                : video == 2 ? COK_DISPLAY_TANDY
+                             : COK_DISPLAY_VGA;
     unsigned sound = (unsigned)(bytes[2] | bytes[3] << 8);
     c.sound = sound < sizeof devices / sizeof *devices ? devices[sound] : COK_SOUND_NONE;
     size_t n = 0;
@@ -205,13 +210,6 @@ bool cok_config_parse_bytes(const uint8_t *bytes, size_t size, cok_config *confi
     c.other_path[n] = '\0';
     *config = c;
     return true;
-}
-
-const char *cok_config_installed_for(const cok_config *config)
-{
-    return config->video == 1   ? "Installed for EGA only!"
-           : config->video == 2 ? "Installed for TANDY 16 color only!"
-                                : NULL;
 }
 
 static bool read_file(const char *path, cok_config *config, bool stick, const cok_rules *rules)
@@ -357,6 +355,14 @@ bool cok_config_display_option(const char *name, cok_display *out)
             return true;
         }
     return false;
+}
+
+bool cok_config_display_fits(const cok_rules *rules, cok_display display)
+{
+    /* The Dark Queen's displays are VGA (its default), EGA and the Tandy; the others' CGA, EGA and
+     * the Tandy. */
+    bool queen = rules->drawing == COK_DRAWING_DARK_QUEEN;
+    return display != (queen ? COK_DISPLAY_CGA : COK_DISPLAY_VGA);
 }
 
 bool cok_config_sound_option(const char *name, cok_sound_device *out)

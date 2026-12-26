@@ -294,19 +294,110 @@ class DarkQueenTests(unittest.TestCase):
 
     def test_config(self):
         # DQK.CFG (6478:0000): its 0x90 bytes from DISK1, or the game ends
-        # saying so; installed for EGA it ends too (6478:00e2).
+        # saying so. Its word 0 chooses the display (6478:00e2) and nothing is
+        # refused: 1 EGA, 2 the Tandy, and --display overrides it.
         shipped = (ASSETS / "DISK1" / "DQK.CFG").read_bytes()
         short = self.folder / "short.cfg"
         short.write_bytes(shipped[:0x8f])
-        ega = self.folder / "ega.cfg"
-        ega.write_bytes(b"\x01\x00" + shipped[2:])
         for config, words in (("missing.cfg", "Error reading configuration file!"),
-                              (short, "Error reading configuration file!"),
-                              (ega, "Installed for EGA only!")):
+                              (short, "Error reading configuration file!")):
             result = self.play("--start-menu", "--config", self.folder / config, "--keys", "Q",
                                ASSETS)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(result.stderr.splitlines()[0], words)
+        ega = self.folder / "ega.cfg"
+        ega.write_bytes(b"\x01\x00" + shipped[2:])
+        tandy = self.folder / "tandy.cfg"
+        tandy.write_bytes(b"\x02\x00" + shipped[2:])
+        # The camp's menu (test_camp's keys): EGA and the Tandy the same in 16 colours, VGA
+        # with --display vga, and the shipped file (VGA) in 16 colours with --display ega.
+        for name, config, option, expected in (
+                ("ega", ega, [], "0e03f7376168c89122c681ce1f40425a"),
+                ("tandy", tandy, [], "0e03f7376168c89122c681ce1f40425a"),
+                ("ega-vga", ega, ["--display", "vga"], "efb0b5e394057e108ead812d71070c16"),
+                ("shipped-ega", None, ["--display", "ega"], "0e03f7376168c89122c681ce1f40425a")):
+            shots = self.folder / f"config-{name}"
+            args = ["--config", config] if config is not None else []
+            result = self.play("--start-menu", *args, *option, "--shots", shots, "--keys",
+                               r"\k\ePEY", ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(digest(shots / "002.bmp", [POINTER]), expected, name)
+        # The creation's icon screens (test_create_icons_ega's digests) with the EGA file and no
+        # --display: a Tandy default would draw other screens here.
+        keys = self.clicks(self.HUMAN, self.FIGHTER, self.MALE, self.LAWFUL, self.GOOD)
+        result, shots, _ = self.create(keys + r"ddZarth\r" + r"\>" + "dy", config=ega)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(shots.glob("*.bmp"))), 20)
+        self.assertEqual([digest(shots / f"{n:03d}.bmp", [POINTER]) for n in range(16, 20)],
+                         ["28506e08b0005dd35d6a2f3e05b0cdd4", "fcf910891d2967d3c96d621b535745f8",
+                          "704a0a6e8da9fa5427f7bc8d52e5d565", "c6784656d82a08615b660361977b7c20"])
+
+    def test_block_without_config(self):
+        # A block run with no DQK.CFG read draws VGA's screens, as the shipped file does: block 4's
+        # first screen (the start of the game's town), with the same keys.
+        shots = self.folder / "no-config"
+        result = self.play("--config", self.folder / "missing.cfg", "--shots", shots, "--keys",
+                           r"\k\ePEY", ASSETS, 4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(digest(shots / "000.bmp"), "c6a724781f9501f61cbd4a03d8b674fa")
+
+    def test_front_end_display(self):
+        # krynn with --display ega or tandy plays the title and the camp's menu as eclplay does
+        # (test_front_end, test_camp_ega_and_tandy): 002.bmp masked, the same unmasked as
+        # eclplay --mouse's, and its log names the display.
+        if not (BUILD / "krynn").exists():
+            self.skipTest("no build/krynn (SDL2)")
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+        for display in ("ega", "tandy"):
+            shots = self.folder / f"krynn-{display}"
+            result = subprocess.run([str(BUILD / "krynn"), *GAME, "--display", display,
+                                     "--no-delay", "--log", "--shots", str(shots), "--keys",
+                                     r"\k\ePEY"], capture_output=True, text=True, cwd=ROOT,
+                                    env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"display: {'EGA' if display == 'ega' else 'Tandy'}",
+                          result.stderr.splitlines())
+            self.assertEqual(digest(shots / "002.bmp", [POINTER]),
+                             "0e03f7376168c89122c681ce1f40425a")
+            mine = self.folder / f"eclplay-{display}"
+            result = self.play("--display", display, "--start-menu", "--mouse", "--shots", mine,
+                               "--keys", r"\k\ePEY", ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(digest(shots / "002.bmp"), digest(mine / "002.bmp"))
+        # Without --display, DQK.CFG's word 0 chooses the display: 1 is EGA.
+        config = self.folder / "krynn-ega.cfg"
+        config.write_bytes(b"\x01\x00" + (ASSETS / "DISK1" / "DQK.CFG").read_bytes()[2:])
+        shots = self.folder / "krynn-word"
+        result = subprocess.run([str(BUILD / "krynn"), *GAME, "--config", str(config),
+                                 "--no-delay", "--log", "--shots", str(shots), "--keys",
+                                 r"\k\ePEY"], capture_output=True, text=True, cwd=ROOT, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("display: EGA", result.stderr.splitlines())
+        self.assertEqual(digest(shots / "002.bmp", [POINTER]), "0e03f7376168c89122c681ce1f40425a")
+
+    def test_display_refused(self):
+        # --display names one of the game's displays, else status 2: the Dark Queen's are VGA,
+        # EGA and the Tandy (CGA is refused); Champions' and Death Knights' are CGA, EGA and the
+        # Tandy (VGA is refused). krynn and eclplay alike; a name that is no display is usage.
+        refused = "--display: not one of this game's displays"
+        games = (("dark-queen", ASSETS, "cga"), ("champions", ROOT / "COKAssets", "vga"),
+                 ("death-knights", ROOT / "DKKAssets", "vga"))
+        for game, assets, display in games:
+            result = self.run_tool("eclplay", "--game", game, "--display", display,
+                                   "--start-menu", assets)
+            self.assertEqual(result.returncode, 2, game)
+            self.assertEqual(result.stderr.splitlines()[0], refused, game)
+            if (BUILD / "krynn").exists():
+                result = self.run_tool("krynn", "--game", game, "--display", display,
+                                       "--assets", assets, "--keys", "Q")
+                self.assertEqual(result.returncode, 2, game)
+                self.assertEqual(result.stderr.splitlines()[0], refused, game)
+        result = self.run_tool("eclplay", *GAME, "--display", "foo", "--start-menu", ASSETS)
+        self.assertEqual(result.returncode, 2)
+        if (BUILD / "krynn").exists():
+            result = self.run_tool("krynn", *GAME, "--display", "foo", "--assets", ASSETS,
+                                   "--keys", "Q")
+            self.assertEqual(result.returncode, 2)
 
     def test_title(self):
         # Eight scenes, each passed by Space, then the menu: Quit.
@@ -1970,10 +2061,11 @@ class DarkQueenTests(unittest.TestCase):
     def clicks(*spots):
         return "".join(r"\m%d,%d,1." % spot for spot in spots)
 
-    def create(self, keys, mouse=True, name="Zarth", display=None):
+    def create(self, keys, mouse=True, name="Zarth", display=None, config=None):
         """eclplay's Create Character from the camp with KEYS (the pointer's
-        clicks where MOUSE, on DISPLAY if given): its result, the folder of its
-        shots and the saved file NAME.QCH's bytes (or None)."""
+        clicks where MOUSE, on DISPLAY if given, with CONFIG as --config if
+        given): its result, the folder of its shots and the saved file
+        NAME.QCH's bytes (or None)."""
         saves, shots = self.folder / "saves", self.folder / "shots"
         for folder in (saves, shots):
             if folder.exists():
@@ -1981,6 +2073,7 @@ class DarkQueenTests(unittest.TestCase):
         saves.mkdir()
         result = self.play(*(["--mouse"] if mouse else []),
                            *(["--display", display] if display else []),
+                           *(["--config", config] if config is not None else []),
                            "--shots", shots, "--saves", saves,
                            "--start-menu", "--keys", r"\k\ePC" + keys, ASSETS)
         written = saves / (name.upper() + ".QCH")

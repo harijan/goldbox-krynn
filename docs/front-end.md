@@ -32,7 +32,7 @@ timed menu runs out or the small picture's next frame is due.
 | `--log-times` | with `--log`, start each line with SDL's clock (`SDL_GetTicks64`, the milliseconds the delays and waits go by), and log each frame the window presents (`present: N`, numbered as SDL's dummy driver numbers the frames it saves with `SDL_VIDEO_DUMMY_SAVE_FRAMES`) and each frame of the small picture's animation as it is drawn (`frame: N`, 0-based): what `tests/test_krynn.py` measures the pacing by in real time |
 | `--keys KEYS` | type KEYS first, in `eclplay`'s escapes (see [Playing scripts](scripts.md#playing-scripts)), each turned into the key that gives it and sent through SDL's key events as the game asks for a key (`\k` as it polls, `\t` the timed menu running out, `\[KEYS\]` typed ahead and `\wN.` as in Playing scripts; besides, `\pN.` pauses N hundredths of a second before the next key is typed as the game reads it, and `\#85` and `\#86`, codes the game never gets, press F11 and F12; `\mX,Y,B.` and `\jX,Y,B.` click the mouse and move the stick through SDL's events, see The mouse and the joystick; a key repeated in a group typed ahead is held, its repeats sent as a held key's are; each a real keystroke, so that a flush after its 0 is read loses its scan code, which `eclplay` keeps for keys not typed ahead); the run then ends as `eclplay`'s does, printing `(out of keys ...)`, unless `--continue` hands over to the keyboard |
 | `--no-delay` | do not wait where the game waits (for tests); a rest keeps the front end's pace (see below); the sound then goes by the game's clock (see [Sound](sound.md#sound)) |
-| `--display ega`, `--display tandy`, `--display cga` | the display mode in place of the one `KRYNN.CFG` names (its first line: `E`, `T`, anything else CGA, see Display modes): EGA and the Tandy's look the same; CGA shows four colours |
+| `--display ega`, `--display tandy`, `--display cga` (Dark Queen: `vga`, `ega`, `tandy`) | the display mode in place of the one `KRYNN.CFG` names (its first line: `E`, `T`, anything else CGA, see Display modes; for the Dark Queen `DQK.CFG`'s word 0: 1 EGA, 2 Tandy, else VGA): EGA and the Tandy's look the same; CGA shows four colours |
 | `--sound tandy`, `--sound adlib`, `--sound speaker`, `--sound off` | the sound device in place of the one `KRYNN.CFG` names (its second line: `T`, `A`, `P`, `S`; `C` and `R` play the effects on the speaker and no music, see [Sound](sound.md#sound)): the Tandy's three voices and noise, the AdLib's music with the effects on the PC speaker, the PC speaker, or none |
 | `--sound blaster` | Dark Queen only (refused for another game, exit status 2): the Sound Blaster's effects with the AdLib's music, in place of the device `DQK.CFG` names (the shipped file's, 3); see [Dark Queen's sounds](sound.md#dark-queens-sounds) |
 | `--no-sound` | open no audio device |
@@ -638,8 +638,9 @@ prints `display: EGA`.
 `cok_adventure_open_display` opens the game in a mode (`game->display`,
 `DS:4b76`; `cok_adventure_open` in the Tandy's).
 
-The Dark Queen of Krynn draws VGA's 256 colours alone (its `DQK.CFG`, no
-setup, `--display` refused: see [The Dark Queen](games.md#the-dark-queen)): its screen a byte a
+The Dark Queen of Krynn draws VGA's 256 colours, or 16 on EGA and the Tandy
+(its `DQK.CFG`, no setup, names the display; `--display` takes `vga`, `ega` or
+`tandy`: see [The Dark Queen](games.md#the-dark-queen)): its screen a byte a
 pixel (`picture.h`'s `vga`), which `krynn` shows in the palette the game
 keeps, a present owed when the pixels or the colours change (its colour
 cycles change colours alone), its `--shots` read back from the window as

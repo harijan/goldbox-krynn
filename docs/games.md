@@ -464,9 +464,10 @@ run, citing their handlers (`unported`). It holds:
 - its devices' file, `DQK.CFG` (`files.config_bytes`, `config_folder`:
   `disk1\dqk.cfg`, `DS:608e`, read by `6478:0000`, its 0x90 bytes to
   `DS:acd6`; `cok_config_parse_bytes`): u16 at 0 the display (0 VGA, 1
-  EGA, 2 Tandy: the game ends with "Installed for EGA only!" or "...TANDY
-  16 color only!" for another than the adapter, `6478:00e2`, and the port
-  draws VGA alone), u16 at 2 the sound in INSTALL's order (the speaker,
+  EGA, 2 Tandy, else VGA: word 0 chooses the display, and nothing is
+  refused (the original ends for an adapter it was not installed for,
+  "Installed for EGA only!" or "...TANDY 16 color only!", `6478:00e2`; the
+  port has every display), u16 at 2 the sound in INSTALL's order (the speaker,
   the Tandy, the AdLib, the Sound Blaster, the MT-32, the MT-32 and the
   Sound Blaster's effects, none: the port's speaker, Tandy, AdLib, AdLib,
   Roland, Roland, none), at 10 the save floppy's letter, at 12 Death
@@ -474,8 +475,9 @@ run, citing their handlers (`unported`). It holds:
   The game never writes it (`INSTALL.EXE` does) and has no setup: without
   it, or short, it prints "Error reading configuration file!" and ends,
   as `eclplay` and `krynn` do (looking for it in `--config`, the saves,
-  then the assets' `DISK1`). `--display` is refused (VGA alone);
-  `--sound` as the others'. The arguments it reads (`SB220 SI7 RB330`,
+  then the assets' `DISK1`). `--display` takes `vga`, `ega` or `tandy` in
+  place of it (`cga` is refused); `--sound` as the others'. The arguments it
+  reads (`SB220 SI7 RB330`,
   `6478:0170`, the sound's ports; a monitor's name, `65fa:08d1`; Woof and
   Gem) have no port counterpart;
 - its ECL: the opcodes of its handlers' table (`dqk 5f07:0d34`, loaded by
@@ -1223,6 +1225,30 @@ its column and row (`8a8b:0435`, `DS:9134`), a door over its wall's,
 clipped to cells 3-13. The title (`6523:0345`: `TITLE.TLB`'s eight
 scenes, each on its backdrop, passed by Space, Escape or a key) and
 main's menu (`5ebd:00ef`: Play, Demo, Quit) are `eclplay --start-menu`'s.
+
+#### The Dark Queen in 16 colours
+
+`DQK.CFG`'s word 0 at 1 (EGA: BIOS mode 0x0D) or 2 (the Tandy: mode 9) draws
+its screens in 16 colours, as the original does with its files converted by
+`INSTALL.EXE`, measured in DOSBox-X's EGA and Tandy. The port converts each
+library as it loads it (`src/ega.c`, `cok_ega_convert`): the files stay VGA,
+and a byte is still a pixel, holding colours 0-15. Against VGA:
+
+- one palette, the 16 colours of `ALWAYS.TLB`'s record 0, set once at start;
+  colour 6 (ab, 57, 00) shows as light red on both cards;
+- no colour cycles, so no `random` draws (the title draws 7 in VGA, none in
+  16 colours); the waits last as long as before;
+- a colour to a pattern is the identity (8 stays 8), a fill takes colour & 15,
+  the list's scroll fill is colour 8, and the wall sets are not recoloured by
+  slot;
+- a picture's column is 8 pixels on EGA and 2 on the Tandy (4 in VGA): the
+  scroll bar's track shows it;
+- the Tandy's mirror of a row turns its bytes but not the two pixels in each,
+  as the original does, and its scroll bar is redrawn at each step: part 55b3.
+
+Left out: the adapter check (the port has every display), and a 640K Tandy's
+"not enough memory" message for its sound driver (the port has no memory to
+run out of).
 
 #### The Dark Queen's window library and start
 

@@ -266,7 +266,7 @@ run-test_death_knights_py: build/eclplay build/ecldump build/daxcheck build/daxi
 	$(TEST_ENV) $(PYTHON) tests/test_death_knights.py
 
 # The Dark Queen of Krynn's: skipped, saying so, without DQKAssets/.
-run-test_dark_queen_py: build/eclplay build/ecldump $(if $(HAVE_SDL),build/krynn)
+run-test_dark_queen_py: build/eclplay build/ecldump build/test_ega $(if $(HAVE_SDL),build/krynn)
 	$(TEST_ENV) $(PYTHON) tests/test_dark_queen.py
 
 SHARD_LIST = $(abspath $(TEST_TMPDIR))/eclplay-shard-$(1).txt
