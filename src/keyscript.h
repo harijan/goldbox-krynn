@@ -44,9 +44,12 @@
  * button 2), as the game reads its next key: read gives COK_KEY_DEVICE
  * and the event. A front end takes a press as a click: the buttons come
  * up again once the game has read it and next waits or reads; a move
- * alone goes on to the next key. */
+ * alone goes on to the next key. \hX,Y,N. after a click keeps its buttons
+ * down for N more of the game's polls of them (1 where N and its comma are
+ * left out), the pointer at X, Y (a drag, a held button); where the game
+ * does not poll them it is passed over. */
 typedef struct {
-    char kind;            /* 'm' the mouse, 'j' the joystick. */
+    char kind;            /* 'm' the mouse, 'j' the joystick, 'h' the mouse held. */
     int x, y;
     unsigned buttons;
 } cok_device_event;
@@ -56,7 +59,8 @@ typedef struct {
     int pending;          /* The scan code after a 0, or -1. */
     unsigned long wait;   /* The game's waits left before what follows \w. */
     bool numlock_off;     /* As \n left NumLock. */
-    cok_device_event event; /* The last \m or \j read. */
+    cok_device_event event; /* The last \m, \j or \h read. */
+    unsigned long held;   /* The polls \h still holds the buttons for. */
 } cok_key_script;
 
 /* What \n, \dC and \aN. press on the keyboard. */
@@ -113,6 +117,10 @@ bool cok_key_script_pause(cok_key_script *script, unsigned long *hundredths);
  * event in script->event, when the script goes on with \j or with \m
  * moving the pointer alone (a click waits for a read). */
 bool cok_key_script_device(cok_key_script *script);
+
+/* Where the game polls the mouse with a click's buttons down: true, where
+ * it is held in script->event, when \h goes on holding them. */
+bool cok_key_script_hold(cok_key_script *script);
 
 /* Whether keys hold a \j, as its escapes read them. */
 bool cok_key_script_moves_stick(const char *keys);

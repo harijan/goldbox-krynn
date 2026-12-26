@@ -6,7 +6,7 @@
 
 cok_key_script cok_key_script_start(const char *keys)
 {
-    return (cok_key_script){keys != NULL ? keys : "", -1, 0, false, {0, 0, 0, 0}};
+    return (cok_key_script){keys != NULL ? keys : "", -1, 0, false, {0, 0, 0, 0}, 0};
 }
 
 /* At \XN. for escape X: N, and the script past it. */
@@ -23,11 +23,11 @@ static bool count_escape(cok_key_script *s, char escape, unsigned long *count)
     return true;
 }
 
-/* At \mX,Y,B. or \jX,Y,B. (B optional, 0): the event, and the script past
+/* At \XX,Y,B. for escape X (B optional, 0): the event, and the script past
  * it. */
-static bool device_escape(cok_key_script *s, cok_device_event *event)
+static bool event_escape(cok_key_script *s, char escape, cok_device_event *event)
 {
-    if (s->keys[0] != '\\' || (s->keys[1] != 'm' && s->keys[1] != 'j')) return false;
+    if (s->keys[0] != '\\' || s->keys[1] != escape) return false;
     const char *p = s->keys + 2;
     unsigned long n[3] = {0, 0, 0};
     size_t count = 0;
@@ -44,6 +44,12 @@ static bool device_escape(cok_key_script *s, cok_device_event *event)
     *event = (cok_device_event){s->keys[1], (int)n[0], (int)n[1], (unsigned)n[2]};
     s->keys = p + 1;
     return true;
+}
+
+/* At \mX,Y,B. or \jX,Y,B. */
+static bool device_escape(cok_key_script *s, cok_device_event *event)
+{
+    return event_escape(s, 'm', event) || event_escape(s, 'j', event);
 }
 
 static bool wait_escape(cok_key_script *s, unsigned long *count)
@@ -131,16 +137,18 @@ static int next(cok_key_script *s)
 {
     for (;;) {
         unsigned long ignored;
+        cok_device_event held;
         cok_physical_key key;
         /* A key pressed while polled is read as any other; a read ends a
          * wait; a group's keys are keys; the keypad's keys that type
-         * nothing are passed over. */
+         * nothing are passed over, and a button held where none was polled. */
         if (at(s, 'k') || at(s, '[') || at(s, ']')) {
             s->keys += 2;
         } else if (cok_key_script_physical(s, &key)) {
             int code = physical_code(s, &key);
             if (code >= 0) return code;
-        } else if (!wait_escape(s, &ignored) && !count_escape(s, 'p', &ignored)) {
+        } else if (!wait_escape(s, &ignored) && !count_escape(s, 'p', &ignored) &&
+                   !event_escape(s, 'h', &held)) {
             break;
         }
     }
@@ -196,6 +204,7 @@ int cok_key_script_read(cok_key_script *s)
         return key;
     }
     s->wait = 0;
+    s->held = 0;
     return next(s);
 }
 
@@ -272,6 +281,17 @@ bool cok_key_script_device(cok_key_script *s)
     /* A click waits for a key's read. */
     if (next.event.kind == 'm' && next.event.buttons != 0) return false;
     *s = next;
+    return true;
+}
+
+bool cok_key_script_hold(cok_key_script *s)
+{
+    if (s->pending >= 0) return false;
+    if (s->held == 0) {
+        if (!event_escape(s, 'h', &s->event)) return false;
+        s->held = s->event.buttons > 0 ? s->event.buttons : 1;
+    }
+    --s->held;
     return true;
 }
 

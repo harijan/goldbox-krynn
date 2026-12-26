@@ -182,7 +182,7 @@ def typed_keys(keys, last):
     the wait with a key: dqk_view_mouse.hover), else the keys without their wait ("~SECONDS" at the end, or
     alone: the original is left that long, eclplay has nothing to type)."""
     keys = keys.partition("~")[0]
-    if not keys.startswith("\\m"):
+    if not keys.startswith("\\m") or "\\h" in keys:
         return keys
     x, y, *button = keys[2:].rstrip(".").split(",")
     if button:
@@ -277,7 +277,11 @@ def original_step(box, keys):
     """One step typed in the original: a mouse step's pointer (and its click), else the keys, and then the
     step's wait ("~SECONDS" at the end, or alone), the state being read after it."""
     keys, _, seconds = keys.partition("~")
-    if keys.startswith("\\m"):
+    if "\\h" in keys:  # a button held: \mX,Y,1.\hX,Y,N., "~SECONDS" how long
+        press, there = (part.rstrip(".").split(",") for part in keys[2:].split("\\h"))
+        box.hold(int(press[0]), int(press[1]), int(there[0]), int(there[1]), float(seconds))
+        seconds = ""
+    elif keys.startswith("\\m"):
         x, y, *button = keys[2:].rstrip(".").split(",")
         box.point(int(x), int(y))
         box.settle(0.5)
@@ -298,16 +302,18 @@ def original_state(box):
         selected=dqk_shops.selected_name(box), waiting=box.waiting())
 
 
-def original_run(work, name, qsv, glb, first, steps, block, vault=None):
+def original_run(work, name, qsv, glb, first, steps, block, vault=None, turbo=None):
     """The original's states at each step: booted from the saved game as dqk_treasure's and dqk_fight's
-    do, the seed set after the block's entry PRESS KEY (or the start), the steps typed one by one."""
+    do, the seed set after the block's entry PRESS KEY (or the start), the steps typed one by one. turbo is the
+    box's (None: its default)."""
     mouse = any(s["keys"].startswith("\\m") for s in steps)
     extra = {"extra_conf": M.CONF} if mouse else {}
     states = []
     files = {**L.files(glb), "SAVE/SAVGAMA.QSV": qsv}
     if vault is not None:
         files["SAVE/VAULTA.DAT"] = vault
-    with M.ViewBox(workdir=work / f"box-{name}", game="dark-queen", timeout=1500, files=files, **extra) as box:
+    with M.ViewBox(workdir=work / f"box-{name}", game="dark-queen", timeout=1500, files=files, turbo=turbo,
+                   **extra) as box:
         dqk_ecl.wait_screen(box)
         dqk_lib.escape_title(box)
         box.write((box.ds - 0x422E + 0x261B) * 16 + 0x05BE, b"\xcb")
@@ -339,11 +345,12 @@ def original_run(work, name, qsv, glb, first, steps, block, vault=None):
     return states
 
 
-def road_run(v, work, name, variables, members, block, steps, start_menu=False, vault=None):
+def road_run(v, work, name, variables, members, block, steps, start_menu=False, vault=None, turbo=None):
     """Compares the original's flow with the port's: the steps' states (see the module's doc), each checked and
     named in the verdict v. variables are added to FIXTURE (var 0x16 is 1 for a test block, which replaces block
     1); members is dqk_levels.rebuild's; block None (the shipped ECL) or a function of a dqkecl.Block; vault is the
-    saved game's vault file (VAULTA.DAT's bytes, both sides' own copies), for a flow that opens the vault."""
+    saved game's vault file (VAULTA.DAT's bytes, both sides' own copies), for a flow that opens the vault; turbo is
+    original_run's."""
     glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
     values = dict(FIXTURE)
     values.update(variables)
@@ -363,7 +370,7 @@ def road_run(v, work, name, variables, members, block, steps, start_menu=False, 
         entry = port_run(work, f"{name}-entry", "", qsv, glb, dqk_lib.seed_before_begin(SEED), start_menu)
         back_by = draws(int(entry["st"]["seed"], 16))
     seed = back(dqk_lib.seed_before_begin(SEED), back_by)
-    states = original_run(work, name, qsv, glb, first, steps, block is not None, vault)
+    states = original_run(work, name, qsv, glb, first, steps, block is not None, vault, turbo)
     for k, (step, o) in enumerate(zip(steps, states)):
         label = f"{name} {step['keys'] or 'the start'}"
         typed = typed_upto(first, steps, k)

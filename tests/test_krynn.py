@@ -862,6 +862,27 @@ class DeviceTests(unittest.TestCase):
             self.assertIn("input: mouse", run.stderr)
             self.assertIn("choice: Modify Character", run.stderr)
 
+    @unittest.skipUnless((ROOT / "DQKAssets/SAVE/SAVGAMA.QSV").exists(), "no DQKAssets")
+    def test_held_button(self):
+        """A \\h in the keys holds the button for the game's polls: the scroll bar of a shop's list in Dark
+        Queen, its arrow held, then its thumb dragged, as eclplay plays them."""
+        shots = {}
+        for tool, args in ((ECLPLAY, ["--start-menu", "--mouse"]), (KRYNN, ["--no-delay"])):
+            saves = self.folder / f"saves-{tool.name}"
+            shutil.copytree(ROOT / "DQKAssets/SAVE", saves)
+            folder = self.folder / f"shots-{tool.name}"
+            assets = ROOT / "DQKAssets"
+            run = subprocess.run(
+                [str(tool), "--game", "dark-queen", "--saves", str(saves), "--shots", str(folder), "--seed", "5",
+                 *args, "--keys", r"\k\ePLTAB\r\r\r\rSB\m299,141,1.\h299,141,40.\m299,30,1.\h299,60,3.\h299,100,3.\v",
+                 *(["--assets", str(assets)] if tool == KRYNN else [str(assets)])],
+                capture_output=True, text=True, env=ENV, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            shots[tool.name] = [p.read_bytes() for p in sorted(folder.glob("*.bmp"))]
+        self.assertEqual(len(shots["eclplay"]), len(shots["krynn"]))
+        self.assertEqual(shots["eclplay"][-4:], shots["krynn"][-4:])
+        self.assertEqual(len(set(shots["krynn"][-4:])), 4)
+
     def test_mouse_in_cga_with_other_keys(self):
         """In CGA mode the cursor two bits a pixel (DS:42f4); clicks mixed
         with the debug keys (Woof's Ctrl-D) and the keypad with NumLock
@@ -951,6 +972,56 @@ def bursts(samples, rate=44100):
     if start is not None:
         runs.append((start / rate, (last + 1) / rate))
     return runs
+
+
+@unittest.skipUnless(shutil.which("Xvfb") and shutil.which("xdotool") and
+                     (ROOT / "DQKAssets/SAVE/SAVGAMA.QSV").exists(), "no Xvfb, xdotool or DQKAssets")
+class HeldButtonTests(unittest.TestCase):
+    """A real button (an X server's), held as a hand holds it."""
+    def test_dark_queen_takes_a_press_once(self):
+        """Dark Queen's menus take a press once, however long it is held (dqk 22b7:235f): in the shop's list a
+        press on another row makes it current, and only the next one, on the current row, buys."""
+        temp = tempfile.TemporaryDirectory(prefix="test_krynn-")
+        self.addCleanup(temp.cleanup)
+        saves = pathlib.Path(temp.name) / "saves"
+        shutil.copytree(ROOT / "DQKAssets/SAVE", saves)
+        out, into = os.pipe()
+        server = subprocess.Popen(["Xvfb", "-displayfd", str(into), "-screen", "0", "800x600x24"],
+                                  pass_fds=(into,), stderr=subprocess.DEVNULL)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.kill)
+        os.close(into)
+        with os.fdopen(out) as pipe:
+            display = ":" + pipe.readline().strip()
+        env = dict(os.environ, DISPLAY=display, SDL_VIDEODRIVER="x11", SDL_RENDER_DRIVER="software",
+                   SDL_AUDIODRIVER="dummy")
+
+        def xdo(*args):
+            return subprocess.run(["xdotool", *map(str, args)], env=env, capture_output=True, text=True).stdout
+        run = subprocess.Popen(
+            [str(KRYNN), "--game", "dark-queen", "--assets", str(ROOT / "DQKAssets"), "--saves", str(saves),
+             "--scale", "2", "--aspect", "1:1", "--no-delay", "--log", "--continue",
+             "--keys", r"\k\ePLTAB\r\r\r\rSB"], env=env, stderr=subprocess.PIPE, text=True)
+        lines = []
+        reader = threading.Thread(target=lambda: lines.extend(iter(run.stderr.readline, "")))
+        reader.start()
+        for done in (run.stderr.close, reader.join, run.wait, run.kill):  # run last to first
+            self.addCleanup(done)
+
+        def logged(text, seconds):
+            until = time.monotonic() + seconds
+            while time.monotonic() < until and not any(text in line for line in lines):
+                time.sleep(0.05)
+            return any(text in line for line in lines)
+        self.assertTrue(logged("choice: 0", 60), lines[-5:])
+        time.sleep(1)
+        window = xdo("search", "--onlyvisible", "--name", ".").split()[-1]
+        for press, bought in ((1, False), (2, True)):
+            xdo("mousemove", "--window", window, 200, 102)  # the Helm's row
+            xdo("mousedown", 1)
+            time.sleep(0.5)
+            xdo("mouseup", 1)
+            self.assertEqual(logged("buys a Helm", 10 if bought else 1), bought, f"press {press}: {lines[-5:]}")
 
 
 class SoundTests(unittest.TestCase):

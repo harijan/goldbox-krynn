@@ -350,7 +350,8 @@ static void usage(const char *program)
             "                  read, into the buffer, where a flush drops them (logged as\n"
             "                  flush:); \\wN. holds what follows back for N of the game's\n"
             "                  waits; \\mX,Y,B. clicks the mouse's buttons B at pixel X, Y\n"
-            "                  (B left out: a move), \\jX,Y,B. puts the stick at counts X, Y\n"
+            "                  (B left out: a move), \\hX,Y,N. then holds them there for N\n"
+            "                  polls of the game's, \\jX,Y,B. puts the stick at counts X, Y\n"
             "                  with buttons B. In a battle the player's turns read them\n"
             "                  (3995:0573) unless --combat says otherwise\n"
             "  --start-menu    play the game from startup: the title, its menu, the start\n"
@@ -392,10 +393,10 @@ static void usage(const char *program)
             "  --seed N        start Turbo Pascal's Random from N (default 0)\n"
             "  --shots DIR     save DIR/NNN.bmp each time the game waits for a key, and\n"
             "                  when a battle has been set up\n"
-            "  --screen FILE   save the final screen as FILE (BMP)\n"
-            "  --file N        ECL file 1-3 (default: the first holding BLOCK)\n",
+            "  --screen FILE   save the final screen as FILE (BMP)\n",
             program, program, program);
-    fputs("  --vars FILE     save the variables 0x4b00-0x4eff (Dark Queen's\n"
+    fputs("  --file N        ECL file 1-3 (default: the first holding BLOCK)\n"
+          "  --vars FILE     save the variables 0x4b00-0x4eff (Dark Queen's\n"
           "                  0x0001-0x0400), a byte or word each, as FILE at the end\n"
           "  --icons FILE    save the combat icons' table (Dark Queen's), one line per slot\n"
           "                  (0-0x25) and image (0-1): \"slot image hex\" (\"-\" when empty)\n"
@@ -678,11 +679,19 @@ static void save_read(player *p)
 }
 
 /* The game polls the mouse or the stick in a loop: a click's buttons come
- * up, and a \m or \j next in the keys comes; the keys' end ends the run. */
+ * up (or stay down where a \h next in the keys holds them), and a \m or \j
+ * next in the keys comes; the keys' end ends the run. */
 static void stick_wait(void *context, unsigned ms)
 {
     (void)ms;
     player *p = context;
+    if (p->tapped && p->game != NULL && cok_key_script_hold(&p->keys)) {
+        cok_device_event e = p->keys.event;
+        e.kind = 'm';
+        e.buttons = p->game->mouse.driver.buttons;
+        apply(p, &e);
+        return;
+    }
     bool released = p->tapped;
     release(p);
     if (cok_key_script_device(&p->keys)) {

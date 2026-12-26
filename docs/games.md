@@ -860,8 +860,8 @@ run, citing their handlers (`unported`). It holds:
   by id), "spells OK? " with Keep, a second Bless ignored at a used-up level, Exit at "spells
   OK? " dropping the marks (`01d4`), "cannot memorize any spells" (no spells), and "is in
   no condition to memorize spells" (inactive). All agree with the original at each step: the screen, the
-  variables, the RandSeed, the records and the effect chains. Not ported: the scroll bar's mouse zones
-  (`21e9:0a0f`; see `VERTICAL MENU`).
+  variables, the RandSeed, the records and the effect chains. The scroll bar's mouse (`21e9:0a0f`) is
+  part 53e's (see `VERTICAL MENU`).
   Part 46b (`dqk-46b-scribe`): Scribe (`7070:0e63`, with the scroll lists `849a:0a4a`, `08cb`, `03e6`, and the
   marks forgotten at `7070:0218`) and Display (`7070:12b6`, each member's effects by name in the full window).
   Only orders 1 and 2 (+0x19d) have rows, by the scroll's bits 0x20 and 0x10 (+0x33). An effect with an empty name
@@ -1265,7 +1265,18 @@ each a rectangle the mouse hits and hotkeys, polled for a key or a click
   stored either way; a click on another row makes it current. A longer
   list has the scroll bar beside it (`1b05:09aa`, `21e9:082d`: ALWAYS 12 and
   14, the track FRAME 20, 21 or 22 by the rows, the thumb FRAME 19); its
-  mouse zones (`21e9:0a0f`) are not ported. Every list of the game is this
+  mouse (`21e9:0a0f`, part 53e, `dqk_list`'s `scroll`), the pointer the sword
+  over it: from the list's first pixel row, the up arrow takes rows -2 to 9 (a
+  row up), the track the next length + 10 (above the thumb a page up, below it
+  a page down, a page being rows - 1), the down arrow the next 10 (a row
+  down). Each acts at once and, while the button is held and the pointer is on
+  the arrow's picture (drawn pressed: ALWAYS 13, 15) or the track on its side
+  of the thumb, again each 7 ticks of the timer (`21e9:02f3`: 96 ms); the thumb
+  is dragged (`21e9:0570`), back at its place while the pointer is more than 40
+  pixels past the track or off its sides, and the list follows at the release.
+  **Known difference**: a button held on a row and moved over the others takes
+  the current row along, scrolling past the list's ends (`1b05:0579`'s loop at
+  `05fe`); the port takes the press alone. Every list of the game is this
   one; the rows start at the last list's top (`DS:1d14`), so a list come
   back to keeps its scroll;
 - `INPUT NUMBER` and `INPUT STRING` (`6c70:2e7c`, `2ec8`, `1a62:0781`,

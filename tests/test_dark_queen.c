@@ -5277,6 +5277,306 @@ static int bar_thumb(const uint8_t *before)
     return 50;
 }
 
+/* A list's scroll bar with the mouse (21e9:0a0f's zones): test_list_scroll's list, 24
+ * items in 17 rows, the bar at column 296: its up arrow takes rows 38 to 49, the track 50 to 169 (the thumb 8
+ * pixels at 50 + top * 110 / 7), the down arrow 170 to 179. A click on an arrow is a row, on the track above
+ * the thumb a page (rows - 1) up, below it a page down, all kept to 0 to 7; the thumb, the pixels beside the
+ * bar and past its arrows take nothing. The clicks are one call's keys: the list's top is kept only within a
+ * call, so bar_look checks the thumb after each click, before the next key is read. */
+static const struct { int x, y, thumb; } bar_steps[] = {
+    {299, 172, 65},  /* the down arrow: top 1 */
+    {299, 179, 81},  /* its last pixel: top 2 */
+    {299, 180, 81},  /* past it: nothing */
+    {299, 43, 65},   /* the up arrow: top 1 */
+    {299, 37, 65},   /* the pixel above it: nothing */
+    {299, 38, 50},   /* its first pixel: top 0 */
+    {299, 49, 50},   /* its last pixel at the top: nothing */
+    {299, 50, 50},   /* the track's first pixel: the thumb, nothing */
+    {299, 50, 50},   /* the thumb's first pixel at the top: nothing */
+    {299, 57, 50},   /* its last */
+    {299, 58, 160},  /* the track below the thumb: a page down, kept to 7 */
+    {299, 169, 160}, /* the track's last pixel, below the thumb: nothing more */
+    {299, 165, 160}, /* the thumb (160 to 167) takes nothing */
+    {299, 120, 50},  /* the track above the thumb: a page up, to 0 */
+    {299, 43, 50},   /* the up arrow at the top: nothing */
+    {299, 170, 65},  /* the down arrow's first pixel: top 1 */
+    {299, 52, 50},   /* the track above the thumb (65): a page up */
+    {304, 172, 50},  /* beside the bar: nothing */
+    {303, 172, 65},  /* the bar's last column: the arrow, top 1 */
+};
+static size_t bar_clicks;
+static bool bar_failed;
+static uint8_t bar_top[320 * 200];
+
+static void bar_look(void)
+{
+    size_t n = sizeof bar_steps / sizeof bar_steps[0];
+    if (bar_clicks > 0 && bar_thumb(bar_top) != bar_steps[bar_clicks - 1].thumb) {
+        fprintf(stderr, "click %zu at %d,%d: thumb %d, not %d\n", bar_clicks, bar_steps[bar_clicks - 1].x,
+                bar_steps[bar_clicks - 1].y, bar_thumb(bar_top), bar_steps[bar_clicks - 1].thumb);
+        bar_failed = true;
+    }
+    if (bar_clicks < n && script.keys[script.at] == '\x01') {
+        click_x = (int16_t)bar_steps[bar_clicks].x;
+        click_y = (int16_t)bar_steps[bar_clicks].y;
+        ++bar_clicks;
+    }
+}
+
+/* The button held: what the game's polls of it give, in order; after them it is up where the pointer
+ * was last. The thumb and the pixel's rows of the up arrow seen at a delay (a poll with the button down)
+ * are kept. */
+typedef struct {
+    int x, y, polls;
+} hold_at;
+static hold_at hold_script[4];
+static size_t hold_count;
+static int hold_thumbs[200], hold_polls;
+static bool hold_down[200], hold_sword[200];
+static uint8_t hold_arrows[2][64]; /* the down arrow drawn: up, pressed */
+
+static void arrow_pixels(uint8_t out[64])
+{
+    for (int y = 0; y < 8; ++y) memcpy(out + 8 * y, menu_game.screen.pixels + (170 + y) * 320 + 296, 8);
+}
+
+static void hold_wait(cok_adventure *game, unsigned ms, void *context)
+{
+    (void)ms;
+    (void)context;
+    cok_mouse_driver *d = &game->mouse.driver;
+    static size_t at;
+    if (hold_polls == 0) at = 0;
+    while (at < hold_count && hold_script[at].polls == 0) ++at;
+    if (at == hold_count) {
+        d->buttons = 0;
+        return;
+    }
+    --hold_script[at].polls;
+    d->x = hold_script[at].x * 2;
+    d->y = hold_script[at].y;
+    d->buttons = 1;
+    ++hold_polls;
+}
+
+static void hold_probe(void)
+{
+    static uint8_t shown[320 * 200], arrow[64];
+    if (hold_polls == 0 || hold_polls > 200) return;
+    int n = hold_polls - 1;
+    hold_thumbs[n] = bar_thumb(bar_top);
+    arrow_pixels(arrow);
+    hold_down[n] = memcmp(arrow, hold_arrows[1], sizeof arrow) == 0;
+    if (!hold_down[n]) CHECK(memcmp(arrow, hold_arrows[0], sizeof arrow) == 0);
+    memcpy(shown, menu_game.screen.pixels, sizeof shown);
+    cok_adventure_cursor(&menu_game, shown);
+    /* The shield, 16 wide, covers the pointer's own 7 left of it; the sword only 2. */
+    int x = menu_game.mouse.driver.x / 2 - 5, y = menu_game.mouse.driver.y;
+    hold_sword[n] = true;
+    for (int k = -3; k < 8; ++k)
+        if (y + k >= 0 && y + k < 200 && shown[(y + k) * 320 + x] != menu_game.screen.pixels[(y + k) * 320 + x])
+            hold_sword[n] = false;
+}
+
+/* The list with keys, the last of them a click at x, y held as hold says (ended by polls 0); the thumb it leaves. */
+static int hold_run(const char *keys, int x, int y, const hold_at *hold)
+{
+    hold_count = 0;
+    while (hold_count < 4 && hold[hold_count].polls > 0) {
+        hold_script[hold_count] = hold[hold_count];
+        ++hold_count;
+    }
+    hold_polls = 0;
+    click_x = (int16_t)x;
+    click_y = (int16_t)y;
+    CHECK(spell_pick_keys(keys) == -1 && menu_game.mouse.driver.buttons == 0);
+
+    return bar_thumb(bar_top);
+}
+
+/* 21e9:02f3 and 0570: the button held on the list's scroll bar. */
+static void test_list_scroll_held(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the lists' scroll bar held not checked");
+        return;
+    }
+    static const uint8_t bytes[] = {0x39, 0x01, 0x03, 0x05, 0x06, 0x08, 0x09, 0x0a, 0x0b, 0x0c,
+                                    0x0d, 0x0e, 0x0f, 0x10, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+                                    0x1c};
+    static const uint8_t lv[7] = {1, 0, 0, 0, 9, 0, 0};
+    menu_open();
+    menu_game.vm.mode = 0;
+    spell_stats(9, 9, 0, lv);
+    memset(menu_c->record + 0xce, 0, 0x89);
+    memcpy(menu_c->record + 0xce, bytes, sizeof bytes);
+    menu_game.mouse.driver.installed = true;
+    menu_game.hooks.device_wait = hold_wait;
+    CHECK(spell_pick_keys("") == -1);
+    memcpy(bar_top, menu_game.screen.pixels, sizeof bar_top);
+    CHECK(bar_thumb(bar_top) == 50);
+    arrow_pixels(hold_arrows[0]);
+    /* The arrow pressed is ALWAYS 15. */
+    uint8_t *data = NULL;
+    size_t size;
+    hlib_library always;
+    const uint8_t *record;
+    size_t length;
+    CHECK(hlib_read_file("DQKAssets/DISK1/ALWAYS.TLB", &data, &size) == HLIB_OK &&
+          hlib_parse(data, size, &always) == HLIB_OK && hlib_record(&always, 15, &record, &length) == HLIB_OK);
+    static uint8_t kept[320 * 200];
+    memcpy(kept, menu_game.screen.pixels, sizeof kept);
+    cok_vga_draw_record(&menu_game.screen, &always, 15, 170, 296, NULL, NULL);
+    arrow_pixels(hold_arrows[1]);
+    memcpy(menu_game.screen.pixels, kept, sizeof kept);
+    free(data);
+    CHECK(memcmp(hold_arrows[0], hold_arrows[1], sizeof hold_arrows[0]) != 0);
+    delay_probe = hold_probe;
+    /* The down arrow for 35 polls of 10 ms: a row at once, then one each 7 ticks (96 ms); pressed all along. */
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{299, 172, 35}}) == 50 + 4 * 110 / 7);
+    CHECK(hold_polls == 35 && hold_thumbs[0] == 65 && hold_thumbs[8] == 65 && hold_thumbs[11] == 81);
+    CHECK(hold_down[0] && hold_down[34]);
+    /* Held on, it stops at the last row. */
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{299, 172, 150}}) == 160);
+    /* The pointer off the arrow (its gap below, 178, is no longer it): drawn as it was, no more rows; back on it,
+     * pressed, and the row that is due. The bar's cursor stays the sword. */
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{299, 172, 2}, {299, 178, 20}, {299, 172, 2}}) == 81);
+    CHECK(hold_down[1] && !hold_down[3] && !hold_down[21] && hold_down[23]);
+    CHECK(hold_thumbs[21] == 65 && hold_thumbs[23] == 81);
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{250, 100, 20}}) == 65);
+    CHECK(hold_sword[2] && hold_sword[19]);
+    /* A press in the gap past the arrow: one row, whatever the time. */
+    CHECK(hold_run("\x01", 299, 179, (hold_at[4]){{299, 179, 60}}) == 65);
+    /* The track: a page at once (the list has only 7 rows more than it shows), then none, the thumb past the
+     * pointer; the up arrow's row, held. */
+    CHECK(hold_run("\x01", 299, 100, (hold_at[4]){{299, 100, 60}}) == 160);
+    /* The thumb dragged from 52 to 106: 54 of 110 pixels, 7 rows, rounded to 3 (47); seen under the pointer. */
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 106, 5}}) == 50 + 3 * 110 / 7);
+    CHECK(hold_thumbs[1] == 104);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 108, 5}}) == 50 + 4 * 110 / 7);
+    /* Past the track's end, kept on it; 12 pixels left of the bar still a drag, 13 back where it was; so
+     * 40 rows past the end, and one more. */
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 190, 5}}) == 160);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{284, 150, 5}}) == 50 + 6 * 110 / 7);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 150, 5}, {283, 150, 5}}) == 50);
+    CHECK(hold_thumbs[4] == 148 && hold_thumbs[9] == 50);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{315, 150, 5}}) == 50 + 6 * 110 / 7);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{316, 150, 5}}) == 50);
+    CHECK(hold_run("\x01", 299, 52, (hold_at[4]){{299, 199, 5}}) == 160);
+    delay_probe = NULL;
+    /* One row more than fit (18): the thumb at one end or the other. */
+    memset(menu_c->record + 0xce + 15, 0, sizeof bytes - 15);
+    menu_game.hooks.device_wait = NULL;
+    CHECK(hold_run("", 0, 0, (hold_at[4]){{0, 0, 0}}) == 50);
+    CHECK(hold_run("\x01", 299, 172, (hold_at[4]){{0, 0, 0}}) == 160);
+    CHECK(hold_run("\x01\x01", 299, 100, (hold_at[4]){{0, 0, 0}}) == 50);
+    menu_close();
+    /* 300 items in 10 rows (the track 52 pixels, a page 9 rows): the pages of a held track end once the thumb is
+     * past the pointer, 74 from above (row 135), 79 from the list's end (Up from its first row; row 164). */
+    menu_open();
+    menu_game.mouse.driver.installed = true;
+    static const char *const bar[] = {"Select"};
+    static const char *items[300];
+    for (size_t i = 0; i < 300; ++i) items[i] = "x";
+    for (int up = 0; up < 2; ++up) {
+        size_t at = 0;
+        menu_game.hooks.device_wait = NULL;
+        script.keys = "";
+        script.at = 0;
+        CHECK(queen_list_menu(&menu_game, "", bar, 1, items, 300, &at, 1, 5, 15, 0x26) == -1);
+        memcpy(bar_top, menu_game.screen.pixels, sizeof bar_top);
+        menu_game.hooks.device_wait = hold_wait;
+        hold_script[0] = (hold_at){299, 80, 500};
+        hold_count = 1;
+        hold_polls = 0;
+        click_x = 299;
+        click_y = 80;
+        script.keys = up ? "~H\x01" : "\x01";
+        script.at = 0;
+        menu_game.vm.abort = false;
+        at = 0;
+        CHECK(queen_list_menu(&menu_game, "", bar, 1, items, 300, &at, 1, 5, 15, 0x26) == -1);
+        CHECK(bar_thumb(bar_top) == (up ? 79 : 74) && at == (up ? 299 : 0));
+    }
+    menu_close();
+}
+
+/* 2aa6:15e3 reads the mouse and the keyboard apart: a key typed as a click comes waits for the next read
+ * (the earlier games' 1614:025b reads it in the click's place). */
+static int click_then_key[2], click_key_at;
+
+static int click_key_read(void *context)
+{
+    (void)context;
+    return click_key_at < 2 ? click_then_key[click_key_at++] : -1;
+}
+
+static bool click_key_pending(cok_adventure *game, void *context)
+{
+    (void)game;
+    (void)context;
+    return click_key_at == 1;
+}
+
+static void test_click_then_key(void)
+{
+    if (!have_assets()) return;
+    menu_open();
+    menu_game.mouse.driver.installed = menu_game.mouse.on = true;
+    menu_game.keys.read = click_key_read;
+    menu_game.hooks.key_pending = click_key_pending;
+    click_then_key[0] = COK_KEY_DEVICE;
+    click_then_key[1] = 'x';
+    click_key_at = 0;
+    menu_game.mouse.driver.buttons = 1;
+    cok_keyboard k = cok_adventure_keyboard(&menu_game);
+    CHECK(k.read(k.context) == 13 && menu_game.pointer.clicked);
+    CHECK(k.read(k.context) == 'x' && !menu_game.pointer.clicked);
+    menu_close();
+}
+
+static void test_list_scroll_mouse(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the lists' scroll bar with the mouse not checked");
+        return;
+    }
+    static const uint8_t bytes[] = {0x39, 0x01, 0x03, 0x05, 0x06, 0x08, 0x09, 0x0a, 0x0b, 0x0c,
+                                    0x0d, 0x0e, 0x0f, 0x10, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+                                    0x1c};
+    static const uint8_t lv[7] = {1, 0, 0, 0, 9, 0, 0};
+    static char keys[sizeof bar_steps / sizeof bar_steps[0] + 1];
+    menu_open();
+    menu_game.vm.mode = 0;
+    spell_stats(9, 9, 0, lv);
+    memset(menu_c->record + 0xce, 0, 0x89);
+    memcpy(menu_c->record + 0xce, bytes, sizeof bytes);
+    CHECK(spell_pick_keys("") == -1);
+    memcpy(bar_top, menu_game.screen.pixels, sizeof bar_top);
+    CHECK(bar_thumb(bar_top) == 50);
+    size_t n = sizeof bar_steps / sizeof bar_steps[0];
+    memset(keys, '\x01', n);
+    keys[n] = '\0';
+    bar_clicks = 0;
+    bar_failed = false;
+    script.look = bar_look;
+    CHECK(spell_pick_keys(keys) == -1);
+    script.look = NULL;
+    CHECK(bar_clicks == n);
+    CHECK(!bar_failed);
+    /* A list too short to scroll has no bar: the list's rows run to the bar's column, so a click there is a
+     * row's (the list is as wide as with a bar), and the screen gets no bar. */
+    menu_close();
+    menu_open();
+    menu_game.vm.mode = 0;
+    spell_list_set();
+    CHECK(spell_pick_keys("") == -1 && bar_ink(40, 175) == 0);
+    click_x = 299;
+    click_y = 172;
+    CHECK(spell_pick_keys("\x01") == -1 && bar_ink(40, 175) == 0);
+    menu_close();
+}
+
 /* A list longer than its rows (1bdb:1f25, 1b05:0055, 0b03, 0ca2): the scroll bar (21e9:082d) beside
  * it, the rows where the keys left them, and a list that comes back at a row kept as it was. The
  * list is test_spell_list_long's: 24 rows in 17, headings at 0, 2 and 16. */
@@ -12916,6 +13216,9 @@ int main(void)
     test_spell_list();
     test_spell_list_long();
     test_list_scroll();
+    test_list_scroll_mouse();
+    test_list_scroll_held();
+    test_click_then_key();
     test_memo_left();
     test_memo_sort();
     test_memo_table();

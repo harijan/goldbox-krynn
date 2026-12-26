@@ -1414,6 +1414,21 @@ class Box:
             self._xdo("click", "1")
             time.sleep(wait)
 
+    def hold(self, x, y, to_x, to_y, seconds, wait=0.6):
+        """Press the left button at x, y as click does, move to to_x, to_y with
+        it down, keep it there for SECONDS and let it go."""
+        with span("x", "hold"):
+            self._xdo("windowfocus", "--sync", self.window)
+            self._xdo("mousemove", "--window", self.window, 2 * x, 2 * y)
+            time.sleep(wait)
+            self._xdo("mousedown", "1")
+            if (to_x, to_y) != (x, y):
+                time.sleep(wait)
+                self._xdo("mousemove", "--window", self.window, 2 * to_x, 2 * to_y)
+            time.sleep(seconds)
+            self._xdo("mouseup", "1")
+            time.sleep(wait)
+
     # -------------------------------------------------- screen and sound
 
     def _hotkey(self, key):
