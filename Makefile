@@ -68,7 +68,7 @@ build/DQK_FULL.EXE: tools/dqkmerge.py tools/ovrmerge.py $(DQK)/DQK.EXE | build
 # The games' descriptors (rules.h) and the data they hold.
 RULES_SRC = src/rules.c src/data_champions.c src/rules_death_knights.c src/data_death_knights.c src/rules_dark_queen.c src/rules_dark_queen_magic.c src/data_dark_queen.c
 
-ADVENTURE_SRC = src/adventure.c src/debug.c src/devices.c src/input.c src/ai.c src/cloud.c src/command.c src/start.c src/roster.c src/create.c src/train.c src/modify.c src/icon.c src/arena.c src/attack.c src/combat.c src/round.c src/monster.c src/treasure.c src/shop.c src/camp.c src/magic.c src/cast.c src/items.c src/sheet.c src/effect.c src/party.c src/ecl.c src/menu.c src/screen.c src/text.c src/view.c src/picture.c src/image.c src/sound.c src/songs.c src/opl2.c src/ail.c src/config.c src/crt.c src/setup.c src/dax.c src/hlib.c src/vga.c src/dark_queen.c src/queen_create.c src/queen_create_data.c src/queen_items.c src/queen_view.c src/data_dark_queen_items.c src/queen_levels.c src/queen_train.c src/queen_modify.c src/data_dark_queen_modify.c src/queen_arena.c src/queen_commands.c src/queen_aim.c src/queen_ai.c src/queen_spells.c src/queen_cast.c src/queen_area.c src/queen_band_c.c src/queen_band_d.c src/queen_lists.c src/queen_cloud.c src/queen_camp.c src/queen_shop.c src/queen_vault.c src/queen_magic.c src/queen_effect.c src/queen_script.c src/queen_temple.c $(RULES_SRC) src/step.c
+ADVENTURE_SRC = src/adventure.c src/debug.c src/devices.c src/input.c src/ai.c src/cloud.c src/command.c src/start.c src/roster.c src/create.c src/train.c src/modify.c src/icon.c src/arena.c src/attack.c src/combat.c src/round.c src/monster.c src/treasure.c src/shop.c src/camp.c src/magic.c src/cast.c src/items.c src/sheet.c src/effect.c src/party.c src/ecl.c src/menu.c src/screen.c src/text.c src/view.c src/picture.c src/image.c src/sound.c src/ailfx.c src/songs.c src/opl2.c src/ail.c src/config.c src/crt.c src/setup.c src/dax.c src/hlib.c src/vga.c src/dark_queen.c src/queen_create.c src/queen_create_data.c src/queen_items.c src/queen_view.c src/data_dark_queen_items.c src/queen_levels.c src/queen_train.c src/queen_modify.c src/data_dark_queen_modify.c src/queen_arena.c src/queen_commands.c src/queen_aim.c src/queen_ai.c src/queen_spells.c src/queen_cast.c src/queen_area.c src/queen_band_c.c src/queen_band_d.c src/queen_lists.c src/queen_cloud.c src/queen_camp.c src/queen_shop.c src/queen_vault.c src/queen_magic.c src/queen_effect.c src/queen_script.c src/queen_temple.c $(RULES_SRC) src/step.c
 
 # The original in DOSBox-X (tools/dosbox, see docs/dosbox.md's "DOSBox-X
 # harness"): boot it to the title's menu and compare its screens with
@@ -160,7 +160,9 @@ $(ADVENTURE_TESTS:%=build/%_sanitize): build/%_sanitize: build/obj-asan/tests/%.
 
 # The other tests and tools, each with the sources it needs: build/NAME from
 # NAME_SRC, build/NAME_sanitize too for those make sanitize runs.
-test_sound_SRC = tests/test_sound.c src/sound.c src/songs.c src/opl2.c src/dax.c $(RULES_SRC)
+# The sound and all it calls: every program that links sound.c takes these.
+SOUND_SRC = src/sound.c src/ailfx.c src/songs.c src/opl2.c src/dax.c $(RULES_SRC)
+test_sound_SRC = tests/test_sound.c $(SOUND_SRC)
 test_config_SRC = tests/test_config.c src/config.c $(RULES_SRC)
 test_setup_SRC = tests/test_setup.c src/setup.c src/input.c src/crt.c src/config.c src/text.c src/picture.c src/image.c src/dax.c $(RULES_SRC)
 test_ecl_SRC = tests/test_ecl.c src/ecl.c src/dax.c $(RULES_SRC)
@@ -187,17 +189,19 @@ test_vga_SRC = tests/test_vga.c src/vga.c src/hlib.c src/picture.c src/image.c s
 daxcheck_SRC = src/daxcheck.c src/dax.c
 ecldump_SRC = src/ecldump.c src/ecl.c src/dax.c src/hlib.c $(RULES_SRC)
 test_sound_LIBS = -lm
-test_songs_SRC = tests/test_songs.c src/sound.c src/songs.c src/opl2.c src/dax.c $(RULES_SRC)
+test_songs_SRC = tests/test_songs.c $(SOUND_SRC)
 test_songs_LIBS = -lm
 test_opl2_SRC = tests/test_opl2.c src/opl2.c
+test_ailfx_SRC = tests/test_ailfx.c $(SOUND_SRC)
+test_ailfx_LIBS = -lm
 test_opl2_LIBS = -lm
-test_ail_SRC = tests/test_ail.c src/ail.c src/sound.c src/songs.c src/opl2.c src/dax.c $(RULES_SRC)
+test_ail_SRC = tests/test_ail.c src/ail.c $(SOUND_SRC)
 test_ail_LIBS = -lm
 
 # Their rules (.SECONDEXPANSION: each one's NAME_SRC read for its stem), with
 # NAME_LIBS after the libraries.
-SRC_PROGRAMS = test_vga daxcheck ecldump test_sound test_songs test_opl2 test_ail test_config test_setup test_ecl test_menu test_view test_party test_queen_items test_effect test_dax test_rules test_death_knights test_layout test_data test_magic_rules daximages daxcompose test_picture test_text test_display test_image
-SRC_SANITIZE = test_vga test_sound test_songs test_opl2 test_ail test_config test_setup test_ecl test_menu test_view test_party test_queen_items test_effect test_dax test_rules test_death_knights test_layout test_data test_magic_rules test_picture test_text test_display test_image daxcheck ecldump
+SRC_PROGRAMS = test_vga daxcheck ecldump test_sound test_songs test_opl2 test_ailfx test_ail test_config test_setup test_ecl test_menu test_view test_party test_queen_items test_effect test_dax test_rules test_death_knights test_layout test_data test_magic_rules daximages daxcompose test_picture test_text test_display test_image
+SRC_SANITIZE = test_vga test_sound test_songs test_opl2 test_ailfx test_ail test_config test_setup test_ecl test_menu test_view test_party test_queen_items test_effect test_dax test_rules test_death_knights test_layout test_data test_magic_rules test_picture test_text test_display test_image daxcheck ecldump
 .SECONDEXPANSION:
 $(SRC_PROGRAMS:%=build/%): build/%: $$(call obj,$$($$*_SRC)) | build
 	$(LINK) $($*_LIBS) -o $@
@@ -216,7 +220,7 @@ $(SRC_SANITIZE:%=build/%_sanitize): build/%_sanitize: $$(call asan,$$($$*_SRC)) 
 # others are done (make -j would otherwise run it beside them, and a loaded
 # machine makes the game late), its own tests side by side, each in a
 # process of its own (COK_TEST_JOBS of them at once, 1 for one at a time).
-TEST_PROGRAMS = test_dax test_vga test_rules test_death_knights test_layout test_data test_magic_rules test_image test_picture test_text test_display test_ecl test_menu test_view test_party test_queen_items test_dark_queen test_queen_train test_effect test_adventure test_camp test_cast test_items test_monster test_combat test_round test_arena test_attack test_fight test_band test_ai test_command test_spell test_cloud test_treasure test_shop test_start test_hooks test_debug test_sound test_songs test_opl2 test_ail test_config test_setup test_input test_queen_arena test_queen_fight test_queen_ai
+TEST_PROGRAMS = test_dax test_vga test_rules test_death_knights test_layout test_data test_magic_rules test_image test_picture test_text test_display test_ecl test_menu test_view test_party test_queen_items test_dark_queen test_queen_train test_effect test_adventure test_camp test_cast test_items test_monster test_combat test_round test_arena test_attack test_fight test_band test_ai test_command test_spell test_cloud test_treasure test_shop test_start test_hooks test_debug test_sound test_songs test_opl2 test_ailfx test_ail test_config test_setup test_input test_queen_arena test_queen_fight test_queen_ai
 SHARDS = 1 2 3 4
 ECLPLAY_RUNS = $(SHARDS:%=run-test_eclplay-%)
 TEST_RUNS = $(TEST_PROGRAMS:%=run-%) run-ecldump run-test_images_cli run-test_death_knights_py run-test_dark_queen_py $(ECLPLAY_RUNS) run-test_eclplay $(if $(HAVE_SDL),run-test_keymap) run-test_ovrmerge run-test_hlib run-test_rgbscreen run-daxcheck

@@ -667,6 +667,98 @@ the AdLib's title sounds about as loud as the Tandy's (nine voices at
 full level could reach 18,378 at the DAC, 36,756 in the mix, which the
 mix would clip at 32,767; the title never comes near).
 
+### The Dark Queen's effects
+
+Dark Queen's sound effects are `SFXDQ.VOC` on the Sound Blaster (the device
+row 3 of `DS:acd8`, as shipped; row 5 with an MT-32) and
+`SOUNDS.GLB` on the speaker by pulse width (step 5's part 54c2). This section
+is the Sound Blaster's: the card is written here as `SBDIG.ADV` writes it
+(`src/ailfx.c`, its interface in `src/ailfx.h`); what its DSP makes of the
+writes was measured on DOSBox-X's, not on a card.
+
+#### On the Sound Blaster
+
+**The file.** A Creative Voice File: the 26-byte header, then blocks of a
+type byte, a 24-bit length (low byte first) and the data. Each effect is a
+block 4 (its marker, 0-12, a 16-bit value) and a block 1: the time constant,
+pack 1 (4-bit ADPCM with a reference byte: the next byte is the level the
+decoder starts at), the data. The next marker starts the next effect. The
+game's file has no other block type, so any other type, a marker out of
+range or used twice, a pack other than 1, a block past the file's end, or a
+file missing one of the 13 effects is refused (`cok_ailfx_open` returns
+false, with no write). That is ours: the driver (`06f2`) takes the types 2,
+3, 6 and 7 too and checks none of the rest. The data stays in the file,
+which the caller owns until the close.
+
+**The writes** (measured in the 8086 interpreter run of `SBDIG.ADV`, its
+interrupt controller's ports left out):
+
+- Open: twice the same 15 (`22c=d3 226=01 226=00 0a=05 83=00 0c=00 02=00
+  02=00 03=00 03=00 0b=49 0a=01 22c=14 22c=00 22c=00`), then `22c=d1`: 31
+  writes.
+- Play `n`: `22c=d0` (a playing effect is cut here), then `22c=40`,
+  `22c=` the time constant, DMA channel 1 (`0a=05`, `83=page`, `0c=00`,
+  `02=` the address's low byte, `02=` its high, `03=` the count's low, `03=`
+  its high, `0b=49`, `0a=01`), `22c=75` and the count again: 15 writes. The
+  address is 0x40000 plus the data's place in the file: the original's heap
+  put the file elsewhere, and 0x40000 is where the values were taken. The
+  count is the data's bytes less one.
+- The end (the IRQ handler 044a, at the sample count's clock): `22c=d0`.
+- Close: `22c=d0` (only if an effect was played since the open), `22c=d3`,
+  `22c=d0`, `226=01`, `226=00`.
+
+The volume (100, from the game) is only stored: nothing is written for it.
+
+**The decoder.** The driver decodes nothing: the card's DSP does. The rules
+were measured against DOSBox-X's sound (all 13 effects and 876 made-up
+samples), with no table or code copied from anywhere: the level starts at
+the reference byte and the step at 1. Each nibble, high first, has a size
+`m` (its low three bits) and a sign (bit 3). The level moves by `step*m +
+step/2` (whole numbers), down for a set sign and up otherwise, clamped to
+0-255; the sample is the level after the move. Then `m` 5-7 doubles the step
+(at most 8) and `m` 0 halves it (at least 1). A block of `n` bytes, the
+reference among them, gives `2 (n - 1)` samples. `test_ailfx_adpcm` checks a
+made-up block that reaches both clamps and every step.
+
+**The rate.** A sample lasts 256 - the time constant microseconds, so
+`(256 - tc) * 315 / 22` crystal clocks (the crystal is 14,318,181.8 Hz, that
+is 157.5 / 11 a microsecond). An effect's end is that times its count, rounded
+up, and `left_ms` rounds the time left up to milliseconds. An effect starts at
+the clock of its play, and a second play while one plays cuts it. The game's
+waiting for the first is 54a's, through `left_ms`; nothing here waits.
+
+**The straight line** (ours). Between two samples the DAC's output runs as a
+straight line, and that is what the port's mix takes: DOSBox-X's sound runs
+the same way, with a slight low-pass, and it agrees with the straight line
+better than with holding each sample (correlations 0.986-0.9999 against
+0.919-0.998, measured in step 5's part C).
+
+**The level: 171.** DOSBox-X's Sound Blaster 16 gives 256 of 32,768 per DAC
+step, and one OPL voice at full level (a sine) makes 4,306.6 RMS there; the
+port's OPL voice at full level makes 1,440.4 * 2 = 2,880.8 RMS (its level in
+the mix). So one DAC step is 256 * 2,880.8 / 4,306.6 = 171.2, and the port
+uses 171 (`COK_AILFX_DAC_STEP`). In the original in DOSBox-X, effect 0 alone
+runs at 251.5 a step where 256 is expected (correlation 0.992). The effects
+are quiet, at most 42 steps from the middle. The tests check the level at a
+sample's start, half way and at the end (`test_ailfx_level`), and the peaks
+of effects 9 and 0 rendered alone (8,717 and 4,695, to 2 either way).
+
+**Not modelled.** A sound whose data crosses a 64 KB page: the original sends
+it in two parts, the second with `0x74` (which goes on decoding). The other
+VOC block types, the buffers, pause and pan of `SBDIG.ADV`, and DOSBox-X's
+slight low-pass. The AdLib's chip, which the Sound Blaster row
+has as well, is 54a's (`hardware`); this part adds no device.
+
+**The check.** `tests/test_ailfx.c`: the open (31 writes, one digest, and
+the refusals), the 13 effects' samples and their 15 writes, the decoder, the
+time and the end, the end against a timer interrupt, the close, the level,
+rendering split anyhow (one piece, or 1, 7 and 500 samples: the same), and
+the silence of a game with no effects. The file is
+`DQKAssets/DISK1/SFXDQ.VOC`; the test says so and skips the file's tests
+without it. The writes are the original driver's, run in the 8086
+interpreter; the samples are those of a decode that agrees with DOSBox-X's
+sound. A test that disagrees means the code is wrong.
+
 ### Checks
 
 The drivers were run against the original's code in an 8086 emulator
