@@ -50,6 +50,7 @@ import checklib  # noqa: E402
 import dqk_create  # noqa: E402
 import dqk_fight  # noqa: E402
 import dqk_lib  # noqa: E402
+import dqk_treasure  # noqa: E402
 import dqk_modify  # noqa: E402
 
 cokbox = checklib.cokbox
@@ -221,6 +222,9 @@ def main():
         box.settled(tolerance=64)
         box.keys(ORIGINAL_WALK)
         box.settled(tolerance=64)
+        # The camping picture held at a frame (it is masked below): on EGA its steps, 0.7 s apart, never let the
+        # screen rest (dqk_display's ega-camp).
+        dqk_treasure.freeze_frame(box)
 
         def original_variables():
             return dqk_fight.block_vars(box)

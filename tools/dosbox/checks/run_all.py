@@ -250,7 +250,8 @@ DQK_SPLIT = {
     "dqk_play": ["newgame", "fight", "overland", "saves", "views", "ending", "walks", "toggles"],
     # part 55b4 (dqk-55b4-checks): dqk_views', dqk_play's and dqk_create's flows in 16 colours (dqk_display.py)
     "dqk_display": ["ega-views", "tandy-views", "ega-play-newgame", "tandy-play-newgame", "ega-play-fight",
-                    "tandy-play-fight", "ega-play-ending", "tandy-play-overland", "ega-create-fighter"],
+                    "tandy-play-fight", "ega-play-ending", "tandy-play-overland", "ega-create-fighter",
+                    "ega-camp", "tandy-camp"],
 }
 DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mouse", "dqk_items",
                "dqk_train", "dqk_add", "dqk_modify", "dqk_stats", "dqk_create", "dqk_ecl",
@@ -358,7 +359,8 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 55b4 (dqk-55b4-checks): measured in the brief, 23 to 91 seconds each (the two fights the longest)
         "dqk_display-ega-views": 1, "dqk_display-tandy-views": 1, "dqk_display-ega-play-newgame": 1,
         "dqk_display-tandy-play-newgame": 1, "dqk_display-ega-play-fight": 2, "dqk_display-tandy-play-fight": 2,
-        "dqk_display-ega-play-ending": 1, "dqk_display-tandy-play-overland": 1, "dqk_display-ega-create-fighter": 1}
+        "dqk_display-ega-play-ending": 1, "dqk_display-tandy-play-overland": 1, "dqk_display-ega-create-fighter": 1,
+        "dqk_display-ega-camp": 1, "dqk_display-tandy-camp": 1}
 VERDICT = re.compile(r"^VERDICT: (AGREES|DIFFERS new.*|ERROR.*)$", re.M)
 
 

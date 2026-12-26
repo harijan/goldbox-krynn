@@ -2017,8 +2017,9 @@ static bool is_heading(const bool *heading, size_t i)
 
 /* A list as its keys move it: the rows' headings, their number, the rows shown, the row at the
  * top and the current one. passed holds the tops the rows went through since the list was last
- * drawn (passes of them, at most 4: one key makes at most 3 steps, the opening one a 4th): the
- * scroll bar is drawn at each, as 1b05:0055 does, before it is drawn where the rows end. */
+ * drawn (passes of them, at most 4: a key makes no more, its way round the list's end counted; the
+ * opening makes one, drawn before a key is read): the scroll bar is drawn at each, as 1b05:0055
+ * does, before it is drawn where the rows end. */
 typedef struct {
     const bool *heading;
     size_t count, rows, top, at;

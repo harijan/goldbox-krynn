@@ -177,7 +177,7 @@ start.
    Blaster's music); the Sound Blaster's ADPCM effects; Tandy and the speaker
    on the same sequencer. The MT-32 needs an emulator and its ROMs (decided by
    the user: left out).
-6. **EGA and Tandy** (optional; under way, in seven parts, below): the
+6. **EGA and Tandy** (done, 2026-12-26, in seven parts, below): the
    256-colour libraries are converted into 16-colour ones as they load, as the
    original's `INSTALL.EXE` converts them on the disk (the user's files stay
    VGA), and drawn as the original's two 16-colour displays do.
@@ -230,7 +230,7 @@ compared with the original in both displays: 0 pixels apart.
 | 55b1 `dqk-55b1-colours` | Drawing in 16 colours: libraries converted as they load, one palette, no cycles, EGA's and the Tandy's columns | done |
 | 55b2 `dqk-55b2-options` | `--display vga`, `ega`, `tandy` in `krynn` and `eclplay`, DQK.CFG's display | done |
 | 55b3 `dqk-55b3-tandy` | The Tandy's own two: mirrored pictures with their pixel pairs unswapped (`10d7:1fd8`), what the scroll bar leaves (`1b05:0055`) | done |
-| 55b4 `dqk-55b4-checks` | `dqk_display`: 9 flows beside the original in EGA and Tandy, the port on the user's own files | done |
+| 55b4 `dqk-55b4-checks` | `dqk_display`: 11 flows beside the original in EGA and Tandy, the port on the user's own files | done |
 
 Not ported: the installer's Tandy packing (`INSTALL.EXE` `1013:000f`: the
 same pixels as EGA's), its nearest colour (`0899:0001`: only for a palette

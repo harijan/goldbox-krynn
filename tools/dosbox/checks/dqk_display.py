@@ -5,8 +5,8 @@ files INSTALL.EXE's own converter makes for it (tools/dosbox/dqkart.py), against
 (DQKAssets, linked) with DQK.CFG's first word changed to the display. So the port's converter, its decoder, its
 configuration and its 16-colour drawing are all in what is compared.
 
-A flow is DISPLAY-SCRIPT[-FLOW] (FLOWS): the display (ega or tandy), the script whose flows it runs (views, play or
-create) and that script's flow, if it has one. One flow a run (--flows, required). In this process, before the
+A flow is DISPLAY-SCRIPT[-FLOW] (FLOWS): the display (ega or tandy), the script whose flows it runs (views, play,
+create or camp) and that script's flow, if it has one. One flow a run (--flows, required). In this process, before the
 script's own main() runs: the original's folder is converted (one box, a few seconds) and its DQK.CFG set; the port's
 folder is made of links to DQKAssets (without the sources), its DQK.CFG a changed copy; the game's profile takes the
 display, the converted folder and started() (below); and what depends on the display is set: the title draws no
@@ -31,7 +31,8 @@ import dqkart  # noqa: E402
 cokbox = checklib.cokbox
 
 FLOWS = ["ega-views", "tandy-views", "ega-play-newgame", "tandy-play-newgame", "ega-play-fight",
-         "tandy-play-fight", "ega-play-ending", "tandy-play-overland", "ega-create-fighter"]
+         "tandy-play-fight", "ega-play-ending", "tandy-play-overland", "ega-create-fighter",
+         "ega-camp", "tandy-camp"]
 WORD = {"ega": 1, "tandy": 2}           # DQK.CFG's first word: the display (1 EGA, 2 Tandy)
 MODE = {"ega": 0x0D, "tandy": 9}       # the BIOS mode the original sets (65fa:00a1)
 NO_SOUND = 6                            # DQK.CFG's second word: the sound (6 is none)

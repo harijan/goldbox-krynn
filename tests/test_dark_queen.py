@@ -2136,7 +2136,8 @@ class DarkQueenTests(unittest.TestCase):
     def test_create_icons_ega(self):
         # The fighter's creation in 16 colours, on EGA and the Tandy: the icon cells (the roll's and
         # the icon moved right) drawn as the original draws them, the last four screens' digests.
-        # The last screen is the same on both; the three before it are the Tandy's mirrored icons.
+        # The last screen is the same on both; the three before it differ in "ready    action" alone,
+        # at pixel 188: a byte's column takes it to 184 on EGA, and the Tandy's leaves it (22b7:15fc).
         keys = self.clicks(self.HUMAN, self.FIGHTER, self.MALE, self.LAWFUL, self.GOOD)
         icons = {"ega": ["28506e08b0005dd35d6a2f3e05b0cdd4", "fcf910891d2967d3c96d621b535745f8",
                          "704a0a6e8da9fa5427f7bc8d52e5d565", "c6784656d82a08615b660361977b7c20"],

@@ -15,6 +15,7 @@
 #include "effect.h"
 #include "party.h"
 #include "queen.h"
+#include "queen_arena.h"
 #include "queen_levels.h"
 #include "queen_view.h"
 #include "round.h"
@@ -1158,6 +1159,35 @@ static void test_flight(void)
     game.rules = own;
     battle_clear();
     game.hooks.delay = NULL;
+}
+
+/* A missile's mirrored frame (19a4:055a) by display: VGA and EGA turn each row round (10d7:1f37); on the
+ * Tandy, a byte two pixels, the pairs keep their order (10d7:1fd8): pixel c is VGA's c ^ 1. */
+static void mirrored_frame(uint8_t column, uint8_t out[24 * 24])
+{
+    uint8_t at = game.screen.column;
+    int x0 = cok_queen_arena_place(6), y0 = cok_queen_arena_place(6);
+    size_t width = (size_t)game.screen.units * 8;
+    game.screen.column = column;
+    memset(game.screen.pixels, 0xee, screen_size());
+    CHECK(cok_arena_missile_frame(&game, 0x16, 0, 0, true));
+    CHECK(cok_dark_queen_burst_spark(&game, 0, 6, 6));
+    for (size_t y = 0; y < 24; ++y)
+        memcpy(out + 24 * y, game.screen.pixels + ((size_t)y0 + y) * width + x0, 24);
+    game.screen.column = at;
+}
+
+static void test_flight_mirrored(void)
+{
+    static uint8_t vga[24 * 24], ega[24 * 24], tandy[24 * 24];
+    memcpy(screen_a, game.screen.pixels, screen_size());
+    mirrored_frame(0, vga);
+    mirrored_frame(8, ega);
+    mirrored_frame(2, tandy);
+    memcpy(game.screen.pixels, screen_a, screen_size());
+    CHECK(memcmp(ega, vga, sizeof vga) == 0);
+    CHECK(memcmp(tandy, vga, sizeof vga) != 0);
+    for (size_t i = 0; i < sizeof vga; ++i) CHECK(tandy[i] == vga[i ^ 1]);
 }
 
 /* The frame's place (51c2:00a0's 4 * unit + 0x1f44, through 251e:0595): sub-cell 3, 3 is pixel
@@ -20169,6 +20199,7 @@ int main(void)
     test_attack_wait();
     test_attack_missile();
     test_flight();
+    test_flight_mirrored();
     test_flight_place();
     test_missile_pictures();
     test_item_type_at();
