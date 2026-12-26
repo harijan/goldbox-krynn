@@ -214,6 +214,14 @@ static void test_composed(void)
     CHECK(cok_vga_draw_record(&screen, &lib, 1, 10, 7, &clip, NULL));
     CHECK(memcmp(screen.pixels + 11 * 320 + 8, "\1\2\0\0", 4) == 0);
     CHECK(!cok_vga_draw_record(&screen, &lib, 5, 0, 0, NULL, NULL));
+    /* From left of the clip, (left - x) / 4 byte columns are left out and the rest starts at its
+     * edge (269b:0906-0971): from 5 all four at 8, from 4 none. */
+    const cok_vga_clip from8 = {0, 8, 200, 320};
+    memset(screen.pixels, 0, screen.frame_size);
+    CHECK(cok_vga_draw_record(&screen, &lib, 0, 10, 4, &from8, NULL));
+    CHECK(screen.pixels[10 * 320 + 8] == 0);
+    CHECK(cok_vga_draw_record(&screen, &lib, 0, 10, 5, &from8, NULL));
+    CHECK(memcmp(screen.pixels + 10 * 320 + 4, "\0\0\0\0\1\2\3\4\0", 9) == 0);
     cok_picture_free(&screen);
 }
 

@@ -1998,7 +1998,8 @@ static void find_item(cok_adventure *game)
  * name is the string operand (case-blind, 24de) and whose NPC byte has bit 7
  * (+0x9b, ADD NPC's) is found, by its position; 0x80 more if it cannot act.
  * None is 0xff. The position is stored in the second operand's variable, as
- * wide as its type makes it (6d2). */
+ * wide as the first operand's type makes it (329a pushes DS:b216, that type, for
+ * 6d2): a name's is wide, so the next variable is set to 0. */
 static void find_npc(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
@@ -2014,7 +2015,9 @@ static void find_npc(cok_adventure *game)
         index = (uint8_t)(i | (cok_field_u8(L, c, COK_FIELD_ACTIVE) == 0 ? 0x80 : 0));
         break;
     }
-    cok_ecl_store_to(vm, 1, index);
+    cok_ecl_operand to = vm->operand[1];
+    to.type = vm->operand[0].type;
+    cok_ecl_store_as(vm, &to, index);
 }
 
 /* FIND SPECIAL id (2fd3:354f): the flags say whether the selected

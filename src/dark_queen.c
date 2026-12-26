@@ -3378,6 +3378,16 @@ static bool opcode(cok_adventure *game)
         if (vm->halt) return true;
     }
     switch (cok_ecl_meaning(vm)) {
+    case COK_ECL_NEWECL:
+        /* 6c70:1dc1: DS:b1ed is cleared before the new block's start (6c70:0001), which clears its
+         * variables then: only the block a saved game was in keeps them. The view is not drawn after
+         * the entry either (5f07:11c2). */
+        if (vm->keep_vars)
+            for (size_t i = 0; i < vm->rules->ecl.vars[COK_VAR_LOCALS].count; ++i)
+                cok_ecl_set_var_at(vm, COK_VAR_LOCALS, i, 0);
+        vm->keep_vars = false;
+        own(game)->loaded_game = false;
+        return false;
     case COK_ECL_DELAY: /* 5f07:0a26: 1df9:052a(600), with its draw (1df9:058a) */
         pass(game, cok_game_rules(game)->ecl.delay_ms);
         return true;
@@ -5169,9 +5179,8 @@ static bool write_character(cok_adventure *game, const cok_character *character)
         if (yes) break;
         bottom_bar(game);
         for (;;) {
-            prompt_box(game, 0, "New file name:", 0, 7);
-            char typed[40];
-            int done = edit_line(game, typed, 35);
+            char typed[40]; /* 604b:24ed: 15 characters, black on the window's grey, the prompt in the field */
+            int done = queen_input_line(game, "New file name: ", 0, 8, typed, 15);
             if (done < 0) return false;
             if (done == 0) return true;
             file_name(typed, base);
@@ -5224,7 +5233,7 @@ enum {
     CAMP_ITEMS = sizeof camp_items / sizeof *camp_items, CAMP_WIDTH = 18,
     CAMP_CREATE = 0, CAMP_DELETE, CAMP_MODIFY, CAMP_TRAIN, CAMP_KNIGHT, CAMP_VIEW, CAMP_ADD,
     CAMP_REMOVE, CAMP_LOAD, CAMP_SAVE, CAMP_BEGIN, CAMP_EXIT,
-    CAMP_SELECTED = 0x10, /* Up or Down changed the selected member */
+    CAMP_SELECTED = 0x10, /* Up, Down, Home or End changed the selected member */
 };
 
 /* Which of the camp's buttons are on (DS:3c3e-3c49, 7368:046f): with a
@@ -5251,8 +5260,8 @@ static void camp_flags(cok_adventure *game, bool on[CAMP_ITEMS])
 }
 
 /* 7368:01a7: the buttons, those off sunken with no hotkey (2aa6:188f's
- * 0x10), read by their letters or a click; Up and Down (the list's keys)
- * select the member before or after, wrapping, and give CAMP_SELECTED;
+ * 0x10), read by their letters or a click; Up and Home, Down and End (the list's
+ * keys, 7368:00e6) select the member before or after, wrapping, and give CAMP_SELECTED;
  * Alt-S and Alt-T wait on; the rest beep. -1 if the keys ran out. */
 static int camp_menu(cok_adventure *game, const bool on[CAMP_ITEMS])
 {
@@ -5304,9 +5313,10 @@ static int camp_menu(cok_adventure *game, const bool on[CAMP_ITEMS])
             vm->character = (uint8_t *)c;
             return CAMP_SELECTED;
         }
-        if (!in.click && (in.key == KEY_UP || in.key == KEY_DOWN) && game->party.count > 0) {
+        bool next = in.key == KEY_DOWN || in.key == KEY_END;
+        if (!in.click && (next || in.key == KEY_UP || in.key == KEY_HOME) && game->party.count > 0) {
             size_t i = cok_party_index(&game->party, vm->character), n = game->party.count;
-            i = in.key == KEY_DOWN ? (i + 1 < n ? i + 1 : 0) : (i > 0 && i < n ? i - 1 : n - 1);
+            i = next ? (i + 1 < n ? i + 1 : 0) : (i > 0 && i < n ? i - 1 : n - 1);
             vm->character = cok_party_record(&game->party, i);
             controls_clear(game);
             return CAMP_SELECTED;

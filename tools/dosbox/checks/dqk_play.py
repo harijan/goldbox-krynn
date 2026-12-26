@@ -405,7 +405,9 @@ def ending(v, work, name):
 
 
 # Keys drawn at random from a square of a block, the members with 255 hit points: the three of some 60 such walks that
-# found something. {name: (block, GEO's map, the walls, (x, y, facing), RandSeed, keys)}
+# found something, and three shortened from what the review's walks found. {name: (block, GEO's map, the walls,
+# (x, y, facing), RandSeed, keys[, the members' other fields])}
+RICH = {0: {0x4C: 0x60, 0x4D: 0xEA}}  # ROLAND's steel: 60000
 WALKS = {
     # under the sea: Up in a script's menu (6c70:0ec2) and in WHO's list picks a member
     "sea": (14, 14, 3, (13, 6, 2), 12346,
@@ -419,15 +421,26 @@ WALKS = {
                r"PLTAB\P\rY\>\^S\<\^\^\^\<LC\^A\^\^\r\r\<\<\^\>\^\<\v\rC\^\r\>"
                r"\^\^\^\^\<\r\^\^\r\^\^\r\r\>\^\^\^\r\r\^\r\r\^\<\^\rY\r\^\@q\r\^\^\^\^\r"
                r"\e\^Y\^\r\^\^\^\^\^\^\r\<\^\r\^\^\^TE\^CY\r\^\rY\r\r\^YA\^\r"),
+    # the game's own first block to Palanthas (a NEWECL in a loaded game's block: 6c70:1dc1), the temple's View: Trade
+    # left at once (86b8:2bb8), after an amount, and with more than TIMASALIN carries ("Overloaded" and its pause,
+    # 86b8:285e), Items' Drop asked twice (86b8:15d7), the plate readied again; the shop
+    "hands": (1, 2, 1, (4, 24, 2), 12346,
+              r"PLTAB\PS\r\r\r" r"TVT\vSE" r"T\vS\r5\rEE" r"T\vS\r60000\rEE" r"I\v\v\v\rDNDN\rEEE" r"SVE\e", RICH),
+    # the camp's Home and End (7368:00e6) and Remove's "New file name:" (604b:24ed); then the melted door: FIND NPC's
+    # store is as wide as its name's type (6c70:329a), so variable 0xc0 goes to 0
+    "door": (58, 58, 1, (1, 0, 0), 12457, r"PLTA\#4F\#4F\#47RNAB\eB\P\^VE"),
+    # a door left of the view, drawn from the view's edge (269b:0906-0971)
+    "otyughs": (10, 10, 1, (6, 2, 0), 12350, r"PLTAB\P\>\>\>\>\r\r"),
 }
 
 
 def walks(v, work, name):
     """WALKS, each from a saved game made in its block."""
     healthy = {k: {0x89: 255, 0x198: 255} for k in range(6)}
-    for place, (block, geo, walls, square, seed, keys) in WALKS.items():
+    for place, (block, geo, walls, square, seed, keys, *more) in WALKS.items():
+        members = {k: {**fields, **(more[0].get(k, {}) if more else {})} for k, fields in healthy.items()}
         play(v, work, f"{name}-{place}", keys,
-             {**shipped(), "SAVGAMA.QSV": view_save(block, geo, walls, square, healthy)}, seed)
+             {**shipped(), "SAVGAMA.QSV": view_save(block, geo, walls, square, members)}, seed)
 
 
 # {name: the flow}

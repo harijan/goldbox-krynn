@@ -659,10 +659,11 @@ class DarkQueenTests(unittest.TestCase):
     NO_PARTY = "menu: Create Character Delete Character Add Character Load Saved Game Exit From Game"
 
     def menu52(self, name, keys, body=None, start_menu=True, block=1, fallen=False, variables=(),
-               loaded=True, members=None):
+               loaded=True, members=None, shots=False):
         """eclplay's run from saved game A changed: its block, 3D, the variables; body adds the test block's ops
         (None: the shipped block). loaded False: the block entered by a new game's lone member instead. members:
-        the characters' bytes changed, {index: {offset: byte}}."""
+        the characters' bytes changed, {index: {offset: byte}}. shots: the screen at each key read too, with
+        a mouse."""
         folder = self.folder / name
         assets = folder / "assets"
         (assets / "DISK3").mkdir(parents=True)
@@ -702,7 +703,8 @@ class DarkQueenTests(unittest.TestCase):
             start = ["--character", saves / "BALTHIRN.QCH", "--play", "--set", "22=1", "--set", "24=1"]
         result = self.play(*start, "--saves", saves, "--keys", (r"\k\ePLTAB" if start_menu else "") + keys,
                            "--screen", folder / "end.bmp", "--vars", folder / "vars", "--state",
-                           folder / "state", "--records", folder / "records", assets,
+                           folder / "state", "--records", folder / "records",
+                           *(["--shots", folder / "shots", "--mouse"] if shots else []), assets,
                            *([] if loaded else [block]))
         return result, folder
 
@@ -866,6 +868,111 @@ class DarkQueenTests(unittest.TestCase):
                 ends[name] = border(folder / "end.bmp")
             self.assertEqual(ends["moved"], ends["alone"], last)
 
+    # Part 53c's review: what its random walks beside the original found.
+    def draws53(self, before, after):
+        """RandSeed's draws from one run's --state to another's."""
+        seeds = [int((folder / "state").read_text().splitlines()[1].split()[1], 16) for folder in (before, after)]
+        for count in range(100):
+            if seeds[0] == seeds[1]:
+                return count
+            seeds[0] = (seeds[0] * 0x6D25 + 1) % (1 << 32)
+        return None
+
+    def test_walk53_trade_ends_at_an_exit_before_any_coin(self):
+        # View's Trade: Exit from "select type of coin " ends it (86b8:2bb8's byte is set by nothing before), but
+        # once an amount was asked and coins are left it asks "trade to? " again. "Overloaded" is on the bar for the
+        # speed's wait and then the speed's pause (1a62:0960, 0949): two draws, where a trade makes none.
+        members = {0: {0x4C: 200, 0x4D: 0}}  # ROLAND: 200 steel
+        rich = {0: {0x4C: 0x60, 0x4D: 0xEA}}  # 60000: more than TIMASALIN can carry
+        select, sheet = "menu: Select Exit", "menu: Items Trade Drop Exit"
+        folders = {}
+        for name, keys, who, picks, last in (
+                ("exit", r"\rVT\vSE", members, 1, sheet), ("escape", r"\rVT\vS\e", members, 1, sheet),
+                ("amount", r"\rVT\vS\r5", members, 1, select), ("traded", r"\rVT\vS\r5\r", members, 1, select),
+                ("again", r"\rVT\vS\r5\rE", members, 2, select), ("out", r"\rVT\vS\r5\rEE", members, 2, sheet),
+                ("asked", r"\rVT\vS\r60000", rich, 1, select), ("heavy", r"\rVT\vS\r60000\r", rich, 1, select)):
+            result, folders[name] = self.menu52(name, keys, self.shown53, members=who)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = [line for line in result.stdout.splitlines() if not line.startswith(("choice", "message"))]
+            self.assertEqual(lines[-2], last, name)
+            self.assertEqual("message: Overloaded" in result.stdout, name == "heavy", name)
+        self.assertEqual(self.draws53(folders["amount"], folders["traded"]), 0)
+        self.assertEqual(self.draws53(folders["asked"], folders["heavy"]), 2)
+        names = {name: self.view_of(folders[name] / "end.bmp") for name in ("traded", "again", "exit", "out")}
+        self.assertNotEqual(names["traded"], names["again"])  # the sheet, and the adventure's screen under "trade to? "
+        self.assertEqual(names["exit"], names["traded"])
+        self.assertEqual(names["out"], names["exit"])
+
+    @staticmethod
+    def shown53(b):
+        b.op("CLEAR_BOX")
+
+    def test_walk53_new_file_name_is_the_fields_prompt(self):
+        # Remove (BALTHIR, whose .QCH is there): No asks "New file name:" in the field itself (604b:24ed), black on
+        # grey, 15 characters at most: the caret starts at cell 16 and a 16th character changes nothing.
+        def row(name, keys):
+            result, folder = self.menu52(name, r"\r\v\v\vRN" + keys, self.hall, start_menu=False, shots=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = pixels(max((folder / "shots").iterdir()))
+            return [[data[3 * (320 * y + x):3 * (320 * y + x) + 3] for y in range(189, 197) for x in range(8 * c, 8 * c + 8)]
+                    for c in range(1, 39)]
+        black, asked = bytes(3), row("asked", "")
+        self.assertEqual([c + 1 for c, cell in enumerate(asked) if set(cell) == {black}], [16])
+        self.assertTrue(all(len(set(asked[c])) == 2 and black in asked[c] for c in range(14) if c not in (3, 8)))
+        self.assertEqual(row("most", "A" * 15), row("more", "A" * 16))
+        self.assertNotEqual(row("fewer", "A" * 14), row("most-again", "A" * 15))
+
+    def test_walk53_drop_says_it_from_the_left(self):
+        # Items' Drop clears its two rows and starts at their first cell (86b8:15d7: the clear argument is 1), where
+        # the last text ended there too: the question a second time looks as it did the first.
+        rows = []
+        for name, keys in (("once", r"\rVI\v\v\v\rD"), ("twice", r"\rVI\v\v\v\rDND")):
+            result, folder = self.menu52(name, keys, self.shown53)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = pixels(folder / "end.bmp")
+            rows.append(data[3 * 320 * 16:3 * 320 * 32] + data[3 * 320 * 165:])
+        self.assertEqual(rows[0], rows[1])
+
+    def test_walk53_vault_trade_starts_on_nobody(self):
+        # The vault's Items' Trade opens its list on the member last given to (DS:c3eb), which only View sets: before
+        # any View no row is bright, and Select gives nothing; Up goes to the last member (86b8:3cb6), a click to its
+        # row's. After a View it opens on the member viewed.
+        def vault(b):
+            b.op("CLEARMONSTERS")
+            b.op("SAVE", dqkecl.imm(1), dqkecl.var(0x31))
+            b.op("COMBAT")
+
+        def bright(bmp):
+            data = pixels(bmp)
+            rows = [data[3 * (320 * y + 136):3 * (320 * y + 256)] for y in range(32, 80)]
+            cyan = bytes((0xFF, 0xFF, 0x55))
+            return [k for k in range(6) if any(row[i:i + 3] in (cyan, cyan[::-1])
+                                               for row in rows[8 * k:8 * k + 8] for i in range(0, len(row), 3))]
+
+        items = "menu: Rdy Trade Deposit Halve Join Exit"
+        for name, keys, expected in (("first", r"\rI\v\v\v\rT", []), ("up", r"\rI\v\v\v\rT\^", [5]),
+                                     ("click", r"\rI\v\v\v\rT\m270,52,1.", [2]),
+                                     ("viewed", r"\rVEI\v\v\v\rT", [0])):
+            result, folder = self.menu52(name, keys, vault, shots=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(bright(max((folder / "shots").iterdir())), expected, name)
+        for name, keys, given in (("nobody", r"\rI\v\v\v\rTS", False), ("last", r"\rI\v\v\v\rT\^S", True)):
+            result, folder = self.menu52(name, keys, vault)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(items, result.stdout.splitlines()[-3:], name)
+            listed = result.stdout.splitlines()[-6:]
+            self.assertEqual(sum("Solamnic Plate" in line for line in listed), 0 if given else 1, name)
+
+    def test_walk53_newecl_from_a_loaded_games_block(self):
+        # A saved game's block keeps its variables 0x97-0xc8 as it is entered; a NEWECL there clears them for the
+        # next block (6c70:1dc1 clears DS:b1ed before 6c70:0001).
+        def on(b):
+            b.op("NEWECL", dqkecl.imm(4))
+        for name, body, kept in (("stays", self.shown53, 7), ("moves", on, 0)):
+            result, folder = self.menu52(name, r"\r", body, variables={0xBF: 7})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((folder / "vars").read_bytes()[0xBF - 1], kept, name)
+
     def test_menu52_area_off(self):
         # Area's map goes off with a script's store to variable 0x1a that is not 0, the view drawn at once
         # (6c70:0740-0758: Look's location vector stores it and waits) and with a load (604b:2a10).
@@ -977,6 +1084,11 @@ class DarkQueenTests(unittest.TestCase):
             self.assertTrue(lines[-2].startswith("menu: Create Character Delete Character Modify"), lines[-3:])
             lines, folder, state = run(name + "-begun", keys + "B")
             self.assertEqual((protections(lines), state["b7a7"]), (1, "0"), name)
+        # The camp's list keys: Down and End the next member, Up and Home the one before (7368:00e6).
+        for name, keys, selected in (("down", r"\v", "1"), ("end", r"\#4F", "1"), ("up", r"\^", "5"),
+                                     ("home", r"\#47", "5"), ("around", r"\#47\#4F\#4F", "1")):
+            lines, folder, state = run("list-" + name, "LTA" + keys)
+            self.assertEqual(state["selected"], selected, name)
 
     def test_roster_icon(self):
         # Alt's Icon (7070:1da5) in the camp of PROGRAM 9: Done keeps the picked icon and the colour, Exit and

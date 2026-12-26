@@ -163,7 +163,9 @@ static bool overloads(cok_adventure *game, cok_character *who, const uint8_t *it
 }
 
 /* 86b8:3ae5: which member to give to: the party's list with the current
- * one (the last asked, *to; the first where none) in light cyan, the bar
+ * one (the last asked, *to; no row where that is NULL: the vault's Items before any View; Select
+ * gives none then, Up and Home the last member (3cb6), and Down and End, which read the next one
+ * through NULL (3c3d), here the first) in light cyan, the bar
  * "prompt" over Select and Exit; Down or End the next member, Up or Home
  * the one before (wrapping), Select its member, Exit or Escape none.
  * NULL for none; *failed where the run stopped. */
@@ -184,11 +186,12 @@ cok_character *queen_pick_member(cok_adventure *game, const char *prompt, cok_ch
     cok_ecl *vm = &game->vm;
     size_t at = to != NULL ? cok_party_index(party, to->record) : 0;
     if (at >= party->count) at = 0;
+    bool none = to == NULL && exit_item;
     char line[64];
     snprintf(line, sizeof line, "%s ", prompt);
     for (;;) {
         if (!exit_item) vm->character = party->members[at]->record;
-        queen_party_list(game, party->members[at]->record);
+        queen_party_list(game, none ? NULL : party->members[at]->record);
         cok_adventure_log(game, "menu", exit_item ? "Select Exit" : "Select");
         /* Each member's row of the list is a mouse area (1bdb:0c00, mode 7:
          * the rows from pixel 32, 8 a member): a click makes that member
@@ -200,19 +203,23 @@ cok_character *queen_pick_member(cok_adventure *game, const char *prompt, cok_ch
         int choice = queen_bar_menu_areas(game, line, items, exit_item ? 2 : 1, true, rows, n);
         if (choice >= QUEEN_AREA && choice < QUEEN_AREA + (int)n) {
             at = (size_t)(choice - QUEEN_AREA);
+            none = false;
             continue;
         }
         if (choice < 0) {
             *failed = true;
             return NULL;
         }
-        if (choice == 0) return party->members[at];
+        if (choice == 0) return none ? NULL : party->members[at];
         if (exit_item && (choice == 1 || choice == 0x1b)) return NULL;
         if (choice == 0x1b) return party->members[at];
-        if (choice == 0x84 || choice == 0x85) /* Down, End */
-            at = at + 1 < party->count ? at + 1 : 0;
-        else if (choice == 0x87 || choice == 0x88) /* Home, Up */
-            at = at > 0 ? at - 1 : party->count - 1;
+        if (choice == 0x84 || choice == 0x85) { /* Down, End */
+            at = !none && at + 1 < party->count ? at + 1 : 0;
+            none = false;
+        } else if (choice == 0x87 || choice == 0x88) { /* Home, Up */
+            at = !none && at > 0 ? at - 1 : party->count - 1;
+            none = false;
+        }
     }
 }
 
@@ -911,7 +918,7 @@ bool queen_view_items(cok_adventure *game, cok_character *character, bool *done)
             char name[48], text[160];
             queen_item_name(&game->party, character->items[index], false, name, sizeof name);
             snprintf(text, sizeof text, "Your %swill be gone forever", name);
-            if (!queen_print_window(game, text, 1, 0x15, 0x26, 0x16, 0x0b, false)) {
+            if (!queen_print_window(game, text, 1, 0x15, 0x26, 0x16, 0x0b, true)) {
                 ok = false;
                 break;
             }
@@ -1210,11 +1217,14 @@ bool queen_vault_money(cok_adventure *game, cok_character *character)
 /* 86b8:286a: coins given to a member: "trade to?", then the coins one
  * type at a time ("How much Steel will you trade? "), "Overloaded"
  * (86b8:27ac) where the weight past the strength's allowance and 1,500
- * would be more; Exit from the coins asks whom again. */
+ * would be more. Exit from the coins asks whom again only once an amount was asked and coins are left:
+ * that byte (bp-3) is set nowhere before, and holds what 86b8:0cb8 pushed, DS's high byte, not 0:
+ * an Exit at once ends Trade. */
 bool queen_view_trade(cok_adventure *game, cok_character *character)
 {
     const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
+    bool again = false; /* [bp-3] at 0 (2b8a) */
     for (;;) {
         if (!queen_screen_as_it_was(game)) return false; /* 86b8:287b: 177e:1ad1 */
         bool failed = false;
@@ -1227,7 +1237,10 @@ bool queen_view_trade(cok_adventure *game, cok_character *character)
             unsigned coin;
             int picked = coin_menu(game, character, 0x14, 9, 0x0f, &coin);
             if (picked < 0) return false;
-            if (picked == 0) break;
+            if (picked == 0) {
+                if (!again) return true;
+                break;
+            }
             char prompt[64];
             snprintf(prompt, sizeof prompt, "How much %s will you trade? ", coin_names[coin]);
             long amount = queen_amount_input(game, prompt, (long)coin_of(character, coin));
@@ -1240,7 +1253,9 @@ bool queen_view_trade(cok_adventure *game, cok_character *character)
             }
             uint32_t weight = cok_field_u16(L, to->record, COK_FIELD_WEIGHT);
             if (weight + (uint32_t)amount > (uint16_t)((uint16_t)allowance + 0x5dc)) {
-                queen_bar_message(game, "Overloaded");
+                queen_bar_message(game, "Overloaded"); /* 2857, then the pause and the flush (285e, 2863) */
+                cok_dark_queen_wait(game, 100u * cok_ecl_load_var(&game->vm, 0x12));
+                cok_adventure_flush(game);
             } else {
                 set_coin(character, coin, coin_of(character, coin) - (unsigned)amount);
                 set_coin(to, coin, coin_of(to, coin) + (unsigned)amount);
@@ -1253,6 +1268,7 @@ bool queen_view_trade(cok_adventure *game, cok_character *character)
             }
             if (coin_of(character, 0) + coin_of(character, 1) + coin_of(character, 2) == 0)
                 return true;
+            again = true;
         }
     }
 }
