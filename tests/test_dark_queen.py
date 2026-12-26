@@ -405,15 +405,22 @@ class DarkQueenTests(unittest.TestCase):
         # The sound's calls (54a1) that eclplay --sound-calls prints, of the lines that start with
         # call, sound and music (its overlay and record calls dropped): the title's song 32, the camp
         # from main's 255, the beep (call: beep) for a key nothing takes, the toggles (call: toggle
-        # for Alt-S, call: music toggle for Alt-T), the list menus that take none (the coins' and
-        # the items' beep), the members' list that takes Alt-S and Alt-T, and a step's effect (the
-        # log's sound: 11, the call's command 11 with variable 0x3a not 3 or 6).
+        # for Alt-S, call: music toggle for Alt-T), and a step's effect (the log's sound: 11, the
+        # call's command 11 with variable 0x3a not 3 or 6). Every line was measured: a bar without
+        # the extended keys (main's menu, the saved games' letters) and the camp's menu toggle and
+        # beep, a list menu toggles twice (its bar's filter, its own) and beeps, the bars with the
+        # extended keys (Modify's, the coin's members) toggle alone. The camp's menu beeps for
+        # another key only while no member is selected.
         saves = self.folder / "saves"
         shutil.copytree(ASSETS / "SAVE", saves)
         cases = (
             (r"\k\@s\@tx\@tq",
+             # Alt-S while the title waits (6523:000c: no beep), the rest at main's menu.
              ["music: 32", "call: command 32", "call: toggle", "call: music toggle", "call: beep",
-              "call: music toggle", "call: quit"]),
+              "call: beep", "call: music toggle", "call: beep", "call: quit"]),
+            (r"\k\eP\@s\@tLT\@sA",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: toggle",
+              "call: beep", "call: music toggle", "call: beep", "call: toggle", "call: beep"]),
             (r"\k\eP\^zQ",
              ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: beep",
               "call: beep", "call: beep"]),
@@ -423,8 +430,12 @@ class DarkQueenTests(unittest.TestCase):
               "sound: 11", "call: command 11", "call: toggle", "call: music toggle",
               "call: beep"]),
             (r"\k\ePLTAVI\@s\@t\ee\ee",
-             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: beep",
-              "call: beep", "call: beep"]),
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: toggle",
+              "call: toggle", "call: beep", "call: music toggle", "call: music toggle",
+              "call: beep"]),
+            (r"\k\ePLTAXzT\r\e\@s",  # the camp with a member selected: only the toggle beeps
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: toggle",
+              "call: beep"]),
             (r"\k\ePLTAVT\v\@s\@t",
              ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: toggle",
               "call: music toggle"]),
@@ -445,6 +456,15 @@ class DarkQueenTests(unittest.TestCase):
                      and line not in ("call: overlay", "call: overlay end", "call: record")]
             self.assertEqual(lines[:len(want)], want, keys)
             self.assertEqual(len(lines), len(want), keys)
+        # A bar with the extended keys gives Alt-S's code after the toggle, as Alt and any letter:
+        # the rest's menu ends by it (1396:06dc) and the camp's comes again.
+        result = self.play("--start-menu", "--mouse", "--saves", saves, "--sound-calls", "--keys",
+                           r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\rER\@s", ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [line for line in result.stdout.splitlines()
+                 if line not in ("call: overlay", "call: overlay end", "call: record")]
+        camp = "menu: View Magic Rest Alt Fix Load Save Exit"
+        self.assertEqual(lines[lines.index(camp):][:4], [camp, "choice: 2", "call: toggle", camp])
         # Block 60 (the ending) from its start: its song 39 is sent, as the ECL's music call.
         result = self.play("--sound-calls", "--start", "9c43", "--keys", r"\r\r\r", ASSETS, 60)
         lines = result.stdout.splitlines()

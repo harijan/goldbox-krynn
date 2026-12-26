@@ -1112,9 +1112,12 @@ static int bar_menu_list(cok_adventure *game, const char *prompt, const char *co
             }
         } else {
             int k = in.key;
-            if (sound_toggle(game, &in)) {
-                /* 064f, 06c6: the sound's toggles (2023:0247, 0272, sent to the
-                 * sound), and the menu waits on. */
+            if (sound_toggle(game, &in) && !dirs) {
+                /* The sound's toggles (2023:0247, 0272). The filter of the extended keys (064f)
+                 * takes the key as it takes Alt and any letter: the caller gets its code (0xd2,
+                 * 0xd3), which leaves the rest's menu. The other (06c6) gives 0 (0722), so nothing
+                 * takes it: it beeps as well (2aa6:17ab) and the menu waits on. */
+                beep(game);
                 continue;
             }
             bool filtered = k == 0x1b || k == 0x60 || (space && k == ' ') ||
@@ -2278,6 +2281,9 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
                     result = (int)i;
                     taken = true;
                 }
+            /* Alt-S and Alt-T: the bar's filter (1bdb:06c6) toggles, then the list's (1b05:0664,
+             * 1a62:1110 and 1118), and neither takes the key: sent twice, then the beep. */
+            if (!taken && sound_toggle(game, &in)) sound_toggle(game, &in);
             if (!taken) beep(game);
             break;
         }
@@ -5285,7 +5291,8 @@ static void camp_flags(cok_adventure *game, bool on[CAMP_ITEMS])
 /* 7368:01a7: the buttons, those off sunken with no hotkey (2aa6:188f's
  * 0x10), read by their letters or a click; Up and Home, Down and End (the list's
  * keys, 7368:00e6) select the member before or after, wrapping, and give CAMP_SELECTED;
- * Alt-S and Alt-T wait on; the rest beep. -1 if the keys ran out. */
+ * a click on nothing beeps, Alt-S and Alt-T toggle and beep, and the other keys beep only with
+ * no member selected. -1 if the keys ran out. */
 static int camp_menu(cok_adventure *game, const bool on[CAMP_ITEMS])
 {
     cok_ecl *vm = &game->vm;
@@ -5344,7 +5351,11 @@ static int camp_menu(cok_adventure *game, const bool on[CAMP_ITEMS])
             controls_clear(game);
             return CAMP_SELECTED;
         }
-        if (!sound_toggle(game, &in)) beep(game);
+        /* The key filter (7368:000d) gives AL 0 for a key it does not use, but its caller tests AX
+         * (2aa6:11c3, 1743): with a member selected AH is left of DS:ad67's test (7070:2fdb), so the
+         * key is taken and does not beep; with none, and after Alt-S's and Alt-T's toggle (AX 0), it
+         * beeps. Measured with every device. A click on nothing always beeps (2aa6:169d). */
+        if (sound_toggle(game, &in) || in.click || vm->character == NULL) beep(game);
     }
 }
 

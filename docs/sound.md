@@ -391,15 +391,23 @@ original does, with the number as it came logged (`sound: 11`, `music: 32`):
 | `2023:0247` Alt-S | the toggles below | `COK_SOUND_TOGGLE` (the sounds off, or on) |
 | `2023:0272` Alt-T | the toggles below | `COK_SOUND_MUSIC_TOGGLE` (the music off, or on) |
 
-The toggles are read where the original reads them: the bar menus (`1bdb:064f`,
-`06c6`), a timed wait (`6523:000c`), the demonstration's key test (`5f07:0f9a`,
-`5045:06ec`), the camp's menu (`7070:2f99`, `2fc4`, which beeps for another key),
-`queen_read_code` (`2093:00c2`, `00e8`, for each key read), the amount's prompt
-(`86b8:25e2`) and the edited name (`66e5:47b8`). A list menu (`1bdb:1f25`: the
-coins, the items, the spells, the rosters) takes neither: there the key beeps, as
-measured in the coins' and the items' lists. The `sound` and `music` lines of
-`eclplay --sound-calls` show every call. The ending's 0x27 is read from the
-disassembly only (the scoping pass); the others were measured.
+The toggles are read where the original reads them: the bar menus, a timed wait
+(`6523:000c`), the demonstration's key test (`5f07:0f9a`, `5045:06ec`), the camp's
+menu (`7070:2f99`, `2fc4`), `queen_read_code` (`2093:00c2`, `00e8`, for each key
+read), the amount's prompt (`86b8:25e2`) and the edited name (`66e5:47b8`). The
+menus differ in what follows the toggle, all measured:
+
+- a bar with the extended keys (`1bdb:064f`) takes the key: the toggle alone;
+- a bar without them (`1bdb:06c6`: main's menu, the saved games' letters, the view
+  sheet's) toggles, then nothing takes the key and it beeps;
+- a list menu (`1bdb:1f25`: the coins, the items, the spells, the rosters) toggles
+  twice, in `06c6` and in the list's own filter (`1a62:1110`, `1118`), and beeps:
+  the flags end as they were, but the calls are made;
+- the camp's menu toggles and beeps. Another key it does not use beeps there only
+  while no member is selected (its filter leaves AH of `DS:ad67`'s test, `7070:2fdb`,
+  and `2aa6:11c3` tests AX).
+
+The `sound` and `music` lines of `eclplay --sound-calls` show every call.
 
 The calls reach `cok_sound_call_at`, which hands them to `cok_queen_sound_call` for
 Dark Queen's game (`queen_game`, `src/queen_sound.c`): the song and effect slots,
