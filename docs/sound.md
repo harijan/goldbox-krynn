@@ -370,6 +370,40 @@ original reads a record of 0 bytes); a tempo below 84 (a divisor of 0)
 would end the original at its next tick with a divide error, the port
 stopping the song (`songs.divide_error`); the shipped songs have neither.
 
+### Dark Queen's sounds
+
+The Dark Queen's game makes every sound through one far call, `2023:0006(n)`
+(`2023:0006`, a jump table of 0x1b values): n 3 to 0x0f is an effect (n - 3), 0x20
+to 0x27 a song, 0x28 and 0x29 the music on and off, 0xff the song's stop. The
+effect 0x0b becomes 0x0e or 0x0f when variable 0x3a is 3 or 6 (`2023:0030`-`0050`;
+`sound_number` in `src/dark_queen.c`). The port makes these calls where the
+original does, with the number as it came logged (`sound: 11`, `music: 32`):
+
+| Original | Where in the port | Sent |
+| --- | --- | --- |
+| `6523:036d` the title | `title()` | the song 0x20 |
+| `64b2:0b31` the ending, library 1 | `ending()` | the song 0x27 |
+| `5f07:143f` a script's MUSIC | `opcode()` | the script's song or sound |
+| `6fea:00ca` a step in 3D where the way is open | `step_ahead()` | the effect 0x0b (through `cok_arena_sound`) |
+| `75cc:11a6` the treasure menu's end, nothing left or No | `treasure_menu()` | the song 0xff |
+| `5ebd:025e`, `0331` the camp from main | `start()` | the song 0xff, before each camp |
+| `2102:0193` a key nothing takes | `beep()` | `COK_SOUND_BEEP` |
+| `2023:0247` Alt-S | the toggles below | `COK_SOUND_TOGGLE` (the sounds off, or on) |
+| `2023:0272` Alt-T | the toggles below | `COK_SOUND_MUSIC_TOGGLE` (the music off, or on) |
+
+The toggles are read where the original reads them: the bar menus (`1bdb:064f`,
+`06c6`), a timed wait (`6523:000c`), the demonstration's key test (`5f07:0f9a`,
+`5045:06ec`), the camp's menu (`7070:2f99`, `2fc4`, which beeps for another key),
+`queen_read_code` (`2093:00c2`, `00e8`, for each key read), the amount's prompt
+(`86b8:25e2`) and the edited name (`66e5:47b8`). A list menu (`1bdb:1f25`: the
+coins, the items, the spells, the rosters) takes neither: there the key beeps, as
+measured in the coins' and the items' lists. The `sound` and `music` lines of
+`eclplay --sound-calls` show every call. The ending's 0x27 is read from the
+disassembly only (the scoping pass); the others were measured.
+
+The calls reach `cok_sound_call_at`, which drops them for Dark Queen's game
+(`queen_game`): nothing is audible until part 54a3 routes them there.
+
 ### Time
 
 The original's drivers run from the timer interrupt between any two of
