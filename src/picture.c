@@ -54,7 +54,7 @@ cok_picture_status cok_picture_create(cok_picture *picture, size_t units, size_t
         return COK_PICTURE_MEMORY;
     }
     *picture = (cok_picture){(uint16_t)height, (uint16_t)units, 0, 0, {0},
-                             frames, frame_size, pixels, mask, false, false, NULL};
+                             frames, frame_size, pixels, mask, false, false, NULL, 0};
     return COK_PICTURE_OK;
 }
 

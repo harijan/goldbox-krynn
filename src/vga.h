@@ -177,15 +177,16 @@ void cok_vga_draw(cok_picture *screen, const cok_vga_image *image, int x, int y,
                   const cok_vga_clip *clip, const uint8_t *remap);
 /* Draw record id of library as dqk 269b:0a9c does, at row, col less the
  * record's hotspot (its header's i16s at 2 and 4: the row's, then the
- * column's), the column taken down to a multiple of 4 (unchained VGA's
- * byte of four planes); a composed record (0x19) draws its entries, each
+ * column's), the column taken down to a multiple of the screen's byte
+ * column (4 pixels in VGA: unchained VGA's byte of four planes; 8 on EGA,
+ * 2 on the Tandy, picture.h); a composed record (0x19) draws its entries, each
  * a record of the library at its place from there. False if a record is
  * missing or not a picture. */
 bool cok_vga_draw_record(cok_picture *screen, const hlib_library *library, unsigned id,
                          int row, int col, const cok_vga_clip *clip, const uint8_t *remap);
 /* Draw character ch of a GAME.FON font (96 glyphs of 12 rows, 0x20-0x7f,
  * the high bit dropped, below 0x20 a space) at row, col (the column down
- * to a multiple of 4), opaque: rows 0, 1, 3, 4, 6, 8, 9 and 10 of its 12,
+ * to a multiple of the screen's byte column, 4 in VGA), opaque: rows 0, 1, 3, 4, 6, 8, 9 and 10 of its 12,
  * set bits fg, the others bg (dqk 22b7:0c96, 10d7:2171). Nothing where
  * the cell would pass the screen's edge. */
 void cok_vga_glyph(cok_picture *screen, const uint8_t *font, int row, int col, char ch,

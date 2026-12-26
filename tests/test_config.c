@@ -54,6 +54,13 @@ static void test_display(void)
     CHECK(strcmp(cok_display_name(COK_DISPLAY_CGA), "CGA") == 0);
     CHECK(strcmp(cok_display_name(COK_DISPLAY_EGA), "EGA") == 0);
     CHECK(strcmp(cok_display_name(COK_DISPLAY_TANDY), "Tandy") == 0);
+    CHECK(strcmp(cok_display_name(COK_DISPLAY_VGA), "VGA") == 0);
+    CHECK(display("V\r\nT\r\n") == COK_DISPLAY_CGA);       /* a text file is never VGA */
+    cok_display d = COK_DISPLAY_CGA;
+    CHECK(cok_config_display_option("vga", &d) && d == COK_DISPLAY_VGA);
+    d = COK_DISPLAY_CGA;
+    CHECK(!cok_config_display_option("VGA", &d) && d == COK_DISPLAY_CGA);
+    CHECK(!cok_config_display_option("", &d) && d == COK_DISPLAY_CGA);
 }
 
 static void test_sound_option(void)
@@ -171,6 +178,15 @@ static void test_dark_queen(void)
     bytes[0] = 2;
     CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c) &&
           strcmp(cok_config_installed_for(&c), "Installed for TANDY 16 color only!") == 0);
+    /* Word 0: 0 VGA, 1 EGA, 2 Tandy, and any other word VGA (6478:00e2). */
+    static const cok_display displays[] = {COK_DISPLAY_VGA, COK_DISPLAY_EGA, COK_DISPLAY_TANDY,
+                                           COK_DISPLAY_VGA};
+    for (uint8_t i = 0; i < 4; ++i) {
+        bytes[0] = i;
+        CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c) && c.display == displays[i]);
+    }
+    bytes[0] = 0;
+    CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c) && cok_config_installed_for(&c) == NULL);
     struct stat st;
     if (stat("DQKAssets/DISK1/DQK.CFG", &st) == 0) {
         char path[1024], write[1024];

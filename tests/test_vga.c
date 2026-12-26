@@ -228,6 +228,64 @@ static void test_composed(void)
     cok_picture_free(&screen);
 }
 
+/* Row 0's first and last columns that hold colour v (-1 if none). */
+static void span(const cok_picture *screen, uint8_t v, int *first, int *last)
+{
+    *first = *last = -1;
+    for (int x = 0; x < COK_VGA_WIDTH; ++x)
+        if (screen->pixels[x] == v) {
+            if (*first < 0) *first = x;
+            *last = x;
+        }
+}
+
+/* The byte column of a screen (picture.h: 0 is 4, VGA's; 8 EGA's, 2 the Tandy's): a 32 by 1
+ * picture drawn at columns 299, 297, 15 (clip left 24), -3 and 3, and a glyph at 13. */
+static void test_column(void)
+{
+    uint8_t record[COK_VGA_HEADER + 32];
+    size_t n = header(record, 32, 1, 0, 0, COK_VGA_RAW);
+    memset(record + n, 1, 32);
+    const uint8_t *records[] = {record};
+    size_t sizes[] = {sizeof record};
+    uint8_t bytes[256];
+    size_t size = library(bytes, "TILE", 0, records, sizes, 1);
+    hlib_library lib;
+    CHECK(hlib_parse(bytes, size, &lib) == HLIB_OK);
+    static const uint8_t colours[256][3];
+    static uint8_t font[0x480];
+    memset(font, 0xff, sizeof font);
+    static const cok_vga_clip clip24 = {0, 24, 200, 320};
+    static const int cols[5] = {299, 297, 15, -3, 3};
+    static const struct {
+        unsigned column;
+        int first[5], last[5], glyph;
+    } rows[] = {
+        {0, {296, 296, 24, 0, 0}, {319, 319, 47, 31, 31}, 12},
+        {4, {296, 296, 24, 0, 0}, {319, 319, 47, 31, 31}, 12},
+        {8, {296, 296, 24, 0, 0}, {319, 319, 47, 31, 31}, 8},
+        {2, {298, 296, 24, 0, 2}, {319, 319, 47, 29, 33}, 12},
+    };
+    for (unsigned r = 0; r < sizeof rows / sizeof *rows; ++r) {
+        cok_picture screen = {0};
+        CHECK(cok_picture_create_vga(&screen, 40, 200, 1, colours) == COK_PICTURE_OK);
+        screen.column = (uint8_t)rows[r].column;
+        for (unsigned k = 0; k < 5; ++k) {
+            memset(screen.pixels, 0, screen.frame_size);
+            CHECK(cok_vga_draw_record(&screen, &lib, 0, 0, cols[k], k == 2 ? &clip24 : NULL, NULL));
+            int first, last;
+            span(&screen, 1, &first, &last);
+            CHECK(first == rows[r].first[k] && last == rows[r].last[k]);
+        }
+        memset(screen.pixels, 0, screen.frame_size);
+        cok_vga_glyph(&screen, font, 0, 13, 'A', 1, 0);
+        int first, last;
+        span(&screen, 1, &first, &last);
+        CHECK(first == rows[r].glyph);
+        cok_picture_free(&screen);
+    }
+}
+
 static void test_palette(void)
 {
     uint8_t record[32];
@@ -889,6 +947,7 @@ int main(int argc, char **argv)
     test_pictures();
     test_mirror();
     test_composed();
+    test_column();
     test_palette();
     test_cycles();
     test_draw();

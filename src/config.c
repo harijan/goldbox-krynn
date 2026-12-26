@@ -13,6 +13,7 @@ const char *cok_display_name(cok_display display)
     case COK_DISPLAY_CGA: return "CGA";
     case COK_DISPLAY_EGA: return "EGA";
     case COK_DISPLAY_TANDY: return "Tandy";
+    case COK_DISPLAY_VGA: return "VGA";
     }
     return "unknown";
 }
@@ -194,6 +195,8 @@ bool cok_config_parse_bytes(const uint8_t *bytes, size_t size, cok_config *confi
     };
     cok_config c = {.display = COK_DISPLAY_TANDY, .input = 'N'};
     c.video = (uint16_t)(bytes[0] | bytes[1] << 8);
+    /* 6478:00e2: 1 EGA, 2 the Tandy, any other word VGA (3 and up are not checked there). */
+    c.display = c.video == 1 ? COK_DISPLAY_EGA : c.video == 2 ? COK_DISPLAY_TANDY : COK_DISPLAY_VGA;
     unsigned sound = (unsigned)(bytes[2] | bytes[3] << 8);
     c.sound = sound < sizeof devices / sizeof *devices ? devices[sound] : COK_SOUND_NONE;
     size_t n = 0;
@@ -347,8 +350,8 @@ bool cok_config_read(const cok_rules *rules, const char *assets, cok_config *con
 
 bool cok_config_display_option(const char *name, cok_display *out)
 {
-    static const char *const names[] = {"cga", "ega", "tandy"};
-    for (int i = 0; i < 3; ++i)
+    static const char *const names[] = {"cga", "ega", "tandy", "vga"};
+    for (int i = 0; i < 4; ++i)
         if (strcmp(name, names[i]) == 0) {
             *out = (cok_display)i;
             return true;

@@ -1723,7 +1723,9 @@ int main(int argc, char **argv)
     char config_path[1024], config_write[1024];
     bool found = cok_config_find(f.rules, config_option, saves, assets, config_path,
                                  config_write, sizeof config_path);
-    cok_config config = {.display = COK_DISPLAY_TANDY, .sound = COK_SOUND_TANDY};
+    cok_config config = {.display = f.rules->drawing == COK_DRAWING_DARK_QUEEN ? COK_DISPLAY_VGA
+                                                                              : COK_DISPLAY_TANDY,
+                         .sound = COK_SOUND_TANDY};
     int started = 0;
     if (f.rules->files.config_bytes != 0) {
         /* Dark Queen's DQK.CFG: no setup (INSTALL.EXE writes it); without
