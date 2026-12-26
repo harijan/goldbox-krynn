@@ -99,10 +99,11 @@ bool cok_queen_arena_cell(cok_adventure *game, const hlib_library *tiles, int x,
     return cell(game, tiles, x, y, (unsigned)row, (unsigned)column, error, size);
 }
 
-/* A multiple of 4 at or below x (the unchained VGA's byte column, as 269b:0a9c's). */
-static int down4(int x)
+/* A multiple of the screen's byte column at or below x (4 in VGA, the unchained byte, as
+ * 269b:0a9c's; 8 on EGA, 2 on the Tandy). */
+static int down4(const cok_picture *screen, int x)
 {
-    return x >= 0 ? x & ~3 : -((-x + 3) & ~3);
+    return x & ~((screen->column != 0 ? screen->column : 4) - 1);
 }
 
 bool cok_queen_arena_icon(cok_picture *screen, const uint8_t *record, size_t size, int x, int y,
@@ -124,8 +125,9 @@ bool cok_queen_arena_icon(cok_picture *screen, const uint8_t *record, size_t siz
         snprintf(error, error_size, "a combat icon is not a picture (dqk 269b:0a9c)");
         return false;
     }
-    /* 030f:0342: a facing above 3 mirrors the picture (0881 to the scratch slot, 2796:000c). */
-    if (facing > 3 && !cok_vga_mirror(&image)) {
+    /* 030f:0342: a facing above 3 mirrors the picture (0881 to the scratch slot, 2796:000c); on the
+     * Tandy (column 2) the pixels of each byte pair stay in order (10d7:1fd8, not 10d7:1f37). */
+    if (facing > 3 && !cok_vga_mirror(&image, screen->column == 2)) {
         snprintf(error, error_size, "Invalid type (%x) to Mirror (dqk DS:9db6, 2796:000c)",
                  image.format);
         cok_vga_free(&image);
@@ -138,7 +140,7 @@ bool cok_queen_arena_icon(cok_picture *screen, const uint8_t *record, size_t siz
                                COK_QUEEN_ARENA_Y + COK_QUEEN_ARENA_CELL * COK_QUEEN_ARENA_VIEW,
                                COK_QUEEN_ARENA_X + COK_QUEEN_ARENA_CELL * COK_QUEEN_ARENA_VIEW};
     int row = COK_QUEEN_ARENA_Y + COK_QUEEN_ARENA_CELL * y - image.x;
-    int col = down4(COK_QUEEN_ARENA_X + COK_QUEEN_ARENA_CELL * x - image.y);
+    int col = down4(screen, COK_QUEEN_ARENA_X + COK_QUEEN_ARENA_CELL * x - image.y);
     cok_vga_draw(screen, &image, col, row, &view, NULL);
     cok_vga_free(&image);
     return true;
@@ -179,10 +181,10 @@ void cok_queen_arena_restore(cok_picture *screen, int x, int y,
 
 void cok_queen_arena_missile(cok_picture *screen, const cok_vga_image *image, int x, int y)
 {
-    /* As cok_queen_arena_icon's: the hotspot less, the column down to a multiple of 4. The clip is
-     * the screen's, as the clip is at the battle's first turn (DS:cdae and cdb3 0, cdb5 320, cdb9
-     * 200, read in the box); the view's clip (5837:1367) is not checked during a flight. */
-    int row = y - image->x, col = down4(x - image->y);
+    /* As cok_queen_arena_icon's: the hotspot less, the column down to the screen's byte column.
+     * The clip is the screen's, as the clip is at the battle's first turn (DS:cdae and cdb3 0, cdb5
+     * 320, cdb9 200, read in the box); the view's clip (5837:1367) is not checked during a flight. */
+    int row = y - image->x, col = down4(screen, x - image->y);
     cok_vga_draw(screen, image, col, row, NULL, NULL);
 }
 

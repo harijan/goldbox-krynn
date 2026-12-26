@@ -6,6 +6,7 @@
 #include "attack.h"
 #include "cast.h"
 #include "data_dark_queen.h"
+#include "ega.h"
 #include "hlib.h"
 #include "magic.h"
 #include "monster.h"
@@ -225,6 +226,10 @@ static void fail(cok_adventure *game, const char *format, const char *what, cons
     snprintf(game->error, sizeof game->error, format, what, why);
 }
 
+/* The 16-colour displays (EGA, the Tandy): the libraries are converted as they load, the
+ * colours and cycles of the palettes are not set, and the pictures' byte column is 8 or 2. */
+static bool sixteen(const cok_adventure *game) { return game->display != COK_DISPLAY_VGA; }
+
 static const hlib_library *lib(cok_adventure *game, unsigned which)
 {
     queen *q = own(game);
@@ -233,6 +238,25 @@ static const hlib_library *lib(cok_adventure *game, unsigned which)
     char path[sizeof game->assets + 64];
     cok_adventure_archive_path(game, lib_names[which], path, sizeof path);
     hlib_status status = hlib_read_file(path, &l->bytes, &l->size);
+    size_t length = strlen(lib_names[which]);
+    if (status == HLIB_OK && sixteen(game) && length >= 4 &&
+        strcmp(lib_names[which] + length - 4, ".TLB") == 0) {
+        /* INSTALL.EXE's converter, in memory: the file as installing it for this display makes it. */
+        uint8_t *converted;
+        size_t converted_size;
+        cok_ega_status converting = cok_ega_convert(l->bytes, l->size, &converted, &converted_size);
+        if (converting != COK_EGA_OK) {
+            free(l->bytes);
+            l->bytes = NULL;
+            fail(game, "%.400s: %s", path,
+                 converting == COK_EGA_MEMORY ? "out of memory"
+                                              : "not a library to convert for 16 colours");
+            return NULL;
+        }
+        free(l->bytes);
+        l->bytes = converted;
+        l->size = converted_size;
+    }
     if (status == HLIB_OK) status = hlib_parse(l->bytes, l->size, &l->library);
     if (status != HLIB_OK) {
         free(l->bytes);
@@ -463,6 +487,7 @@ void cok_dark_queen_wait(cok_adventure *game, unsigned ms)
  * its colours and cycles moved shift entries on. */
 static void set_palette(cok_adventure *game, const hlib_library *l, unsigned id, unsigned shift)
 {
+    if (sixteen(game)) return; /* 16 colours: the palettes are not set, and no cycle starts */
     const uint8_t *record;
     size_t size;
     if (hlib_record(l, id, &record, &size) != HLIB_OK || !cok_vga_is_palette(record, size)) return;
@@ -475,6 +500,7 @@ static void set_palette(cok_adventure *game, const hlib_library *l, unsigned id,
  * cycles, then 261b:0455). */
 static void black(cok_adventure *game, unsigned first)
 {
+    if (sixteen(game)) return;
     queen *q = own(game);
     cok_vga_set_colours(&q->palette, first, 0x100 - first, NULL, NULL, 0, ticks(q), NULL);
 }
@@ -494,23 +520,24 @@ static void draw_frame_record(cok_adventure *game, unsigned id, int row, int col
 /* Fill rows y0 to y1 and columns x0 to x1, the ends excluded (22b7:0078). */
 static void fill(cok_adventure *game, int y0, int x0, int y1, int x1, uint8_t colour)
 {
-    cok_vga_fill(&game->screen, x0, y0, x1 - x0, y1 - y0, colour);
+    cok_vga_fill(&game->screen, x0, y0, x1 - x0, y1 - y0, sixteen(game) ? colour & 15 : colour);
 }
 
 /* Cells x1-x2 by y1-y2, inclusive, cleared to the window's grey (1a62:09a1). */
 static void clear_cells(cok_adventure *game, int x1, int y1, int x2, int y2)
 {
-    fill(game, 8 * y1, 8 * x1, 8 * (y2 + 1), 8 * (x2 + 1), WINDOW);
+    fill(game, 8 * y1, 8 * x1, 8 * (y2 + 1), 8 * (x2 + 1), sixteen(game) ? 8 : WINDOW);
 }
 
 /* Text. */
 
 /* A colour nibble's VGA colour (DS:9d86, from DS:6d78 by 269b:011c): its
- * own but 8, the window's grey. */
-static uint8_t colour(unsigned nibble)
+ * own but 8, the window's grey. In 16 colours the nibble itself, 8 stays 8
+ * (269b:0137, DS:9d86). */
+static uint8_t colour(const cok_adventure *game, unsigned nibble)
 {
     nibble &= 15;
-    return nibble == 8 ? WINDOW : (uint8_t)nibble;
+    return nibble == 8 && !sixteen(game) ? WINDOW : (uint8_t)nibble;
 }
 
 /* A string at pixel row, col in the attribute's colours (2102:03a0: bg in
@@ -518,8 +545,8 @@ static uint8_t colour(unsigned nibble)
 static void text(cok_adventure *game, int row, int col, const char *s, unsigned attribute)
 {
     for (; *s != '\0'; ++s, col += 8)
-        cok_vga_glyph(&game->screen, own(game)->font, row, col, *s, colour(attribute),
-                      colour(attribute >> 4));
+        cok_vga_glyph(&game->screen, own(game)->font, row, col, *s, colour(game, attribute),
+                      colour(game, attribute >> 4));
 }
 
 /* 1a62:0046 on row 24 (0x18): the text boxed in black from cell x + 1,
@@ -528,7 +555,7 @@ static void prompt_box(cok_adventure *game, int x, const char *s, unsigned fg, u
 {
     int x0 = (x + 1) * 8, x1 = x0 + 8 * (int)strlen(s);
     fill(game, 187, x0 - 1, 188, x1 + 1, 0);
-    fill(game, 188, x0, 189, x1, colour(bg));
+    fill(game, 188, x0, 189, x1, colour(game, bg));
     fill(game, 188, x0 - 1, 197, x0, 0);
     fill(game, 188, x1, 197, x1 + 1, 0);
     fill(game, 197, x0 - 1, 198, x1 + 1, 0);
@@ -1412,7 +1439,7 @@ static bool load_walls(cok_adventure *game, unsigned id, unsigned slot)
     if (!sub_library(game, id < 10 ? LIB_WALLS_B : LIB_WALLS_C, id, &q->walls[slot]))
         return false;
     for (unsigned i = 0; i < 256; ++i) q->remap[slot][i] = (uint8_t)i;
-    for (unsigned i = 0; i < WALL_COLOURS; ++i)
+    for (unsigned i = 0; i < WALL_COLOURS && !sixteen(game); ++i)
         q->remap[slot][0x20 + i] = (uint8_t)(0x20 + WALL_COLOURS * slot + i);
     set_palette(game, &q->walls[slot], 0, WALL_COLOURS * slot);
     q->wall_loaded[slot] = true;
@@ -1989,10 +2016,14 @@ static bool is_heading(const bool *heading, size_t i)
 }
 
 /* A list as its keys move it: the rows' headings, their number, the rows shown, the row at the
- * top and the current one. */
+ * top and the current one. passed holds the tops the rows went through since the list was last
+ * drawn (passes of them, at most 4: a key makes no more, its way round the list's end counted; the
+ * opening makes one, drawn before a key is read): the scroll bar is drawn at each, as 1b05:0055
+ * does, before it is drawn where the rows end. */
 typedef struct {
     const bool *heading;
     size_t count, rows, top, at;
+    size_t passed[4], passes;
 } list_state;
 
 /* 1b05:0b03: target (kept in the list) made the current row, the rows scrolling (0055) as far as
@@ -2002,6 +2033,7 @@ static bool list_select(list_state *l, long target)
     size_t i = target < 0 ? 0 : (size_t)target >= l->count ? l->count - 1 : (size_t)target;
     if (i < l->top) l->top = i;
     if (i >= l->top + l->rows) l->top = i + 1 - l->rows;
+    if (l->passes < 4) l->passed[l->passes++] = l->top;
     if (is_heading(l->heading, i)) return false;
     l->at = i;
     return true;
@@ -2076,9 +2108,17 @@ static void scroll_bar(cok_adventure *game, const list_state *l, const list_view
     draw_frame_record(game, 19, row + 10 + thumb, col, NULL);
 }
 
-/* The list's rows and its scroll bar as the state has them (1b05:0055). */
-static void list_draw(cok_adventure *game, const list_state *l, const list_view *v)
+/* The list's rows and its scroll bar as the state has them (1b05:0055): the bar at each top the
+ * rows passed since the last drawing (on the Tandy the track's piece lies 2 pixels further right
+ * than the thumb, so a thumb's old place keeps 2 pixels), then at the top they end at. */
+static void list_draw(cok_adventure *game, list_state *l, const list_view *v)
 {
+    for (size_t i = 0; v->scrolls && i < l->passes; ++i) {
+        list_state p = *l;
+        p.top = l->passed[i];
+        scroll_bar(game, &p, v, scroll_thumb(&p));
+    }
+    l->passes = 0;
     if (v->scrolls) scroll_bar(game, l, v, scroll_thumb(l));
     for (int i = 0; i < (int)l->rows; ++i) {
         size_t item = l->top + (size_t)i;
@@ -2205,7 +2245,7 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
     if (!scrolls && x2 != 0x26) ++cols;
     queen *q = own(game);
     q->bar_key = false; /* 1bdb:08f7: the list's bar as it is drawn */
-    list_state l = {heading, count, (size_t)rows, q->list_top, *at};
+    list_state l = {heading, count, (size_t)rows, q->list_top, *at, {0}, 0};
     if (l.at < l.top) l.top = l.at;
     while (l.at < count && is_heading(heading, l.at)) ++l.at;
     size_t most = scrolls ? count - (size_t)rows : 0; /* 1b05:0055 keeps both in the list */
@@ -2379,7 +2419,7 @@ static int read_line_prompt(cok_adventure *game, const char *prompt, unsigned fg
         char shown[48];
         snprintf(shown, sizeof shown, "%s ", line);
         text(game, 189, at, shown, (bg & 15) << 4 | (fg & 15));
-        fill(game, 189, at + 8 * (int)n, 197, at + 8 + 8 * (int)n, colour(fg));
+        fill(game, 189, at + 8 * (int)n, 197, at + 8 + 8 * (int)n, colour(game, fg));
         input in;
         int key = read_input(game, &in);
         if (key < 0 && key != COK_KEY_TIMEOUT) return -1;
@@ -3679,8 +3719,29 @@ static bool queen_open(cok_adventure *game)
     }
     const hlib_library *always = lib(game, LIB_ALWAYS);
     if (always == NULL || lib(game, LIB_FRAME) == NULL) return false;
-    set_palette(game, always, 0, 0);
-    frame_palette(game);
+    /* ALWAYS's record 0 is the palette: VGA's (format 0x18), or in 16 colours the 16 colours
+     * the game sets once at start (269b:0f27, 251e:049d). */
+    const uint8_t *record = NULL;
+    size_t record_size = 0;
+    bool has_record = hlib_record(always, 0, &record, &record_size) == HLIB_OK;
+    if (!sixteen(game)) {
+        if (has_record && record_size > 7 && record[7] != COK_VGA_PALETTE) {
+            snprintf(game->error, sizeof game->error, "%s",
+                     "these files were converted for 16 colours when they were installed: "
+                     "--display ega or tandy shows them");
+            return false;
+        }
+        set_palette(game, always, 0, 0);
+        frame_palette(game);
+        return true;
+    }
+    if (!has_record || !cok_vga_load_palette(&q->palette, record, record_size)) {
+        fail(game, "%.400s: %s", lib_names[LIB_ALWAYS], "no 16-colour palette as its first record");
+        return false;
+    }
+    /* The EGA card and the Tandy show colour 6 (ab, 57, 00) as light red (251e:03ca). */
+    cok_vga_set(&q->palette, 6, 0x3f, 0x15, 0x15);
+    game->screen.column = game->display == COK_DISPLAY_EGA ? 8 : 2; /* 22b7:15fc */
     return true;
 }
 
@@ -4821,7 +4882,7 @@ static bool arena_text(cok_adventure *game, int x, int y, const char *s, uint8_t
     }
     if (game->vm.mode == 5 && y == 0x17) {
         int x0 = 8 * (x + 1); /* 1a62:01d0: the text's column is x + 1 (1d5's incb) */
-        fill(game, 177, x0, 178, x0 + 8 * (int)strlen(s), colour(bg));
+        fill(game, 177, x0, 178, x0 + 8 * (int)strlen(s), colour(game, bg));
         text(game, 178, x0, s, (unsigned)(bg & 15) << 4 | (unsigned)(fg & 15));
         return true;
     }
@@ -6792,7 +6853,8 @@ static bool arena_icon(cok_adventure *game, int8_t x, int8_t y, uint8_t facing, 
 }
 
 /* A missile's frame (51c2:0005, 00be's copy): the icon table's image of slot, decoded, flipped if
- * mirror (19a4:055a), into scratch frame (0-3) for the flight to draw. */
+ * mirror (19a4:055a; the Tandy's pairs stay in order, 10d7:1fd8), into scratch frame (0-3) for the
+ * flight to draw. */
 static bool arena_missile_frame(cok_adventure *game, uint8_t slot, uint8_t image, uint8_t frame,
                                 bool mirror)
 {
@@ -6806,7 +6868,7 @@ static bool arena_missile_frame(cok_adventure *game, uint8_t slot, uint8_t image
     }
     cok_vga_image copy = {0};
     if (cok_vga_decode(record, size, NULL, &copy) != COK_VGA_OK ||
-        (mirror && !cok_vga_mirror(&copy))) {
+        (mirror && !cok_vga_mirror(&copy, game->screen.column == 2))) {
         cok_vga_free(&copy);
         snprintf(game->error, sizeof game->error,
                  "icon %u of slot %u is not a picture to fly (DS:b17d, 19a4:055a)", image, slot);

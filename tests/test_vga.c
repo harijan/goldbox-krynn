@@ -2,12 +2,15 @@
  * made-up records; and where DQKAssets/ holds the game, every picture of
  * its libraries (1,827, nested ones' too) decoded, skipped saying so
  * otherwise. tests/test_dark_queen.py runs eclplay on its files. */
+#include "ega.h"
 #include "hlib.h"
 #include "vga.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "test_ega_data.h"
 
 #define CHECK(expr) do { if (!(expr)) { \
     fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #expr); \
@@ -223,6 +226,64 @@ static void test_composed(void)
     CHECK(cok_vga_draw_record(&screen, &lib, 0, 10, 5, &from8, NULL));
     CHECK(memcmp(screen.pixels + 10 * 320 + 4, "\0\0\0\0\1\2\3\4\0", 9) == 0);
     cok_picture_free(&screen);
+}
+
+/* Row 0's first and last columns that hold colour v (-1 if none). */
+static void span(const cok_picture *screen, uint8_t v, int *first, int *last)
+{
+    *first = *last = -1;
+    for (int x = 0; x < COK_VGA_WIDTH; ++x)
+        if (screen->pixels[x] == v) {
+            if (*first < 0) *first = x;
+            *last = x;
+        }
+}
+
+/* The byte column of a screen (picture.h: 0 is 4, VGA's; 8 EGA's, 2 the Tandy's): a 32 by 1
+ * picture drawn at columns 299, 297, 15 (clip left 24), -3 and 3, and a glyph at 13. */
+static void test_column(void)
+{
+    uint8_t record[COK_VGA_HEADER + 32];
+    size_t n = header(record, 32, 1, 0, 0, COK_VGA_RAW);
+    memset(record + n, 1, 32);
+    const uint8_t *records[] = {record};
+    size_t sizes[] = {sizeof record};
+    uint8_t bytes[256];
+    size_t size = library(bytes, "TILE", 0, records, sizes, 1);
+    hlib_library lib;
+    CHECK(hlib_parse(bytes, size, &lib) == HLIB_OK);
+    static const uint8_t colours[256][3];
+    static uint8_t font[0x480];
+    memset(font, 0xff, sizeof font);
+    static const cok_vga_clip clip24 = {0, 24, 200, 320};
+    static const int cols[5] = {299, 297, 15, -3, 3};
+    static const struct {
+        unsigned column;
+        int first[5], last[5], glyph;
+    } rows[] = {
+        {0, {296, 296, 24, 0, 0}, {319, 319, 47, 31, 31}, 12},
+        {4, {296, 296, 24, 0, 0}, {319, 319, 47, 31, 31}, 12},
+        {8, {296, 296, 24, 0, 0}, {319, 319, 47, 31, 31}, 8},
+        {2, {298, 296, 24, 0, 2}, {319, 319, 47, 29, 33}, 12},
+    };
+    for (unsigned r = 0; r < sizeof rows / sizeof *rows; ++r) {
+        cok_picture screen = {0};
+        CHECK(cok_picture_create_vga(&screen, 40, 200, 1, colours) == COK_PICTURE_OK);
+        screen.column = (uint8_t)rows[r].column;
+        for (unsigned k = 0; k < 5; ++k) {
+            memset(screen.pixels, 0, screen.frame_size);
+            CHECK(cok_vga_draw_record(&screen, &lib, 0, 0, cols[k], k == 2 ? &clip24 : NULL, NULL));
+            int first, last;
+            span(&screen, 1, &first, &last);
+            CHECK(first == rows[r].first[k] && last == rows[r].last[k]);
+        }
+        memset(screen.pixels, 0, screen.frame_size);
+        cok_vga_glyph(&screen, font, 0, 13, 'A', 1, 0);
+        int first, last;
+        span(&screen, 1, &first, &last);
+        CHECK(first == rows[r].glyph);
+        cok_picture_free(&screen);
+    }
 }
 
 static void test_palette(void)
@@ -485,7 +546,7 @@ static void test_mirror(void)
     memcpy(pixels, image.pixels, sizeof pixels);
     memcpy(mask, image.mask, sizeof mask);
     CHECK(mask[8] && !mask[0]);
-    CHECK(cok_vga_mirror(&image));
+    CHECK(cok_vga_mirror(&image, false));
     CHECK(image.width == 8 && image.height == 2 && image.x == 3 && image.y == 4 &&
           image.format == COK_VGA_CLEAR);
     for (unsigned j = 0; j < 2; ++j)
@@ -500,7 +561,7 @@ static void test_mirror(void)
     const uint8_t masked[] = {0, 0xff, 0, 0xff, 1, 2, 3, 4};
     memcpy(record + n, masked, sizeof masked);
     CHECK(cok_vga_decode(record, n + sizeof masked, NULL, &image) == COK_VGA_OK);
-    CHECK(cok_vga_mirror(&image) && image.and_xor);
+    CHECK(cok_vga_mirror(&image, false) && image.and_xor);
     CHECK(image.pixels[0] == 4 && image.mask[0] == 0xff && image.pixels[3] == 1 &&
           image.mask[3] == 0);
     CHECK(image.pixels[1] == 3 && image.mask[1] == 0 && image.pixels[2] == 2 &&
@@ -509,21 +570,476 @@ static void test_mirror(void)
     /* 0x12 (packed) is refused, and its pixels are kept. */
     uint8_t packed[4] = {1, 2, 3, 4};
     cok_vga_image refused = {.width = 4, .height = 1, .format = COK_VGA_PACKED, .pixels = packed};
-    CHECK(!cok_vga_mirror(&refused));
+    CHECK(!cok_vga_mirror(&refused, false));
     CHECK(packed[0] == 1 && packed[3] == 4);
 }
 
-int main(void)
+/* cok_vga_mirror with pairs (the Tandy's, 10d7:1fd8): each row's bytes turn, and the two pixels of
+ * each byte pair are swapped back, so they stay in order; the mask alike; an odd row keeps its last
+ * pixel; 0x12 is refused with pairs too, its pixels kept. */
+static void test_tandy_mirror(void)
 {
+    /* 8 by 2 0x10: pixel x of row j holds 1 + 8 j + x, at the plane-row layout's place. */
+    uint8_t record[COK_VGA_HEADER + 16];
+    size_t n = header(record, 8, 2, 0, 0, COK_VGA_RAW);
+    for (unsigned j = 0; j < 2; ++j)
+        for (unsigned x = 0; x < 8; ++x)
+            record[n + (x % 4) * 4 + j * 2 + x / 4] = (uint8_t)(1 + 8 * j + x);
+    static const uint8_t with_pairs[16] = {7, 8, 5, 6, 3, 4, 1, 2, 15, 16, 13, 14, 11, 12, 9, 10};
+    static const uint8_t without[16] = {8, 7, 6, 5, 4, 3, 2, 1, 16, 15, 14, 13, 12, 11, 10, 9};
+    cok_vga_image image = {0};
+    CHECK(cok_vga_decode(record, n + 16, NULL, &image) == COK_VGA_OK);
+    for (unsigned j = 0; j < 2; ++j)
+        for (unsigned x = 0; x < 8; ++x) CHECK(image.pixels[j * 8 + x] == 1 + 8 * j + x);
+    CHECK(cok_vga_mirror(&image, true));
+    CHECK(memcmp(image.pixels, with_pairs, sizeof with_pairs) == 0);
+    cok_vga_free(&image);
+    CHECK(cok_vga_decode(record, n + 16, NULL, &image) == COK_VGA_OK);
+    CHECK(cok_vga_mirror(&image, false));
+    CHECK(memcmp(image.pixels, without, sizeof without) == 0);
+    cok_vga_free(&image);
+    /* 4 by 1 0x11: mask 0 ff 0 ff, pixels 1 2 3 4: with pairs the pixels are 3 4 1 2 and the mask
+     * 0 ff 0 ff (without, the flip's 4 3 2 1 and ff 0 ff 0). */
+    n = header(record, 4, 1, 0, 0, COK_VGA_MASKED);
+    const uint8_t masked[] = {0, 0xff, 0, 0xff, 1, 2, 3, 4};
+    memcpy(record + n, masked, sizeof masked);
+    CHECK(cok_vga_decode(record, n + sizeof masked, NULL, &image) == COK_VGA_OK);
+    CHECK(cok_vga_mirror(&image, true) && image.and_xor);
+    const uint8_t pairs_pixels[4] = {3, 4, 1, 2}, pairs_mask[4] = {0, 0xff, 0, 0xff};
+    CHECK(memcmp(image.pixels, pairs_pixels, 4) == 0 && memcmp(image.mask, pairs_mask, 4) == 0);
+    cok_vga_free(&image);
+    CHECK(cok_vga_decode(record, n + sizeof masked, NULL, &image) == COK_VGA_OK);
+    CHECK(cok_vga_mirror(&image, false) && image.and_xor);
+    CHECK(image.pixels[0] == 4 && image.pixels[1] == 3 && image.pixels[2] == 2 &&
+          image.pixels[3] == 1);
+    CHECK(image.mask[0] == 0xff && image.mask[1] == 0 && image.mask[2] == 0xff &&
+          image.mask[3] == 0);
+    cok_vga_free(&image);
+    /* An odd row (3 pixels) turns, its pair swapped, and its last pixel stays: 1 2 3 -> 2 3 1. */
+    uint8_t odd[3] = {1, 2, 3};
+    cok_vga_image three = {.width = 3, .height = 1, .format = COK_VGA_RAW, .pixels = odd};
+    CHECK(cok_vga_mirror(&three, true));
+    CHECK(odd[0] == 2 && odd[1] == 3 && odd[2] == 1);
+    /* 0x12 (packed) is refused with pairs too, and its pixels are kept. */
+    uint8_t packed[4] = {1, 2, 3, 4};
+    cok_vga_image refused = {.width = 4, .height = 1, .format = COK_VGA_PACKED, .pixels = packed};
+    CHECK(!cok_vga_mirror(&refused, true));
+    CHECK(packed[0] == 1 && packed[1] == 2 && packed[2] == 3 && packed[3] == 4);
+}
+
+/* FNV-1a, 32 bits, over n bytes. */
+static uint32_t fnv1a(const uint8_t *p, size_t n)
+{
+    uint32_t h = 0x811c9dc5u;
+    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x01000193u;
+    return h;
+}
+
+/* A picture's digest: FNV-1a over its pixels row by row, 16 where transparent. */
+static uint32_t picture_digest(const cok_vga_image *image)
+{
+    uint32_t h = 0x811c9dc5u;
+    size_t n = (size_t)image->width * image->height;
+    for (size_t k = 0; k < n; ++k) {
+        uint8_t v = image->mask != NULL && image->mask[k] != 0 ? 16 : image->pixels[k];
+        h = (h ^ v) * 0x01000193u;
+    }
+    return h;
+}
+
+/* Whether a library holds pictures and palettes (TILE; its other records are data). */
+static bool is_tile(const hlib_library *library) { return strcmp(library->type, "TILE") == 0; }
+
+/* Visits each record of a library, nested libraries too (id maps skipped): path is the
+ * record's index, then its nested library's, as "3" or "1/1". */
+typedef void (*record_visitor)(void *context, const char *path, const hlib_library *library,
+                               const uint8_t *record, size_t size);
+
+static void visit_records(const uint8_t *data, size_t size, const char *path,
+                          record_visitor visit, void *context)
+{
+    hlib_library lib;
+    CHECK(hlib_parse(data, size, &lib) == HLIB_OK);
+    for (size_t i = (lib.flags & HLIB_ID_MAP) ? 1 : 0; i < lib.count; ++i) {
+        const uint8_t *record;
+        size_t n;
+        CHECK(hlib_record_at(&lib, i, &record, &n) == HLIB_OK);
+        char sub[128];
+        snprintf(sub, sizeof sub, "%s%s%zu", path, path[0] != '\0' ? "/" : "", i);
+        if (hlib_is_library(record, n))
+            visit_records(record, n, sub, visit, context);
+        else
+            visit(context, sub, &lib, record, n);
+    }
+}
+
+/* --pictures: one line a record, of a picture "PATH picture WxH X,Y KIND DIGEST" (KIND the
+ * format's low 4 bits), of a palette "PATH palette DIGEST" (the 48 DAC bytes of entries
+ * 0-15), "PATH refused" for one that does not decode or load. Other records print nothing. */
+static void list_line(void *context, const char *path, const hlib_library *library,
+                      const uint8_t *record, size_t size)
+{
+    (void)context;
+    if (!is_tile(library)) return;
+    if (cok_vga_is_palette(record, size)) {
+        cok_vga_palette palette;
+        memset(&palette, 0, sizeof palette);
+        if (!cok_vga_load_palette(&palette, record, size)) {
+            printf("%s refused\n", path);
+            return;
+        }
+        uint8_t dac[48];
+        for (size_t i = 0; i < 16; ++i) memcpy(dac + 3 * i, palette.dac[i], 3);
+        printf("%s palette %08x\n", path, fnv1a(dac, sizeof dac));
+        return;
+    }
+    if (!cok_vga_is_picture(record, size)) return;
+    cok_vga_image image = {0};
+    if (cok_vga_decode(record, size, library, &image) != COK_VGA_OK) {
+        printf("%s refused\n", path);
+        return;
+    }
+    printf("%s picture %ux%u %d,%d %u %08x\n", path, image.width, image.height, image.x, image.y,
+           image.format & 0xfu, picture_digest(&image));
+    cok_vga_free(&image);
+}
+
+static void list_pictures(const char *file)
+{
+    uint8_t *data;
+    size_t size;
+    CHECK(hlib_read_file(file, &data, &size) == HLIB_OK);
+    visit_records(data, size, "", list_line, NULL);
+    free(data);
+}
+
+/* A picture header of a made-up EGA or Tandy picture: its height, x and y 0, width in bytes. */
+static size_t ega_header(uint8_t *p, unsigned height, unsigned width_bytes, uint8_t format)
+{
+    put16(p, height);
+    put16(p + 2, 0);
+    put16(p + 4, 0);
+    p[6] = (uint8_t)width_bytes;
+    p[7] = format;
+    return COK_VGA_HEADER;
+}
+
+/* The EGA and Tandy pictures (docs/games.md, "The art for EGA"), on the made-up libraries of
+ * test_ega_data.h: each library's EGA and its Tandy form, every picture walked (nested ones
+ * too) and each one's path, size and digest, as the brief's table gives them. */
+struct text {
+    char buf[1024];
+    size_t len;
+};
+
+static void digest_line(void *context, const char *path, const hlib_library *library,
+                        const uint8_t *record, size_t size)
+{
+    struct text *t = context;
+    if (!is_tile(library) || !cok_vga_is_picture(record, size)) return;
+    cok_vga_image image = {0};
+    CHECK(cok_vga_decode(record, size, library, &image) == COK_VGA_OK);
+    t->len += (size_t)snprintf(t->buf + t->len, sizeof t->buf - t->len, "%s %ux%u %08x\n", path,
+                               (unsigned)image.width, (unsigned)image.height,
+                               picture_digest(&image));
+    cok_vga_free(&image);
+}
+
+static const struct {
+    const char *name;
+    const char *pictures;
+} picture_digests[] = {
+    {"raw", "1 16x3 b1501341\n2 8x2 c8fff215\n3 8x1 837b0ca1\n"},
+    {"masked", "1 16x2 6127b3ea\n2 8x1 85ca4965\n"},
+    {"clear", "1 16x2 a5bfe935\n2 8x1 013ac6e5\n"},
+    {"packed", "1 320x3 4256435e\n2 80x2 2b2a6ad5\n3 8x1 bc06a03d\n4 8x1 bd9d714d\n5 8x1 e9dc98bd\n"},
+    {"runs", "1 48x10 12f23ad1\n2 8x5 6b4158dc\n3 320x6 b17f02bd\n4 40x1 9ac378bc\n5 48x2 364436bb\n"},
+    {"palettes", "2 128x2 c0d72942\n4 128x2 6dcb17ca\n6 128x2 543034c5\n8 128x2 414805c5\n"
+                 "10 128x2 7a787080\n12 128x2 fb816580\n14 128x2 1adc29c5\n"},
+    {"empty", "1 8x4 b2f8fa65\n2 24x12 3e011f65\n3 24x12 3e011f65\n4 24x12 3e011f65\n"},
+    {"kept", "1 24x9 513a75b5\n2 8x2 fc8c0efd\n3 8x1 ec94e4d5\n4 8x1 5ba6e6f4\n5 8x1 f0555e7d\n"},
+    {"nested", "1/1 16x1 9d8e6672\n2/1 16x1 c9bfd1e4\n4/0 16x1 b26c48d0\n"},
+    {"before", "0 8x1 6949fbd0\n"},
+};
+
+static void test_ega_pictures(void)
+{
+    for (size_t i = 0; i < sizeof ega_cases / sizeof *ega_cases; ++i) {
+        CHECK(strcmp(ega_cases[i].name, picture_digests[i].name) == 0);
+        struct text ega = {{0}, 0}, tandy = {{0}, 0};
+        visit_records(ega_cases[i].ega, ega_cases[i].ega_size, "", digest_line, &ega);
+        visit_records(ega_cases[i].tandy, ega_cases[i].tandy_size, "", digest_line, &tandy);
+        if (strcmp(ega.buf, picture_digests[i].pictures) != 0 ||
+            strcmp(tandy.buf, picture_digests[i].pictures) != 0) {
+            fprintf(stderr, "%s: EGA\n%sTandy\n%s", picture_digests[i].name, ega.buf, tandy.buf);
+            exit(EXIT_FAILURE);
+        }
+    }
+}
+
+/* Every transparent pixel of every picture is 0 (the digests do not see one). */
+static void zero_hidden(void *context, const char *path, const hlib_library *library,
+                        const uint8_t *record, size_t size)
+{
+    (void)context;
+    if (!is_tile(library) || !cok_vga_is_picture(record, size)) return;
+    cok_vga_image image = {0};
+    CHECK(cok_vga_decode(record, size, library, &image) == COK_VGA_OK);
+    for (size_t k = 0; image.mask != NULL && k < (size_t)image.width * image.height; ++k)
+        if (image.mask[k] != 0) CHECK(image.pixels[k] == 0);
+    (void)path;
+    cok_vga_free(&image);
+}
+
+static void test_ega_hidden(void)
+{
+    for (size_t i = 0; i < sizeof ega_cases / sizeof *ega_cases; ++i) {
+        visit_records(ega_cases[i].ega, ega_cases[i].ega_size, "", zero_hidden, NULL);
+        visit_records(ega_cases[i].tandy, ega_cases[i].tandy_size, "", zero_hidden, NULL);
+    }
+}
+
+/* Record index of library data (its top level), as a record and its size. */
+static void record_at(const uint8_t *data, size_t size, size_t index, const uint8_t **record,
+                      size_t *n)
+{
+    hlib_library lib;
+    CHECK(hlib_parse(data, size, &lib) == HLIB_OK);
+    CHECK(hlib_record_at(&lib, index, record, n) == HLIB_OK);
+}
+
+/* Raw's first picture is at x -7, y 300; its palette (record 0, 16 colours with type 0)
+ * loads: entry 0 is bytes 8-10 of the record >> 2, entry 15 bytes 53-55, entry 16 untouched. */
+static void test_ega_palette(void)
+{
+    const uint8_t *libs[] = {raw_ega, raw_tandy};
+    const size_t sizes[] = {sizeof raw_ega, sizeof raw_tandy};
+    for (size_t k = 0; k < 2; ++k) {
+        const uint8_t *picture, *palette;
+        size_t picture_size, palette_size;
+        record_at(libs[k], sizes[k], 1, &picture, &picture_size);
+        cok_vga_image image = {0};
+        CHECK(cok_vga_decode(picture, picture_size, NULL, &image) == COK_VGA_OK);
+        CHECK(image.x == -7 && image.y == 300 && image.width == 16 && image.height == 3);
+        cok_vga_free(&image);
+        record_at(libs[k], sizes[k], 0, &palette, &palette_size);
+        cok_vga_palette pal;
+        memset(&pal, 0, sizeof pal);
+        cok_vga_set(&pal, 16, 1, 2, 3);
+        CHECK(cok_vga_load_palette(&pal, palette, palette_size));
+        for (size_t c = 0; c < 3; ++c) {
+            CHECK(pal.dac[0][c] == palette[8 + c] >> 2);
+            CHECK(pal.dac[15][c] == palette[53 + c] >> 2);
+        }
+        CHECK(pal.dac[16][0] == 1 && pal.dac[16][1] == 2 && pal.dac[16][2] == 3);
+    }
+    /* A 0x08 record of 47 bytes of colours is short of its 16 (refused); 48 is whole. */
+    uint8_t record[COK_VGA_HEADER + 48] = {0};
+    record[7] = COK_VGA_EGA_PALETTE;
+    cok_vga_palette pal;
+    memset(&pal, 0, sizeof pal);
+    CHECK(!cok_vga_load_palette(&pal, record, COK_VGA_HEADER + 47));
+    CHECK(cok_vga_load_palette(&pal, record, sizeof record));
+    /* As a screen sets it: 16 colours too, moved shift entries on. */
+    record[COK_VGA_HEADER + 45] = 0xfc;
+    CHECK(!cok_vga_apply_palette(&pal, record, COK_VGA_HEADER + 47, 0, 0, NULL));
+    CHECK(cok_vga_apply_palette(&pal, record, sizeof record, 32, 0, NULL));
+    CHECK(pal.dac[47][0] == 0x3f && pal.dac[15][0] == 0 && pal.dac[48][0] == 0);
+}
+
+/* The pictures that are cut short are INVALID: the masked, packed and runs 1 of each display
+ * at 8, 9 and 20 bytes (their headers and the start of their bodies). */
+static void test_ega_refusals(void)
+{
+    const uint8_t *libs[] = {masked_ega, masked_tandy, packed_ega, packed_tandy, runs_ega, runs_tandy};
+    const size_t sizes[] = {sizeof masked_ega, sizeof masked_tandy, sizeof packed_ega,
+                            sizeof packed_tandy, sizeof runs_ega, sizeof runs_tandy};
+    static const size_t cuts[] = {8, 9, 20};
+    for (size_t k = 0; k < 6; ++k) {
+        const uint8_t *picture;
+        size_t picture_size;
+        record_at(libs[k], sizes[k], 1, &picture, &picture_size);
+        for (size_t c = 0; c < 3; ++c) {
+            CHECK(cuts[c] < picture_size);
+            cok_vga_image image = {0};
+            CHECK(cok_vga_decode(picture, cuts[c], NULL, &image) == COK_VGA_INVALID);
+        }
+    }
+    /* Runs of one EGA byte: R D codes data, the codes that are refused and the one that is not. */
+    static const struct {
+        uint8_t body[8];
+        size_t size;
+        cok_vga_status want;
+    } runs[] = {
+        {{1, 0, 0, 0, 0x01}, 5, COK_VGA_INVALID},          /* skip, no 0 after it */
+        {{2, 0, 0, 0, 0x02, 0x00}, 6, COK_VGA_INVALID},    /* past the row */
+        {{1, 0, 0, 0, 0x41}, 5, COK_VGA_INVALID},          /* no mask byte */
+        {{2, 0, 0, 0, 0xc1, 0x00}, 6, COK_VGA_INVALID},    /* a data byte, D 0 */
+        {{2, 0, 0, 0, 0x81, 0x00}, 6, COK_VGA_INVALID},    /* a repeat, D 0 */
+        {{2, 0, 1, 0, 0xc1, 0x00, 0xff}, 7, COK_VGA_INVALID}, /* one plane's data of four */
+        {{2, 0, 0, 0, 0x01, 0x00}, 6, COK_VGA_OK},        /* a skip, all transparent */
+    };
+    for (size_t i = 0; i < sizeof runs / sizeof *runs; ++i) {
+        uint8_t record[COK_VGA_HEADER + 8];
+        size_t n = ega_header(record, 1, 1, COK_VGA_EGA_RUNS);
+        memcpy(record + n, runs[i].body, runs[i].size);
+        cok_vga_image image = {0};
+        cok_vga_status got = cok_vga_decode(record, n + runs[i].size, NULL, &image);
+        CHECK(got == runs[i].want);
+        if (got == COK_VGA_OK) {
+            CHECK(image.width == 8 && image.height == 1 && image.mask != NULL);
+            for (unsigned x = 0; x < 8; ++x) CHECK(image.mask[x] == 1);
+        }
+        cok_vga_free(&image);
+    }
+}
+
+/* Records one byte short, and whole: a masked EGA byte is its mask and four planes; a run of two
+ * masked bytes has both masks among the codes (the data after them is not one). */
+static void test_ega_limits(void)
+{
+    uint8_t record[COK_VGA_HEADER + 16] = {0};
+    cok_vga_image image = {0};
+    size_t n = ega_header(record, 1, 1, COK_VGA_EGA_MASKED);
+    CHECK(cok_vga_decode(record, n + 4, NULL, &image) == COK_VGA_INVALID);
+    CHECK(cok_vga_decode(record, n + 5, NULL, &image) == COK_VGA_OK);
+    cok_vga_free(&image);
+    static const uint8_t short_masks[] = {2, 0, 2, 0, 0x42, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0};
+    static const uint8_t masks[] = {4, 0, 2, 0, 0x42, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    n = ega_header(record, 1, 2, COK_VGA_EGA_RUNS);
+    memcpy(record + n, short_masks, sizeof short_masks);
+    CHECK(cok_vga_decode(record, n + sizeof short_masks, NULL, &image) == COK_VGA_INVALID);
+    memcpy(record + n, masks, sizeof masks);
+    CHECK(cok_vga_decode(record, n + sizeof masks, NULL, &image) == COK_VGA_OK);
+    cok_vga_free(&image);
+}
+
+/* cok_vga_mirror: masked 1 turns in each display (the pixels and the mask of each row
+ * reversed); packed 1 and runs 1 are refused, their pixels kept. */
+static void test_ega_mirror(void)
+{
+    const uint8_t *libs[] = {masked_ega, masked_tandy};
+    const size_t sizes[] = {sizeof masked_ega, sizeof masked_tandy};
+    for (size_t k = 0; k < 2; ++k) {
+        const uint8_t *picture;
+        size_t picture_size;
+        record_at(libs[k], sizes[k], 1, &picture, &picture_size);
+        cok_vga_image image = {0};
+        CHECK(cok_vga_decode(picture, picture_size, NULL, &image) == COK_VGA_OK);
+        size_t w = image.width, count = w * image.height;
+        uint8_t *pixels = malloc(count), *mask = malloc(count);
+        CHECK(pixels != NULL && mask != NULL);
+        memcpy(pixels, image.pixels, count);
+        memcpy(mask, image.mask, count);
+        CHECK(cok_vga_mirror(&image, false));
+        for (size_t j = 0; j < image.height; ++j)
+            for (size_t c = 0; c < w; ++c) {
+                CHECK(image.pixels[j * w + c] == pixels[j * w + w - 1 - c]);
+                CHECK(image.mask[j * w + c] == mask[j * w + w - 1 - c]);
+            }
+        free(pixels);
+        free(mask);
+        cok_vga_free(&image);
+    }
+    const uint8_t *refused[] = {packed_ega, packed_tandy, runs_ega, runs_tandy};
+    const size_t refused_sizes[] = {sizeof packed_ega, sizeof packed_tandy, sizeof runs_ega,
+                                    sizeof runs_tandy};
+    for (size_t k = 0; k < 4; ++k) {
+        const uint8_t *picture;
+        size_t picture_size;
+        record_at(refused[k], refused_sizes[k], 1, &picture, &picture_size);
+        cok_vga_image image = {0};
+        CHECK(cok_vga_decode(picture, picture_size, NULL, &image) == COK_VGA_OK);
+        size_t count = (size_t)image.width * image.height;
+        uint8_t *kept = malloc(count);
+        CHECK(kept != NULL);
+        memcpy(kept, image.pixels, count);
+        CHECK(!cok_vga_mirror(&image, false));
+        CHECK(memcmp(kept, image.pixels, count) == 0);
+        free(kept);
+        cok_vga_free(&image);
+    }
+}
+
+struct tally {
+    size_t pictures, composed;
+};
+
+/* Decodes each picture of a TILE library, each pixel below 16, and counts them. */
+static void tally_picture(void *context, const char *path, const hlib_library *library,
+                          const uint8_t *record, size_t size)
+{
+    struct tally *t = context;
+    (void)path;
+    if (!is_tile(library) || !cok_vga_is_picture(record, size)) return;
+    cok_vga_image image = {0};
+    CHECK(cok_vga_decode(record, size, library, &image) == COK_VGA_OK);
+    for (size_t k = 0; k < (size_t)image.width * image.height; ++k) CHECK(image.pixels[k] < 16);
+    ++t->pictures;
+    if (image.format == COK_VGA_COMPOSED || image.format == COK_VGA_TANDY_COMPOSED) ++t->composed;
+    cok_vga_free(&image);
+}
+
+/* Where DQKAssets/ holds the game: its 19 libraries converted for EGA (cok_ega_convert),
+ * every picture decoded: 1,827 (7 composed), none refused, each pixel below 16. */
+static void test_game_ega(void)
+{
+    static const char *const files[] = {
+        "DISK1/ALWAYS.TLB", "DISK1/TITLE.TLB", "DISK2/8X8DB.TLB", "DISK2/8X8DC.TLB",
+        "DISK2/BACK.TLB",   "DISK2/BIGPIC.TLB", "DISK2/COMSPR.TLB", "DISK2/CPIC.TLB",
+        "DISK2/DUNGCOM.TLB", "DISK2/PICA.TLB", "DISK2/PICB.TLB",   "DISK2/PICC.TLB",
+        "DISK2/SPRIT.TLB",  "DISK2/TOPVIEW.TLB", "DISK2/WILDCOM.TLB", "DISK3/CBODY.TLB",
+        "DISK3/FINAL.TLB",  "DISK3/FRAME.TLB",  "DISK3/GEN.TLB",
+    };
+    size_t total = 0, composed = 0;
+    for (size_t f = 0; f < sizeof files / sizeof *files; ++f) {
+        char path[64];
+        snprintf(path, sizeof path, "DQKAssets/%s", files[f]);
+        uint8_t *data;
+        size_t size;
+        hlib_status status = hlib_read_file(path, &data, &size);
+        if (status == HLIB_IO_ERROR && f == 0) {
+            puts("test_vga: no DQKAssets/: the EGA pictures skipped");
+            return;
+        }
+        CHECK(status == HLIB_OK);
+        uint8_t *ega;
+        size_t ega_size;
+        CHECK(cok_ega_convert(data, size, &ega, &ega_size) == COK_EGA_OK);
+        free(data);
+        struct tally t = {0, 0};
+        visit_records(ega, ega_size, "", tally_picture, &t);
+        total += t.pictures;
+        composed += t.composed;
+        free(ega);
+    }
+    CHECK(total == 1827 && composed == 7);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3 && strcmp(argv[1], "--pictures") == 0) {
+        list_pictures(argv[2]);
+        return 0;
+    }
     test_library();
     test_pictures();
     test_mirror();
+    test_tandy_mirror();
     test_composed();
+    test_column();
     test_palette();
     test_cycles();
     test_draw();
     test_game();
     test_combat();
+    test_ega_pictures();
+    test_ega_hidden();
+    test_ega_palette();
+    test_ega_refusals();
+    test_ega_limits();
+    test_ega_mirror();
+    test_game_ega();
     puts("test_vga: ok");
     return 0;
 }

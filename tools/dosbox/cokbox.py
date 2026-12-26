@@ -511,7 +511,8 @@ def dkk_cfg(display, sound="S", input="N"):
 # in, their devices' file, their data segment as START_FULL.EXE's (Ghidra's
 # segment, the PSP + 0x10 less 0x1000 in the guest) and their merged image;
 # turbo: its boxes' default (see REAL_TIME): Champions' checks were run
-# with every box turbo (2026-10-21), Death Knights' too (2026-10-23).
+# with every box turbo (2026-10-21), Death Knights' too (2026-10-23). A check may put a function under "started" here:
+# called with the box once it is up (dqk_display: the original's display mode, the Tandy's message).
 GAMES = {
     "champions": dict(assets="COKAssets", dir="COK", cfg="KRYNN.CFG", cfg_text=krynn_cfg,
                       ds=DS_GHIDRA, merged="build/START_FULL.EXE", randseed=RANDSEED,
@@ -811,6 +812,8 @@ class Box:
         self.log(f"display {self.display_name}, ram at {self.base:#x}, hook at {self.hook_addr:#x}")
         if self.want_psp is not None:
             self.ds  # noqa: B018 (finds it)
+        if "started" in self.profile:
+            self.profile["started"](self)
 
     def _start_xvfb(self):
         """Start Xvfb; return its display name. On display_number, or the first

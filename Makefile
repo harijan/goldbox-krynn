@@ -68,7 +68,7 @@ build/DQK_FULL.EXE: tools/dqkmerge.py tools/ovrmerge.py $(DQK)/DQK.EXE | build
 # The games' descriptors (rules.h) and the data they hold.
 RULES_SRC = src/rules.c src/data_champions.c src/rules_death_knights.c src/data_death_knights.c src/rules_dark_queen.c src/rules_dark_queen_magic.c src/data_dark_queen.c
 
-ADVENTURE_SRC = src/adventure.c src/debug.c src/devices.c src/input.c src/ai.c src/cloud.c src/command.c src/start.c src/roster.c src/create.c src/train.c src/modify.c src/icon.c src/arena.c src/attack.c src/combat.c src/round.c src/monster.c src/treasure.c src/shop.c src/camp.c src/magic.c src/cast.c src/items.c src/sheet.c src/effect.c src/party.c src/ecl.c src/menu.c src/screen.c src/text.c src/view.c src/picture.c src/image.c src/sound.c src/ailfx.c src/songs.c src/opl2.c src/ail.c src/queen_sound.c src/config.c src/crt.c src/setup.c src/dax.c src/hlib.c src/vga.c src/dark_queen.c src/queen_create.c src/queen_create_data.c src/queen_items.c src/queen_view.c src/data_dark_queen_items.c src/queen_levels.c src/queen_train.c src/queen_modify.c src/data_dark_queen_modify.c src/queen_arena.c src/queen_commands.c src/queen_aim.c src/queen_ai.c src/queen_spells.c src/queen_cast.c src/queen_area.c src/queen_band_c.c src/queen_band_d.c src/queen_lists.c src/queen_cloud.c src/queen_camp.c src/queen_shop.c src/queen_vault.c src/queen_magic.c src/queen_effect.c src/queen_script.c src/queen_temple.c $(RULES_SRC) src/step.c
+ADVENTURE_SRC = src/adventure.c src/debug.c src/devices.c src/input.c src/ai.c src/cloud.c src/command.c src/start.c src/roster.c src/create.c src/train.c src/modify.c src/icon.c src/arena.c src/attack.c src/combat.c src/round.c src/monster.c src/treasure.c src/shop.c src/camp.c src/magic.c src/cast.c src/items.c src/sheet.c src/effect.c src/party.c src/ecl.c src/menu.c src/screen.c src/text.c src/view.c src/picture.c src/image.c src/sound.c src/ailfx.c src/songs.c src/opl2.c src/ail.c src/queen_sound.c src/config.c src/crt.c src/setup.c src/dax.c src/hlib.c src/ega.c src/vga.c src/dark_queen.c src/queen_create.c src/queen_create_data.c src/queen_items.c src/queen_view.c src/data_dark_queen_items.c src/queen_levels.c src/queen_train.c src/queen_modify.c src/data_dark_queen_modify.c src/queen_arena.c src/queen_commands.c src/queen_aim.c src/queen_ai.c src/queen_spells.c src/queen_cast.c src/queen_area.c src/queen_band_c.c src/queen_band_d.c src/queen_lists.c src/queen_cloud.c src/queen_camp.c src/queen_shop.c src/queen_vault.c src/queen_magic.c src/queen_effect.c src/queen_script.c src/queen_temple.c $(RULES_SRC) src/step.c
 
 # The original in DOSBox-X (tools/dosbox, see docs/dosbox.md's "DOSBox-X
 # harness"): boot it to the title's menu and compare its screens with
@@ -96,7 +96,7 @@ dkk-checks: build/eclplay build/krynn build/death-START_FULL.EXE
 # The Dark Queen of Krynn's checks (the dqk_* scripts: the original, and eclplay
 # --game dark-queen against it).
 .PHONY: dqk-checks
-dqk-checks: build/eclplay build/DQK_FULL.EXE
+dqk-checks: build/eclplay build/DQK_FULL.EXE build/test_ega build/test_vga
 	$(PYTHON) tools/dosbox/checks/run_all.py --set dqk --out build/dqk-checks $(ARGS)
 
 # The SDL2 front end (build/krynn) and its tests, only where pkg-config finds
@@ -185,7 +185,8 @@ test_picture_SRC = tests/test_picture.c src/picture.c src/image.c src/dax.c $(RU
 test_text_SRC = tests/test_text.c src/text.c src/picture.c src/image.c src/dax.c
 test_display_SRC = tests/test_display.c src/picture.c src/text.c src/image.c src/dax.c $(RULES_SRC)
 test_image_SRC = tests/test_image.c src/image.c src/dax.c
-test_vga_SRC = tests/test_vga.c src/vga.c src/hlib.c src/picture.c src/image.c src/dax.c
+test_vga_SRC = tests/test_vga.c src/vga.c src/ega.c src/hlib.c src/picture.c src/image.c src/dax.c
+test_ega_SRC = tests/test_ega.c src/ega.c src/hlib.c
 daxcheck_SRC = src/daxcheck.c src/dax.c
 ecldump_SRC = src/ecldump.c src/ecl.c src/dax.c src/hlib.c $(RULES_SRC)
 test_sound_LIBS = -lm
@@ -201,8 +202,8 @@ test_ail_LIBS = -lm
 
 # Their rules (.SECONDEXPANSION: each one's NAME_SRC read for its stem), with
 # NAME_LIBS after the libraries.
-SRC_PROGRAMS = test_vga test_queen_sound daxcheck ecldump test_sound test_songs test_opl2 test_ailfx test_ail test_config test_setup test_ecl test_menu test_view test_party test_queen_items test_effect test_dax test_rules test_death_knights test_layout test_data test_magic_rules daximages daxcompose test_picture test_text test_display test_image
-SRC_SANITIZE = test_vga test_queen_sound test_sound test_songs test_opl2 test_ailfx test_ail test_config test_setup test_ecl test_menu test_view test_party test_queen_items test_effect test_dax test_rules test_death_knights test_layout test_data test_magic_rules test_picture test_text test_display test_image daxcheck ecldump
+SRC_PROGRAMS = test_vga test_ega test_queen_sound daxcheck ecldump test_sound test_songs test_opl2 test_ailfx test_ail test_config test_setup test_ecl test_menu test_view test_party test_queen_items test_effect test_dax test_rules test_death_knights test_layout test_data test_magic_rules daximages daxcompose test_picture test_text test_display test_image
+SRC_SANITIZE = test_vga test_ega test_queen_sound test_sound test_songs test_opl2 test_ailfx test_ail test_config test_setup test_ecl test_menu test_view test_party test_queen_items test_effect test_dax test_rules test_death_knights test_layout test_data test_magic_rules test_picture test_text test_display test_image daxcheck ecldump
 .SECONDEXPANSION:
 $(SRC_PROGRAMS:%=build/%): build/%: $$(call obj,$$($$*_SRC)) | build
 	$(LINK) $($*_LIBS) -o $@
@@ -221,7 +222,7 @@ $(SRC_SANITIZE:%=build/%_sanitize): build/%_sanitize: $$(call asan,$$($$*_SRC)) 
 # others are done (make -j would otherwise run it beside them, and a loaded
 # machine makes the game late), its own tests side by side, each in a
 # process of its own (COK_TEST_JOBS of them at once, 1 for one at a time).
-TEST_PROGRAMS = test_dax test_vga test_queen_sound test_rules test_death_knights test_layout test_data test_magic_rules test_image test_picture test_text test_display test_ecl test_menu test_view test_party test_queen_items test_dark_queen test_queen_train test_effect test_adventure test_camp test_cast test_items test_monster test_combat test_round test_arena test_attack test_fight test_band test_ai test_command test_spell test_cloud test_treasure test_shop test_start test_hooks test_debug test_sound test_songs test_opl2 test_ailfx test_ail test_config test_setup test_input test_queen_arena test_queen_fight test_queen_ai
+TEST_PROGRAMS = test_dax test_vga test_ega test_queen_sound test_rules test_death_knights test_layout test_data test_magic_rules test_image test_picture test_text test_display test_ecl test_menu test_view test_party test_queen_items test_dark_queen test_queen_train test_effect test_adventure test_camp test_cast test_items test_monster test_combat test_round test_arena test_attack test_fight test_band test_ai test_command test_spell test_cloud test_treasure test_shop test_start test_hooks test_debug test_sound test_songs test_opl2 test_ailfx test_ail test_config test_setup test_input test_queen_arena test_queen_fight test_queen_ai
 SHARDS = 1 2 3 4
 ECLPLAY_RUNS = $(SHARDS:%=run-test_eclplay-%)
 TEST_RUNS = $(TEST_PROGRAMS:%=run-%) run-ecldump run-test_images_cli run-test_death_knights_py run-test_dark_queen_py $(ECLPLAY_RUNS) run-test_eclplay $(if $(HAVE_SDL),run-test_keymap) run-test_ovrmerge run-test_hlib run-test_rgbscreen run-daxcheck
@@ -265,7 +266,7 @@ run-test_death_knights_py: build/eclplay build/ecldump build/daxcheck build/daxi
 	$(TEST_ENV) $(PYTHON) tests/test_death_knights.py
 
 # The Dark Queen of Krynn's: skipped, saying so, without DQKAssets/.
-run-test_dark_queen_py: build/eclplay build/ecldump $(if $(HAVE_SDL),build/krynn)
+run-test_dark_queen_py: build/eclplay build/ecldump build/test_ega $(if $(HAVE_SDL),build/krynn)
 	$(TEST_ENV) $(PYTHON) tests/test_dark_queen.py
 
 SHARD_LIST = $(abspath $(TEST_TMPDIR))/eclplay-shard-$(1).txt

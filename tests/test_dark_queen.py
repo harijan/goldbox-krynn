@@ -31,6 +31,11 @@ FIGHTER_DIGEST = "e2f5d1e48d7031fce6f4a6f2f20b1eaa"
 # The adventure's keys from Begin Adventuring to the dragons' SETUP MONSTERS: to
 # Caergoth (the palace, Leave), its commands and steps along the ruins.
 TO_FIGHT = r"\^" * 10 + r"\>\^\^\^\>\^\^\<\^\^\^\>\^\^L\r\v\^\r\^\^\^"
+# The title's eight scenes (000.bmp to 007.bmp) in 16 colours, the pointer masked.
+TITLE_16_DIGESTS = ["4b0973ec522741a88f61ec2398225807", "240bc6e534085dc42c03aba1986ed870",
+                    "b61751d141d2a84221e145eb7ad9cc0a", "d4af5484221e85e15c4b7a3ae40cea28",
+                    "b526d494c998b5712aaca2b886ad5596", "c444f18b7dd277239cd8a3c70644f6d6",
+                    "964c9739d22556398e3e0ac00f3e0500", "3b208881d02ee1baf877acef0e2688fa"]
 FORM_DIGESTS = ["4bdabc0f2321fa13894e7f6a39f629ce", "b2799d8d1e3148afdfaceb811822cab0",
                 "a48ac17deba6bf6d808c030b98e619a7", "013a9c8c6d86d460556ec3e8070d0ccd",
                 "afddccf7a4452e69e351c8e8ce6f7401", "df450e074f4a296cb043095b2f88eb90",
@@ -282,26 +287,117 @@ class DarkQueenTests(unittest.TestCase):
         result = self.play("--party", ASSETS / "SAVE" / "SAVGAMA.QSV", ASSETS)
         self.assertEqual(result.returncode, 2)
         self.assertIn("--party and --test-party are not ported yet", result.stderr)
-        # VGA alone.
-        result = self.play("--display", "ega", "--start-menu", ASSETS)
+        # Its displays are VGA, EGA and the Tandy: CGA is not one of them.
+        result = self.play("--display", "cga", "--start-menu", ASSETS)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("drawn in VGA alone", result.stderr)
+        self.assertIn("--display: not one of this game's displays", result.stderr)
 
     def test_config(self):
         # DQK.CFG (6478:0000): its 0x90 bytes from DISK1, or the game ends
-        # saying so; installed for EGA it ends too (6478:00e2).
+        # saying so. Its word 0 chooses the display (6478:00e2) and nothing is
+        # refused: 1 EGA, 2 the Tandy, and --display overrides it.
         shipped = (ASSETS / "DISK1" / "DQK.CFG").read_bytes()
         short = self.folder / "short.cfg"
         short.write_bytes(shipped[:0x8f])
-        ega = self.folder / "ega.cfg"
-        ega.write_bytes(b"\x01\x00" + shipped[2:])
         for config, words in (("missing.cfg", "Error reading configuration file!"),
-                              (short, "Error reading configuration file!"),
-                              (ega, "Installed for EGA only!")):
+                              (short, "Error reading configuration file!")):
             result = self.play("--start-menu", "--config", self.folder / config, "--keys", "Q",
                                ASSETS)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(result.stderr.splitlines()[0], words)
+        ega = self.folder / "ega.cfg"
+        ega.write_bytes(b"\x01\x00" + shipped[2:])
+        tandy = self.folder / "tandy.cfg"
+        tandy.write_bytes(b"\x02\x00" + shipped[2:])
+        # The camp's menu (test_camp's keys): EGA and the Tandy the same in 16 colours, VGA
+        # with --display vga, and the shipped file (VGA) in 16 colours with --display ega.
+        for name, config, option, expected in (
+                ("ega", ega, [], "0e03f7376168c89122c681ce1f40425a"),
+                ("tandy", tandy, [], "0e03f7376168c89122c681ce1f40425a"),
+                ("ega-vga", ega, ["--display", "vga"], "efb0b5e394057e108ead812d71070c16"),
+                ("shipped-ega", None, ["--display", "ega"], "0e03f7376168c89122c681ce1f40425a")):
+            shots = self.folder / f"config-{name}"
+            args = ["--config", config] if config is not None else []
+            result = self.play("--start-menu", *args, *option, "--shots", shots, "--keys",
+                               r"\k\ePEY", ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(digest(shots / "002.bmp", [POINTER]), expected, name)
+        # The creation's icon screens (test_create_icons_ega's digests) with the EGA file and no
+        # --display: a Tandy default would draw other screens here.
+        keys = self.clicks(self.HUMAN, self.FIGHTER, self.MALE, self.LAWFUL, self.GOOD)
+        result, shots, _ = self.create(keys + r"ddZarth\r" + r"\>" + "dy", config=ega)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(shots.glob("*.bmp"))), 20)
+        self.assertEqual([digest(shots / f"{n:03d}.bmp", [POINTER]) for n in range(16, 20)],
+                         ["28506e08b0005dd35d6a2f3e05b0cdd4", "fcf910891d2967d3c96d621b535745f8",
+                          "704a0a6e8da9fa5427f7bc8d52e5d565", "c6784656d82a08615b660361977b7c20"])
+
+    def test_block_without_config(self):
+        # A block run with no DQK.CFG read draws VGA's screens, as the shipped file does: block 4's
+        # first screen (the start of the game's town), with the same keys.
+        shots = self.folder / "no-config"
+        result = self.play("--config", self.folder / "missing.cfg", "--shots", shots, "--keys",
+                           r"\k\ePEY", ASSETS, 4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(digest(shots / "000.bmp"), "c6a724781f9501f61cbd4a03d8b674fa")
+
+    def test_front_end_display(self):
+        # krynn with --display ega or tandy plays the title and the camp's menu as eclplay does
+        # (test_front_end, test_camp_ega_and_tandy): 002.bmp masked, the same unmasked as
+        # eclplay --mouse's, and its log names the display.
+        if not (BUILD / "krynn").exists():
+            self.skipTest("no build/krynn (SDL2)")
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+        for display in ("ega", "tandy"):
+            shots = self.folder / f"krynn-{display}"
+            result = subprocess.run([str(BUILD / "krynn"), *GAME, "--display", display,
+                                     "--no-delay", "--log", "--shots", str(shots), "--keys",
+                                     r"\k\ePEY"], capture_output=True, text=True, cwd=ROOT,
+                                    env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"display: {'EGA' if display == 'ega' else 'Tandy'}",
+                          result.stderr.splitlines())
+            self.assertEqual(digest(shots / "002.bmp", [POINTER]),
+                             "0e03f7376168c89122c681ce1f40425a")
+            mine = self.folder / f"eclplay-{display}"
+            result = self.play("--display", display, "--start-menu", "--mouse", "--shots", mine,
+                               "--keys", r"\k\ePEY", ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(digest(shots / "002.bmp"), digest(mine / "002.bmp"))
+        # Without --display, DQK.CFG's word 0 chooses the display: 1 is EGA.
+        config = self.folder / "krynn-ega.cfg"
+        config.write_bytes(b"\x01\x00" + (ASSETS / "DISK1" / "DQK.CFG").read_bytes()[2:])
+        shots = self.folder / "krynn-word"
+        result = subprocess.run([str(BUILD / "krynn"), *GAME, "--config", str(config),
+                                 "--no-delay", "--log", "--shots", str(shots), "--keys",
+                                 r"\k\ePEY"], capture_output=True, text=True, cwd=ROOT, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("display: EGA", result.stderr.splitlines())
+        self.assertEqual(digest(shots / "002.bmp", [POINTER]), "0e03f7376168c89122c681ce1f40425a")
+
+    def test_display_refused(self):
+        # --display names one of the game's displays, else status 2: the Dark Queen's are VGA,
+        # EGA and the Tandy (CGA is refused); Champions' and Death Knights' are CGA, EGA and the
+        # Tandy (VGA is refused). krynn and eclplay alike; a name that is no display is usage.
+        refused = "--display: not one of this game's displays"
+        games = (("dark-queen", ASSETS, "cga"), ("champions", ROOT / "COKAssets", "vga"),
+                 ("death-knights", ROOT / "DKKAssets", "vga"))
+        for game, assets, display in games:
+            result = self.run_tool("eclplay", "--game", game, "--display", display,
+                                   "--start-menu", assets)
+            self.assertEqual(result.returncode, 2, game)
+            self.assertEqual(result.stderr.splitlines()[0], refused, game)
+            if (BUILD / "krynn").exists():
+                result = self.run_tool("krynn", "--game", game, "--display", display,
+                                       "--assets", assets, "--keys", "Q")
+                self.assertEqual(result.returncode, 2, game)
+                self.assertEqual(result.stderr.splitlines()[0], refused, game)
+        result = self.run_tool("eclplay", *GAME, "--display", "foo", "--start-menu", ASSETS)
+        self.assertEqual(result.returncode, 2)
+        if (BUILD / "krynn").exists():
+            result = self.run_tool("krynn", *GAME, "--display", "foo", "--assets", ASSETS,
+                                   "--keys", "Q")
+            self.assertEqual(result.returncode, 2)
 
     def test_title(self):
         # Eight scenes, each passed by Space, then the menu: Quit.
@@ -346,6 +442,114 @@ class DarkQueenTests(unittest.TestCase):
                            ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("message: No characters to delete.", result.stdout)
+
+    def assets_with(self, always):
+        """DQKAssets as a folder of the test's: its files and folders as links, but SAVE
+        (copied: nothing writes through a link), and DISK1's ALWAYS.TLB the bytes always."""
+        root = self.folder / "assets"
+        shutil.copytree(ASSETS / "SAVE", root / "SAVE")
+        for path in ASSETS.rglob("*"):
+            relative = path.relative_to(ASSETS)
+            if relative.parts[0] == "SAVE":
+                continue
+            if path.is_dir():
+                (root / relative).mkdir(parents=True, exist_ok=True)
+            else:
+                (root / relative).symlink_to(path.resolve())
+        (root / "DISK1" / "ALWAYS.TLB").unlink()
+        (root / "DISK1" / "ALWAYS.TLB").write_bytes(always)
+        return root
+
+    def test_title_ega_and_tandy(self):
+        # The title's eight scenes in 16 colours, each passed by Space, as the VGA's: the same
+        # screens for both displays (the title draws no cycle and no random number there).
+        for display in ("ega", "tandy"):
+            shots = self.folder / f"title-{display}"
+            result = self.play("--display", display, "--start-menu", "--shots", shots,
+                               "--keys", r"\k " * 8 + "Q", ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(),
+                             ["music: 32", "menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
+            digests = [digest(shots / f"{n:03d}.bmp", [POINTER]) for n in range(8)]
+            self.assertEqual(digests, TITLE_16_DIGESTS, display)
+
+    def test_camp_ega_and_tandy(self):
+        # test_camp's keys in 16 colours: the camp's menu and the sheet of the party's list.
+        for display in ("ega", "tandy"):
+            shots = self.folder / f"camp-{display}"
+            result = self.play("--display", display, "--start-menu", "--shots", shots,
+                               "--keys", r"\k\ePmlx\eENEY", ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(digest(shots / "002.bmp", [POINTER]),
+                             "0e03f7376168c89122c681ce1f40425a")
+            self.assertEqual(digest(shots / "004.bmp", [POINTER]),
+                             "c4c0f73742777af24bcddf1c6a34be83")
+
+    def ega_game(self, seed, keys, display="ega"):
+        """Three dragons' run (in 16 colours, DISPLAY) from the saved party: --still --mouse, the seed,
+        a copy of SAVE."""
+        saves = self.folder / f"saves-{seed}-{display}"
+        shutil.copytree(ASSETS / "SAVE", saves)
+        shots = self.folder / f"game-{seed}-{display}"
+        result = self.play("--display", display, "--start-menu", "--still", "--mouse", "--seed",
+                           str(seed), "--saves", saves, "--shots", shots, "--keys", keys, ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return shots
+
+    def test_dragons_ega(self):
+        # Three dragons over Caergoth, the 128 screens of the way (the 3D view, the shop, the
+        # sheet, the fight), and a second run at seed 164 (45 screens), on EGA and the Tandy. The
+        # Tandy's mirrored pictures change the last of the first run, and its scroll bar's 2 pixels
+        # the spells' list when a heading is passed (044).
+        keys_128 = (r"\k\e" + r"PAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rBDTTLI\rVI\v\r\eEMD\eERHHAREET"
+                    r"\vVE\^H\v\v\rN\eEYSB\v\v\v\v\v\r\eVI\v\v\v\eEEH\v\vVEBP\r\r\r\r\rL\r\r"
+                    r"\^\^\^\^\^\^\^\^\^\^\>\^\^\^\>\^\^\<\^\^\^\^\>\^\>\^\r\>\>\^\>\^\>\^\r")
+        keys_45 = (r"\k\e" + r"PAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rI\rMM\^\^\r\r\^\^\^\^\r\r"
+                   r"\^\^\^\^\^\^\^\^")
+        # Shot 127 (the last of 128) and shot 044 (a heading passed), by display.
+        last_and_heading = {"ega": ("6b2c448db28db7d2e94d244db1b4e4c5",
+                                    "810b70683608a84f40bf07aac9287c47"),
+                            "tandy": ("f2f6fedc184860a6152333a8057517c5",
+                                      "d8999100a512dbd8cdd97cd4e816e97b")}
+        for display, (last, heading) in last_and_heading.items():
+            shots = self.ega_game(12345, keys_128, display)
+            self.assertEqual(len(list(shots.glob("*.bmp"))), 128)
+            self.assertEqual(digest(shots / "127.bmp", [POINTER]), last, display)
+            shots = self.ega_game(164, keys_45, display)
+            self.assertEqual(len(list(shots.glob("*.bmp"))), 45)
+            # The spells' list before the key (043) is the same on both displays.
+            self.assertEqual(digest(shots / "043.bmp", [POINTER]),
+                             "47d1e779d823afd7bf83780ee888861a", display)
+            self.assertEqual(digest(shots / "044.bmp", [POINTER]), heading, display)
+
+    def test_converted_libraries(self):
+        # ALWAYS.TLB converted as the installer converts it (build/test_ega --convert, 55a1):
+        # VGA refuses the files, and EGA and the Tandy play the camp as the VGA files do.
+        converted = self.folder / "ALWAYS.TLB"
+        result = self.run_tool("test_ega", "--convert", ASSETS / "DISK1" / "ALWAYS.TLB", converted)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        assets = self.assets_with(converted.read_bytes())
+        result = self.play("--display", "vga", "--start-menu", "--keys", "Q", assets)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("these files were converted for 16 colours when they were installed: "
+                      "--display ega or tandy shows them", result.stderr)
+        for display in ("ega", "tandy"):
+            shots = self.folder / f"converted-{display}"
+            result = self.play("--display", display, "--start-menu", "--shots", shots,
+                               "--keys", r"\k\ePmlx\eENEY", assets)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(digest(shots / "002.bmp", [POINTER]),
+                             "0e03f7376168c89122c681ce1f40425a")
+            self.assertEqual(digest(shots / "004.bmp", [POINTER]),
+                             "c4c0f73742777af24bcddf1c6a34be83")
+
+    def test_broken_library_ega(self):
+        # A library cut to 100 bytes is refused in 16 colours: the game ends, its path said.
+        always = (ASSETS / "DISK1" / "ALWAYS.TLB").read_bytes()
+        assets = self.assets_with(always[:100])
+        result = self.play("--display", "ega", "--start-menu", "--keys", "Q", assets)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(assets / "DISK1" / "ALWAYS.TLB") + ": not a library", result.stderr)
 
     def test_demonstration(self):
         # Demo runs block 7 past its ADD NPC (part 52c) into the demonstration's battle (part 51f): the
@@ -1857,16 +2061,20 @@ class DarkQueenTests(unittest.TestCase):
     def clicks(*spots):
         return "".join(r"\m%d,%d,1." % spot for spot in spots)
 
-    def create(self, keys, mouse=True, name="Zarth"):
+    def create(self, keys, mouse=True, name="Zarth", display=None, config=None):
         """eclplay's Create Character from the camp with KEYS (the pointer's
-        clicks where MOUSE): its result, the folder of its shots and the
-        saved file NAME.QCH's bytes (or None)."""
+        clicks where MOUSE, on DISPLAY if given, with CONFIG as --config if
+        given): its result, the folder of its shots and the saved file
+        NAME.QCH's bytes (or None)."""
         saves, shots = self.folder / "saves", self.folder / "shots"
         for folder in (saves, shots):
             if folder.exists():
                 shutil.rmtree(folder)
         saves.mkdir()
-        result = self.play(*(["--mouse"] if mouse else []), "--shots", shots, "--saves", saves,
+        result = self.play(*(["--mouse"] if mouse else []),
+                           *(["--display", display] if display else []),
+                           *(["--config", config] if config is not None else []),
+                           "--shots", shots, "--saves", saves,
                            "--start-menu", "--keys", r"\k\ePC" + keys, ASSETS)
         written = saves / (name.upper() + ".QCH")
         return result, shots, written.read_bytes() if written.exists() else None
@@ -1924,6 +2132,23 @@ class DarkQueenTests(unittest.TestCase):
         self.assertEqual([record[0x58], record[0x5a], record[0x60], record[0x62]],
                          [6, 2, 0, 0])
         self.assertEqual(record[0xc4], 4)  # the default body, 3 (66e5:0001), moved right once
+
+    def test_create_icons_ega(self):
+        # The fighter's creation in 16 colours, on EGA and the Tandy: the icon cells (the roll's and
+        # the icon moved right) drawn as the original draws them, the last four screens' digests.
+        # The last screen is the same on both; the three before it differ in "ready    action" alone,
+        # at pixel 188: a byte's column takes it to 184 on EGA, and the Tandy's leaves it (22b7:15fc).
+        keys = self.clicks(self.HUMAN, self.FIGHTER, self.MALE, self.LAWFUL, self.GOOD)
+        icons = {"ega": ["28506e08b0005dd35d6a2f3e05b0cdd4", "fcf910891d2967d3c96d621b535745f8",
+                         "704a0a6e8da9fa5427f7bc8d52e5d565", "c6784656d82a08615b660361977b7c20"],
+                 "tandy": ["80765f91a859d75d0bca59d4ce4d2d48", "aa0e143653f8e29c83e04b347b909a09",
+                           "3f3389c379bb1d528ceecffcd12ab6f0", "c6784656d82a08615b660361977b7c20"]}
+        for display, want in icons.items():
+            result, shots, _ = self.create(keys + r"ddZarth\r" + r"\>" + "dy", display=display)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(list(shots.glob("*.bmp"))), 20)
+            digests = [digest(shots / f"{n:03d}.bmp", [POINTER]) for n in range(16, 20)]
+            self.assertEqual(digests, want, display)
 
     def test_create_modify(self):
         # The sheet's Modify (creation's flag: no name to edit, charisma's

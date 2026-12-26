@@ -236,7 +236,7 @@ combatants are set up as in the original.
 | `--scale N` | window size, N times 320×200 (default 3). The window can also be resized freely. |
 | `--fullscreen` | start in full screen |
 | `--aspect 1:1` | square pixels. The default `4:3` stretches the picture as a 1990 monitor did, so the moons and portraits come out round. |
-| `--display ega`, `tandy` or `cga` | graphics mode for this run (The Dark Queen of Krynn is VGA alone) |
+| `--display ega`, `tandy` or `cga` (Dark Queen: `vga`, `ega` or `tandy`) | the display for this run, in place of the one `KRYNN.CFG` names (`DQK.CFG` for the Dark Queen of Krynn, whose word 0 names it: 1 EGA, 2 Tandy, else VGA) |
 | `--sound tandy`, `adlib`, `speaker`, `off` or `blaster` | sound device for this run (`blaster`: Dark Queen's Sound Blaster, which its `DQK.CFG` names as shipped; see [Sound](docs/sound.md#dark-queens-sounds)). With `off`, Dark Queen still beeps at a wrong key, as the original does: Alt-S or `--no-sound` stops that |
 | `--volume N` | 0 to 100 |
 | `--input mouse`, `joystick` or `none` | mouse, joystick or keyboard only for this run |
@@ -245,6 +245,8 @@ combatants are set up as in the original.
 | `--game champions` or `death-knights` | the game to play; Champions of Krynn is the default (see [Death Knights of Krynn](#death-knights-of-krynn)); `dark-queen`, The Dark Queen of Krynn, plays the game in VGA's 256 colours, from `DQKAssets/` with its `DISK1\DQK.CFG` (`--saves DQKAssets/SAVE` loads the shipped saved game); the story has not yet been played from beginning to end, and in a few rare places the window says where the port stops (listed at the end of [DARK-QUEEN.md](DARK-QUEEN.md)) |
 | `--import DIR` | Death Knights: where to find the Champions characters and saved games to bring over (default: the saves folder) |
 | `--screenshots DIR` | where F12 saves screenshots |
+
+The Dark Queen of Krynn's files stay as the installer left them, VGA: its EGA and Tandy displays convert each library as the game loads it, as `DQKAssets/INSTALL.EXE` does on disk, and nothing is written to the files.
 
 ## Troubleshooting
 

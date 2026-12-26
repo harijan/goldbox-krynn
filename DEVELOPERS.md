@@ -171,7 +171,10 @@ AdLib's chip in `tests/test_opl2.c`; Death Knights' songs' driver in
 `KRYNN.CFG` and `DQK.CFG` (`tests/test_config.c`), the games' descriptors and `--game`
 (`tests/test_rules.c`, see [Games](docs/games.md#games)), The Dark Queen of Krynn's
 libraries, pictures, palettes and colour cycles (`tests/test_vga.c`: made-up records,
-and its 1,827 pictures where `DQKAssets/` holds them), its scripts,
+and its 1,827 pictures where `DQKAssets/` holds them), the installer's art converter
+for EGA and the Tandy (`tests/test_ega.c`: made-up libraries against the installer's own
+bytes, the 19 libraries' sizes where `DQKAssets/` holds them; `build/test_ega --convert IN OUT`),
+its scripts,
 title, 3D view, menus, input, big pictures, start, DQK.CFG, krynn's
 256 colours, its saved game loaded and saved, the camp, View's sheet, its
 Items and its coins (`src/queen_items.c`'s item names, `src/queen_view.c`'s

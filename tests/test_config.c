@@ -54,6 +54,13 @@ static void test_display(void)
     CHECK(strcmp(cok_display_name(COK_DISPLAY_CGA), "CGA") == 0);
     CHECK(strcmp(cok_display_name(COK_DISPLAY_EGA), "EGA") == 0);
     CHECK(strcmp(cok_display_name(COK_DISPLAY_TANDY), "Tandy") == 0);
+    CHECK(strcmp(cok_display_name(COK_DISPLAY_VGA), "VGA") == 0);
+    CHECK(display("V\r\nT\r\n") == COK_DISPLAY_CGA);       /* a text file is never VGA */
+    cok_display d = COK_DISPLAY_CGA;
+    CHECK(cok_config_display_option("vga", &d) && d == COK_DISPLAY_VGA);
+    d = COK_DISPLAY_CGA;
+    CHECK(!cok_config_display_option("VGA", &d) && d == COK_DISPLAY_CGA);
+    CHECK(!cok_config_display_option("", &d) && d == COK_DISPLAY_CGA);
 }
 
 static void test_sound_option(void)
@@ -153,9 +160,8 @@ static void test_dark_queen(void)
     cok_config c = {.sound = COK_SOUND_TANDY};
     CHECK(!cok_config_parse_bytes(bytes, sizeof bytes - 1, &c) && c.sound == COK_SOUND_TANDY);
     CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c));
-    CHECK(c.video == 0 && c.sound == COK_SOUND_BLASTER &&
+    CHECK(c.display == COK_DISPLAY_VGA && c.sound == COK_SOUND_BLASTER &&
           strcmp(c.other_path, "C:\\DKK\\SAVE") == 0);
-    CHECK(cok_config_installed_for(&c) == NULL);
     /* INSTALL's list (54a3): the Sound Blaster is 3, the MT-32 with it 5. */
     static const cok_sound_device sounds[] = {
         COK_SOUND_SPEAKER, COK_SOUND_TANDY,          COK_SOUND_ADLIB, COK_SOUND_BLASTER,
@@ -165,12 +171,29 @@ static void test_dark_queen(void)
         bytes[2] = i;
         CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c) && c.sound == sounds[i]);
     }
-    bytes[0] = 1;
-    CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c) &&
-          strcmp(cok_config_installed_for(&c), "Installed for EGA only!") == 0);
-    bytes[0] = 2;
-    CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c) &&
-          strcmp(cok_config_installed_for(&c), "Installed for TANDY 16 color only!") == 0);
+    /* Word 0: 0 VGA, 1 EGA, 2 Tandy, and any other word VGA (6478:00e2): 3 and 0x0101 too. */
+    static const uint16_t words[] = {0, 1, 2, 3, 0x0101};
+    static const cok_display displays[] = {COK_DISPLAY_VGA, COK_DISPLAY_EGA, COK_DISPLAY_TANDY,
+                                           COK_DISPLAY_VGA, COK_DISPLAY_VGA};
+    for (size_t i = 0; i < sizeof words / sizeof *words; ++i) {
+        bytes[0] = (uint8_t)words[i];
+        bytes[1] = (uint8_t)(words[i] >> 8);
+        CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c) && c.display == displays[i]);
+    }
+    bytes[0] = bytes[1] = 0;
+    CHECK(cok_config_parse_bytes(bytes, sizeof bytes, &c) && c.display == COK_DISPLAY_VGA);
+    /* Each game's displays: the Dark Queen's VGA, EGA and the Tandy; the others' CGA, EGA and
+     * the Tandy (krynn and eclplay refuse the rest, status 2). */
+    CHECK(!cok_config_display_fits(&cok_rules_dark_queen, COK_DISPLAY_CGA));
+    CHECK(cok_config_display_fits(&cok_rules_dark_queen, COK_DISPLAY_VGA));
+    CHECK(cok_config_display_fits(&cok_rules_dark_queen, COK_DISPLAY_EGA));
+    CHECK(cok_config_display_fits(&cok_rules_dark_queen, COK_DISPLAY_TANDY));
+    CHECK(cok_config_display_fits(&cok_rules_champions, COK_DISPLAY_CGA));
+    CHECK(!cok_config_display_fits(&cok_rules_champions, COK_DISPLAY_VGA));
+    CHECK(cok_config_display_fits(&cok_rules_champions, COK_DISPLAY_EGA));
+    CHECK(cok_config_display_fits(&cok_rules_champions, COK_DISPLAY_TANDY));
+    CHECK(!cok_config_display_fits(&cok_rules_death_knights, COK_DISPLAY_VGA));
+    CHECK(cok_config_display_fits(&cok_rules_death_knights, COK_DISPLAY_CGA));
     struct stat st;
     if (stat("DQKAssets/DISK1/DQK.CFG", &st) == 0) {
         char path[1024], write[1024];
@@ -179,7 +202,7 @@ static void test_dark_queen(void)
         CHECK(strcmp(path, "DQKAssets/DISK1/DQK.CFG") == 0);
         c = (cok_config){0};
         CHECK(cok_config_read_file_game(&cok_rules_dark_queen, path, &c, false));
-        CHECK(c.video == 0 && c.sound == COK_SOUND_BLASTER &&
+        CHECK(c.display == COK_DISPLAY_VGA && c.sound == COK_SOUND_BLASTER &&
               strcmp(c.other_path, "C:\\DKK\\SAVE") == 0);
     }
 }

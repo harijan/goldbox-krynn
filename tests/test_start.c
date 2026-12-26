@@ -2472,7 +2472,7 @@ static void test_dark_queen_animates(void)
     static cok_adventure q;
     cok_keyboard keys = {queen_read, NULL, NULL, NULL};
     cok_adventure_hooks hooks = {.key_pending = queen_pending, .delay = queen_delay};
-    CHECK(cok_adventure_open_display(&q, &cok_rules_dark_queen, "DQKAssets", COK_DISPLAY_TANDY,
+    CHECK(cok_adventure_open_display(&q, &cok_rules_dark_queen, "DQKAssets", COK_DISPLAY_VGA,
                                      &keys, &hooks));
     queen_left = 4; /* scenes 1-4 passed by Space */
     cok_start_game(&q, false);
@@ -2490,9 +2490,31 @@ static void test_dark_queen_animates(void)
     cok_adventure_close(&q);
 }
 
+/* The same menu in 16 colours: no colour cycle runs, so nothing animates (set_palette in
+ * dark_queen.c sets none). */
+static void test_dark_queen_tandy_still(void)
+{
+    struct stat st;
+    if (stat("DQKAssets/DISK3/ECL.GLB", &st) != 0) {
+        puts("start: The Dark Queen of Krynn's Tandy menu skipped (no DQKAssets/)");
+        return;
+    }
+    static cok_adventure q;
+    cok_keyboard keys = {queen_read, NULL, NULL, NULL};
+    cok_adventure_hooks hooks = {.key_pending = queen_pending, .delay = queen_delay};
+    CHECK(cok_adventure_open_display(&q, &cok_rules_dark_queen, "DQKAssets", COK_DISPLAY_TANDY,
+                                     &keys, &hooks));
+    queen_left = 4; /* scenes 1-4 passed by Space */
+    cok_start_game(&q, false);
+    uint32_t ms = 0;
+    CHECK(!cok_adventure_menu_animates(&q, &ms));
+    cok_adventure_close(&q);
+}
+
 int main(void)
 {
     test_dark_queen_animates();
+    test_dark_queen_tandy_still();
     snprintf(dir, sizeof dir, "build/start_XXXXXX");
     CHECK(mkdtemp(dir) != NULL);
     cok_keyboard k = {scripted, &s, NULL, NULL};

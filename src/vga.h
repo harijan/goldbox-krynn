@@ -13,7 +13,13 @@
  * the DAC. Its pictures are records of its HLIB libraries (hlib.h), a byte a
  * pixel, stored plane by plane as VGA's unchained planes hold them (pixel x
  * in plane x % 4); its palettes records of 8-bit RGB the game writes to the
- * DAC shifted right by 2. The screen is a VGA cok_picture (picture.h). */
+ * DAC shifted right by 2. The screen is a VGA cok_picture (picture.h).
+ *
+ * The same libraries as the installer converts them for EGA or the Tandy
+ * (ega.h) hold the same pictures in 16 colours, packed their own way; they
+ * decode to the same cok_vga_image, a byte a pixel, colours 0-15, and their
+ * palettes load the same way. Which byte of a picture is which pixel: the
+ * table in docs/games.md ("The art for EGA"). */
 
 enum {
     COK_VGA_WIDTH = 320,
@@ -30,6 +36,20 @@ enum {
     COK_VGA_RUNS = 0x17,        /* the planes' rows as runs, transparent ones too */
     COK_VGA_PALETTE = 0x18,     /* a palette, not a picture */
     COK_VGA_COMPOSED = 0x19,    /* drawn from the same library's records */
+    /* The EGA display's formats (the installer's EGA files; 0xd2 is EGA's, not
+     * the Tandy's, though above 0xb0). */
+    COK_VGA_EGA_RAW = 0x00,
+    COK_VGA_EGA_MASKED = 0x01,  /* a mask (bit 1: transparent), then the pixels */
+    COK_VGA_EGA_PACKED = 0xd2,  /* PackBits of each row's four plane-rows */
+    COK_VGA_EGA_RUNS = 0x03,    /* masked runs: one row of codes for the four planes' data */
+    COK_VGA_EGA_PALETTE = 0x08, /* a palette: 16 colours */
+    /* The Tandy display's: two pixels a byte, the high nibble the left one. */
+    COK_VGA_TANDY_RAW = 0xb0,
+    COK_VGA_TANDY_MASKED = 0xb1,
+    COK_VGA_TANDY_PACKED = 0xb2,
+    COK_VGA_TANDY_RUNS = 0xb3,
+    COK_VGA_TANDY_PALETTE = 0xb8,
+    COK_VGA_TANDY_COMPOSED = 0xb9, /* as 0x19, its width in pixels */
 };
 
 /* A colour cycle's slot (dqk DS:d445, 8 bytes each): when it steps next,
@@ -58,7 +78,8 @@ typedef struct {
 
 /* A decoded picture: width x height pixels, row by row, and where each is
  * transparent (mask non-zero), or no mask where none is; x and y are its
- * header's. Initialize to {0}; free before reuse. */
+ * header's words at 2 and 4, which are its hotspot's row and column (x is
+ * taken from a row, y from a column). Initialize to {0}; free before reuse. */
 typedef struct {
     uint16_t width, height;
     int16_t x, y;
@@ -85,7 +106,8 @@ typedef enum {
     COK_VGA_MEMORY,
 } cok_vga_status;
 
-/* Whether record is a picture (a format above) or a palette. */
+/* Whether record is a picture (a format above) or a palette (0x18, and the
+ * 16-colour displays' 0x08 and 0xb8: the game's format & 0xf == 8). */
 bool cok_vga_is_picture(const uint8_t *record, size_t size);
 bool cok_vga_is_palette(const uint8_t *record, size_t size);
 
@@ -99,15 +121,19 @@ void cok_vga_free(cok_vga_image *image);
 /* Flip a decoded picture left to right, its pixels and mask (dqk 2796:000c, which
  * 204c:030f calls for a facing above 3; the header is kept). Only the formats
  * (format & 0xf) of 0x10, 0x11 and 0x15 are flipped: any other is refused, false
- * (2796:000c's "Invalid type (%x) to Mirror", DS:9db6). */
-bool cok_vga_mirror(cok_vga_image *image);
+ * (2796:000c's "Invalid type (%x) to Mirror", DS:9db6). With pairs (the Tandy's
+ * 16 colours, 10d7:1fd8) the two pixels of each byte pair are swapped back after
+ * the flip, as the Tandy's routine leaves them: each row's bytes turn, the pixels
+ * in a pair do not. A row's last pixel is left where it is when its width is odd. */
+bool cok_vga_mirror(cok_vga_image *image, bool pairs);
 
 /* A palette record's colours into the DAC (and rgb), as dqk 2796:0536 and
  * 261b:00b1 load it: u16 type (bit 0: first and count hold, else all 256;
  * 2: colour cycles follow the colours; 4: EGA nibbles), u16 first, u16
  * count, u8 the cycles, u8 0x18, then count 8-bit RGB triples, each >> 2
  * into the DAC. The cycles are not run. Returns false if the record
- * is short or past entry 255. */
+ * is short or past entry 255. With type bit 0 clear, the colours are 256
+ * for 0x18, 16 for the 16-colour displays' palettes (0x08, 0xb8). */
 bool cok_vga_load_palette(cok_vga_palette *palette, const uint8_t *record, size_t size);
 /* dqk 261b:00b1 and the flush 261b:0455 after it: count colours from
  * first, 8-bit RGB triples from rgb (NULL: black), >> 2 into the pending
@@ -155,15 +181,16 @@ void cok_vga_draw(cok_picture *screen, const cok_vga_image *image, int x, int y,
                   const cok_vga_clip *clip, const uint8_t *remap);
 /* Draw record id of library as dqk 269b:0a9c does, at row, col less the
  * record's hotspot (its header's i16s at 2 and 4: the row's, then the
- * column's), the column taken down to a multiple of 4 (unchained VGA's
- * byte of four planes); a composed record (0x19) draws its entries, each
+ * column's), the column taken down to a multiple of the screen's byte
+ * column (4 pixels in VGA: unchained VGA's byte of four planes; 8 on EGA,
+ * 2 on the Tandy, picture.h); a composed record (0x19) draws its entries, each
  * a record of the library at its place from there. False if a record is
  * missing or not a picture. */
 bool cok_vga_draw_record(cok_picture *screen, const hlib_library *library, unsigned id,
                          int row, int col, const cok_vga_clip *clip, const uint8_t *remap);
 /* Draw character ch of a GAME.FON font (96 glyphs of 12 rows, 0x20-0x7f,
  * the high bit dropped, below 0x20 a space) at row, col (the column down
- * to a multiple of 4), opaque: rows 0, 1, 3, 4, 6, 8, 9 and 10 of its 12,
+ * to a multiple of the screen's byte column, 4 in VGA), opaque: rows 0, 1, 3, 4, 6, 8, 9 and 10 of its 12,
  * set bits fg, the others bg (dqk 22b7:0c96, 10d7:2171). Nothing where
  * the cell would pass the screen's edge. */
 void cok_vga_glyph(cok_picture *screen, const uint8_t *font, int row, int col, char ch,

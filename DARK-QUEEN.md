@@ -148,7 +148,7 @@ start.
    its opcode table and variable space; maps of any size; its 3D view from
    pre-drawn pieces. `eclplay` shows its scripts, text and views, agreeing with
    DOSBox-X (`dqk_views`). The display grows a 256-entry palette with fades
-   (behaviour-neutral for the 16-colour games). VGA only.
+   (behaviour-neutral for the 16-colour games). VGA only: EGA and the Tandy came in step 6.
 2. **Characters, saves and the start** (done, 2026-10-29: `dqk-chars`,
    `dqk-screens`, `dqk-saves`, `dqk-create`; View's Spells, Deposit, Lay, Cure,
    Use, Sell, Id, item powers, Train's spell picker and Encamp moved to step 4;
@@ -177,8 +177,10 @@ start.
    Blaster's music); the Sound Blaster's ADPCM effects; Tandy and the speaker
    on the same sequencer. The MT-32 needs an emulator and its ROMs (decided by
    the user: left out).
-6. **EGA and Tandy** (optional): one 16-colour path quantised from each
-   picture's RGB, as the original does.
+6. **EGA and Tandy** (done, 2026-12-26, in seven parts, below): the
+   256-colour libraries are converted into 16-colour ones as they load, as the
+   original's `INSTALL.EXE` converts them on the disk (the user's files stay
+   VGA), and drawn as the original's two 16-colour displays do.
 7. **Checks against the original:** the full `make dqk-checks` gate, and
    `make dosbox-checks`/`make dkk-checks` unchanged.
 
@@ -212,6 +214,30 @@ pedal, Miles' loops, locks, callbacks, fades, tempo changes, pause;
 played without a driver (`2023:016f`, `DS:a846`); the ports of the command
 line (RB, SB, SI). As before, a toggle typed ahead of a cleared keyboard is
 lost.
+
+### Step 6's parts: EGA and Tandy
+
+Scoped on 2026-12-26. The game converts nothing: the installer turns the
+`.TLB` files into EGA's or the Tandy's, by the EGA colours their palettes
+carry, without dithering; both hold the same pixels. A throw-away port was
+compared with the original in both displays: 0 pixels apart.
+
+| Part | What | State |
+| --- | --- | --- |
+| 55a1 `dqk-55a1-convert` | The installer's art converter in memory: VGA libraries to EGA, byte for byte (`INSTALL.EXE` `0899:14f8`, `129e:0ba4`) | done |
+| 55a2 `dqk-55a2-read16` | The picture decoder reads EGA's and the Tandy's records and palettes | done |
+| 55a3 `dqk-55a3-check` | `dqk_art`: the converter against INSTALL.EXE's own, run in DOSBox-X, EGA and Tandy | done |
+| 55b1 `dqk-55b1-colours` | Drawing in 16 colours: libraries converted as they load, one palette, no cycles, EGA's and the Tandy's columns | done |
+| 55b2 `dqk-55b2-options` | `--display vga`, `ega`, `tandy` in `krynn` and `eclplay`, DQK.CFG's display | done |
+| 55b3 `dqk-55b3-tandy` | The Tandy's own two: mirrored pictures with their pixel pairs unswapped (`10d7:1fd8`), what the scroll bar leaves (`1b05:0055`) | done |
+| 55b4 `dqk-55b4-checks` | `dqk_display`: 11 flows beside the original in EGA and Tandy, the port on the user's own files | done |
+
+Not ported: the installer's Tandy packing (`INSTALL.EXE` `1013:000f`: the
+same pixels as EGA's), its nearest colour (`0899:0001`: only for a palette
+without EGA colours, TOPVIEW.TLB's, whose pictures do not need it), a Tandy
+install over an EGA one (it changes nothing), and the Tandy's "There is not
+enough memory to load sound driver" (`2023:016f`: the port has no memory to
+run out of).
 
 ### Step 4's remaining effects: parts 35-39
 
@@ -673,7 +699,8 @@ three times Death Knights' work.
 The user chose on 2026-10-26:
 
 1. Shared logic in one executable, as in [The design](#the-design).
-2. VGA only first; EGA and Tandy stay the optional step 6.
+2. VGA only first; EGA and Tandy stay the optional step 6. (Done after step 5,
+   as the user asked on 2026-12-26.)
 3. Sound: AdLib and the Sound Blaster (music and effects) first, then Tandy
    and the speaker; no MT-32.
 4. Copy protection: logged and skipped, as for Champions' camp Save; the
@@ -1155,7 +1182,9 @@ Things kept as they are on purpose, to be decided once the port is complete.
   hardware, the title's song by its sound too, with the measured curves of
   DOSBox-X; nobody has listened to both.
 - Long fights to the end; sounds in step with the picture; speed; real mice and
-  joysticks; other displays than VGA.
+  joysticks. Left out of the 16-colour displays: the adapter check (the port
+  has every display), the Tandy's memory message on a 640K machine, and colour
+  6 shown brown on a VGA card in EGA mode (the port shows it light red).
 - Monsters: a real GHAST or VAMPIRE at work, the MUMMY past its first turn, the
   LICH's paralysis failed; the DISIR's venom; the breath of WHITE, BLACK, DEATH,
   GREEN and SEA DRAGONs, and where a breath's missile ends; the grip's loss.

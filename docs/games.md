@@ -464,9 +464,10 @@ run, citing their handlers (`unported`). It holds:
 - its devices' file, `DQK.CFG` (`files.config_bytes`, `config_folder`:
   `disk1\dqk.cfg`, `DS:608e`, read by `6478:0000`, its 0x90 bytes to
   `DS:acd6`; `cok_config_parse_bytes`): u16 at 0 the display (0 VGA, 1
-  EGA, 2 Tandy: the game ends with "Installed for EGA only!" or "...TANDY
-  16 color only!" for another than the adapter, `6478:00e2`, and the port
-  draws VGA alone), u16 at 2 the sound in INSTALL's order (the speaker,
+  EGA, 2 Tandy, else VGA: word 0 chooses the display, and nothing is
+  refused (the original ends for an adapter it was not installed for,
+  "Installed for EGA only!" or "...TANDY 16 color only!", `6478:00e2`; the
+  port has every display), u16 at 2 the sound in INSTALL's order (the speaker,
   the Tandy, the AdLib, the Sound Blaster, the MT-32, the MT-32 and the
   Sound Blaster's effects, none: the port's speaker, Tandy, AdLib, AdLib,
   Roland, Roland, none), at 10 the save floppy's letter, at 12 Death
@@ -474,8 +475,9 @@ run, citing their handlers (`unported`). It holds:
   The game never writes it (`INSTALL.EXE` does) and has no setup: without
   it, or short, it prints "Error reading configuration file!" and ends,
   as `eclplay` and `krynn` do (looking for it in `--config`, the saves,
-  then the assets' `DISK1`). `--display` is refused (VGA alone);
-  `--sound` as the others'. The arguments it reads (`SB220 SI7 RB330`,
+  then the assets' `DISK1`). `--display` takes `vga`, `ega` or `tandy` in
+  place of it (`cga` is refused); `--sound` as the others'. The arguments it
+  reads (`SB220 SI7 RB330`,
   `6478:0170`, the sound's ports; a monitor's name, `65fa:08d1`; Woof and
   Gem) have no port counterpart;
 - its ECL: the opcodes of its handlers' table (`dqk 5f07:0d34`, loaded by
@@ -1224,6 +1226,30 @@ clipped to cells 3-13. The title (`6523:0345`: `TITLE.TLB`'s eight
 scenes, each on its backdrop, passed by Space, Escape or a key) and
 main's menu (`5ebd:00ef`: Play, Demo, Quit) are `eclplay --start-menu`'s.
 
+#### The Dark Queen in 16 colours
+
+`DQK.CFG`'s word 0 at 1 (EGA: BIOS mode 0x0D) or 2 (the Tandy: mode 9) draws
+its screens in 16 colours, as the original does with its files converted by
+`INSTALL.EXE`, measured in DOSBox-X's EGA and Tandy. The port converts each
+library as it loads it (`src/ega.c`, `cok_ega_convert`): the files stay VGA,
+and a byte is still a pixel, holding colours 0-15. Against VGA:
+
+- one palette, the 16 colours of `ALWAYS.TLB`'s record 0, set once at start;
+  colour 6 (ab, 57, 00) shows as light red on both cards;
+- no colour cycles, so no `random` draws (the title draws 7 in VGA, none in
+  16 colours); the waits last as long as before;
+- a colour to a pattern is the identity (8 stays 8), a fill takes colour & 15,
+  the list's scroll fill is colour 8, and the wall sets are not recoloured by
+  slot;
+- a picture's column is 8 pixels on EGA and 2 on the Tandy (4 in VGA): the
+  scroll bar's track shows it;
+- the Tandy's mirror of a row turns its bytes but not the two pixels in each,
+  as the original does, and its scroll bar is redrawn at each step.
+
+Left out: the adapter check (the port has every display), and a 640K Tandy's
+"not enough memory" message for its sound driver (the port has no memory to
+run out of).
+
 #### The Dark Queen's window library and start
 
 Its menus are a list of controls (`2aa6`: buttons, areas, key filters),
@@ -1819,6 +1845,41 @@ does not check for one held. The removal (`148f:017d`) recomputes for 0x0e, 0x0c
 its flag a holder of 0xd7 is not healed. The temple's cures that call them (`7825:0045`,
 `00b8`, `0193`, `0394`) run them too (part 51b, `queen_temple.c`). A removal of 0x3e runs its handler (`78e4:0df6`, part 38d's
 mending): the node is added again for 60 minutes, so a constitution that drops below 20 leaves 0x3e held.
+
+#### The art for EGA
+
+The installer (`DQKAssets/INSTALL.EXE`) rewrites every `.TLB` library when the game is installed for EGA or the Tandy (`0899:1616`, the library walk `129e:0ba4`; each rule's address is at its code in `src/ega.c`, `cok_ega_convert`). The port keeps the user's VGA files and converts them in memory, a whole library at a time, as it loads them: a palette holds for the records after it. It converts for EGA on both displays. The EGA and the Tandy files hold the same picture, pixel for pixel, and only the packing differs, so one conversion serves both (`src/vga.c` reads the EGA and Tandy formats too). A library that is already EGA's or the Tandy's passes through unchanged.
+
+The picture records, by the VGA format (the header keeps its height and position; byte 6 becomes the width in bytes of one plane's row, a pixel per bit, so pixels / 8):
+
+| VGA | EGA | What |
+| --- | --- | --- |
+| 0x10 | 0x00 | raw: plane 0's whole picture, then planes 1, 2 and 3 |
+| 0x11, 0x15 | 0x01 | a mask (1 transparent), then the raw planes; 0x15's 0xff is transparent (entry 0's colour lies under the mask), 0x11's mask byte's top bit is the mask |
+| 0x12 | 0xd2 | PackBits, each row (its four planes) packed alone; 8 zero bytes after |
+| 0x17 | 0x03 | masked runs: R (code bytes), D (data bytes of each plane), the codes, then the planes' data |
+| 0x18 | 0x08 | a palette: its type becomes 0, the first, count and cycles kept, then the 48 bytes of RGB at 8 |
+| 0x19 | 0x19 | composed pictures: untouched |
+
+A format below 0x10 and from 0xb0 on is copied as it is. A format that is none of these is refused.
+
+The port reads both packings (`cok_vga_decode`, `src/vga.c`) to the same image: a byte a pixel, colours 0-15. Byte 6 is the width in bytes of a row (`w`), the picture is `h` rows, and a plane is `w * h` bytes. Which byte is which pixel:
+
+| Format | Pixel `(row j, column c)` |
+| --- | --- |
+| EGA raw 0x00 | bit `p` is bit `7 - c % 8` of byte `p * w * h + j * w + c / 8`, for planes `p` 0-3; 8 pixels a byte |
+| EGA masked 0x01 | the mask is the first `w * h` bytes, read as the raw one (bit `7 - c % 8` of byte `j * w + c / 8`); mask 1 is transparent (pixel 0). The pixels are the raw ones after the mask |
+| EGA packed 0xd2 | unpacked, a row is `4w` bytes: plane `p` at `j * 4w + p * w`, read as the raw one |
+| EGA runs 0x03 | the codes of each row in turn (`0` ends it; `0x01`-`0x3f` skip `n` bytes, `0x40+n` takes `n` mask bytes after the code, `0x80+n` repeats one data byte of each plane `n` times, `0xc0+n` takes `n` data bytes of each plane); the data position goes on over the rows |
+| Tandy raw 0xb0, masked 0xb1, packed 0xb2, runs 0xb3 | the same, two pixels a byte: the high nibble of byte `j * w + c / 2` is the left one (`c` even), the low one the right; a mask is 1 where its nibble's bit 0 is 1, and 0xb3's data under a mask 0 is unused |
+| 0x19 (EGA), 0xb9 (Tandy) | composed, as 0x19 always was: the entries are drawn from the library. Byte 6 is the width in bytes at 4 pixels (0x19) or the width in pixels (0xb9) |
+| 0x08, 0xb8 | a palette of 16 colours: 48 bytes of 8-bit RGB after the 8-byte header (the game's format & 0xf == 8, and the colours of type bit 0 clear are 16) |
+
+0xd2 is EGA's packing, not the Tandy's, though its byte is above 0xb0. The EGA and Tandy files of a library hold the same pictures, so `tests/test_vga.c` and the decoder give each picture the same pixels for both. The shipped files give 1,827 pictures (7 composed, 1,179 of 0x01 and 197 of 0x03), none refused.
+
+A colour becomes one of the 16 by a table of 256, with no dithering and no nearest colour. Each palette record with type bit 2 gives the EGA colour of its entries as nibbles, the high nibble first, from `first` on (`count` of them, or all 256 when type bit 0 is clear; type bit 1 puts 4 bytes of cycles per cycle before them). At each palette the table starts as 0..15 themselves, then the nibbles set the rest. The table is kept from palette to palette, from a nested library to its parent and from file to file. TOPVIEW.TLB's palette (type bit 2 clear) gives the 16 standard colours instead, and sets no nibbles: its pictures use 0..15 only, so the original's nearest-colour search for other colours is left out. Only CPIC.TLB's colour 0x56 (288 pixels) and CBODY.TLB's 0x92 (4 pixels) reach back to an earlier file. The port starts the table with 0x56 at 6: with that and the rest as above, a file converted alone gives what the original gives over all the files in name order.
+
+Of the bytes the original leaves unset, the port writes 0: the pad byte that makes an odd record even, and the 8 bytes after a 0x12 record (the original counts that record's header twice; nothing reads them). Libraries the installer would not convert are refused (`COK_EGA_INVALID`; on them the original hangs or reads on into the next record): not `HLIB`, offsets outside the library or out of order, nesting deeper than 4, a picture with an odd r[6] or more than 320 pixels a row, data short of its pixels, a PackBits or run input that ends early, and R or D over 0xffff. The tests are in `tests/test_ega.c`.
 
 ### The character record's layout
 

@@ -37,6 +37,10 @@ typedef struct {
      * it shows in, 256 (borrowed: the display's), for cok_picture_frame. */
     bool vga;
     const uint8_t (*palette)[3];
+    /* A VGA picture's byte column: the pixels of a byte the drawing goes down
+     * to (VGA's unchained byte is 4 pixels; 0 means 4). 8 on EGA, 2 on the
+     * Tandy (dqk 22b7:15fc). */
+    uint8_t column;
 } cok_picture;
 
 typedef enum { COK_PICTURE_OK, COK_PICTURE_INVALID, COK_PICTURE_MEMORY } cok_picture_status;

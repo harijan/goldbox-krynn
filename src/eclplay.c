@@ -446,10 +446,9 @@ static void usage(const char *program)
           "                  the game's time passes: its delays and \\pN. in the keys\n"
           "                  (N hundredths of a second); key reads take none; a second\n"
           "                  more at the end\n"
-          "  --display MODE  ega, tandy or cga, in place of KRYNN.CFG's (its first\n"
-          "                  line; with --start-menu the setup asks without one, else\n"
-          "                  the Tandy); --shots and --screen\n"
-          "                  show CGA in its four colours\n"
+          "  --display MODE  ega, tandy or cga (Dark Queen: vga, ega or tandy), in place\n"
+          "                  of the display KRYNN.CFG names (DQK.CFG for Dark Queen);\n"
+          "                  --shots and --screen show CGA in its four colours\n"
           "  --sound DEVICE  with --wav, the sound device: tandy, adlib, speaker, off or\n"
           "                  blaster (the Sound Blaster's effects and the AdLib's music,\n"
           "                  Dark Queen only), in place of KRYNN.CFG's (the setup's, or\n"
@@ -1369,9 +1368,9 @@ static int run(int argc, char **argv)
         perror(p.shots);
         return 1;
     }
-    if (display_given && rules->setup.display == NULL) {
-        /* Dark Queen: VGA alone (DARK-QUEEN.md's step 6). */
-        fprintf(stderr, "--display: %s is drawn in VGA alone\n", rules->text.name);
+    bool queen_display = rules->drawing == COK_DRAWING_DARK_QUEEN;
+    if (display_given && !cok_config_display_fits(rules, display)) {
+        fprintf(stderr, "--display: not one of this game's displays\n");
         return 2;
     }
     if (sound_given && p.wav_path == NULL) {
@@ -1384,23 +1383,19 @@ static int run(int argc, char **argv)
     }
     /* KRYNN.CFG, as startup reads it (11c7:031a): from the title, the
      * setup when there is none, and the note to Tandy users. */
-    cok_config config = {.display = COK_DISPLAY_TANDY, .sound = COK_SOUND_TANDY};
+    cok_config config = {.display = queen_display ? COK_DISPLAY_VGA : COK_DISPLAY_TANDY,
+                         .sound = COK_SOUND_TANDY};
     char config_path[1024], config_write[1024];
     bool found = cok_config_find(rules, config_option, saves, argv[i], config_path, config_write,
                                  sizeof config_path);
     bool config_read;
     /* A game whose file is of bytes (Dark Queen's DQK.CFG) has no setup:
      * INSTALL.EXE writes it; without it, or short, the game says so and
-     * ends (6478:0000, DS:60de), and it ends where it was installed for
-     * another display (6478:00e2). */
+     * ends (6478:0000, DS:60de). */
     if (front && rules->files.config_bytes != 0) {
         if (!found || !cok_config_read_file_game(rules, config_path, &config, false)) {
             fprintf(stderr, "Error reading configuration file!\n%s: %s\n", config_path,
                     found ? "shorter than its 144 bytes" : "not found");
-            return 1;
-        }
-        if (cok_config_installed_for(&config) != NULL) {
-            fprintf(stderr, "%s\n", cok_config_installed_for(&config));
             return 1;
         }
         config_read = true;
@@ -1450,8 +1445,8 @@ static int run(int argc, char **argv)
         }
     }
     if (!display_given) display = config.display;
-    /* A game drawn in VGA alone, with no setup ported, has no display to
-     * ask for. */
+    /* A game with a setup that reads no file (none found) has no display
+     * to take from it: the setup's, or --display's. */
     if (!display_given && !config_read && rules->setup.display != NULL)
         cok_config_missing(rules, "display", config_option, saves, argv[i]);
     /* The drivers take the game's calls whether or not they render (their
