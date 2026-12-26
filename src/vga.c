@@ -8,18 +8,50 @@ static uint16_t u16(const uint8_t *p)
     return (uint16_t)(p[0] | p[1] << 8);
 }
 
+/* The EGA display's picture formats, and the Tandy's (format & 0xf0 == 0xb0; 0xd2 is EGA's). */
+static bool ega_format(uint8_t f)
+{
+    return f == COK_VGA_EGA_RAW || f == COK_VGA_EGA_MASKED || f == COK_VGA_EGA_PACKED ||
+           f == COK_VGA_EGA_RUNS;
+}
+
+static bool tandy_format(uint8_t f)
+{
+    return f == COK_VGA_TANDY_RAW || f == COK_VGA_TANDY_MASKED || f == COK_VGA_TANDY_PACKED ||
+           f == COK_VGA_TANDY_RUNS;
+}
+
+static bool sixteen_format(uint8_t f) { return ega_format(f) || tandy_format(f); }
+
+static bool is_composed(uint8_t f) { return f == COK_VGA_COMPOSED || f == COK_VGA_TANDY_COMPOSED; }
+
 bool cok_vga_is_picture(const uint8_t *record, size_t size)
 {
     if (size < COK_VGA_HEADER) return false;
     uint8_t f = record[7];
     return f == COK_VGA_RAW || f == COK_VGA_MASKED || f == COK_VGA_PACKED ||
-           f == COK_VGA_CLEAR || f == COK_VGA_RUNS || f == COK_VGA_COMPOSED;
+           f == COK_VGA_CLEAR || f == COK_VGA_RUNS || is_composed(f) || sixteen_format(f);
 }
 
 bool cok_vga_is_palette(const uint8_t *record, size_t size)
 {
-    return size >= COK_VGA_HEADER && record[7] == COK_VGA_PALETTE;
+    /* The game tests format & 0xf == 8 (2796:0565): 0x18, and 0x08 and 0xb8. */
+    return size >= COK_VGA_HEADER && (record[7] & 0xfu) == (COK_VGA_PALETTE & 0xfu);
 }
+
+/* The pixels a unit of a picture's width byte (record[6]) holds: 8 for EGA's
+ * formats, 2 for the Tandy's, 1 for 0xb9 (VGA's 0x19 and VGA's 4). */
+static size_t pixels_a_unit(uint8_t f)
+{
+    if (ega_format(f)) return 8;
+    if (tandy_format(f)) return 2;
+    if (f == COK_VGA_TANDY_COMPOSED) return 1;
+    return 4;
+}
+
+/* The colours a palette sets when its type's bit 0 is clear (2796:059e-05b7):
+ * 256 for VGA's 0x18, 16 for the 16-colour displays' 0x08 and 0xb8. */
+static unsigned palette_colours(uint8_t f) { return f == COK_VGA_PALETTE ? COK_VGA_COLOURS : 16; }
 
 void cok_vga_free(cok_vga_image *image)
 {
@@ -80,6 +112,25 @@ static size_t unpack(const uint8_t *src, size_t size, uint8_t *out, size_t need)
 static cok_vga_status decode(const uint8_t *record, size_t size, const hlib_library *library,
                              cok_vga_image *image, unsigned depth);
 
+/* A colour of a row of a 16-colour picture, the pixel c (docs/games.md, "The art for EGA"):
+ * Tandy: the nibble of row[c / 2], the high one for an even c; EGA: bit p is bit 7 - c % 8
+ * of row[p * stride + c / 8], over the four planes. */
+static uint8_t colour16(const uint8_t *row, size_t stride, size_t c, bool tandy)
+{
+    if (tandy) return c % 2 == 0 ? (uint8_t)(row[c / 2] >> 4) : (uint8_t)(row[c / 2] & 0xfu);
+    unsigned v = 0;
+    for (unsigned p = 0; p < 4; ++p)
+        v |= ((unsigned)row[p * stride + c / 8] >> (7 - c % 8) & 1u) << p;
+    return (uint8_t)v;
+}
+
+/* Pixel c's bit of a mask row: Tandy's nibble's bit 0; EGA's bit 7 - c % 8 of mask[c / 8]. */
+static uint8_t bit16(const uint8_t *mask, size_t c, bool tandy)
+{
+    if (tandy) return (uint8_t)((c % 2 == 0 ? mask[c / 2] >> 4 : mask[c / 2]) & 1u);
+    return (uint8_t)((unsigned)mask[c / 8] >> (7 - c % 8) & 1u);
+}
+
 /* Where pictures are placed: the screen's pixels, or a picture's being
  * composed, with where it is still transparent (mask non-zero). */
 typedef struct {
@@ -98,6 +149,7 @@ static cok_vga_status composed(const uint8_t *record, size_t size, const hlib_li
                                cok_vga_image *image, unsigned depth)
 {
     if (library == NULL) return COK_VGA_INVALID;
+    memset(image->pixels, 0, (size_t)image->width * image->height);
     memset(image->mask, 1, (size_t)image->width * image->height);
     const surface canvas = {image->pixels, image->mask, image->width, image->height};
     return draw_bytes(&canvas, library, record, size, (int16_t)u16(record + 2),
@@ -106,13 +158,98 @@ static cok_vga_status composed(const uint8_t *record, size_t size, const hlib_li
                : COK_VGA_INVALID;
 }
 
+/* The 16-colour formats (EGA's and the Tandy's) of a picture w bytes wide, height rows
+ * (docs/games.md, "The art for EGA"; the formats there, and the tests): body is what follows
+ * the header. The planes are w * height bytes each (one for the Tandy), a row's pixels
+ * 8 (EGA) or 2 (Tandy) a byte. image's width, height, format and pixels (and mask, where
+ * the format has one) are set. */
+static cok_vga_status decode16(const uint8_t *body, size_t size, size_t height, size_t w,
+                               cok_vga_image *image)
+{
+    uint8_t format = image->format;
+    bool tandy = tandy_format(format);
+    unsigned kind = format & 0xfu;
+    size_t planes = tandy ? 1 : 4, per = tandy ? 2 : 8, width = image->width, n = height * w;
+    if (kind == 0 || kind == 1) {
+        /* Raw: each plane's rows (Tandy: the rows). Masked: a mask of n bytes first, bit 1
+         * transparent; the pixels' data after it, the screen's kept under the mask. */
+        if (size < n * (planes + kind)) return COK_VGA_INVALID;
+        const uint8_t *pixels = body + (kind == 1 ? n : 0);
+        for (size_t j = 0; j < height; ++j)
+            for (size_t c = 0; c < width; ++c) {
+                size_t at = j * width + c;
+                uint8_t hidden = kind == 1 ? bit16(body + j * w, c, tandy) : 0;
+                if (kind == 1) image->mask[at] = hidden;
+                /* A pixel under the mask is 0: the data there is what the original XORs
+                 * on the screen, and it is 0 in every shipped picture (formats.md). */
+                image->pixels[at] = hidden ? 0 : colour16(pixels + j * w, n, c, tandy);
+            }
+        return COK_VGA_OK;
+    }
+    if (kind == 2) {
+        /* PackBits, each row packed alone: its planes' w bytes each, then the next. */
+        size_t need = n * planes;
+        uint8_t *rows = malloc(need == 0 ? 1 : need);
+        if (rows == NULL) return COK_VGA_MEMORY;
+        cok_vga_status status = unpack(body, size, rows, need) < need ? COK_VGA_INVALID
+                                                                      : COK_VGA_OK;
+        for (size_t j = 0; status == COK_VGA_OK && j < height; ++j)
+            for (size_t c = 0; c < width; ++c)
+                image->pixels[j * width + c] = colour16(rows + j * w * planes, w, c, tandy);
+        free(rows);
+        return status;
+    }
+    /* Masked runs: R bytes of codes, D bytes of data a plane, then the data. The codes run
+     * a row at a time, the data's position on over the rows (docs/games.md). */
+    if (size < 4) return COK_VGA_INVALID;
+    size_t runs = u16(body), data_size = u16(body + 2);
+    if (size - 4 < runs + data_size * planes) return COK_VGA_INVALID;
+    const uint8_t *codes = body + 4, *data = codes + runs;
+    memset(image->pixels, 0, width * height);
+    memset(image->mask, 1, width * height);
+    size_t at = 0, i = 0;
+    for (size_t j = 0; j < height; ++j) {
+        size_t x = 0;
+        for (;;) {
+            if (i >= runs) return COK_VGA_INVALID;
+            uint8_t code = codes[i++];
+            if (code == 0) break;
+            size_t k = code & 0x3fu, op = code >> 6;
+            if (k > w - x) return COK_VGA_INVALID;
+            if (op == 0) { /* a skip: transparent */
+                x += k;
+                continue;
+            }
+            /* op 1: k mask bytes follow (bit 1: opaque); op 2: one data byte of each plane,
+             * repeated; op 3: k data bytes of each plane. */
+            const uint8_t *mask = codes + i;
+            if (op == 1) {
+                if (runs - i < k) return COK_VGA_INVALID;
+                i += k;
+            }
+            size_t need = op == 2 ? 1 : k;
+            if (need > data_size - at) return COK_VGA_INVALID;
+            for (size_t q = 0; q < k * per; ++q) {
+                if (op == 1 && bit16(mask, q, tandy) == 0) continue;
+                size_t p = j * width + x * per + q;
+                image->pixels[p] = colour16(data + at, data_size, op == 2 ? q % per : q, tandy);
+                image->mask[p] = 0;
+            }
+            at += need;
+            x += k;
+        }
+    }
+    return COK_VGA_OK;
+}
+
 static cok_vga_status decode(const uint8_t *record, size_t size, const hlib_library *library,
                              cok_vga_image *image, unsigned depth)
 {
     *image = (cok_vga_image){0};
     if (!cok_vga_is_picture(record, size)) return COK_VGA_INVALID;
-    size_t height = u16(record), width = (size_t)record[6] * 4;
+    size_t height = u16(record), w = record[6];
     uint8_t format = record[7];
+    size_t width = w * pixels_a_unit(format);
     const uint8_t *body = record + COK_VGA_HEADER;
     size_t body_size = size - COK_VGA_HEADER, n = width * height;
     image->width = (uint16_t)width;
@@ -121,14 +258,19 @@ static cok_vga_status decode(const uint8_t *record, size_t size, const hlib_libr
     image->y = (int16_t)u16(record + 4);
     image->format = format;
     image->pixels = malloc(n == 0 ? 1 : n);
-    bool masked = format != COK_VGA_RAW && format != COK_VGA_PACKED;
+    /* A mask exists where the low 4 bits are neither 0 nor 2 (raw and packed). */
+    bool masked = (format & 0xfu) != 0 && (format & 0xfu) != 2;
     if (masked) image->mask = calloc(n == 0 ? 1 : n, 1);
     if (image->pixels == NULL || (masked && image->mask == NULL)) {
         cok_vga_free(image);
         return COK_VGA_MEMORY;
     }
     cok_vga_status status = COK_VGA_OK;
-    switch (format) {
+    if (sixteen_format(format)) {
+        status = decode16(body, body_size, height, w, image);
+    } else if (is_composed(format)) {
+        status = composed(record, size, library, image, depth);
+    } else switch (format) {
     case COK_VGA_RAW:
     case COK_VGA_CLEAR:
         if (body_size < n) {
@@ -203,9 +345,6 @@ static cok_vga_status decode(const uint8_t *record, size_t size, const hlib_libr
         }
         break;
     }
-    case COK_VGA_COMPOSED:
-        status = composed(record, size, library, image, depth);
-        break;
     }
     if (status != COK_VGA_OK) cok_vga_free(image);
     return status;
@@ -322,7 +461,7 @@ bool cok_vga_apply_palette(cok_vga_palette *palette, const uint8_t *record, size
 {
     if (!cok_vga_is_palette(record, size)) return false;
     unsigned type = u16(record), first = u16(record + 2), count = u16(record + 4);
-    if (!(type & 1)) first = 0, count = COK_VGA_COLOURS; /* 2796:0536 */
+    if (!(type & 1)) first = 0, count = palette_colours(record[7]); /* 2796:0536 */
     unsigned cycle_count = type & 2 ? record[6] : 0;
     if (first + count > COK_VGA_COLOURS ||
         (size - COK_VGA_HEADER) < 3u * count + 4u * cycle_count)
@@ -377,7 +516,7 @@ bool cok_vga_load_palette(cok_vga_palette *palette, const uint8_t *record, size_
 {
     if (!cok_vga_is_palette(record, size)) return false;
     size_t first = u16(record + 2), count = u16(record + 4);
-    if (!(u16(record) & 1)) first = 0, count = COK_VGA_COLOURS; /* 2796:0536 */
+    if (!(u16(record) & 1)) first = 0, count = palette_colours(record[7]); /* 2796:0536 */
     if (first + count > COK_VGA_COLOURS || (size - COK_VGA_HEADER) / 3 < count) return false;
     for (size_t i = 0; i < count; ++i) {
         const uint8_t *p = record + COK_VGA_HEADER + 3 * i;
@@ -454,7 +593,7 @@ static bool draw_bytes(const surface *to, const hlib_library *library, const uin
     if (depth > 4 || !cok_vga_is_picture(record, size)) return false;
     row -= (int16_t)u16(record + 2);
     col -= (int16_t)u16(record + 4);
-    if (record[7] == COK_VGA_COMPOSED) {
+    if (is_composed(record[7])) {
         /* 269b:0aec: each entry a record of the library where it says from
          * this one's place, the count re-read from each. */
         size_t n = 1;
