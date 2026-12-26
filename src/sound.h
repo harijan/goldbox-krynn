@@ -16,6 +16,7 @@
  * have sounded. Deterministic: the same calls at the same sample positions
  * give the same samples, however the rendering is split. */
 
+#include "ailfx.h"
 #include "opl2.h"
 #include "rules.h"
 #include "songs.h"
@@ -150,6 +151,9 @@ typedef struct cok_sound {
      * controller's), for tests and differential checks. */
     void (*trace)(void *context, uint16_t port, uint8_t value);
     void *trace_context;
+    /* The Sound Blaster's effects (SFXDQ.VOC, ailfx.h); kind NONE unless a
+     * Dark Queen game opens them. */
+    cok_ailfx ailfx;
 } cok_sound;
 
 /* After COK_SOUND_MUSIC: whether the title's music would play on a
@@ -198,6 +202,8 @@ void cok_sound_render(cok_sound *s, int16_t *out, size_t frames);
 
 /* A port write as the hardware takes it (the drivers' writes go here). */
 void cok_sound_out(cok_sound *s, uint16_t port, uint8_t value);
+/* The same, for the other files' drivers (traced as the others are). */
+void cok_sound_drive(cok_sound *s, uint16_t port, uint8_t value);
 /* A port read: port 0x61 as last written, the AdLib's status at 0x388
  * on a machine with one, 0xff where the machine has nothing. */
 uint8_t cok_sound_in(const cok_sound *s, uint16_t port);

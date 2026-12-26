@@ -523,6 +523,11 @@ void cok_sound_out(cok_sound *s, uint16_t port, uint8_t value)
     }
 }
 
+void cok_sound_drive(cok_sound *s, uint16_t port, uint8_t value)
+{
+    cok_sound_out(s, port, value);
+}
+
 uint8_t cok_sound_in(const cok_sound *s, uint16_t port)
 {
     if (port == 0x61) return s->port61;
@@ -1959,7 +1964,19 @@ void cok_sound_render(cok_sound *s, int16_t *samples, size_t frames)
             s->frac -= SAMPLE_DEN;
             ++end;
         }
-        while (s->next_tick < end) cok_sound_tick(s);
+        /* The timer's interrupts and the Sound Blaster's effect end, in time
+         * order (the effect's first when equal to the interrupt's). */
+        for (;;) {
+            uint64_t fx = cok_ailfx_next(&s->ailfx);
+            if (fx < end && fx <= s->next_tick) {
+                if (fx > s->now) s->now = fx;
+                cok_ailfx_step(s, &s->ailfx);
+            } else if (s->next_tick < end) {
+                cok_sound_tick(s);
+            } else {
+                break;
+            }
+        }
         s->now = end;
         int64_t level = 0, sum = 0, n = 0;
         while (s->chip_next < end) {
@@ -1986,6 +2003,7 @@ void cok_sound_render(cok_sound *s, int16_t *samples, size_t frames)
             }
             if (n > 0) level += sum * OPL_GAIN / (OPL_GAIN_DIV * n);
         }
+        level += cok_ailfx_dac(&s->ailfx, end);
         /* The output's coupling capacitor: a high-pass at about 14 Hz. */
         int64_t y = level - s->dc_in + s->dc_out * 65404 / 65536;
         s->dc_in = level;
