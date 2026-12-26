@@ -196,14 +196,17 @@ def play(work, name, run, verdict, verbose):
             box.keys("\\v" if key == "v" else key)
             shot = box.settled(tolerance=64)
             shot.save_png(original / f"{i:02d}-{checklib.slug(what)}.png")
+            if i == 0:
+                camp = box.ds_dword(dqk_lib.DS_SEED)
             verdict.screen(f"{name}: {what}", shot, port[i + 2] if len(port) > i + 2 else None,
                            masks=[CURSOR], work=work)
         seed = box.ds_dword(dqk_lib.DS_SEED)
-    # The original's seed is set at the title, the port's before it draws there: no draw is
-    # made from the camp to the end in either.
+    # The original's seed is set at the title, whose pictures draw from it as each comes (the colour
+    # cycles' random(8), 261b:00b1) until Escape ends it: so it is read at the camp. No draw is made from
+    # there to the end in either.
     ends = [(work / f"port-state-{name}{which}.txt").read_text().splitlines()[1] for which in ("-camp", "")]
-    verdict.check(seed == SEED and ends[0] == ends[1], f"{name}: RandSeed as it was at the camp",
-                  f"{seed:08x}, set to {SEED:08x}; the port's {ends[1]}, at the camp {ends[0]}")
+    verdict.check(seed == camp and ends[0] == ends[1], f"{name}: RandSeed as it was at the camp",
+                  f"{seed:08x}, at the camp {camp:08x}; the port's {ends[1]}, at the camp {ends[0]}")
     theirs = work / f"box-{name}" / "c" / "DQK" / "SAVE" / "SAVGAMJ.QSV"
     ours = own / "SAVGAMJ.QSV"
     a, b = (p.read_bytes() if p.exists() else b"" for p in (theirs, ours))
