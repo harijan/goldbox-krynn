@@ -1130,6 +1130,32 @@ static void test_flight(void)
     CHECK(cok_arena_missile(&game, 1, 1, 0, 24, 1, 10) && game.vm.status == COK_ECL_OK);
     CHECK(waits == waits_a && game.vm.seed == seed_a);
     CHECK(memcmp(game.screen.pixels, screen_b, screen_size()) == 0);
+    /* To the map's top row from far off, the walk back comes in where the flight leaves again: the
+     * original never ends. The port leaves twice, then shows it at its target (fight.missile_lands). */
+    cok_rules hangs = *cok_game_rules(&game);
+    const cok_rules *own = game.rules;
+    hangs.fight.missile_lands = false;
+    flight_start();
+    CHECK(cok_arena_missile_frame(&game, 0x0f, 0, 0, false));
+    CHECK(cok_arena_missile(&game, 43, 2, 5, 0, 1, 10) && game.vm.status == COK_ECL_OK);
+    CHECK(cok_combat_on_view((int8_t)(5 - game.combat.view_x), (int8_t)(0 - game.combat.view_y)));
+    unsigned landed = waits;
+    flight_start();
+    game.rules = &hangs;
+    CHECK(!cok_arena_missile(&game, 43, 2, 5, 0, 1, 10) && strstr(game.error, "never lands") != NULL);
+    CHECK(landed > 1 && landed < waits);
+    /* A flight that ends in the original (here one that leaves the view once) is the same either way. */
+    for (int k = 0; k < 2; ++k) {
+        flight_start();
+        game.rules = k == 0 ? &hangs : own;
+        game.vm.seed = seed0;
+        CHECK(cok_arena_missile(&game, 5, 12, 30, 12, 1, 10) && game.vm.status == COK_ECL_OK);
+        if (k == 0) waits_a = waits, seed_a = game.vm.seed;
+        else CHECK(waits == waits_a && game.vm.seed == seed_a);
+        memcpy(k == 0 ? screen_a : screen_b, game.screen.pixels, screen_size());
+    }
+    CHECK(memcmp(screen_a, screen_b, screen_size()) == 0);
+    game.rules = own;
     battle_clear();
     game.hooks.delay = NULL;
 }

@@ -913,6 +913,7 @@ const cok_rules cok_rules_dark_queen = {
                         .other = {0x15, 0x0a}},
             .missile_clamped = true,      /* 51c2:00df's clamp of its ends (00e8-0143) */
             .missile_wait_twice = true,   /* 51c2:00df's 1df9:052a(delay * 2) */
+            .missile_lands = true,        /* the port's choice: the original's 51c2:00df hangs */
             /* 177e:13d2 (the removal of a strike's item, 52db:18d6's use-up): writes through NULL
              * for an item not in the list. */
             .freed_remove_unported =

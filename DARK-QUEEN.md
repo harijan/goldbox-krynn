@@ -1046,9 +1046,6 @@ Things kept as they are on purpose, to be decided once the port is complete.
 
 - **A GAS SPORE that bursts in a crowd:** with more than nine listed, the
   original hangs (`src/queen_effect.c` 2208, `78e4:3bda`; block 66 only).
-- **A missile that never lands:** a long shot at someone on the very edge of the
-  battlefield can fly for ever (`src/arena.c` 1341, `6346:1ba6`; about 1 of the
-  bot's ~680 fights).
 - **Monster Summoning** when the first combatant stands at the edge of the map:
   the original looks for a free place for ever (`src/queen_band_d.c` 602,
   `7fd8:40aa`).
@@ -1073,6 +1070,12 @@ Things kept as they are on purpose, to be decided once the port is complete.
 
 ### Where the port goes on and the original does not
 
+- **A missile that never lands:** a long shot at someone on the very edge of the
+  battlefield can fly for ever in the original (`51c2:00df`; about 2 of 1,000
+  random shots). By the user's decision the port lets it leave the view twice,
+  as the original does, then shows it at its target (`fight.missile_lands`,
+  `src/arena.c`). Every other shot is unchanged. Champions and Death Knights
+  still stop there.
 - **Death from old age:** the original crashes after its last message; the port
   lets the member stay dead.
 
@@ -1114,5 +1117,5 @@ Things kept as they are on purpose, to be decided once the port is complete.
   (`src/queen_camp.c` 223, 338, 412; `src/queen_magic.c` 311, 338, 360;
   `src/queen_spells.c` 188; `src/queen_view.c` 98, 455, 523).
 - NPC 140 in block 4: the variable that asks for it is never set by any script.
-- The missile (`src/arena.c` 1341) and Dispel Magic on a higher-level cloud
-  (`src/queen_band_c.c` 727): no check of the original reaches them today.
+- Dispel Magic on a higher-level cloud (`src/queen_band_c.c` 727): no check of
+  the original reaches it today.
