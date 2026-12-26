@@ -189,8 +189,8 @@ bool cok_config_parse_bytes(const uint8_t *bytes, size_t size, cok_config *confi
     enum { SIZE = 0x90, PATH = 12, PATH_SIZE = 66 };
     if (size < SIZE) return false;
     static const cok_sound_device devices[] = {
-        COK_SOUND_SPEAKER, COK_SOUND_TANDY,  COK_SOUND_ADLIB, COK_SOUND_ADLIB,
-        COK_SOUND_ROLAND,  COK_SOUND_ROLAND, COK_SOUND_NONE,
+        COK_SOUND_SPEAKER, COK_SOUND_TANDY,         COK_SOUND_ADLIB, COK_SOUND_BLASTER,
+        COK_SOUND_ROLAND,  COK_SOUND_ROLAND_BLASTER, COK_SOUND_NONE,
     };
     cok_config c = {.display = COK_DISPLAY_TANDY, .input = 'N'};
     c.video = (uint16_t)(bytes[0] | bytes[1] << 8);
@@ -360,6 +360,7 @@ bool cok_config_sound_option(const char *name, cok_sound_device *out)
 {
     if (strcmp(name, "tandy") == 0) *out = COK_SOUND_TANDY;
     else if (strcmp(name, "adlib") == 0) *out = COK_SOUND_ADLIB;
+    else if (strcmp(name, "blaster") == 0) *out = COK_SOUND_BLASTER; /* Dark Queen's only */
     else if (strcmp(name, "speaker") == 0) *out = COK_SOUND_SPEAKER;
     else if (strcmp(name, "off") == 0) *out = COK_SOUND_NONE;
     else return false;
@@ -375,5 +376,7 @@ void cok_config_missing(const cok_rules *rules, const char *what, const char *op
         fprintf(stderr, "%s: no %s in %s or %s", what, rules->files.config, saves, assets);
     else
         fprintf(stderr, "%s: no %s in %s", what, rules->files.config, assets);
-    fputs(", where the original would ask for the devices: the Tandy\n", stderr);
+    /* Dark Queen's file names the Sound Blaster as the shipped file does (eclplay --wav). */
+    fprintf(stderr, ", where the original would ask for the devices: %s\n",
+            rules->files.config_bytes != 0 ? "the Sound Blaster" : "the Tandy");
 }

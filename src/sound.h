@@ -34,6 +34,11 @@ enum {
     /* What a front end rendering by the game's own clock (eclplay --wav,
      * krynn --no-delay) renders after the run, so that the last sound ends. */
     COK_SOUND_TAIL_MS = 1000,
+    /* Dark Queen's waits by a front end's own clock (krynn's sound()): the
+     * most it holds for one call. The longest effect is 2,128 ms; a device
+     * that takes no sound would hold the game for ever, so past this the
+     * wait is given up (54a3). */
+    COK_SOUND_HOLD_MOST = 5000,
 };
 
 /* What the game asks of the sound, as the original's calls. */
@@ -67,6 +72,8 @@ typedef enum {
     COK_SOUND_TANDY = 3,
     COK_SOUND_SPEAKER = 4,
     COK_SOUND_NONE = 5,
+    COK_SOUND_BLASTER = 6,        /* Dark Queen's: the AdLib's music, the Sound Blaster's effects */
+    COK_SOUND_ROLAND_BLASTER = 7, /* Dark Queen's: the MT-32's music, the same effects */
 } cok_sound_device;
 
 /* Which handler the timer interrupt (INT 8) runs. */
@@ -189,6 +196,10 @@ void cok_sound_free(cok_sound *s);
 
 /* Carry out one of the game's calls at the current time. */
 void cok_sound_call_at(cok_sound *s, cok_sound_call call, unsigned value);
+/* Carry a call out up to its next wait and return how long that is in ms (1 or more), or 0 when
+ * the call is done. After the wait, called again with the same call and value. Dark Queen's
+ * calls wait (docs/sound.md); the other games' never do. */
+unsigned cok_sound_call_wait(cok_sound *s, cok_sound_call call, unsigned value);
 /* Dark Queen's calls (queen_sound.c, part 54a2): carry a call out up to its
  * next wait, and return how long that is in ms (1 or more), 0 when the call
  * is done. With wait false nothing is waited for: 0 always. After a wait, the

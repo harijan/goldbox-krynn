@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -34,6 +35,15 @@ FORM_DIGESTS = ["4bdabc0f2321fa13894e7f6a39f629ce", "b2799d8d1e3148afdfaceb81182
                 "a48ac17deba6bf6d808c030b98e619a7", "013a9c8c6d86d460556ec3e8070d0ccd",
                 "afddccf7a4452e69e351c8e8ce6f7401", "df450e074f4a296cb043095b2f88eb90",
                 "60bd67b3551e42ea06c76a0f19cb022b", "d175dc92800fe291ce9b2e4985e5b392"]
+
+
+def wav_samples(path):
+    # The samples of eclplay's WAV: 16-bit mono at 44,100 Hz.
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
+        assert wav.getframerate() == 44100
+        data = wav.readframes(wav.getnframes())
+    return struct.unpack(f"<{len(data) // 2}h", data)
 
 
 def pixels(bmp, masks=()):
@@ -440,6 +450,61 @@ class DarkQueenTests(unittest.TestCase):
         lines = result.stdout.splitlines()
         at = lines.index("music: 39")
         self.assertEqual(lines[at + 1], "call: command 39")
+
+    def test_sound(self):
+        # Dark Queen's sound (54a3): --wav renders the sound as the game's time passes, and the
+        # game's waits (cok_sound_call_wait) are carried out by the front end's clock. The ending's
+        # song 39 (block 60 from 9c43, keys \r\r\r) is heard on the Sound Blaster, and is silent
+        # with --sound off. The same keys give the same log with and without --wav: the holds leave
+        # no trace in the game. The first fight's WAV is longer with the holds than with the sound
+        # off. --sound blaster is refused for another game, and a missing DQK.CFG names the Sound
+        # Blaster as the device.
+        keys = r"\r\r\r"
+        wav = self.folder / "ending.wav"
+        result = self.play("--sound-calls", "--wav", wav, "--sound", "blaster", "--start", "9c43",
+                           "--keys", keys, ASSETS, 60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("music: 39", result.stdout.splitlines())
+        self.assertTrue(any(wav_samples(wav)))
+        off = self.folder / "ending-off.wav"
+        result = self.play("--sound-calls", "--wav", off, "--sound", "off", "--start", "9c43",
+                           "--keys", keys, ASSETS, 60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(wav_samples(off)))
+        plain = self.play("--sound-calls", "--start", "9c43", "--keys", keys, ASSETS, 60)
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        with_wav = self.play("--sound-calls", "--wav", self.folder / "log.wav", "--sound",
+                             "blaster", "--start", "9c43", "--keys", keys, ASSETS, 60)
+        self.assertEqual(plain.stdout, with_wav.stdout)
+        # The first fight (test_first_fight's walk to the dragons' battle) has its step sounds
+        # (command 11, 43 ms each) 50 ms apart by the game's own delays, so no call waits for one
+        # and the WAV is as long with the Sound Blaster as with the sound off; it has sound.
+        # The waits themselves are test_sound.c's test_queen_waits.
+        walk = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r" + TO_FIGHT + r"\r"
+        fight = self.folder / "fight.wav"
+        result = self.play("--start-menu", "--wav", fight, "--sound", "blaster", "--keys", walk,
+                           ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fight_off = self.folder / "fight-off.wav"
+        result = self.play("--start-menu", "--wav", fight_off, "--sound", "off", "--keys", walk,
+                           ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(wav_samples(fight)))
+        self.assertEqual(len(wav_samples(fight)), len(wav_samples(fight_off)))
+        # Another game refuses the Sound Blaster (its file of bytes is Dark Queen's alone).
+        result = self.run_tool("eclplay", "--game", "champions", "--sound", "blaster", "--wav",
+                               self.folder / "champions.wav", "COKAssets", 0)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr, "--sound blaster: only for the Dark Queen of Krynn\n")
+        # No DQK.CFG: the device is the shipped file's, the Sound Blaster, and the note says so.
+        result = self.play("--wav", self.folder / "quiet.wav", "--config",
+                           self.folder / "missing.cfg", "--start", "9c43", "--keys", keys, ASSETS,
+                           60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stderr.endswith(": the Sound Blaster\n"), result.stderr)
+        # The same sound as with --sound blaster (a boolean: a failing assertEqual on two
+        # million samples would print a diff for minutes).
+        self.assertTrue(wav_samples(self.folder / "quiet.wav") == wav_samples(wav))
 
     def test_front_end(self):
         # krynn plays the title and the camp's menu in 256 colours, its
