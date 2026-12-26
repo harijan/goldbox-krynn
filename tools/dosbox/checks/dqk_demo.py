@@ -5,11 +5,15 @@ dqk-51f-demo; docs/checks.md, "Checks against the original": dqk_demo).
 RandSeed is set at main's menu (0x3039, but `won`'s own), then `d`: block 7's start, its texts, three companions and its battle
 (29 records, 3 and 26, 10 of them GORGONs not active) fought by the computer. No saved game is read or written.
 The run is the same each time in the original (measured twice: the same draws at every turn), so every flow
-compares exact seeds. Four flows (--flows, default all of them):
+compares exact seeds. Five flows (--flows, default all of them):
 
 - whole: no key. The battle is lost in its fourth round, the script goes on, then the title and main's menu.
 - won: no key, from WON_SEED: the enemies fall in the fifth round (one in nine demonstrations is won; the port
   found the seed), no "Continue Battle?" is asked, the script goes on as after a lost one.
+- fire: no key, from FIRE_SEED, a battle in which a FIRESHADOW immolates with more than eight beside it. The original
+  copies them into a frame of eight words (78e4:2f61): the ninth goes over its saved BP, is burnt all the same, and the
+  game hangs as the routine returns. So this flow's original is a copy of DQK.EXE with that frame made longer
+  (longer_frame, five bytes), which does all else as it did: it plays the battle to its end, and the port with it.
 - escape: Escape typed in the battle's second round, in turn ESCAPE_TURN or a turn just after it.
 - begin: Escape typed as COMBAT runs, before the first turn: dropped by its setup (2093:0136 at 59c7:1985, 1e47,
   1e50, 1e59), which ends the demonstration all the same: the first round has no turn (5045:065b goes to the test
@@ -45,9 +49,10 @@ import dqk_fight_lib as L  # noqa: E402
 import dqk_levels  # noqa: E402
 import dqk_lib  # noqa: E402
 
-FLOWS = ["whole", "won", "escape", "begin"]
+FLOWS = ["whole", "won", "fire", "escape", "begin"]
 SEED = dqk_ecl.SEED             # RandSeed at main's menu
 WON_SEED = 0x4FE65F2F           # ... in `won`
+FIRE_SEED = 1423                # ... in `fire`: the original as shipped hangs in round 5's turn 3 (measured)
 ESCAPE = 0x011B                 # the BIOS's word: scan code 1, 0x1b
 DS_DEMO = 0xAE59
 MENU_TIME = 0x4B0               # DS:c5ce at main's menu after a demonstration (5ebd:041a)
@@ -56,8 +61,11 @@ SECONDS = 150                   # the demonstration to main's menu: about 45 s
 ESCAPE_ROUND, ESCAPE_TURN = 1, 7
 # Measured in the original, twice: RandSeed as the battle begins (COMBAT, 5045:05a8) and at main's menu after it,
 # and the two sides (DS:b7f2, b7f3) as the battle left them.
-MEASURED = {"whole": (0x3FA12640, 0xBCEC6959, [0, 7]), "won": (0x2CEE593E, 0x9C5226C8, [1, 0])}
+MEASURED = {"whole": (0x3FA12640, 0xBCEC6959, [0, 7]), "won": (0x2CEE593E, 0x9C5226C8, [1, 0]),
+            "fire": (0xF84E141E, 0x66BAA468, [0, 11])}
 COMBAT_OP = 0x24                # COMBAT, block 7's at 8500: its keys are tested once it is over (5f07:0f7d)
+# 78e4:3006, the immolation's second loop up to its side test: once in DQK.EXE.
+IMMOLATE_LOOP = bytes.fromhex("8a46efb4008bd84bd1e38d46f003d8368b1fd1e3d1e3c49ff8b22680bf8b0100746dc706bdbe0100ff7608ff7606")
 DRAWS = 20000                   # more than a demonstration makes (3936)
 
 
@@ -108,10 +116,28 @@ def sample(box):
     return (*before, seed) if before == after else None
 
 
-def original(work, name, seed, typed):
+def longer_frame():
+    """DQK.EXE's bytes with the FIRESHADOW's immolation (78e4:2f61) given a frame of 23 words for the combatants it copies,
+    not 8: sub sp,12h becomes 40h, and the four lea of the frame, [bp-10h], [bp-40h]."""
+    exe = bytearray((dqk_lib.ASSETS / "DQK.EXE").read_bytes())
+    at = exe.find(IMMOLATE_LOOP) - 0xA5     # the loop's body, 78e4:3006
+    leas = [k for k in range(at, at + 0x148) if exe[k:k + 3] in (b"\x8d\x46\xf0", b"\x8d\x56\xf0")]
+    if exe.count(IMMOLATE_LOOP) != 1 or exe[at:at + 6] != b"\x55\x8b\xec\x83\xec\x12" or \
+            [k - at + 0x2F61 for k in leas] != [0x2FEB, 0x3010, 0x3045, 0x3079]:
+        raise cokbox.BoxError("78e4:2f61 is not where it was expected in DQK.EXE")
+    exe[at + 5] = 0x40
+    for k in leas:
+        exe[k + 2] = 0xC0
+    return bytes(exe)
+
+
+def original(work, name, seed, typed, exe=None):
     """The original's demonstration: its samples, the battlefield at the first turn, and main's menu after it.
-    TYPED(box, mode, round, turn) says when the Escape goes into the BIOS's buffer (None: never)."""
+    TYPED(box, mode, round, turn) says when the Escape goes into the BIOS's buffer (None: never). EXE: DQK.EXE's bytes in
+    place of the user's (longer_frame)."""
     files = {k: v for k, v in L.files(b"").items() if k == L.DQK_CFG}
+    if exe is not None:
+        files["DQK.EXE"] = exe
     out = dict(samples=[], field=None, typed=None)
     with cokbox.Box(workdir=work / f"box-{name}", game="dark-queen", timeout=900, files=files) as box:
         dqk_ecl.wait_screen(box)
@@ -150,10 +176,13 @@ def outside(samples, polls, last, number):
     """The original's SAMPLES in the battle whose RandSeed is not one the port has at that round and turn. POLLS
     are the port's (the turn's end among them, DS:bd2d counted on after it), LAST its RandSeed's number as the
     battle ends. A sample of turn T lies from the first poll of turn T - 1 to the last of T; between two rounds the
-    turn is still the old one's, and the round is counted on before its last draws."""
-    turns, rounds = {}, {}
+    turn is still the old one's, and the round is counted on before its last draws. A poll before a round's first turn
+    (turn 0) must be one of the port's own."""
+    turns, rounds, zero = {}, {}, set()
     for r, t, seed in polls:
         n = number[seed]
+        if not t:
+            zero.add((r, n))
         if t:
             turns.setdefault((r, t), []).append(n)
             rounds.setdefault(r, []).append(n)
@@ -170,7 +199,7 @@ def outside(samples, polls, last, number):
                 spans.append((rounds[a][-1], rounds[a + 1][0] if a + 1 in rounds else last))
         if r == 0 and t <= 1:
             spans.append((start, rounds[0][0]))
-        if not any(a <= n <= b for a, b in spans):
+        if not any(a <= n <= b for a, b in spans) and not (t == 0 and (r, n) in zero):
             wrong.append((r, t, n))
     return wrong
 
@@ -212,10 +241,10 @@ def battle_end(v, name, o, p, number):
     return ours
 
 
-def whole(v, work, name, seed):
+def whole(v, work, name, seed, exe=None):
     number = draw_table(seed)
     battle, menu, left = MEASURED[name]
-    o, p = original(work, name, seed, None), port(work, name, seed)
+    o, p = original(work, name, seed, None, exe), port(work, name, seed)
     seeds = [s[3] for s in o["samples"] if s[0] == 5]
     v.check(seeds and number.get(seeds[0], 0) >= number.get(battle, DRAWS) and
             any(s[3] == battle for s in o["samples"]) and o["seed"] == menu and o["left"] == left,
@@ -278,6 +307,8 @@ def main():
             whole(v, work, name, SEED)
         elif name == "won":
             whole(v, work, name, WON_SEED)
+        elif name == "fire":
+            whole(v, work, name, FIRE_SEED, longer_frame())
         elif name == "escape":
             broken(v, work, name, lambda box, m, r, t: m == 5 and (r, t) >= (ESCAPE_ROUND, ESCAPE_TURN) and
                    t < 0x1E, False)

@@ -795,10 +795,9 @@ here; search for their `dqk SEG:OFF`.
 
 From part 37d (`dqk-37d-shadow`, 2026-12-06):
 
-- **The FIRESHADOW's immolation 0xa1 (`78e4:2f61`)** is ported with repo tests only. Its 1d6 of fire at each enemy beside the
-  FIRESHADOW at the start of its turn is not measured in the original, and no flow holds a member there: BALTHIR's strike
-  reaches it, but his turn runs 0xc5 (part 37e's melee) first. Check it against the original when a flow can hold a member
-  beside a FIRESHADOW on its own turn. Its say ("immolates") runs on the flow's FIRESHADOW turns with nobody near; the RandSeed there agrees with the original.
+- **The FIRESHADOW's immolation 0xa1 (`78e4:2f61`)** is measured since 2026-12-27 in the demonstration
+  (`dqk_demo`'s flow `fire`: enemies burnt, RandSeed at every turn). Before, repo tests only: no flow held a member there: BALTHIR's strike
+  reaches it, but his turn runs 0xc5 (part 37e's melee) first. Its say ("immolates") runs on the flow's FIRESHADOW turns with nobody near; the RandSeed there agrees with the original.
 - **The ray's "is disintegrated" status 8** is set only from a dying target (status 5). A ready one (status 1) that the
   ray takes to 0 is killed by the damage first (status 6), and the kill keeps 6 (`60f4:00eb` leaves a status of 6 to 8
   alone). Both are from the disassembly; neither is measured in the original, and the repo tests pin the port's reading.
@@ -1101,20 +1100,13 @@ From part 37b (the spiders' poison and the UMBER HULK's gaze, 2026-12-06):
 
 Things kept as they are on purpose, to be decided once the port is complete.
 
-- **The FIRESHADOW's fire with nine or more combatants beside it**
-  (`78e4:2f61`, effect 0xa1; `src/queen_effect.c`, "copies more than 8
-  listed records into its frame"). At the start of its turn a FIRESHADOW
-  "immolates": every enemy beside it takes 1d6 of fire. The original copies the
-  combatants it lists there (the FIRESHADOW itself first, which is left out)
-  into a frame of eight words, so a ninth one beside it overwrites the routine's saved BP and the
-  game hangs (measured in the demonstration, 2026-12-25: RandSeed 200 and 3307
-  at main's menu, the CPU stuck at `0ddd:ff90`). The port stops there with a
-  message instead. It needs a crowded fight: about 1 demonstration in 800
-  reaches it (5 of the seeds 1-3999). *Decided by the user on 2026-12-25: the
-  stop stays for now.* To go on instead, the port needs no more than a longer
-  list (the ninth and later ones burnt as the first eight are), which is a
-  choice and not the original's behaviour: the extra ones' damage
-  draws from RandSeed, so nothing after it can be compared.
+- **The FIRESHADOW's fire with nine or ten combatants beside it** (done, 2026-12-27; `78e4:2f61`, effect 0xa1). The
+  original burns them all, then hangs as the routine returns: its frame holds eight, and the ninth goes over the saved BP.
+  The port stopped there; now it burns them all and goes on. Measured: the original as shipped hangs in the same turn
+  (RandSeed 90 and 1423 at main's menu, then the demonstration) with RandSeed as the port's after the fire; with a longer
+  frame (five bytes of a copy of `DQK.EXE`) it plays both battles to main's menu, draw for draw as the port does
+  (`dqk_demo`'s flow `fire`, 1423). With the side test taken out of both, so that the ninth is burnt too (481), the
+  original again hangs only after the nine draws. (The seeds noted before, 200 and 3307, no longer reach it, in the original either.)
 
 ### Where the original itself fails, and the port stops and says so
 

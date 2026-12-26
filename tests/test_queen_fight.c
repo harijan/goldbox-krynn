@@ -13618,9 +13618,9 @@ static cok_character *shadow_pair(cok_character **a)
 /* 78e4:2f61 (0xa1; ev 0x0f, no flag test). The say "immolates" comes always. Each listed (from the second) that can act
  * and is on the other side from f takes 1d6 (fire, kind 0 no save, so 40 is the most it loses); the ally a is skipped, the
  * inactive e is skipped. Each copied record that can act sets the damage type to 1 first (the ally, alone beside f, too).
- * Alone, the say only: no draw. Ten listed (9 beside f, and f) stops: more than 8 copied is undefined. Mutants: the say
+ * Alone, the say only: no draw. Nine and ten beside f are all burnt (the original's frame holds 8). Mutants: the say
  * only with someone near; the ally not skipped; the damage type set only for enemies; the inactive not skipped; the
- * frame's count; the stop missing. */
+ * frame's count; those past the eighth left out. */
 static void test_shadow_immolate(void)
 {
     const cok_character_layout *L = R->character;
@@ -13666,53 +13666,55 @@ static void test_shadow_immolate(void)
     CHECK(cok_effects_dispatch(&game.effects, f, 0x0f) && game.vm.status == COK_ECL_OK);
     CHECK(game.vm.seed == said && game.effects.rolls.damage_type == 0 && hp_of(dead_one) == 40);
     battle_clear();
-    /* Nine enemies beside a 3 x 3 holder (its footprint from the table, at 6, 5): with the holder, ten listed, undefined.
-     * The enemies take the first nine free cells beside the footprint (range 1) in scan order. */
-    f = record('F', 1, 0);
-    place_sized(f, 6, 5, 3);
-    int8_t fx[COK_COMBAT_FOOTPRINT_CELLS], fy[COK_COMBAT_FOOTPRINT_CELLS];
-    unsigned nf = 0;
-    for (unsigned k = 0; k < COK_COMBAT_FOOTPRINT_CELLS; ++k) {
-        int8_t dx, dy;
-        if (!cok_combat_footprint(R, 3, k, &dx, &dy)) continue;
-        fx[nf] = (int8_t)(dx + 6);
-        fy[nf] = (int8_t)(dy + 5);
-        ++nf;
-    }
-    unsigned placed = 0;
-    for (int y = 0; y < 12 && placed < 9; ++y)
-        for (int x = 0; x < 16 && placed < 9; ++x) {
-            bool inside = false, beside = false;
-            for (unsigned i = 0; i < nf; ++i) {
-                int dx = x - fx[i], dy = y - fy[i];
-                if (dx == 0 && dy == 0) inside = true;
-                if (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1) beside = true;
-            }
-            if (inside || !beside) continue;
-            cok_character *x_rec = record('X', 0, 0);
-            place(x_rec, (int8_t)x, (int8_t)y);
-            cok_field_set8(L, x_rec->record, COK_FIELD_ACTIVE, 1);
-            cok_field_set8(L, x_rec->record, COK_FIELD_HIT_POINTS, 40);
-            ++placed;
+    /* Nine enemies, then ten (all that fit), beside a holder of two cells (its footprint from the table, at 6, 5): more than the original's
+     * frame of eight holds. All are burnt, and the turn goes on. They take the first free cells beside the footprint
+     * (range 1) in scan order. */
+    for (unsigned crowd = 9; crowd <= 10; ++crowd) {
+        cok_character *burnt[10];
+        f = record('F', 1, 0);
+        place_sized(f, 6, 5, 3);
+        int8_t fx[COK_COMBAT_FOOTPRINT_CELLS], fy[COK_COMBAT_FOOTPRINT_CELLS];
+        unsigned nf = 0;
+        for (unsigned k = 0; k < COK_COMBAT_FOOTPRINT_CELLS; ++k) {
+            int8_t dx, dy;
+            if (!cok_combat_footprint(R, 3, k, &dx, &dy)) continue;
+            fx[nf] = (int8_t)(dx + 6);
+            fy[nf] = (int8_t)(dy + 5);
+            ++nf;
         }
-    CHECK(placed == 9);
-    cok_field_set8(L, f->record, COK_FIELD_ACTIVE, 1);
-    cok_field_set8(L, f->record, COK_FIELD_HIT_POINTS, 40);
-    CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
-    game.vm.mode = 5;
-    game.vm.character = f->record;
-    game.vm.abort = false;
-    game.vm.status = COK_ECL_OK;
-    game.error[0] = '\0';
-    log_text[0] = '\0';
-    CHECK(cok_character_add_effect(f, 0xa1, 0, 0, false) != NULL);
-    game.vm.seed = 9;
-    CHECK(!cok_effects_dispatch(&game.effects, f, 0x0f) && game.vm.status == COK_ECL_UNDEFINED);
-    CHECK(game.combat.listed_count == 10 && LOGGED("immolates"));
-    CHECK(strstr(game.error, "copies more than 8 listed records") != NULL);
-    game.vm.status = COK_ECL_OK;
-    game.error[0] = '\0';
-    battle_clear();
+        unsigned placed = 0;
+        for (int y = 0; y < 12 && placed < crowd; ++y)
+            for (int x = 0; x < 16 && placed < crowd; ++x) {
+                bool inside = false, beside = false;
+                for (unsigned i = 0; i < nf; ++i) {
+                    int dx = x - fx[i], dy = y - fy[i];
+                    if (dx == 0 && dy == 0) inside = true;
+                    if (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1) beside = true;
+                }
+                if (inside || !beside) continue;
+                cok_character *x_rec = record('X', 0, 0);
+                place(x_rec, (int8_t)x, (int8_t)y);
+                cok_field_set8(L, x_rec->record, COK_FIELD_ACTIVE, 1);
+                cok_field_set8(L, x_rec->record, COK_FIELD_HIT_POINTS, 40);
+                burnt[placed++] = x_rec;
+            }
+        CHECK(placed == crowd);
+        cok_field_set8(L, f->record, COK_FIELD_ACTIVE, 1);
+        cok_field_set8(L, f->record, COK_FIELD_HIT_POINTS, 40);
+        CHECK(cok_adventure_drawing(&game)->arena_load_icon(&game, "CPIC.TLB", 64, ICON_SLOT));
+        game.vm.mode = 5;
+        game.vm.character = f->record;
+        game.vm.abort = false;
+        game.vm.status = COK_ECL_OK;
+        game.error[0] = '\0';
+        log_text[0] = '\0';
+        CHECK(cok_character_add_effect(f, 0xa1, 0, 0, false) != NULL);
+        game.vm.seed = 9;
+        CHECK(cok_effects_dispatch(&game.effects, f, 0x0f) && game.vm.status == COK_ECL_OK && game.error[0] == '\0');
+        CHECK(game.combat.listed_count == crowd + 1 && LOGGED("immolates") && hp_of(f) == 40);
+        for (unsigned i = 0; i < crowd; ++i) CHECK(hp_of(burnt[i]) >= 34 && hp_of(burnt[i]) < 40);
+        battle_clear();
+    }
 }
 
 /* The ray's value: the first seed (from 1) at which the ray of value in round says "flashes ray", with targets of them
