@@ -1990,6 +1990,10 @@ void cok_sound_render(cok_sound *s, int16_t *samples, size_t frames)
         while (s->pit2_next < end) {
             pit2_clock(s);
             sum += s->pit2_out && (s->port61 & 2) != 0 ? SPEAKER_LEVEL : 0;
+            /* A PC speaker effect (SOUNDS.GLB): its level for the sample, v / 15
+             * of the speaker's (the original's pulses are not written one by one). */
+            if (s->ailfx.kind == COK_AILFX_PWM)
+                sum += SPEAKER_LEVEL * (int64_t)cok_ailfx_pwm(&s->ailfx, s->pit2_next) / 15;
             ++n;
             s->pit2_next += PIT_CLOCKS;
         }
