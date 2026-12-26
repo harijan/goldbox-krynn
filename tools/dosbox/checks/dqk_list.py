@@ -26,7 +26,7 @@ the facing at each step, and the selected member, DS:ad67, except while WHO wait
 - vault: the vault's menu (771f:0ac0): a click selects and the bar stays as it was: Money for a member with no coins
   comes back at once, and Items is that member's.
 - scroll: part 53e, the memorise list's scroll bar with the mouse (21e9:0a0f): TIMASALIN's Memorize list, clicks on the
-  arrows, the track above and below the thumb, the gaps and the bar's edges, then Escape.
+  arrows, the track above and below the thumb and the bar's edges, the button held on them, the thumb dragged.
 
     python3 tools/dosbox/checks/dqk_list.py [--flows menus,who] [--workdir DIR] [--verbose]
 
@@ -236,15 +236,31 @@ VAULT = (IN_3D, service_block(0x31), [
     S(""), M(r"\r"), M(c(200, 58)), M(c(200, 58)), M("m"), M(c(200, 34)), M(c(200, 50)), M("i"), M(r"\e"),
     M("m"), M(r"\e"),
 ], NO_COINS)
+
+
+def held(x, y, to_x, to_y, seconds=3):
+    """The button pressed at x, y, moved to to_x, to_y and held there for SECONDS; eclplay's for 800 of its polls (8
+    seconds of its clock): each long enough for the list to stop."""
+    return f"\\m{x},{y},1.\\h{to_x},{to_y},800.~{seconds}"
+
+
 # Part 53e: the memorise list of TIMASALIN (Magic, Down to him, Memorize), longer than its ten rows, so it has the
-# scroll bar (21e9:0a0f's mouse): the bar at column 296, the up arrow at rows 40 to 49, the track 50 to 111 (its
-# thumb 8 pixels), the down arrow 112 to 121; a page is rows - 1 = 9 rows. The clicks: each arrow's first and last
-# pixels and the pixels past them, the track above and below the thumb, the thumb, the bar's columns 303 and 304.
+# scroll bar (21e9:0a0f's mouse) at column 296, its cursor the sword: the arrow up takes rows 38 to 49 (drawn at 40 to
+# 47), the track 50 to 111 (the thumb 8 pixels), the arrow down 112 to 121 (drawn at 112 to 119); a page is rows - 1
+# = 9 rows. First clicks: each arrow's first and last pixels and the pixels past them, the track above and below the
+# thumb, the thumb, the bar's columns 303 and 304; then the button held on each arrow and on the track (the pages end
+# at the pointer), the up arrow left with the button down (at the list's top), the thumb dragged (to the middle, past
+# the track's end, and off the bar, where it goes back), and keys after them; after Escape a click where
+# the bar was does nothing in the Magic menu. The box is not turbo: a held arrow gives
+# a row each 7 ticks (96 ms), which a click in a turbo box's faster time can reach.
 SCROLL = (IN_3D, menus_block, [
     S(""), S(r"\r"), S("e", SEED_START, mode=2), S("m"), M(r"\v"), M("m"),
     M(c(299, 115)), M(c(299, 121)), M(c(299, 122)), M(c(299, 111)), M(c(299, 112)),
-    M(c(299, 50)), M(c(299, 49)), M(c(299, 40)), M(c(299, 39)), M(c(299, 52)), M(c(299, 66)),
-    M(c(303, 115)), M(c(304, 115)), M(c(299, 101)), M(r"\e"),
+    M(c(299, 50)), M(c(299, 49)), M(c(299, 38)), M(c(299, 37)), M(c(299, 52)), M(c(299, 66)),
+    M(c(303, 115)), M(c(304, 115)), M(c(299, 101)),
+    M(held(299, 115, 299, 115, 8)), M(held(299, 45, 299, 45, 8)), M(held(299, 45, 280, 45)),
+    M(held(299, 100, 299, 100)), M(held(299, 55, 299, 55)), M(held(299, 53, 299, 80)), M(held(299, 82, 299, 140)),
+    M(r"\v"), M(held(299, 60, 200, 60)), M(r"\^"), M(r"\e"), M(c(299, 115)),
 ])
 FLOWS = {"menus": MENUS, "treasure": TREASURE, "who": WHO, "who2": WHO2, "camp": CAMP, "alt": ALT, "magic": MAGIC,
          "take": TAKE, "shop": SHOP, "temple": TEMPLE, "vault": VAULT, "scroll": SCROLL}
@@ -253,7 +269,8 @@ FLOWS = {"menus": MENUS, "treasure": TREASURE, "who": WHO, "who2": WHO2, "camp":
 def run_flow(v, work, name):
     variables, block, steps, *members = FLOWS[name]
     R.road_run(v, work, name, variables, members[0] if members else {}, block, steps, start_menu=name == "camp",
-               vault=dqk_vault.vault_bytes("some") if name == "vault" else None)
+               vault=dqk_vault.vault_bytes("some") if name == "vault" else None,
+               turbo=False if name == "scroll" else None)
 
 
 def main():

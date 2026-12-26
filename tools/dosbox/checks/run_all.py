@@ -251,10 +251,8 @@ DQK_SCRIPTS = ["dqk_boot", "dqk_views", "dqk_menus", "dqk_party", "dqk_view_mous
                "dqk_fight", "dqk_program0", "dqk_camp", "dqk_rest", "dqk_magic", "dqk_shops", "dqk_lay", "dqk_stock",
                "dqk_vault", "dqk_levels", "dqk_spoils", "dqk_fallen", "dqk_road", "dqk_script", "dqk_area", "dqk_list", "dqk_roster",
                "dqk_treasure", "dqk_bar", "dqk_pointer", "dqk_demo"]
-# The rows whose recorded verdict is a known difference ("new"): dqk_list's scroll (part 53e: the up arrow's pressed look).
-DQK_RECORDED = {"dqk_list-scroll": "new"}
-DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", DQK_RECORDED.get(f"{script}-{flow}", ""))
-              for script in DQK_SCRIPTS for flow in DQK_SPLIT.get(script, [""])]
+DQK_CHECKS = [(f"{script}-{flow}" if flow else script, "DQK", "") for script in DQK_SCRIPTS
+              for flow in DQK_SPLIT.get(script, [""])]
 SETS = {"champions": CHECKS, "dkk": DKK_CHECKS, "all": CHECKS + DKK_CHECKS, "dqk": DQK_CHECKS}
 
 
@@ -332,7 +330,7 @@ LONG = {"a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce"
         # part 52e (dqk-52e-list): not yet measured in a full run (a guess of 1 each)
         "dqk_list-menus": 1, "dqk_list-treasure": 1, "dqk_list-who": 1, "dqk_list-who2": 1, "dqk_list-camp": 1,
         "dqk_list-alt": 1, "dqk_list-magic": 1, "dqk_list-take": 1, "dqk_list-shop": 1, "dqk_list-temple": 1,
-        "dqk_list-vault": 1, "dqk_list-scroll": 1,
+        "dqk_list-vault": 1, "dqk_list-scroll": 4,
         # part 51d (dqk-51d-roster): not yet measured in a full run (a guess of 1 each)
         "dqk_treasure-detect": 1, "dqk_roster-icon": 1, "dqk_roster-npc": 1, "dqk_roster-emptied": 1,
         # part 51e (dqk-51e-pointer): measured in its run, 0.3 to 0.4 minutes each

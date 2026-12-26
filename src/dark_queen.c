@@ -130,6 +130,7 @@ typedef struct {
     uint8_t control_cursor[CONTROLS];
     size_t control_count;
     bool cursor_shown; /* 22b7:2122 shows it, 10d7:0141 hides it */
+    bool holding;      /* a control follows the held button (21e9:02f3, 0570): its cursor stays */
     bool mouse_started;
     /* The game saved since it last changed (DS:ae5b); a game loaded and
      * not yet entered (DS:b1ed); a big picture shown outside the
@@ -1952,27 +1953,144 @@ static void list_state_key(list_state *l, int key)
     }
 }
 
-/* The scroll bar of a list longer than its rows (1b05:09aa-0ac3, 21e9:082d's messages 1 and
- * 0x20): from the list's first row at col, the arrow up (ALWAYS 12), 10 pixels down the track
- * (FRAME 22, 21 or 20: 32, 52 or 110 pixels for fewer than 7 rows, 7 to 12, more), 10 below its
- * end the arrow down (ALWAYS 14); on the track the thumb (FRAME 19) at top's part of the rows that
- * can be scrolled off (21e9:0000). Its mouse zones (21e9:0a0f: the arrows a row, the track a page,
- * the thumb dragged) are not ported. */
-/* The track's length in pixels for rows rows (21e9:082d's bar; FRAME 22, 21 or 20 is the track). */
-static int scroll_length(size_t rows)
+/* What a list draws: its items (heading's rows in light red), its rows' first cell and their width in
+ * cells, and whether the scroll bar is beside them. */
+typedef struct {
+    const char *const *items;
+    int x1, y1, cols;
+    bool scrolls;
+} list_view;
+
+/* The scroll bar's track in pixels (21e9:082d's 0x2a: FRAME 22, 21 or 20 for fewer than 7 rows, 7 to
+ * 12, more), and its thumb's place on it at the list's top (21e9:0000), from the track's start. */
+static int scroll_length(const list_state *l)
 {
-    return rows < 7 ? 32 : rows <= 12 ? 52 : 110;
+    return l->rows < 7 ? 32 : l->rows <= 12 ? 52 : 110;
 }
 
-static void scroll_bar(cok_adventure *game, int row, int col, const list_state *l)
+static int scroll_thumb(const list_state *l)
 {
-    int length = scroll_length(l->rows);
+    return (int)(l->top * (size_t)scroll_length(l) / (l->count - l->rows));
+}
+
+/* The scroll bar of a list longer than its rows (1b05:09aa-0ac3, 21e9:082d's messages 1 and
+ * 0x20): from the list's first row in the cell past its rows, the arrow up (ALWAYS 12), 10 pixels down
+ * the track, 10 below its end the arrow down (ALWAYS 14), and the thumb (FRAME 19) thumb pixels from
+ * the track's start. */
+static void scroll_bar(cok_adventure *game, const list_state *l, const list_view *v, int thumb)
+{
+    int row = 8 * v->y1, col = 8 * (v->x1 + v->cols), length = scroll_length(l);
     unsigned track = l->rows < 7 ? 22 : l->rows <= 12 ? 21 : 20;
     const hlib_library *always = lib(game, LIB_ALWAYS);
     draw_frame_record(game, track, row + 10, col, NULL);
     draw(game, always, 12, row, col, NULL, NULL);
     draw(game, always, 14, row + 10 + length + 10, col, NULL, NULL);
-    draw_frame_record(game, 19, row + 10 + (int)l->top * length / (int)(l->count - l->rows), col, NULL);
+    draw_frame_record(game, 19, row + 10 + thumb, col, NULL);
+}
+
+/* The list's rows and its scroll bar as the state has them (1b05:0055). */
+static void list_draw(cok_adventure *game, const list_state *l, const list_view *v)
+{
+    if (v->scrolls) scroll_bar(game, l, v, scroll_thumb(l));
+    for (int i = 0; i < (int)l->rows; ++i) {
+        size_t item = l->top + (size_t)i;
+        if (own(game)->list_keep && item >= l->count) continue; /* part 43a: "Vault is full!" stays */
+        clear_cells(game, v->x1, v->y1 + i, v->x1 + v->cols - 1, v->y1 + i);
+        if (item < l->count)
+            text(game, 8 * (v->y1 + i), 8 * v->x1, v->items[item],
+                 item == l->at ? 0x8b : is_heading(l->heading, item) ? 0x8c : 0x87);
+    }
+}
+
+/* 2c4c:001d: whether the button of the click just read is still down, and the pointer's pixel. */
+static bool button_held(cok_adventure *game, int *x, int *y)
+{
+    if (game->hooks.device_wait == NULL) return false;
+    unsigned buttons = 0;
+    int16_t px = (int16_t)*x, py = (int16_t)*y;
+    cok_adventure_device_wait(game, 0);
+    cok_mouse_get(&game->mouse, &buttons, &px, &py);
+    *x = px;
+    *y = py;
+    return buttons != 0 && !game->vm.abort;
+}
+
+enum { HOLD_MS = 10, HOLD_TICKS = 7 }; /* a held button's poll; its repeat (21e9:0451) */
+
+/* 21e9:02f3 with a scroll bar's arrow (picture, 0 for the track) or its track: the list's top moved by
+ * delta rows (07e1, 0055: kept in the list) at once, then every 7 ticks while the button is held and
+ * the pointer is on r. The arrow is drawn pressed (its next picture) while the pointer is on it. On the
+ * track r ends at the thumb, so that a page is the last where the thumb comes to the pointer. */
+static void scroll_press(cok_adventure *game, list_state *l, const list_view *v, long delta,
+                         unsigned picture, rect r, int x, int y)
+{
+    queen *q = own(game);
+    int start = 8 * v->y1 + 10;
+    long most = (long)(l->count - l->rows);
+    uint32_t next = ticks(q);
+    bool on = true;
+    for (;;) {
+        if (on && (int32_t)(ticks(q) - next) >= 0) {
+            next = ticks(q) + HOLD_TICKS;
+            long to = (long)l->top + delta;
+            l->top = (size_t)(to < 0 ? 0 : to > most ? most : to);
+            list_draw(game, l, v);
+            if (picture == 0 && delta < 0) r.bottom = start + scroll_thumb(l);
+            if (picture == 0 && delta > 0) r.top = start + scroll_thumb(l) + 8;
+        }
+        if (picture != 0)
+            draw(game, lib(game, LIB_ALWAYS), picture + on, r.top, r.left, NULL, NULL);
+        if (!button_held(game, &x, &y)) break;
+        on = inside(&r, x, y);
+        wait_cycles(game, HOLD_MS);
+    }
+    if (picture != 0) draw(game, lib(game, LIB_ALWAYS), picture, r.top, r.left, NULL, NULL);
+}
+
+/* 21e9:0570: the thumb drawn where the pointer drags it, along the track, and back at its place while
+ * the pointer is more than 40 pixels past the track's ends, 12 left of the bar or 20 right of its
+ * left; the list follows once the button is up, its top the thumb's part of the track, rounded. */
+static void scroll_drag(cok_adventure *game, list_state *l, const list_view *v, int x, int y)
+{
+    int start = 8 * v->y1 + 10, left = 8 * (v->x1 + v->cols), length = scroll_length(l);
+    rect r = {start - 40, left - 12, start + length + 40, left + 20};
+    int from = scroll_thumb(l), at = from, grab = from - y;
+    for (bool held = true; held;) {
+        held = button_held(game, &x, &y);
+        at = !inside(&r, x, y) ? from : y + grab < 0 ? 0 : y + grab > length ? length : y + grab;
+        scroll_bar(game, l, v, at);
+        if (held) wait_cycles(game, HOLD_MS);
+    }
+    if (at != from) l->top = ((size_t)at * (l->count - l->rows) + (size_t)length / 2) / (size_t)length;
+}
+
+/* The scroll bar as the mouse's control (21e9:082d's message 2): 8 pixels wide, from 2 rows above the
+ * arrow up to 2 past the arrow down's 8. */
+static rect scroll_rect(const list_state *l, const list_view *v)
+{
+    int row = 8 * v->y1, col = 8 * (v->x1 + v->cols);
+    return (rect){row - 2, col, row + 10 + scroll_length(l) + 20, col + 8};
+}
+
+/* A click on it (21e9:0a0f): the arrows a row (to the track above, from 10 pixels past its end below),
+ * the track above and below the thumb a page (the rows less one: 1b05:07e1), the thumb dragged. */
+static void scroll_click(cok_adventure *game, list_state *l, const list_view *v, int x, int y)
+{
+    int start = 8 * v->y1 + 10, left = 8 * (v->x1 + v->cols), end = start + scroll_length(l);
+    int thumb = start + scroll_thumb(l);
+    long page = (long)l->rows - 1;
+    own(game)->holding = true;
+    if (y < start)
+        scroll_press(game, l, v, -1, 12, (rect){start - 10, left, start - 2, left + 8}, x, y);
+    else if (y >= end + 10)
+        scroll_press(game, l, v, 1, 14, (rect){end + 10, left, end + 18, left + 8}, x, y);
+    else if (y < thumb)
+        scroll_press(game, l, v, -page, 0, (rect){start, left, thumb, left + 12}, x, y);
+    else if (y >= thumb + 8)
+        scroll_press(game, l, v, page, 0, (rect){thumb + 8, left, end + 8, left + 12}, x, y);
+    else
+        scroll_drag(game, l, v, x, y);
+    own(game)->holding = false;
 }
 
 /* The list (1bdb:1f25, 1b05:08b3, 0055, keys 0664) of count items in
@@ -1984,55 +2102,10 @@ static void scroll_bar(cok_adventure *game, int row, int col, const list_state *
  * the last list's top (DS:1d14), *at's where that is above it, and scroll
  * to the current one; list_state_key moves it. A bar item's letter (or a click on its button) ends it,
  * giving its index; Return its first; Escape (or '`') 0x1b; a click on a
- * row makes it current, on the current one its first item. Returns that,
+ * row makes it current, on the current one its first item; on the scroll bar scroll_click. Returns that,
  * -1 if the keys ran out. With heading (not NULL) the rows it marks are headings: drawn in
  * light red (0x8c), no one's choice (the keys skip them, a click is none),
  * and a start on one moves to the next row (Cast's spell list, 849a:019c). */
-/* The height of a record of a library (its header's first word, as cok_vga_draw_record draws it), 0
- * where there is none. */
-static int record_height(cok_adventure *game, unsigned which, unsigned id)
-{
-    const hlib_library *l = lib(game, which);
-    const uint8_t *record;
-    size_t size;
-    if (l == NULL || hlib_record(l, id, &record, &size) != HLIB_OK || size < 2) return 0;
-    return record[0] | record[1] << 8;
-}
-
-/* 21e9:0a0f's mouse for a list's scroll bar, measured in DOSBox-X on the memorise list (rows 40 to 119 at
- * column 296, 10 rows, a 52-pixel track; dqk_list's scroll flow): the bar 8 pixels wide at col. The up arrow
- * takes rows row - 1 to row + 9 (a row up); the track rows row + 10 to row + length + 19 (a page up above the
- * thumb, a page down below it, a page being rows - 1 rows; the thumb's own pixels take nothing: the original's
- * drag, 21e9:0570, follows the held button, which the front end cannot hold); the down arrow rows row + length
- * + 20 to row + length + 29 (a row down). Not reproduced: the original leaves the arrow drawn pressed (a grey
- * residue below and beside it) after a press on an arrow; the port draws the arrow as it was. True where the
- * click is on the bar. */
-static bool scroll_bar_click(cok_adventure *game, int row, int col, int length, list_state *l,
-                             int x, int y)
-{
-    if (x < col || x >= col + 8) return false;
-    long most = (long)l->count - (long)l->rows;
-    long thumb = row + 10 + (long)l->top * length / most;
-    int thumb_h = record_height(game, LIB_FRAME, 19);
-    long delta = 0;
-    if (y >= row - 1 && y < row + 10) {
-        delta = -1;
-    } else if (y >= row + length + 20 && y < row + length + 30) {
-        delta = 1;
-    } else if (y >= row + 10 && y < row + length + 20) {
-        if (y < thumb) delta = -(long)(l->rows - 1);
-        else if (y >= thumb + thumb_h) delta = (long)(l->rows - 1);
-        else return true;
-    } else {
-        return false;
-    }
-    long to = (long)l->top + delta;
-    if (to < 0) to = 0;
-    if (to > most) to = most;
-    l->top = (size_t)to;
-    return true;
-}
-
 static int list_menu_rows(cok_adventure *game, const char *prompt, const char *const *bar,
                           size_t bar_count, const char *const *items, const bool *heading,
                           size_t count, size_t *at, int x1, int y1, int y2, int x2)
@@ -2070,19 +2143,14 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
     }
     rect list = {8 * y1, 8 * x1, 8 * (y1 + rows), 8 * (x1 + cols)};
     control_add(game, list);
+    const list_view view = {items, x1, y1, cols, scrolls};
+    rect scroll = {0};
+    if (scrolls) control_add(game, scroll = scroll_rect(&l, &view));
     int result = -1;
     while (result < 0) {
         *at = l.at;
         q->list_top = l.top;
-        if (scrolls) scroll_bar(game, 8 * y1, 8 * (x1 + cols), &l);
-        for (int i = 0; i < rows; ++i) {
-            size_t item = l.top + (size_t)i;
-            if (q->list_keep && item >= count) continue; /* part 43a: "Vault is full!" stays */
-            clear_cells(game, x1, y1 + i, x1 + cols - 1, y1 + i);
-            if (item < count)
-                text(game, 8 * (y1 + i), 8 * x1, items[item],
-                     item == l.at ? 0x8b : is_heading(heading, item) ? 0x8c : 0x87);
-        }
+        list_draw(game, &l, &view);
         input in;
         int key = read_input(game, &in);
         if (key < 0 && key != COK_KEY_TIMEOUT) {
@@ -2096,9 +2164,10 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
                     result = (int)i;
                     taken = true;
                 }
-            if (!taken && scrolls &&
-                scroll_bar_click(game, 8 * y1, 8 * (x1 + cols), scroll_length(l.rows), &l, in.x, in.y))
+            if (!taken && scrolls && inside(&scroll, in.x, in.y)) {
+                scroll_click(game, &l, &view, in.x, in.y);
                 taken = true;
+            }
             if (!taken && inside(&list, in.x, in.y) && count > 0) {
                 size_t item = l.top + (size_t)((in.y - 8 * y1) / 8);
                 if (item >= count) item = count - 1;
@@ -3454,8 +3523,8 @@ static void cursor(cok_adventure *game, uint8_t *pixels)
     int x = game->mouse.driver.x / 2, y = game->mouse.driver.y;
     /* 2aa6:1611-1647: the first control holding the pointer gives its
      * cursor (0: the sword); none, the shield. */
-    unsigned id = 2;
-    for (size_t i = 0; i < q->control_count; ++i)
+    unsigned id = q->holding ? 1 : 2;
+    for (size_t i = 0; !q->holding && i < q->control_count; ++i)
         if (inside(&q->controls[i], x, y)) {
             id = q->control_cursor[i] != 0 ? q->control_cursor[i] : 1;
             break;

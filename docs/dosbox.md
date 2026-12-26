@@ -89,7 +89,8 @@ that many run at once, a range such as 110-189 kept for
   the 320 by 200 screen through X (the window shows it doubled), for a game
   that reads the mouse itself (Dark Queen's menus): the box starts with
   `extra_conf={"sdl.mouse_emulation": "always"}`, so that DOSBox-X's mouse
-  follows the host's, and `eclplay --mouse` plays the same click by `\mX,Y,B.`.
+  follows the host's, and `eclplay --mouse` plays the same click by `\mX,Y,B.`; `hold(x, y,
+  to_x, to_y, seconds)` keeps it down, as eclplay's `\hX,Y,N.` after the click.
 - Screens: `screenshot()` takes DOSBox-X's (F12+P), a PNG of the mode's
   pixels (320×200 in the Tandy's and CGA's modes, 640×400 in EGA's, the
   text mode at the adapter's own), read back as a `Screen` of colour

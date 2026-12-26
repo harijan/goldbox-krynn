@@ -140,6 +140,7 @@ typedef struct {
     bool virtual_joystick;
     unsigned tap;
     bool tapped;
+    bool pressed;          /* a button went down since a read last took one */
     bool device_fresh;     /* the keys moved them; the read next may take it */
     bool ended;            /* the keys ran out where the game polls them */
     bool cursor_hidden;
@@ -180,7 +181,7 @@ static void usage(const char *program)
             "                  window presents (present: N) and each of the small\n"
             "                  picture's frames (frame: N); for tests in real time\n"
             "  --keys KEYS     type KEYS first, in eclplay's escapes (\\[KEYS\\] typed\n"
-            "                  ahead, \\wN. waiting, \\m and \\j the mouse and the stick),\n"
+            "                  ahead, \\wN. waiting, \\m, \\h and \\j the mouse and the stick),\n"
             "                  through the window's events;\n"
             "                  the run ends when they run out\n"
             "  --continue      with --keys, then read the keyboard\n"
@@ -615,9 +616,10 @@ static void handle(frontend *f, const SDL_Event *e)
             cok_mouse_driver *driver = &f->game->mouse.driver;
             if (f->text == NULL) pointer_from_window(f, e->button.x, e->button.y, &driver->x,
                                                      &driver->y);
-            if (e->type == SDL_MOUSEBUTTONDOWN)
+            if (e->type == SDL_MOUSEBUTTONDOWN) {
                 driver->buttons |= button_bit(e->button.button);
-            else
+                f->pressed = true;
+            } else
                 driver->buttons &= ~button_bit(e->button.button);
         }
         break;
@@ -1151,12 +1153,17 @@ static int read_key(void *context)
             }
         }
         if (!f->scripted && game->device_wait != COK_WAIT_KEYS &&
+            (f->pressed || game->device_wait != COK_WAIT_MOUSE ||
+             cok_adventure_drawing(game) == NULL) &&
             cok_adventure_device_ready(game)) {
             /* A button down, the stick pushed (1614:01ad, 00fa); a stick
-             * held repeats at its pace. */
+             * held repeats at its pace. Dark Queen's menus do not wait for
+             * the button to come up: its handler gives a press once
+             * (dqk 22b7:235f). */
             if (game->device_wait != COK_WAIT_STICK || f->no_delay ||
                 now - f->stick_from >= STICK_REPEAT_MS) {
                 f->stick_from = now;
+                f->pressed = false;
                 return COK_KEY_DEVICE;
             }
         }
@@ -1254,15 +1261,24 @@ static bool key_pending(cok_adventure *game, void *context)
 }
 
 /* The game polls the mouse or the stick in a loop (a menu's wait for the
- * buttons, the calibration): a click of the keys' comes up, and a \m
+ * buttons, the calibration): a click of the keys' comes up (or stays down
+ * where a \h next in them holds it, the pointer moved there), and a \m
  * moving the pointer or a \j next in them comes, the keys' end ending
  * the run; at the keyboard, up to ms pass, or less if something comes. */
 static void port_wait(void *context, unsigned ms)
 {
     frontend *f = context;
+    bool held = f->scripted && f->tapped && cok_key_script_hold(&f->script);
     bool released = f->tapped;
-    release_taps(f);
-    if (f->scripted) {
+    if (held) {
+        cok_device_event e = {'m', f->script.event.x, f->script.event.y, 0};
+        unsigned tap = f->tap;
+        press_device(f, &e);
+        f->tap = tap;
+    } else {
+        release_taps(f);
+    }
+    if (f->scripted && !held) {
         if (cok_key_script_device(&f->script)) {
             press_device(f, &f->script.event);
             f->device_fresh = true;

@@ -63,7 +63,8 @@ static int read_raw(void *context)
 
 /* 1614:01ad, 00fa: with the mouse or the joystick on, a key, or what they
  * give (a click kept in game->pointer); a key typed meanwhile is read in
- * its place, the click kept (025b's KeyPressed after them). */
+ * its place, the click kept (025b's KeyPressed after them). Dark Queen
+ * reads the two apart (dqk 2aa6:15e3): its key waits for the next read. */
 static int read_device(cok_adventure *game)
 {
     game->device_wait = game->mouse.on ? COK_WAIT_MOUSE : COK_WAIT_STICK;
@@ -74,7 +75,9 @@ static int read_device(cok_adventure *game)
         key = cok_adventure_device_key(game);
         if (key < 0) continue; /* up again already: wait on */
         game->device_wait = COK_WAIT_KEYS;
-        if (game->hooks.key_pending != NULL && game->hooks.key_pending(game, game->hooks.context))
+        if (game->hooks.key_pending != NULL &&
+            game->hooks.key_pending(game, game->hooks.context) &&
+            cok_adventure_drawing(game) == NULL)
             key = read_raw(game);
         break;
     }
