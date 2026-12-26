@@ -412,7 +412,8 @@ sequencer is the same instruction for instruction in all three, and so
 is the allocator, with other sizes (16 notes and 9 voices on the AdLib, 4
 and 3 on the Tandy, 2 and 1 on the speaker). `src/ail.c` is the AdLib's
 voices and its instruments, and the sequencer plays the songs on them
-(below). The Tandy's and the speaker's rows come with theirs.
+(below). The Tandy's and the speaker's voices are in their own part, after
+the AdLib's (below).
 
 **The chip.** Opening (`114b`, `2d00`) runs the AdLib's detection (the writes
 4<-60, 4<-80, 2<-ff, 4<-21, 4<-60, 4<-80, without the shadow), then the
@@ -528,6 +529,61 @@ at 367 or 368 samples a tick: its peak is 20,481 (the scoping measured
 20,246 with the original's writes; not settled) and its RMS over the first
 60 s 2,133 (the scoping: 2,132). ADDQ1 to ADDQ3 were not recorded in
 DOSBox-X; the title's song was.
+
+#### The Tandy's and the speaker's voices
+
+`TANDY.ADV` and `PCSPKR.ADV` hold the same sequencer and allocator as
+`ADLIB.ADV`; `src/ail.c` gives them their rows and what a voice writes.
+Their rows: the Tandy has 4 notes, 3 voices and plays channels 1 to 3;
+the speaker has 2 notes, 1 voice and plays channel 1. Channel 9 is not
+played. A new note's voice is written with the flags 0x41 (the level and
+the pitch). A steal releases the old note (its key-off written) before the
+new one is granted.
+
+**No timbres.** A program change or a bank does nothing, and a note always
+sounds: the drivers have no instruments, no envelopes, no drum channel and
+no noise, and the noise voice is never written. Installs (`156`) are
+ignored. A note's pitch is its note less 12, brought into 0-95 by octaves
+(as the AdLib's).
+
+**What a voice writes.** The Tandy: a volume change (0x40) computes the
+voice's attenuation `TANDY.ADV`'s 0x1b0 table at `scale(scale(volume, 127),
+velocity)`, and then writes the pitch as well. A pitch writes the low four
+bits of the divisor with `0x80 + 0x20h`, the high six with `c0`, and the
+attenuation with `0x90 + 0x20h` (`h` the voice, 0 to 2); a note off writes
+`0x90 + 0x20h | 15`. The divisor is `high << 4 | low`, from the tables at
+0xf0 and 0x150 (note 69 is 254). The speaker: a note on writes `43 = b6`, the
+count's low byte and then its high byte (`42`, from 0xf9 and 0x159; note 69
+is 2,711), then `61 = in(61) | 3`; a note off writes `61 = in(61) & 0xfc`.
+The speaker has no volume: a volume change writes nothing.
+
+**Volume, shut and open.** Controller 7 (the volume) is the only control
+that changes a voice: on the Tandy it is the attenuation at once, so a note
+held with volume 0 gets `c0` twice (the divisor) and then attenuation 15.
+Opening and closing are the same shut: the Tandy's `c0 = 9f, bf, df` and
+`61 = 68`, the speaker's `61 = in(61) & 0xfc`. Opening makes these writes
+and no others. Port 0x61 is read through `cok_sound_in`, so the speaker keeps the bits
+it does not change. The sound chip and the speaker take these writes as they
+are.
+
+**Not ported.** The same cited stops as the AdLib's (the bend, and the
+controllers 1, 11, 64, 112, 113, 121 and 123, each stop kept as the first).
+Controllers 10 and 114 do nothing on these two. No shipped song sends any of
+them in the nine files.
+
+**How it was compared.** The digests of the 32 scenarios of `TANDY.ADV`
+and `PCSPKR.ADV` in `tests/test_ail_data.h` are the original's (16 per
+driver: four voice runs, the eight of the songs, one song as a game plays
+them, and three made up; the header is generated, not edited). The
+`test_ail` runs every one of the 48 scenarios over the three drivers and
+checks each digest and count. Also: the first 200 writes of TYDQ1 (after
+the open's four) and PCDQ1 (after one); 600 messages from a small generator
+a run, six runs a device, against the original's digests and counts
+(1,179 Tandy writes in run 0, 1,095 on the speaker), with run 0's first
+writes given; the tables' digests and two divisors; a volume of 0 on the
+Tandy and on the speaker; and note 69 rendered for a second on each device:
+440 rising zero crossings, plus or minus 2. Recorded in DOSBox-X: no; the
+box has no Tandy.
 
 ### Time
 
