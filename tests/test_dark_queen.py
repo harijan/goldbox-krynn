@@ -31,6 +31,11 @@ FIGHTER_DIGEST = "e2f5d1e48d7031fce6f4a6f2f20b1eaa"
 # The adventure's keys from Begin Adventuring to the dragons' SETUP MONSTERS: to
 # Caergoth (the palace, Leave), its commands and steps along the ruins.
 TO_FIGHT = r"\^" * 10 + r"\>\^\^\^\>\^\^\<\^\^\^\>\^\^L\r\v\^\r\^\^\^"
+# The title's eight scenes (000.bmp to 007.bmp) in 16 colours, the pointer masked.
+TITLE_16_DIGESTS = ["4b0973ec522741a88f61ec2398225807", "240bc6e534085dc42c03aba1986ed870",
+                    "b61751d141d2a84221e145eb7ad9cc0a", "d4af5484221e85e15c4b7a3ae40cea28",
+                    "b526d494c998b5712aaca2b886ad5596", "c444f18b7dd277239cd8a3c70644f6d6",
+                    "964c9739d22556398e3e0ac00f3e0500", "3b208881d02ee1baf877acef0e2688fa"]
 FORM_DIGESTS = ["4bdabc0f2321fa13894e7f6a39f629ce", "b2799d8d1e3148afdfaceb811822cab0",
                 "a48ac17deba6bf6d808c030b98e619a7", "013a9c8c6d86d460556ec3e8070d0ccd",
                 "afddccf7a4452e69e351c8e8ce6f7401", "df450e074f4a296cb043095b2f88eb90",
@@ -282,10 +287,10 @@ class DarkQueenTests(unittest.TestCase):
         result = self.play("--party", ASSETS / "SAVE" / "SAVGAMA.QSV", ASSETS)
         self.assertEqual(result.returncode, 2)
         self.assertIn("--party and --test-party are not ported yet", result.stderr)
-        # VGA alone.
-        result = self.play("--display", "ega", "--start-menu", ASSETS)
+        # Its displays are VGA, EGA and the Tandy: CGA is not one of them.
+        result = self.play("--display", "cga", "--start-menu", ASSETS)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("drawn in VGA alone", result.stderr)
+        self.assertIn("--display: not one of this game's displays", result.stderr)
 
     def test_config(self):
         # DQK.CFG (6478:0000): its 0x90 bytes from DISK1, or the game ends
@@ -346,6 +351,98 @@ class DarkQueenTests(unittest.TestCase):
                            ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("message: No characters to delete.", result.stdout)
+
+    def assets_with(self, always):
+        """DQKAssets as a folder of the test's: its files and folders as links, but SAVE
+        (copied: nothing writes through a link), and DISK1's ALWAYS.TLB the bytes always."""
+        root = self.folder / "assets"
+        shutil.copytree(ASSETS / "SAVE", root / "SAVE")
+        for path in ASSETS.rglob("*"):
+            relative = path.relative_to(ASSETS)
+            if relative.parts[0] == "SAVE":
+                continue
+            if path.is_dir():
+                (root / relative).mkdir(parents=True, exist_ok=True)
+            else:
+                (root / relative).symlink_to(path.resolve())
+        (root / "DISK1" / "ALWAYS.TLB").unlink()
+        (root / "DISK1" / "ALWAYS.TLB").write_bytes(always)
+        return root
+
+    def test_title_ega_and_tandy(self):
+        # The title's eight scenes in 16 colours, each passed by Space, as the VGA's: the same
+        # screens for both displays (the title draws no cycle and no random number there).
+        for display in ("ega", "tandy"):
+            shots = self.folder / f"title-{display}"
+            result = self.play("--display", display, "--start-menu", "--shots", shots,
+                               "--keys", r"\k " * 8 + "Q", ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(),
+                             ["music: 32", "menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
+            digests = [digest(shots / f"{n:03d}.bmp", [POINTER]) for n in range(8)]
+            self.assertEqual(digests, TITLE_16_DIGESTS, display)
+
+    def test_camp_ega_and_tandy(self):
+        # test_camp's keys in 16 colours: the camp's menu and the sheet of the party's list.
+        for display in ("ega", "tandy"):
+            shots = self.folder / f"camp-{display}"
+            result = self.play("--display", display, "--start-menu", "--shots", shots,
+                               "--keys", r"\k\ePmlx\eENEY", ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(digest(shots / "002.bmp", [POINTER]),
+                             "0e03f7376168c89122c681ce1f40425a")
+            self.assertEqual(digest(shots / "004.bmp", [POINTER]),
+                             "c4c0f73742777af24bcddf1c6a34be83")
+
+    def ega_game(self, seed, keys):
+        """Three dragons' run (EGA) from the saved party: --still --mouse, the seed, a copy of SAVE."""
+        saves = self.folder / f"saves-{seed}"
+        shutil.copytree(ASSETS / "SAVE", saves)
+        shots = self.folder / f"game-{seed}"
+        result = self.play("--display", "ega", "--start-menu", "--still", "--mouse", "--seed",
+                           str(seed), "--saves", saves, "--shots", shots, "--keys", keys, ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return shots
+
+    def test_dragons_ega(self):
+        # Three dragons over Caergoth, the 128 screens of the way (the 3D view, the shop, the
+        # sheet, the fight), and a second run at seed 164 (45 screens).
+        shots = self.ega_game(12345, r"\k\e" + r"PAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rBDTTLI\rVI\v\r\eEMD\eERHHAREET\vVE\^H\v\v\rN\eEYSB\v\v\v\v\v\r\eVI\v\v\v\eEEH\v\vVEBP\r\r\r\r\rL\r\r\^\^\^\^\^\^\^\^\^\^\>\^\^\^\>\^\^\<\^\^\^\^\>\^\>\^\r\>\>\^\>\^\>\^\r")
+        self.assertEqual(len(list(shots.glob("*.bmp"))), 128)
+        self.assertEqual(digest(shots / "127.bmp", [POINTER]), "6b2c448db28db7d2e94d244db1b4e4c5")
+        shots = self.ega_game(164, r"\k\e" + r"PAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rI\rMM\^\^\r\r\^\^\^\^\r\r\^\^\^\^\^\^\^\^")
+        self.assertEqual(len(list(shots.glob("*.bmp"))), 45)
+        self.assertEqual(digest(shots / "043.bmp", [POINTER]), "47d1e779d823afd7bf83780ee888861a")
+        self.assertEqual(digest(shots / "044.bmp", [POINTER]), "810b70683608a84f40bf07aac9287c47")
+
+    def test_converted_libraries(self):
+        # ALWAYS.TLB converted as the installer converts it (build/test_ega --convert, 55a1):
+        # VGA refuses the files, and EGA and the Tandy play the camp as the VGA files do.
+        converted = self.folder / "ALWAYS.TLB"
+        result = self.run_tool("test_ega", "--convert", ASSETS / "DISK1" / "ALWAYS.TLB", converted)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        assets = self.assets_with(converted.read_bytes())
+        result = self.play("--display", "vga", "--start-menu", "--keys", "Q", assets)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("these files were converted for 16 colours when they were installed: "
+                      "--display ega or tandy shows them", result.stderr)
+        for display in ("ega", "tandy"):
+            shots = self.folder / f"converted-{display}"
+            result = self.play("--display", display, "--start-menu", "--shots", shots,
+                               "--keys", r"\k\ePmlx\eENEY", assets)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(digest(shots / "002.bmp", [POINTER]),
+                             "0e03f7376168c89122c681ce1f40425a")
+            self.assertEqual(digest(shots / "004.bmp", [POINTER]),
+                             "c4c0f73742777af24bcddf1c6a34be83")
+
+    def test_broken_library_ega(self):
+        # A library cut to 100 bytes is refused in 16 colours: the game ends, its path said.
+        always = (ASSETS / "DISK1" / "ALWAYS.TLB").read_bytes()
+        assets = self.assets_with(always[:100])
+        result = self.play("--display", "ega", "--start-menu", "--keys", "Q", assets)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(assets / "DISK1" / "ALWAYS.TLB") + ": not a library", result.stderr)
 
     def test_demonstration(self):
         # Demo runs block 7 past its ADD NPC (part 52c) into the demonstration's battle (part 51f): the
@@ -1857,16 +1954,18 @@ class DarkQueenTests(unittest.TestCase):
     def clicks(*spots):
         return "".join(r"\m%d,%d,1." % spot for spot in spots)
 
-    def create(self, keys, mouse=True, name="Zarth"):
+    def create(self, keys, mouse=True, name="Zarth", display=None):
         """eclplay's Create Character from the camp with KEYS (the pointer's
-        clicks where MOUSE): its result, the folder of its shots and the
-        saved file NAME.QCH's bytes (or None)."""
+        clicks where MOUSE, on DISPLAY if given): its result, the folder of its
+        shots and the saved file NAME.QCH's bytes (or None)."""
         saves, shots = self.folder / "saves", self.folder / "shots"
         for folder in (saves, shots):
             if folder.exists():
                 shutil.rmtree(folder)
         saves.mkdir()
-        result = self.play(*(["--mouse"] if mouse else []), "--shots", shots, "--saves", saves,
+        result = self.play(*(["--mouse"] if mouse else []),
+                           *(["--display", display] if display else []),
+                           "--shots", shots, "--saves", saves,
                            "--start-menu", "--keys", r"\k\ePC" + keys, ASSETS)
         written = saves / (name.upper() + ".QCH")
         return result, shots, written.read_bytes() if written.exists() else None
@@ -1924,6 +2023,19 @@ class DarkQueenTests(unittest.TestCase):
         self.assertEqual([record[0x58], record[0x5a], record[0x60], record[0x62]],
                          [6, 2, 0, 0])
         self.assertEqual(record[0xc4], 4)  # the default body, 3 (66e5:0001), moved right once
+
+    def test_create_icons_ega(self):
+        # The fighter's creation in 16 colours: the icon cells (the roll's and the icon moved
+        # right) drawn as the original draws them, the last four screens' digests.
+        keys = self.clicks(self.HUMAN, self.FIGHTER, self.MALE, self.LAWFUL, self.GOOD)
+        result, shots, _ = self.create(keys + r"ddZarth\r" + r"\>" + "dy", display="ega")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(shots.glob("*.bmp"))), 20)
+        digests = [digest(shots / f"{n:03d}.bmp", [POINTER]) for n in range(16, 20)]
+        self.assertEqual(digests, ["28506e08b0005dd35d6a2f3e05b0cdd4",
+                                   "fcf910891d2967d3c96d621b535745f8",
+                                   "704a0a6e8da9fa5427f7bc8d52e5d565",
+                                   "c6784656d82a08615b660361977b7c20"])
 
     def test_create_modify(self):
         # The sheet's Modify (creation's flag: no name to edit, charisma's

@@ -19,8 +19,9 @@
  * line ends (the whole file one line) give no sound. */
 /* The display mode, DS:4b76, as startup sets it from KRYNN.CFG's first line
  * (11c7:031a): CGA (video mode 4, 320x200 in 4 colours), EGA (mode 0xd) or
- * the Tandy's mode 9, both 16 colours. */
-typedef enum { COK_DISPLAY_CGA, COK_DISPLAY_EGA, COK_DISPLAY_TANDY } cok_display;
+ * the Tandy's mode 9, both 16 colours. VGA (256 colours, mode 13h) is the
+ * Dark Queen's own display, its default: the others never show it. */
+typedef enum { COK_DISPLAY_CGA, COK_DISPLAY_EGA, COK_DISPLAY_TANDY, COK_DISPLAY_VGA } cok_display;
 
 /* The rest of the file, as startup reads it on: the third line's first
  * character, the alternate input (J the joystick, DS:89ce; M the mouse,
@@ -53,7 +54,7 @@ typedef struct {
     uint16_t video;
 } cok_config;
 
-/* "CGA", "EGA" or "Tandy". */
+/* "CGA", "EGA", "Tandy" or "VGA". */
 const char *cok_display_name(cok_display display);
 
 cok_config cok_config_parse(const uint8_t *text, size_t size);

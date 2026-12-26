@@ -1369,9 +1369,11 @@ static int run(int argc, char **argv)
         perror(p.shots);
         return 1;
     }
-    if (display_given && rules->setup.display == NULL) {
-        /* Dark Queen: VGA alone (DARK-QUEEN.md's step 6). */
-        fprintf(stderr, "--display: %s is drawn in VGA alone\n", rules->text.name);
+    /* The Dark Queen's displays are VGA (its default), EGA and the Tandy; the others' CGA, EGA and
+     * the Tandy. */
+    bool queen_display = rules->drawing == COK_DRAWING_DARK_QUEEN;
+    if (display_given && display == (queen_display ? COK_DISPLAY_CGA : COK_DISPLAY_VGA)) {
+        fprintf(stderr, "--display: not one of this game's displays\n");
         return 2;
     }
     if (sound_given && p.wav_path == NULL) {
@@ -1384,7 +1386,8 @@ static int run(int argc, char **argv)
     }
     /* KRYNN.CFG, as startup reads it (11c7:031a): from the title, the
      * setup when there is none, and the note to Tandy users. */
-    cok_config config = {.display = COK_DISPLAY_TANDY, .sound = COK_SOUND_TANDY};
+    cok_config config = {.display = queen_display ? COK_DISPLAY_VGA : COK_DISPLAY_TANDY,
+                         .sound = COK_SOUND_TANDY};
     char config_path[1024], config_write[1024];
     bool found = cok_config_find(rules, config_option, saves, argv[i], config_path, config_write,
                                  sizeof config_path);

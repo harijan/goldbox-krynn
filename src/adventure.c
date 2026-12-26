@@ -2827,7 +2827,11 @@ static bool read_item_table_file(cok_adventure *game)
 bool cok_adventure_open(cok_adventure *game, const cok_rules *rules, const char *assets,
                         const cok_keyboard *keys, const cok_adventure_hooks *hooks)
 {
-    return cok_adventure_open_display(game, rules, assets, COK_DISPLAY_TANDY, keys, hooks);
+    /* The Dark Queen's libraries are drawn in VGA unless the display says otherwise (DQK.CFG). */
+    return cok_adventure_open_display(game, rules, assets,
+                                      rules->drawing == COK_DRAWING_DARK_QUEEN ? COK_DISPLAY_VGA
+                                                                               : COK_DISPLAY_TANDY,
+                                      keys, hooks);
 }
 
 bool cok_adventure_open_display(cok_adventure *game, const cok_rules *rules, const char *assets,

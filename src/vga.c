@@ -136,6 +136,7 @@ static uint8_t bit16(const uint8_t *mask, size_t c, bool tandy)
 typedef struct {
     uint8_t *pixels, *mask;
     int width, height;
+    int column; /* the pixels of a byte the drawing goes down to: 4, 8 or 2 */
 } surface;
 
 static bool draw_bytes(const surface *to, const hlib_library *library, const uint8_t *record,
@@ -151,7 +152,7 @@ static cok_vga_status composed(const uint8_t *record, size_t size, const hlib_li
     if (library == NULL) return COK_VGA_INVALID;
     memset(image->pixels, 0, (size_t)image->width * image->height);
     memset(image->mask, 1, (size_t)image->width * image->height);
-    const surface canvas = {image->pixels, image->mask, image->width, image->height};
+    const surface canvas = {image->pixels, image->mask, image->width, image->height, 4};
     return draw_bytes(&canvas, library, record, size, (int16_t)u16(record + 2),
                       (int16_t)u16(record + 4), NULL, NULL, depth)
                ? COK_VGA_OK
@@ -538,9 +539,15 @@ void cok_vga_library_palette(cok_vga_palette *palette, const hlib_library *libra
 
 const cok_vga_clip cok_vga_screen = {0, 0, COK_VGA_HEIGHT, COK_VGA_WIDTH};
 
+/* A screen's byte column: its column, or 4 where it is 0 (VGA). */
+static int column_of(const cok_picture *screen)
+{
+    return screen->column != 0 ? screen->column : 4;
+}
+
 static surface screen_of(cok_picture *screen)
 {
-    return (surface){screen->pixels, NULL, screen->units * 8, screen->height};
+    return (surface){screen->pixels, NULL, screen->units * 8, screen->height, column_of(screen)};
 }
 
 static void place(const surface *to, const cok_vga_image *image, int x, int y,
@@ -580,10 +587,11 @@ void cok_vga_draw(cok_picture *screen, const cok_vga_image *image, int x, int y,
     place(&to, image, x, y, clip, remap);
 }
 
-/* A floor division by 4, times 4: VGA's unchained byte column. */
-static int snap(int x)
+/* x taken down to a multiple of c, the byte's column (VGA's unchained byte is
+ * 4 pixels; 8 on EGA, 2 on the Tandy): a floor, for negative x too. */
+static int snap(int x, int c)
 {
-    return x >= 0 ? x & ~3 : -((-x + 3) & ~3);
+    return x & ~(c - 1);
 }
 
 static bool draw_bytes(const surface *to, const hlib_library *library, const uint8_t *record,
@@ -613,7 +621,8 @@ static bool draw_bytes(const surface *to, const hlib_library *library, const uin
     /* 269b:0901-0971: from left of the clip, (left - x) / 4 byte columns are left out and the
      * rest starts at the clip's edge: x goes up to its column there, not down. */
     int left = clip != NULL && clip->left > 0 ? clip->left : 0;
-    place(to, &image, col < left ? left - ((left - col) & ~3) : snap(col), row, clip, remap);
+    int x = col < left ? left - ((left - col) & ~(to->column - 1)) : snap(col, to->column);
+    place(to, &image, x, row, clip, remap);
     cok_vga_free(&image);
     return true;
 }
@@ -637,7 +646,7 @@ void cok_vga_glyph(cok_picture *screen, const uint8_t *font, int row, int col, c
     static const uint8_t rows[8] = {0, 1, 3, 4, 6, 8, 9, 10};
     unsigned c = (unsigned char)ch & 0x7fu;
     const uint8_t *glyph = font + (c < 0x20 ? 0 : (c - 0x20) * 12u);
-    int x = snap(col);
+    int x = snap(col, column_of(screen));
     int sw = screen->units * 8;
     for (int j = 0; j < 8; ++j)
         for (int i = 0; i < 8; ++i)
