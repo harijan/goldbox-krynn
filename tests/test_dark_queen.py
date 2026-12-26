@@ -300,7 +300,7 @@ class DarkQueenTests(unittest.TestCase):
                            ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
-                         ["menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
+                         ["music: 32", "menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
         self.assertEqual(digest(shots / "005.bmp"), "2aafd853fbc2c01992b442bb946c2e26")
         self.assertEqual(digest(shots / "008.bmp", [POINTER]),
                          "7460a39579c08ddd2d7fadd455184740")
@@ -317,9 +317,9 @@ class DarkQueenTests(unittest.TestCase):
         alone = ("menu: Create Character Delete Character Add Character Load Saved Game "
                  "Exit From Game")
         self.assertEqual(result.stdout.splitlines(),
-                         ["menu: Play Demo Quit", "choice: 0", alone, "choice: 8",
-                          "menu: Tdqk Dkk Exit", "choice: 27", alone, "choice: 11", alone,
-                          "choice: 11", "(quit to DOS)"])
+                         ["music: 32", "menu: Play Demo Quit", "choice: 0", "music: 255", alone,
+                          "choice: 8", "menu: Tdqk Dkk Exit", "choice: 27", alone, "choice: 11",
+                          alone, "choice: 11", "(quit to DOS)"])
         self.assertEqual(digest(shots / "002.bmp", [POINTER]),
                          "efb0b5e394057e108ead812d71070c16")
         self.assertEqual(digest(shots / "003.bmp", [POINTER]),  # m: Modify is off
@@ -388,8 +388,58 @@ class DarkQueenTests(unittest.TestCase):
         result = self.play("--start-menu", "--keys", r"\k\eD\k\eQ", ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(),
-                         ["menu: Play Demo Quit", "choice: 1", "menu: Play Demo Quit",
+                         ["music: 32", "menu: Play Demo Quit", "choice: 1", "menu: Play Demo Quit",
                           "choice: 2", "(quit to DOS)"])
+
+    def test_sound_calls(self):
+        # The sound's calls (54a1) that eclplay --sound-calls prints, of the lines that start with
+        # call, sound and music (its overlay and record calls dropped): the title's song 32, the camp
+        # from main's 255, the beep (call: beep) for a key nothing takes, the toggles (call: toggle
+        # for Alt-S, call: music toggle for Alt-T), the list menus that take none (the coins' and
+        # the items' beep), the members' list that takes Alt-S and Alt-T, and a step's effect (the
+        # log's sound: 11, the call's command 11 with variable 0x3a not 3 or 6).
+        saves = self.folder / "saves"
+        shutil.copytree(ASSETS / "SAVE", saves)
+        cases = (
+            (r"\k\@s\@tx\@tq",
+             ["music: 32", "call: command 32", "call: toggle", "call: music toggle", "call: beep",
+              "call: music toggle", "call: quit"]),
+            (r"\k\eP\^zQ",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: beep",
+              "call: beep", "call: beep"]),
+            (r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r\^\^\^E\@s\@tzly",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255",
+              "sound: 11", "call: command 11", "sound: 11", "call: command 11",
+              "sound: 11", "call: command 11", "call: toggle", "call: music toggle",
+              "call: beep"]),
+            (r"\k\ePLTAVI\@s\@t\ee\ee",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: beep",
+              "call: beep", "call: beep"]),
+            (r"\k\ePLTAVT\v\@s\@t",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: toggle",
+              "call: music toggle"]),
+            (r"\k\ePLTAMxab\@s\@t",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255", "call: beep",
+              "call: beep", "call: toggle", "call: music toggle"]),
+            # A coin's amount: Alt-S typed there gives one call, the amount is typed after it.
+            (r"\k\ePLTAVT\vSS\@s5\r",
+             ["music: 32", "call: command 32", "music: 255", "call: command 255",
+              "call: toggle"]),
+        )
+        for keys, want in cases:
+            result = self.play("--start-menu", "--mouse", "--saves", saves, "--sound-calls",
+                               "--keys", keys, ASSETS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = [line for line in result.stdout.splitlines()
+                     if line.startswith(("call", "sound", "music"))
+                     and line not in ("call: overlay", "call: overlay end", "call: record")]
+            self.assertEqual(lines[:len(want)], want, keys)
+            self.assertEqual(len(lines), len(want), keys)
+        # Block 60 (the ending) from its start: its song 39 is sent, as the ECL's music call.
+        result = self.play("--sound-calls", "--start", "9c43", "--keys", r"\r\r\r", ASSETS, 60)
+        lines = result.stdout.splitlines()
+        at = lines.index("music: 39")
+        self.assertEqual(lines[at + 1], "call: command 39")
 
     def test_front_end(self):
         # krynn plays the title and the camp's menu in 256 colours, its
@@ -435,16 +485,18 @@ class DarkQueenTests(unittest.TestCase):
         # gives its code's low byte, not Space).
         alone = ("menu: Create Character Delete Character Add Character Load Saved Game "
                  "Exit From Game")
-        for keys, before in ((r"\k\e\eEY", ["menu: Play Demo Quit", "choice: 27"]),
-                             (r"\k\eD\k\e\eEY", ["menu: Play Demo Quit", "choice: 1",
-                                                   "menu: Play Demo Quit", "choice: 27"])):
+        for keys, before in ((r"\k\e\eEY", ["music: 32", "menu: Play Demo Quit", "choice: 27",
+                                             "music: 255"]),
+                             (r"\k\eD\k\e\eEY", ["music: 32", "menu: Play Demo Quit",
+                                                   "choice: 1", "menu: Play Demo Quit",
+                                                   "choice: 27", "music: 255"])):
             result = self.play("--start-menu", "--keys", keys, ASSETS)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(),
                              before + [alone, "choice: 11", "(quit to DOS)"])
         result = self.play("--start-menu", "--keys", r"\k\^\kQ", ASSETS)
         self.assertEqual(result.stdout.splitlines(),
-                         ["menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
+                         ["music: 32", "menu: Play Demo Quit", "choice: 2", "(quit to DOS)"])
 
     def test_input(self):
         # INPUT NUMBER as 2d84:000b reads it: up to the first other
@@ -612,11 +664,11 @@ class DarkQueenTests(unittest.TestCase):
                  "Remove Character Load Saved Game Save Current Game Begin Adventuring "
                  "Exit From Game")
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[4:15], ["menu: Tdqk Dkk Exit", "choice: 0", "menu: A",
+        self.assertEqual(lines[6:17], ["menu: Tdqk Dkk Exit", "choice: 0", "menu: A",
                                        "choice: 0", party, party, "choice: 5",
                                        "menu: Items Trade Drop Exit", "choice: 7", party,
                                        "choice: 10"])
-        self.assertEqual(lines[15], "protection: the journal's word, passed over "
+        self.assertEqual(lines[17], "protection: the journal's word, passed over "
                          "(dqk 65cc:008b)")
         self.assertEqual(digest(shots / "005.bmp"), "31f954e7a44fbb5e834220525b0c98e5")
         self.assertEqual(digest(shots / "007.bmp"), "d0577b581dae6c184f892c088927a6a7")
@@ -1135,10 +1187,11 @@ class DarkQueenTests(unittest.TestCase):
                 "Exit From Game")
         encamp = "menu: View Magic Rest Alt Fix Load Save Exit"
         at = lines.index(encamp)
-        self.assertEqual(lines[at:at + 7], [encamp, "choice: 5", "menu: Tdqk Dkk Exit",
-                                            "choice: 0", "menu: A", "choice: 0", camp])
-        self.assertEqual(lines[at + 7], "choice: 10")  # Begin: the block's first text next
-        self.assertTrue(lines[at + 8].startswith("print: YOU ARRIVE IN PALANTHAS"))
+        self.assertEqual(lines[at:at + 8], [encamp, "choice: 5", "menu: Tdqk Dkk Exit",
+                                            "choice: 0", "menu: A", "choice: 0", "music: 255",
+                                            camp])
+        self.assertEqual(lines[at + 8], "choice: 10")  # Begin: the block's first text next
+        self.assertTrue(lines[at + 9].startswith("print: YOU ARRIVE IN PALANTHAS"))
         self.assertEqual(sum(line.startswith("protection:") for line in lines), 1)
 
     def test_camp_alt(self):
@@ -1472,7 +1525,7 @@ class DarkQueenTests(unittest.TestCase):
         pointer = (0, 0, 24, 24)
         shots, lines = self.modify(r"m\>\>\ve")
         bar = "menu: Next Previous Add Sub Keep Exit"
-        self.assertEqual(lines[9:], ["choice: 2", bar, bar, bar, bar,
+        self.assertEqual(lines[11:], ["choice: 2", bar, bar, bar, bar,
                                      "menu: Create Character Delete Character Modify Character "
                                      "View Character Remove Character Load Saved Game Save "
                                      "Current Game Begin Adventuring Exit From Game",
@@ -2222,7 +2275,7 @@ class DarkQueenTests(unittest.TestCase):
                            r"\k\ePLDAV\e", ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[4:9], ["menu: Tdqk Dkk Exit", "choice: 1", "menu: AB",
+        self.assertEqual(lines[6:11], ["menu: Tdqk Dkk Exit", "choice: 1", "menu: AB",
                                       "choice: 0",
                                       "menu: Create Character Delete Character Modify "
                                       "Character View Character Remove Character Load Saved "

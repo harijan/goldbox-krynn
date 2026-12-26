@@ -416,6 +416,7 @@ static bool edit_name(modify *m)
         queen_xor(game, 8, cx, 16, cx + 8, 0x0f);
         if (key < 0 && key != COK_KEY_TIMEOUT) return false;
         if (in.click || key == COK_KEY_TIMEOUT) continue;
+        queen_sound_toggle(game, &in);
         int k = in.key > 0xff ? (in.key & 0x7f) + 0x80 : in.key == 0x60 ? 0x1b : in.key;
         redraw(m, NAME, true);
         if (k >= 0x20 && k <= 0x7a) {

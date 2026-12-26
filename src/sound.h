@@ -35,7 +35,9 @@ enum {
 
 /* What the game asks of the sound, as the original's calls. */
 typedef enum {
-    COK_SOUND_COMMAND,     /* 17e8:0020 with the command (value); see cok_sound_command. */
+    COK_SOUND_COMMAND,     /* 17e8:0020 with the command (value); see cok_sound_command. Dark
+                            * Queen's value is 2023:0006's number (its songs 0x20-0x27 and 0xff
+                            * too). */
     COK_SOUND_INSTALL,     /* 17e8:00da: hook the timer, as main does after the title. */
     COK_SOUND_OVERLAY,     /* Before an overlay loads: 17e8:0020(0xff) if DS:577c. */
     COK_SOUND_OVERLAY_END, /* After it: 17e8:00da unless DS:577c. */
@@ -47,6 +49,9 @@ typedef enum {
                             * 15dc:00a4). */
     COK_SOUND_QUIT,        /* Quitting to DOS (1614:0000). */
     COK_SOUND_CTRL_U,      /* A key read Ctrl-U (dkk 16ab:01d4): the songs off, or on. */
+    COK_SOUND_BEEP,         /* Dark Queen's: a key nothing takes (dqk 2102:0193). */
+    COK_SOUND_TOGGLE,       /* Dark Queen's Alt-S (dqk 2023:0247): the sounds off, or on. */
+    COK_SOUND_MUSIC_TOGGLE, /* Dark Queen's Alt-T (dqk 2023:0272): the music off, or on. */
 } cok_sound_call;
 
 /* KRYNN.CFG's sound device, DS:577a: 0 CMS, 1 an MT-32 (Roland LAPC), 2
@@ -146,6 +151,7 @@ typedef struct cok_sound {
      * (its music there not ported). */
     cok_songs songs;
     bool songs_game, songs_cms;
+    bool queen_game; /* Dark Queen's game: cok_sound_call_at drops its calls (54a1, 54a3). */
     /* Each port write the drivers make (not 0x20, the interrupt
      * controller's), for tests and differential checks. */
     void (*trace)(void *context, uint16_t port, uint8_t value);

@@ -549,7 +549,7 @@ static void sound(cok_adventure *game, cok_sound_call call, unsigned value, void
     if (p->calls) {
         static const char *const names[] = {"command", "install", "overlay", "overlay end",
                                             "record", "ctrl-s", "music", "music end", "quit",
-                                            "ctrl-u"};
+                                            "ctrl-u", "beep", "toggle", "music toggle"};
         if (call == COK_SOUND_COMMAND || (call == COK_SOUND_MUSIC && value != 0))
             printf("call: %s %u\n", names[call], value);
         else

@@ -367,6 +367,7 @@ typedef struct {
     const char *keys;
     size_t at, length;
     char log[4096];
+    char calls[256]; /* test_sound_calls: the sound's calls as "<call>:<value>;" */
 } end_script;
 static end_script es;
 
@@ -743,7 +744,7 @@ static void test_demo_key(void)
     CHECK(D != NULL && D->demo_key != NULL);
     game.demo = true;
     /* No key: nothing read, the run goes on. Escape and '`' halt the run; any other key is read and
-     * dropped; Alt-S (the sound's toggle) is read and dropped too. */
+     * dropped; Alt-S (the sound's toggle) is read and sent to the sound (no hook here). */
     static const struct { const char *keys; bool halt; size_t read; } cases[] = {
         {"", false, 0}, {"\x1b", true, 1}, {"`", true, 1}, {"x", false, 1}, {"~\x1f", false, 2},
         {"~\x1f\x1b", false, 2}, {"x\x1b", false, 1}};
@@ -13160,6 +13161,94 @@ static void test_list_area_who(void)
     script.at = 0;
 }
 
+/* The sound's calls of test_sound_calls: the hook writes them into es.calls. */
+static void sound_hook(cok_adventure *game, cok_sound_call call, unsigned value, void *context)
+{
+    (void)game;
+    end_script *e = context;
+    size_t used = strlen(e->calls);
+    snprintf(e->calls + used, sizeof e->calls - used, "%u:%u;", (unsigned)call, value);
+}
+
+/* The sound calls of the game's keys and its sounds (54a1): the number of effect 0x0b by variable
+ * 0x3a (2023:0030-0050), the log of a sound, the beep (2102:0193) and the two toggles (Alt-S,
+ * Alt-T: 0x152, 0x153, the extended key 0xff + the letter) in the demonstration's key test, in
+ * queen_read_code, in queen_sound_toggle and with no sound hook. The logs are in es.log, the
+ * calls in es.calls. */
+static void test_sound_calls(void)
+{
+    if (!have_assets()) {
+        puts("dark queen: DQKAssets not found; the sound calls not checked");
+        return;
+    }
+    static cok_rules rules;
+    rules = *R;
+    static cok_adventure game;
+    cok_keyboard keys = {demo_read, &es, NULL, NULL};
+    cok_adventure_hooks hooks = {.sound = sound_hook, .log = end_log, .context = &es,
+                                 .key_pending = demo_pending};
+    CHECK(cok_adventure_open(&game, &rules, "DQKAssets", &keys, &hooks));
+    const cok_drawing *D = cok_adventure_drawing(&game);
+    CHECK(D != NULL && D->sound_number != NULL);
+    /* 0x0b becomes 0x0e under variable 0x3a 3 and 0x0f under 6; other numbers and looks keep. */
+    static const struct { unsigned look, n, want; } numbers[] = {
+        {0, 0x0b, 0x0b}, {3, 0x0b, 0x0e}, {6, 0x0b, 0x0f}, {2, 0x0b, 0x0b}, {7, 0x0b, 0x0b},
+        {3, 0x0a, 0x0a}};
+    for (size_t i = 0; i < sizeof numbers / sizeof numbers[0]; ++i) {
+        cok_ecl_store(&game.vm, 0x3a, (uint16_t)numbers[i].look);
+        CHECK(D->sound_number(&game, numbers[i].n) == numbers[i].want);
+    }
+    /* The log keeps the number as it came; the call sends 0x0e. */
+    es.log[0] = es.calls[0] = '\0';
+    cok_ecl_store(&game.vm, 0x3a, 3);
+    cok_arena_sound(&game, 0x0b);
+    CHECK(strcmp(es.log, "sound: 11;") == 0 && strcmp(es.calls, "0:14;") == 0);
+    /* The beep. */
+    es.calls[0] = '\0';
+    queen_beep(&game);
+    CHECK(strcmp(es.calls, "10:0;") == 0);
+    /* The demonstration's key test: Alt-S and Alt-T are sent; another key is not. */
+    game.demo = true;
+    es.calls[0] = '\0';
+    demo_keys("~\x1f");
+    game.vm.halt = false;
+    D->demo_key(&game);
+    CHECK(strcmp(es.calls, "11:0;") == 0 && !game.vm.halt);
+    es.calls[0] = '\0';
+    demo_keys("~\x14");
+    D->demo_key(&game);
+    CHECK(strcmp(es.calls, "12:0;") == 0 && !game.vm.halt);
+    es.calls[0] = '\0';
+    demo_keys("x");
+    D->demo_key(&game);
+    CHECK(es.calls[0] == '\0' && !game.vm.halt);
+    /* queen_read_code: Alt-S first, then 'x' and Alt-T waiting; the code is the last key's, Alt-T
+     * (0xc0 + 'T' - 'A'). An empty script reads nothing: below 0, no call. */
+    game.demo = false;
+    es.calls[0] = '\0';
+    demo_keys("~\x1fx~\x14");
+    CHECK(queen_read_code(&game) == 0xd3);
+    CHECK(strcmp(es.calls, "11:0;12:0;") == 0);
+    es.calls[0] = '\0';
+    demo_keys("");
+    CHECK(queen_read_code(&game) < 0 && es.calls[0] == '\0');
+    /* queen_sound_toggle: a click is no toggle; 's' is none; Alt-S is one. */
+    queen_input click = {0xff + 'S', true, 0, 0};
+    es.calls[0] = '\0';
+    CHECK(!queen_sound_toggle(&game, &click) && es.calls[0] == '\0');
+    queen_input s = {'s', false, 0, 0};
+    CHECK(!queen_sound_toggle(&game, &s) && es.calls[0] == '\0');
+    queen_input alt = {0xff + 'S', false, 0, 0};
+    CHECK(queen_sound_toggle(&game, &alt) && strcmp(es.calls, "11:0;") == 0);
+    cok_adventure_close(&game);
+    /* A game with no sound hook: the beep does nothing and does not stop. */
+    static cok_adventure quiet;
+    cok_adventure_hooks none = {0};
+    CHECK(cok_adventure_open(&quiet, &rules, "DQKAssets", &keys, &none));
+    queen_beep(&quiet);
+    cok_adventure_close(&quiet);
+}
+
 int main(void)
 {
     test_wilderness();
@@ -13185,6 +13274,7 @@ int main(void)
     test_turn_dispatch();
     test_round_end();
     test_demo_key();
+    test_sound_calls();
     test_demo_battle();
     test_auto_seed_line();
     test_timer_walk();
