@@ -17,7 +17,7 @@
 void cok_queen_sound_init(cok_queen_sound *q)
 {
     *q = (cok_queen_sound){0};
-    q->on = q->effects_on = q->music_on = true;
+    q->on = q->effects_on = q->music_on = q->music_key = true;
     q->song = q->effect = -1;
 }
 
@@ -62,8 +62,8 @@ static void toggle_sound(cok_sound *s)
     q->effects_on = q->on;
 }
 
-/* 2023:0272 (Alt-T), and number 0x28 (music on) and 0x29 (music off) by
- * 1fd3:0176, which the number table reaches directly. */
+/* 1fd3:01c3, 0216: number 0x28 (music on) and 0x29 (music off), which Alt-T
+ * (2023:0272) sends by a flag of its own (DS:a847). */
 static void music_set(cok_sound *s, bool on)
 {
     cok_queen_sound *q = &s->queen;
@@ -251,7 +251,8 @@ unsigned cok_queen_sound_call(cok_sound *s, cok_sound_call call, unsigned value,
         toggle_sound(s);
         break;
     case COK_SOUND_MUSIC_TOGGLE:
-        music_set(s, !q->music_on);
+        q->music_key = !q->music_key;
+        music_set(s, q->music_key);
         break;
     case COK_SOUND_BEEP:
         ms = beep(s, wait);

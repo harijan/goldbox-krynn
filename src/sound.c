@@ -2224,28 +2224,11 @@ static void queen_timer(cok_sound *s, unsigned count)
     cok_sound_out(s, 0x40, (count >> 8) & 0xff);
 }
 
-/* Dark Queen's load (54a3, 1fd3:000b): the table's rows; the timer as the game sets
- * it; the files read once and kept. The start-up writes are the original's, in its
- * order (docs/sound.md). */
-static bool queen_load(cok_sound *s, const cok_rules *rules, const char *assets)
+/* The music of a row: its files read, its driver opened, the timer at the
+ * driver's rate. False, music_error saying why, without music. */
+static bool queen_music(cok_sound *s, const cok_rules *rules, const char *assets,
+                        const queen_row *row)
 {
-    const queen_row *row = NULL;
-    for (size_t i = 0; i < sizeof queen_rows / sizeof *queen_rows; ++i)
-        if (queen_rows[i].device == s->device) row = &queen_rows[i];
-    cok_queen_sound_init(&s->queen);
-    s->hardware = row != NULL ? row->hardware : COK_SOUND_SPEAKER;
-    if (row == NULL) return true; /* NONE, CMS: nothing to say, it was chosen */
-    s->queen.open = true;
-    s->queen.tandy = row->device == COK_SOUND_TANDY;
-    s->queen.digital = row->effects == COK_AILFX_BLASTER;
-    s->queen.speaker_music = row->device == COK_SOUND_SPEAKER;
-    const char *effects = row->effects == COK_AILFX_BLASTER ? "SFXDQ.VOC" : "SOUNDS.GLB";
-    s->queen.effects.bytes = queen_read(assets, rules, effects, &s->queen.effects.size);
-    if (s->queen.effects.bytes != NULL)
-        s->queen.has_effects = cok_ailfx_open(s, &s->ailfx, row->effects, s->queen.effects.bytes,
-                                              s->queen.effects.size);
-    queen_timer(s, 0);
-    queen_timer(s, 0x4001); /* AIL's own, then the game's clock (1e56:0006, 100c) */
     if (!row->music) {
         s->queen.has_music = true; /* the calls go nowhere; a song still waits for an effect */
         snprintf(s->music_error, sizeof s->music_error,
@@ -2281,6 +2264,32 @@ static bool queen_load(cok_sound *s, const cok_rules *rules, const char *assets)
     queen_timer(s, COK_AIL_PIT_COUNT);
     s->queen.has_music = true;
     return true;
+}
+
+/* Dark Queen's load (54a3, 1fd3:000b): the table's rows; the files read once
+ * and kept. The start-up writes in 1e56:0006's order: the timer (0023-0056),
+ * the music's driver (0067-00bf), then the effects' (00e9-014c). */
+static bool queen_load(cok_sound *s, const cok_rules *rules, const char *assets)
+{
+    const queen_row *row = NULL;
+    for (size_t i = 0; i < sizeof queen_rows / sizeof *queen_rows; ++i)
+        if (queen_rows[i].device == s->device) row = &queen_rows[i];
+    cok_queen_sound_init(&s->queen);
+    s->hardware = row != NULL ? row->hardware : COK_SOUND_SPEAKER;
+    if (row == NULL) return true; /* NONE, CMS: nothing to say, it was chosen */
+    s->queen.open = true;
+    s->queen.tandy = row->device == COK_SOUND_TANDY;
+    s->queen.digital = row->effects == COK_AILFX_BLASTER;
+    s->queen.speaker_music = row->device == COK_SOUND_SPEAKER;
+    queen_timer(s, 0);
+    queen_timer(s, 0x4001); /* AIL's own, then the game's clock (1e56:0006, 100c) */
+    bool music = queen_music(s, rules, assets, row);
+    const char *effects = row->effects == COK_AILFX_BLASTER ? "SFXDQ.VOC" : "SOUNDS.GLB";
+    s->queen.effects.bytes = queen_read(assets, rules, effects, &s->queen.effects.size);
+    if (s->queen.effects.bytes != NULL)
+        s->queen.has_effects = cok_ailfx_open(s, &s->ailfx, row->effects, s->queen.effects.bytes,
+                                              s->queen.effects.size);
+    return music;
 }
 
 bool cok_sound_load(cok_sound *s, const cok_rules *rules, const char *assets)

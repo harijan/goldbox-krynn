@@ -161,7 +161,7 @@ typedef struct cok_sound {
      * (its music there not ported). */
     cok_songs songs;
     bool songs_game, songs_cms;
-    bool queen_game; /* Dark Queen's game: cok_sound_call_at drops its calls (54a1, 54a3). */
+    bool queen_game; /* Dark Queen's game: its calls go to queen_sound.c. */
     /* Each port write the drivers make (not 0x20, the interrupt
      * controller's), for tests and differential checks. */
     void (*trace)(void *context, uint16_t port, uint8_t value);

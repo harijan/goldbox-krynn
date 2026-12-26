@@ -26,7 +26,8 @@ typedef struct {
     bool tandy;           /* DS:cdc2: a Tandy, whose chip the beep uses too */
     bool on;              /* DS:cdc1: Alt-S */
     bool effects_on;      /* DS:24af */
-    bool music_on;        /* DS:24b0 and DS:a847: Alt-T */
+    bool music_on;        /* DS:24b0: the music, as the last 0x28 or 0x29 left it */
+    bool music_key;       /* DS:a847: Alt-T's own flag, which flips and sends 0x28 or 0x29 */
     int song;             /* DS:1f1f: the song's sequence, below 0 none */
     int effect;           /* DS:1f10: the effect last played, below 0 none */
     unsigned phase;       /* a call that waits after it began: 0 none */

@@ -237,7 +237,7 @@ combatants are set up as in the original.
 | `--fullscreen` | start in full screen |
 | `--aspect 1:1` | square pixels. The default `4:3` stretches the picture as a 1990 monitor did, so the moons and portraits come out round. |
 | `--display ega`, `tandy` or `cga` | graphics mode for this run (The Dark Queen of Krynn is VGA alone) |
-| `--sound tandy`, `adlib`, `speaker`, `off` or `blaster` | sound device for this run (`blaster`: Dark Queen's Sound Blaster, see [Sound](docs/sound.md#dark-queens-sounds)) |
+| `--sound tandy`, `adlib`, `speaker`, `off` or `blaster` | sound device for this run (`blaster`: Dark Queen's Sound Blaster, which its `DQK.CFG` names as shipped; see [Sound](docs/sound.md#dark-queens-sounds)). With `off`, Dark Queen still beeps at a wrong key, as the original does: Alt-S or `--no-sound` stops that |
 | `--volume N` | 0 to 100 |
 | `--input mouse`, `joystick` or `none` | mouse, joystick or keyboard only for this run |
 | `--saves DIR` | keep the roster and saved games in DIR instead of `saves/` |

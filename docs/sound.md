@@ -440,9 +440,10 @@ The MT-32 rows say once that their music is not ported and the calls go nowhere;
 song asked for still waits for an effect there.
 
 The start-up writes are the original's: the timer's 36 00 00 and 36 01 40 (AIL's own,
-then the game's clock), the effects' card (`SFXDQ.VOC`) or none, the music driver's
-own start, then the driver's timer 36 d7 26 (9943, 120 services a second). The order of
-these writes against each other is read from the original, not compared with a trace.
+then the game's clock), the music driver's own start, the driver's timer 36 d7 26
+(9943, 120 services a second), then the effects' card (`SFXDQ.VOC`) or none. The order of
+these writes against each other is read from the original (`1e56:0006`: the timer at
+`0023`-`0056`, the music at `0067`, the effects at `00e9`), not compared with a trace.
 `cok_sound_free` clears the driver's pointers into the files instead of writing the
 driver's close, so a load after a free reads new files.
 
@@ -466,7 +467,9 @@ The DOS clock's speed (`cok_sound_clock_speed`) is 1 in Dark Queen's game: measu
 the original, the BIOS's clock runs at 18.2 a second beside the driver's timer (on the
 AdLib and Sound Blaster rows the game's own clock runs four times as fast, 72.8 a
 second, and the BIOS's does not); the timer's period alone would give 7. The beep holds
-5 to 6 ticks of 13.7 ms, with sounds on or off.
+5 to 6 ticks of 13.7 ms, with sounds on or off. It asks for no device: with none (`--sound
+off`, DQK.CFG's 6) a wrong key still beeps, as in the original, until Alt-S. When a wait of
+`krynn`'s was given up, no call waits until the device takes sound again.
 
 Not compared here: the original's sound itself (the title's music against the chip's
 capture is part 54b3; the effects are checked in parts 54c1 and 54c2) and the sequence

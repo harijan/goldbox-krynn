@@ -732,6 +732,15 @@ static void test_queen_timer(void)
             ++k;
         }
     CHECK(k == 9);
+    /* The drivers' order (1e56:0006): the timer, the music's (the AdLib's ports),
+     * its rate, the effects' (the Sound Blaster's). */
+    size_t adlib = t.n, rate = 0, blaster = t.n;
+    for (size_t i = t.n; i-- > 0;) {
+        if (t.w[i].port == 0x388) adlib = i;
+        if (t.w[i].port == 0x22c) blaster = i;
+        if (t.w[i].port == 0x40 && rate == 0) rate = i;
+    }
+    CHECK(5 < adlib && adlib < rate && rate < blaster && blaster < t.n);
     CHECK(s.pit0 == 9943 && cok_sound_clock_speed(&s) == 1);
     /* A second of samples: 120 ticks of 119,316 clocks each. */
     static int16_t samples[COK_SOUND_RATE];
@@ -776,6 +785,16 @@ static void test_queen_waits(void)
     cok_sound_render(&s, samples, 10000);
     cok_sound_call_at(&s, COK_SOUND_COMMAND, 6);
     CHECK(cok_ailfx_left_ms(&s, &s.ailfx) == 611);
+    cok_sound_free(&s);
+    /* The speaker's effects: the song's driver stands still while one plays (10d7:10f6). */
+    CHECK(queen_load_device(COK_SOUND_ADLIB, &t));
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 6);
+    cok_sound_call_at(&s, COK_SOUND_COMMAND, 0x20);
+    size_t at = s.ail.at;
+    cok_sound_render(&s, samples, 26000);
+    CHECK(cok_ailfx_playing(&s.ailfx) && s.ail.at == at);
+    cok_sound_render(&s, samples, 4410);
+    CHECK(!cok_ailfx_playing(&s.ailfx) && s.ail.at > at);
     cok_sound_free(&s);
 }
 

@@ -59,6 +59,8 @@ typedef struct {
     uint64_t ms, frames;      /* The game's time, and the samples due by it. */
     uint64_t dropped;         /* Samples the FIFO's limit dropped. */
     bool writer;              /* SDL's disk writer: the game waits for it rather than drop. */
+    bool stuck;               /* A wait was given up (sound()): the device took no sound, */
+    uint64_t stuck_at;        /* the sound's time then. */
     bool ended;
 } audio;
 
@@ -1011,8 +1013,9 @@ static void sound(cok_adventure *game, cok_sound_call call, unsigned value, void
         /* Dark Queen's waits (54a3): the game waits for the sound by the device's
          * own clock, through the delays (keys typed ahead meanwhile). An effect's
          * end comes up to a buffer late, so the wait is asked again until it is
-         * over. A device that takes no sound gives its wait up at the hold's end. */
-        unsigned waited = 0, ms;
+         * over. With a device that takes no sound the wait is given up at the
+         * hold's end, and no call waits until the sound's time moves again. */
+        unsigned waited = a->stuck && a->sound->now == a->stuck_at ? COK_SOUND_HOLD_MOST : 0, ms;
         while (waited < COK_SOUND_HOLD_MOST &&
                (ms = cok_sound_call_wait(a->sound, call, value)) > 0) {
             SDL_UnlockMutex(a->lock);
@@ -1021,7 +1024,11 @@ static void sound(cok_adventure *game, cok_sound_call call, unsigned value, void
             SDL_LockMutex(a->lock);
             waited += ms;
         }
-        if (waited >= COK_SOUND_HOLD_MOST) cok_sound_call_at(a->sound, call, value);
+        a->stuck = waited >= COK_SOUND_HOLD_MOST;
+        if (a->stuck) {
+            a->stuck_at = a->sound->now;
+            cok_sound_call_at(a->sound, call, value);
+        }
     } else {
         cok_sound_call_at(a->sound, call, value);
     }

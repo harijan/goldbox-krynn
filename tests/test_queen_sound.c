@@ -193,7 +193,7 @@ static void test_queen_sound_numbers(void)
 
 static void test_queen_sound_numbers_again(void)
 {
-    /* The numbers the game never sends, which the original's table still
+    /* The numbers no caller of the game sends, which the original's table still
      * carries out: 0 and 1 toggle the sounds when the flag says so, 2 waits
      * for the song's end and then is silent, 0x28 and 0x29 are the music's. */
     reset();
@@ -225,6 +225,11 @@ static void test_queen_sound_numbers_again(void)
     CHECK(!s.queen.music_on && s.queen.song == 0);
     CHECK(call(COK_SOUND_COMMAND, 0x28, true) == 0); EXPECT("vol 100;");
     CHECK(s.queen.music_on);
+    /* Alt-T goes by a flag of its own (DS:a847), which the numbers leave. */
+    CHECK(call(COK_SOUND_COMMAND, 0x29, true) == 0); EXPECT("vol 0;");
+    CHECK(call(COK_SOUND_MUSIC_TOGGLE, 0, true) == 0); EXPECT("vol 0;");
+    CHECK(!s.queen.music_on);
+    CHECK(call(COK_SOUND_MUSIC_TOGGLE, 0, true) == 0); EXPECT("vol 100;");
 
     reset();
     s.queen.speaker_music = true;
@@ -301,6 +306,19 @@ static void test_queen_sound_pwm(void)
     fx_on_now = false;
     CHECK(call(COK_SOUND_COMMAND, 6, true) == 0); EXPECT("");
     CHECK(s.queen.phase == 0);
+
+    /* A wait given up in the middle (an effect's, a beep's) leaves nothing to the next call. */
+    reset();
+    s.queen.digital = false;
+    fx_left = 635;
+    CHECK(call(COK_SOUND_COMMAND, 6, true) == 635); EXPECT("fx 3;");
+    CHECK(call(COK_SOUND_COMMAND, 7, false) == 0); EXPECT("fx 4;");
+    CHECK(s.queen.phase == 0);
+    CHECK(call(COK_SOUND_BEEP, 0, true) == 69);
+    EXPECT("out 43 b6;out 42 12;out 42 07;out 61 33;");
+    CHECK(call(COK_SOUND_BEEP, 0, false) == 0);
+    EXPECT("out 43 b6;out 42 12;out 42 07;out 61 33;out 61 30;");
+    CHECK(call(COK_SOUND_COMMAND, 6, true) == 635); EXPECT("fx 3;");
 
     reset();
     s.queen.digital = false;

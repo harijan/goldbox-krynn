@@ -526,6 +526,99 @@ class DarkQueenTests(unittest.TestCase):
         # million samples would print a diff for minutes).
         self.assertTrue(wav_samples(self.folder / "quiet.wav") == wav_samples(wav))
 
+    def wav_length(self, device, keys):
+        """The samples of eclplay's WAV of the start menu and keys, and its
+        log: the game's time and the holds."""
+        wav = self.folder / f"{device}.wav"
+        result = self.play("--start-menu", "--seed", 3, "--sound-calls", "--wav", wav, "--sound",
+                           device, "--keys", keys, ASSETS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with wave.open(str(wav), "rb") as file:
+            return file.getnframes(), result.stdout
+
+    def test_sound_holds(self):
+        # The game held while a sound plays. A key main's menu does not take beeps for 69 ms and
+        # holds 14 more (2102:0193: to the 5th tick and the 6th), whatever the device, off too.
+        for device in ("blaster", "tandy", "adlib", "speaker", "off"):
+            none, _ = self.wav_length(device, r"\k\e")
+            two, log = self.wav_length(device, r"\k\ezz")
+            self.assertEqual(log.count("call: beep"), 2)
+            self.assertLessEqual(abs(two - none - 2 * 83 * 44.1), 3 * 44.1, device)
+        # The dragons' battle, the party on Quick. On the AdLib every effect (SOUNDS.GLB's, by the
+        # speaker) holds the game for its own length; the Sound Blaster's hold it only where one
+        # comes while another plays. The log is the same without a sound.
+        walk = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r" + TO_FIGHT + r"\rQQQQ"
+        off, quiet = self.wav_length("off", walk)
+        adlib, log = self.wav_length("adlib", walk)
+        self.assertEqual(log, quiet)
+        lengths = [825, 695, 967, 636, 744, 281, 515, 292, 45, 1073, 65, 99, 130]  # ms, up
+        played = [int(n) - 3 for n in re.findall(r"^call: command (\d+)$", log, re.M)
+                  if 3 <= int(n) <= 15]
+        self.assertGreater(len(set(played)), 4)
+        self.assertLessEqual(abs(adlib - off - sum(lengths[n] for n in played) * 44.1), 44.1)
+        blaster, log = self.wav_length("blaster", walk)
+        self.assertEqual(log, quiet)
+        self.assertGreater(blaster, off + 4410)
+        self.assertLess(blaster, adlib)
+
+    def krynn(self, *args, driver="dummy", **more):
+        """krynn's command and environment, its saves in the test's folder."""
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
+                   SDL_AUDIODRIVER=driver, **more)
+        return [str(BUILD / "krynn"), "--saves", str(self.folder / "saves"), *args], env
+
+    def test_front_end_sound(self):
+        # krynn's sound: by the game's clock the samples eclplay --wav renders, the holds with them
+        # (the beep, the toggles, the battle's effects); in real time the holds take their time.
+        if not (BUILD / "krynn").exists():
+            self.skipTest("no build/krynn (SDL2)")
+        command, env = self.krynn("--game", "champions", "--sound", "blaster")
+        result = subprocess.run(command, capture_output=True, text=True, cwd=ROOT, env=env)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr, "--sound blaster: only for the Dark Queen of Krynn\n")
+        shutil.copytree(ASSETS / "SAVE", self.folder / "saves")
+        walk = r"\k\ePLTAB\r\r\rP\r\r\r\r\rL\r" + TO_FIGHT + r"\rQQQQ"
+        raw = self.folder / "disk.raw"
+        for device, keys in (("tandy", r"\k\ezz\@Sz\@T\@Tz"), ("blaster", walk),
+                             ("speaker", walk)):
+            self.wav_length(device, keys)
+            command, env = self.krynn(*GAME, "--no-delay", "--seed", "3", "--sound", device,
+                                      "--keys", keys, driver="disk", SDL_DISKAUDIOFILE=str(raw),
+                                      SDL_DISKAUDIODELAY="0")
+            result = subprocess.run(command, capture_output=True, text=True, cwd=ROOT, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = (self.folder / f"{device}.wav").read_bytes()[44:]
+            self.assertTrue(any(expected))
+            data = raw.read_bytes()
+            at = data.find(expected)
+            self.assertGreaterEqual(at, 0, device)
+            self.assertFalse(any(data[:at]) or any(data[at + len(expected):]), device)
+
+        # The ms from main's menu to the next one, wrong keys typed between.
+        def between(keys, driver, **more):
+            command, env = self.krynn(*GAME, "--sound", "off", "--log", "--log-times", "--keys",
+                                      keys, driver=driver, **more)
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                       text=True, cwd=ROOT, env=env)
+            times = []
+            for line in process.stderr:
+                if " menu: " in line:
+                    times.append(int(line.split()[0]))
+                if len(times) == 2:
+                    break
+            process.kill()  # the disk writer would sleep on
+            process.stderr.close()
+            process.wait()
+            self.assertEqual(len(times), 2)
+            return times[1] - times[0]
+        self.assertGreaterEqual(between(r"\k\ezzzzP\e", "dummy"), 4 * 69)
+        # A device that takes no sound (the disk writer asleep after its first buffer): one wait is
+        # given up after 5 s, and the keys after it are not held.
+        late = between(r"\k\ezzzP\e", "disk", SDL_DISKAUDIOFILE=str(raw),
+                       SDL_DISKAUDIODELAY="600000")
+        self.assertGreaterEqual(late, 4900)
+        self.assertLess(late, 9000)
+
     def test_front_end(self):
         # krynn plays the title and the camp's menu in 256 colours, its
         # frames eclplay's, with the game's own mouse cursor (the shield).
