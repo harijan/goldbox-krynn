@@ -143,9 +143,8 @@ typedef struct {
     /* DS:b7a7: the run is left while it is set (the adventure's loop tests
      * it, 5f07:126c-132e; 5f07:0fc4 halts the ECL run). Set by the camp when
      * the party is emptied (7368:06dc) and by a load asked (7070:2f2b for
-     * Encamp, 7368:0761 for PROGRAM 0's camp); 6c70:2536 and 74b9:16ce set it
-     * too, not ported. Cleared at the adventure's end (5f07:1338). Read by
-     * 5f07:0940, not ported. */
+     * Encamp, 7368:0761 for PROGRAM 0's camp); 6c70:2536 (DAMAGE's)
+     * and 74b9:16ce set it too. Cleared at the adventure's end (5f07:1338). */
     bool b7a7;
     /* DS:ae65: the text's delay (1a62:0476), which 0311 reads while it is set. It starts set
      * (6478:0725, and a new game's 6478:0916); PRINT, PRINTCLEAR and JOURNAL set it around their
@@ -346,7 +345,7 @@ static bool icon_load(cok_adventure *game, unsigned which, unsigned id, unsigned
 
 /* 604b:05d7: CBODY +0xc4 into slot +0xc5 (00df("CBODYS", +0xc4, +0xc5), with no NPC test). The
  * other callers of 05d7: creation's icon editor (66e5, which draws CBODY itself, queen_create.c)
- * and the camp's Alt Icon (7070:1ce2, not ported: whoever ports it calls this). */
+ * and the camp's Alt Icon (7070:1ce2, alt_icon). */
 static bool body_icon(cok_adventure *game, const uint8_t *r)
 {
     const cok_character_layout *L = cok_game_rules(game)->character;
@@ -5502,8 +5501,7 @@ static cok_ecl_status camp(cok_adventure *game, bool from_main, bool *begin)
  * 0x52, the years less 100; a day turning the moons, 1396:00f8); then the
  * party's effects' minutes (1396:019f) by that many minutes, ten at a
  * time: an effect's minutes, where it has some, less them, or, where
- * that runs them out, the effect ended (148f:017d, not ported yet: the
- * run stops). False where it stopped.
+ * that runs them out, the effect ended (148f:017d). False where the run stopped.
  *
  * 019f's camp case (mode 2, Encamp's: encamp, PROGRAM 9; not modelled here) reads
  * the members' flags DS:a260 for [2..party size + 1], one past the party, and

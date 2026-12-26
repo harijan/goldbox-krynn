@@ -166,7 +166,8 @@ start.
    modes 1, 2, 6 and 10, the party list's mouse control (part 52e) and the mouse branches of YES NO and the bar menus; all done in step 4): each handler of `dqk 5f07:0d34`
    checked against the port's, the 52 IF-skip differences explained, changed
    handlers ported.
-4. **Combat and the rules** (the biggest step, split like Death Knights'
+4. **Combat and the rules** (done, 2026-12-26, in 53 parts; what is left is in
+   [Left for after the port](#left-for-after-the-port)) (the biggest step, split like Death Knights'
    step 3): the tables from its data segment; every shared routine checked
    against its Dark Queen counterpart; the battlefield, rounds, AI, casting,
    effects, clouds, treasure, shops, the temple, camp, levels.
@@ -617,6 +618,18 @@ Scoped from a5ad00f; briefs in `.claude/scope/dqk-51-52/52`. Order: a, b, c, e; 
 | 52e `dqk-52e-list` | The mouse on the party's list (`1bdb:0c00`, `0a33`), WHO's Escape and mouse (`6c70:2fe0`) | done, merged in 18fc241: the bars that show the list take a click on a row (`bar_menu_list`: Encamp, Alt, Order with its move, the commands in 3D, Magic, Take, the treasure's end, the temple, the shop and the vault); the camp's list too (a click on the one selected is View); WHO picks with Select alone, Escape taking the member shown (`queen_pick_member`). `dqk_list`'s eleven flows agree with the original; `test_list_area_*` in `test_dark_queen.c`. No shared code, so no golden gate |
 
 Closed without code: the party's list takes no click in YES NO (`1bdb:0424`), View, Speed, Rest, Appraise (`74b9:0b2b`) and on the overland, as in the original. The stops that stay are listed in `scope.md`; what part 53 runs is in `53-gate.md`.
+
+### Step 4's gate: part 53
+
+| Part | What | State |
+| --- | --- | --- |
+| 53a `dqk-53a-stops` | The two stops random play reached: a spell of kind above 4, the timers' kept node | done: `dqk_fight`'s `reversed` and `spentwalk` agree with the original |
+| 53b | An audit of the opcodes and effects against the original | done: none unported; its findings are 53d's and 53e's |
+| 53c `dqk-53c-play` | Long plays beside the original (below) | done: `dqk_play`'s seven flows agree |
+| 53d `dqk-53d-gaps` | A battle of more than 53 records, an import's gauntlets and cloak, block 23's missing sprites | done: `dqk_add`'s four runs agree |
+| 53e `dqk-53e-scroll` | A list's scroll bar with the mouse, held and dragged; `krynn` gives Dark Queen a press once | done: `dqk_list`'s `scroll` agrees |
+
+On the gate itself: random play with memory checks found a selected member read after a lost battle freed it (mended), and a missile that never lands now lands (the user's decision, 2026-12-26).
 
 Part 53c `dqk-53c-play` (2026-12-25): long plays beside the original from main's menu, compared at every key (`dqk_play`'s seven flows: a new party to its first battle, that battle won and the way on, the overland, saves exchanged, five blocks' views, the ending's battle, random walks). Six differences, mended: two after a lost battle (`DS:ae65` at `5045:0781`; the frame's colours after `64b2:0500`), the member picked in a script's menu (`6c70:0ec2`) and in WHO (`6c70:304d`), the view's frame after a moving picture (`20b2:022c`), and the list drawn again after any key in the adventure's menu (`6fea:05f2`). Its review's walks (2026-12-26) found nine more, mended: a NEWECL in the block a saved game was in kept that block's variables 0x97-0xc8 (`DS:b1ed` cleared at `6c70:1dc1`); View's Trade left at the first list of coins asked for a member again (`86b8:2bb8`); "Overloaded" there without its pause's draw (`86b8:285e`); the vault's Items' Trade opened on the first member before any View, where the original marks nobody (`DS:c3eb` 0, `86b8:3ae5`); FIND NPC stored one byte where the original stores a word, the name's type giving the width (`6c70:329a`), so the next variable kept its value; Items' Drop said "Your ... will be gone forever" from where the last text ended (`86b8:15d7`); the camp's menu took Up and Down but not Home and End (`7368:00e6`); Remove's "New file name:" was not in the field it asks in, which holds 15 characters (`604b:24ed`); and a picture clipped at the left started a byte column (4 pixels) too far left where its place is no multiple of 4 (`269b:0906-0971`: one door of wall set 7, in 23 views of blocks 10, 26 and 50). Left: a click while an amount is typed (`86b8:2586`) is not lost in the original but taken by the next menu (`22b7:235f`); the port drops it, and draws the pointer's shape anew there; the side panel of a member whose items went (`7fd8:3245`, Disintegrate) still names the weapon, read through a freed pointer (+0xc), in the original alone.
 
@@ -1083,16 +1096,17 @@ Things kept as they are on purpose, to be decided once the port is complete.
 
 - The cursed Eyes: the original then skips or garbles the next effect of
   someone. Left out by decision.
-- The vault: Trade lights the first member's name before anyone was viewed; the
-  original lights none.
 - A picture of several frames is not drawn over the sheet after Sell and Id (the
   debug shop only).
 - A mouse button held on a list's row and moved: the original's current row
   follows the pointer and the list scrolls past its ends (`1b05:0579`), at the
   machine's speed; the port keeps the row clicked. The scroll bar itself can be
   held and dragged in both.
-- A click pressed and let go while the game is busy: the original keeps it for
-  the next menu (`22b7:178c`, `DS:cb49`); `krynn` loses it.
+- A click made while the game is busy, or while an amount is typed: the original
+  keeps it for the next menu (`22b7:178c`, `235f`, `DS:cb49`); the port loses it.
+  At the amount's prompt the original's pointer keeps its last shape.
+- The panel of a member whom Disintegrate killed still names the weapon in the
+  original, read through a freed pointer. Not to be copied.
 - Quick: Alt-S, Alt-T and a mouse press thrown away with the waiting keys
   (`2093:0136`) are not followed exactly.
 
@@ -1121,7 +1135,7 @@ Things kept as they are on purpose, to be decided once the port is complete.
   no play shows them.
 - Bundles of scrolls: ten stops and a few texts, and no bundle in the game
   (`src/queen_camp.c` 223, 338, 412; `src/queen_magic.c` 311, 338, 360;
-  `src/queen_spells.c` 188; `src/queen_view.c` 98, 455, 523).
+  `src/queen_spells.c` 188; `src/queen_view.c` 98, 487, 555).
 - NPC 140 in block 4: the variable that asks for it is never set by any script.
 - Dispel Magic on a higher-level cloud (`src/queen_band_c.c` 727): no check of
   the original reaches it today.
