@@ -96,4 +96,4 @@ def main():
 
 
 if __name__ == "__main__":
-    checklib.run(main)
+    sys.exit(checklib.run(main))
