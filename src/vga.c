@@ -71,13 +71,29 @@ static void flip(uint8_t *a, size_t w, size_t rows)
         }
 }
 
-bool cok_vga_mirror(cok_vga_image *image)
+/* Swap the two pixels of each byte pair in each row of w bytes (x and x + 1 for x = 0, 2, ...;
+ * an odd row's last byte stays). */
+static void swap_pairs(uint8_t *a, size_t w, size_t rows)
+{
+    for (size_t j = 0; j < rows; ++j)
+        for (size_t x = 0; x + 1 < w; x += 2) {
+            uint8_t t = a[j * w + x];
+            a[j * w + x] = a[j * w + x + 1];
+            a[j * w + x + 1] = t;
+        }
+}
+
+bool cok_vga_mirror(cok_vga_image *image, bool pairs)
 {
     uint8_t f = image->format & 0xf;
     if (f != 0 && f != 1 && f != 5) return false;
     size_t w = image->width, rows = image->height;
     flip(image->pixels, w, rows);
     if (image->mask != NULL) flip(image->mask, w, rows);
+    if (pairs) {
+        swap_pairs(image->pixels, w, rows);
+        if (image->mask != NULL) swap_pairs(image->mask, w, rows);
+    }
     return true;
 }
 

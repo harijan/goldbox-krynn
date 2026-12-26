@@ -2016,10 +2016,13 @@ static bool is_heading(const bool *heading, size_t i)
 }
 
 /* A list as its keys move it: the rows' headings, their number, the rows shown, the row at the
- * top and the current one. */
+ * top and the current one. passed holds the tops the rows went through since the list was last
+ * drawn (passes of them, at most 4: one key makes at most 3 steps, the opening one a 4th): the
+ * scroll bar is drawn at each, as 1b05:0055 does, before it is drawn where the rows end. */
 typedef struct {
     const bool *heading;
     size_t count, rows, top, at;
+    size_t passed[4], passes;
 } list_state;
 
 /* 1b05:0b03: target (kept in the list) made the current row, the rows scrolling (0055) as far as
@@ -2029,6 +2032,7 @@ static bool list_select(list_state *l, long target)
     size_t i = target < 0 ? 0 : (size_t)target >= l->count ? l->count - 1 : (size_t)target;
     if (i < l->top) l->top = i;
     if (i >= l->top + l->rows) l->top = i + 1 - l->rows;
+    if (l->passes < 4) l->passed[l->passes++] = l->top;
     if (is_heading(l->heading, i)) return false;
     l->at = i;
     return true;
@@ -2103,9 +2107,17 @@ static void scroll_bar(cok_adventure *game, const list_state *l, const list_view
     draw_frame_record(game, 19, row + 10 + thumb, col, NULL);
 }
 
-/* The list's rows and its scroll bar as the state has them (1b05:0055). */
-static void list_draw(cok_adventure *game, const list_state *l, const list_view *v)
+/* The list's rows and its scroll bar as the state has them (1b05:0055): the bar at each top the
+ * rows passed since the last drawing (on the Tandy the track's piece lies 2 pixels further right
+ * than the thumb, so a thumb's old place keeps 2 pixels), then at the top they end at. */
+static void list_draw(cok_adventure *game, list_state *l, const list_view *v)
 {
+    for (size_t i = 0; v->scrolls && i < l->passes; ++i) {
+        list_state p = *l;
+        p.top = l->passed[i];
+        scroll_bar(game, &p, v, scroll_thumb(&p));
+    }
+    l->passes = 0;
     if (v->scrolls) scroll_bar(game, l, v, scroll_thumb(l));
     for (int i = 0; i < (int)l->rows; ++i) {
         size_t item = l->top + (size_t)i;
@@ -2232,7 +2244,7 @@ static int list_menu_rows(cok_adventure *game, const char *prompt, const char *c
     if (!scrolls && x2 != 0x26) ++cols;
     queen *q = own(game);
     q->bar_key = false; /* 1bdb:08f7: the list's bar as it is drawn */
-    list_state l = {heading, count, (size_t)rows, q->list_top, *at};
+    list_state l = {heading, count, (size_t)rows, q->list_top, *at, {0}, 0};
     if (l.at < l.top) l.top = l.at;
     while (l.at < count && is_heading(heading, l.at)) ++l.at;
     size_t most = scrolls ? count - (size_t)rows : 0; /* 1b05:0055 keeps both in the list */
@@ -6840,7 +6852,8 @@ static bool arena_icon(cok_adventure *game, int8_t x, int8_t y, uint8_t facing, 
 }
 
 /* A missile's frame (51c2:0005, 00be's copy): the icon table's image of slot, decoded, flipped if
- * mirror (19a4:055a), into scratch frame (0-3) for the flight to draw. */
+ * mirror (19a4:055a; the Tandy's pairs stay in order, 10d7:1fd8), into scratch frame (0-3) for the
+ * flight to draw. */
 static bool arena_missile_frame(cok_adventure *game, uint8_t slot, uint8_t image, uint8_t frame,
                                 bool mirror)
 {
@@ -6854,7 +6867,7 @@ static bool arena_missile_frame(cok_adventure *game, uint8_t slot, uint8_t image
     }
     cok_vga_image copy = {0};
     if (cok_vga_decode(record, size, NULL, &copy) != COK_VGA_OK ||
-        (mirror && !cok_vga_mirror(&copy))) {
+        (mirror && !cok_vga_mirror(&copy, game->screen.column == 2))) {
         cok_vga_free(&copy);
         snprintf(game->error, sizeof game->error,
                  "icon %u of slot %u is not a picture to fly (DS:b17d, 19a4:055a)", image, slot);

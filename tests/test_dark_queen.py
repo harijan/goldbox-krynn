@@ -394,26 +394,42 @@ class DarkQueenTests(unittest.TestCase):
             self.assertEqual(digest(shots / "004.bmp", [POINTER]),
                              "c4c0f73742777af24bcddf1c6a34be83")
 
-    def ega_game(self, seed, keys):
-        """Three dragons' run (EGA) from the saved party: --still --mouse, the seed, a copy of SAVE."""
-        saves = self.folder / f"saves-{seed}"
+    def ega_game(self, seed, keys, display="ega"):
+        """Three dragons' run (in 16 colours, DISPLAY) from the saved party: --still --mouse, the seed,
+        a copy of SAVE."""
+        saves = self.folder / f"saves-{seed}-{display}"
         shutil.copytree(ASSETS / "SAVE", saves)
-        shots = self.folder / f"game-{seed}"
-        result = self.play("--display", "ega", "--start-menu", "--still", "--mouse", "--seed",
+        shots = self.folder / f"game-{seed}-{display}"
+        result = self.play("--display", display, "--start-menu", "--still", "--mouse", "--seed",
                            str(seed), "--saves", saves, "--shots", shots, "--keys", keys, ASSETS)
         self.assertEqual(result.returncode, 0, result.stderr)
         return shots
 
     def test_dragons_ega(self):
         # Three dragons over Caergoth, the 128 screens of the way (the 3D view, the shop, the
-        # sheet, the fight), and a second run at seed 164 (45 screens).
-        shots = self.ega_game(12345, r"\k\e" + r"PAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rBDTTLI\rVI\v\r\eEMD\eERHHAREET\vVE\^H\v\v\rN\eEYSB\v\v\v\v\v\r\eVI\v\v\v\eEEH\v\vVEBP\r\r\r\r\rL\r\r\^\^\^\^\^\^\^\^\^\^\>\^\^\^\>\^\^\<\^\^\^\^\>\^\>\^\r\>\>\^\>\^\>\^\r")
-        self.assertEqual(len(list(shots.glob("*.bmp"))), 128)
-        self.assertEqual(digest(shots / "127.bmp", [POINTER]), "6b2c448db28db7d2e94d244db1b4e4c5")
-        shots = self.ega_game(164, r"\k\e" + r"PAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rI\rMM\^\^\r\r\^\^\^\^\r\r\^\^\^\^\^\^\^\^")
-        self.assertEqual(len(list(shots.glob("*.bmp"))), 45)
-        self.assertEqual(digest(shots / "043.bmp", [POINTER]), "47d1e779d823afd7bf83780ee888861a")
-        self.assertEqual(digest(shots / "044.bmp", [POINTER]), "810b70683608a84f40bf07aac9287c47")
+        # sheet, the fight), and a second run at seed 164 (45 screens), on EGA and the Tandy. The
+        # Tandy's mirrored pictures change the last of the first run, and its scroll bar's 2 pixels
+        # the spells' list when a heading is passed (044).
+        keys_128 = (r"\k\e" + r"PAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rBDTTLI\rVI\v\r\eEMD\eERHHAREET"
+                    r"\vVE\^H\v\v\rN\eEYSB\v\v\v\v\v\r\eVI\v\v\v\eEEH\v\vVEBP\r\r\r\r\rL\r\r"
+                    r"\^\^\^\^\^\^\^\^\^\^\>\^\^\^\>\^\^\<\^\^\^\^\>\^\>\^\r\>\>\^\>\^\>\^\r")
+        keys_45 = (r"\k\e" + r"PAT\r\v\r\v\r\v\r\v\r\v\rVE\^B\r\r\rI\rMM\^\^\r\r\^\^\^\^\r\r"
+                   r"\^\^\^\^\^\^\^\^")
+        # Shot 127 (the last of 128) and shot 044 (a heading passed), by display.
+        last_and_heading = {"ega": ("6b2c448db28db7d2e94d244db1b4e4c5",
+                                    "810b70683608a84f40bf07aac9287c47"),
+                            "tandy": ("f2f6fedc184860a6152333a8057517c5",
+                                      "d8999100a512dbd8cdd97cd4e816e97b")}
+        for display, (last, heading) in last_and_heading.items():
+            shots = self.ega_game(12345, keys_128, display)
+            self.assertEqual(len(list(shots.glob("*.bmp"))), 128)
+            self.assertEqual(digest(shots / "127.bmp", [POINTER]), last, display)
+            shots = self.ega_game(164, keys_45, display)
+            self.assertEqual(len(list(shots.glob("*.bmp"))), 45)
+            # The spells' list before the key (043) is the same on both displays.
+            self.assertEqual(digest(shots / "043.bmp", [POINTER]),
+                             "47d1e779d823afd7bf83780ee888861a", display)
+            self.assertEqual(digest(shots / "044.bmp", [POINTER]), heading, display)
 
     def test_converted_libraries(self):
         # ALWAYS.TLB converted as the installer converts it (build/test_ega --convert, 55a1):
@@ -2025,17 +2041,20 @@ class DarkQueenTests(unittest.TestCase):
         self.assertEqual(record[0xc4], 4)  # the default body, 3 (66e5:0001), moved right once
 
     def test_create_icons_ega(self):
-        # The fighter's creation in 16 colours: the icon cells (the roll's and the icon moved
-        # right) drawn as the original draws them, the last four screens' digests.
+        # The fighter's creation in 16 colours, on EGA and the Tandy: the icon cells (the roll's and
+        # the icon moved right) drawn as the original draws them, the last four screens' digests.
+        # The last screen is the same on both; the three before it are the Tandy's mirrored icons.
         keys = self.clicks(self.HUMAN, self.FIGHTER, self.MALE, self.LAWFUL, self.GOOD)
-        result, shots, _ = self.create(keys + r"ddZarth\r" + r"\>" + "dy", display="ega")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(list(shots.glob("*.bmp"))), 20)
-        digests = [digest(shots / f"{n:03d}.bmp", [POINTER]) for n in range(16, 20)]
-        self.assertEqual(digests, ["28506e08b0005dd35d6a2f3e05b0cdd4",
-                                   "fcf910891d2967d3c96d621b535745f8",
-                                   "704a0a6e8da9fa5427f7bc8d52e5d565",
-                                   "c6784656d82a08615b660361977b7c20"])
+        icons = {"ega": ["28506e08b0005dd35d6a2f3e05b0cdd4", "fcf910891d2967d3c96d621b535745f8",
+                         "704a0a6e8da9fa5427f7bc8d52e5d565", "c6784656d82a08615b660361977b7c20"],
+                 "tandy": ["80765f91a859d75d0bca59d4ce4d2d48", "aa0e143653f8e29c83e04b347b909a09",
+                           "3f3389c379bb1d528ceecffcd12ab6f0", "c6784656d82a08615b660361977b7c20"]}
+        for display, want in icons.items():
+            result, shots, _ = self.create(keys + r"ddZarth\r" + r"\>" + "dy", display=display)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(list(shots.glob("*.bmp"))), 20)
+            digests = [digest(shots / f"{n:03d}.bmp", [POINTER]) for n in range(16, 20)]
+            self.assertEqual(digests, want, display)
 
     def test_create_modify(self):
         # The sheet's Modify (creation's flag: no name to edit, charisma's
