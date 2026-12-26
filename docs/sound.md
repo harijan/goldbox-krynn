@@ -370,6 +370,80 @@ original reads a record of 0 bytes); a tempo below 84 (a divisor of 0)
 would end the original at its next tick with a divide error, the port
 stopping the song (`songs.divide_error`); the shipped songs have neither.
 
+### Dark Queen's music
+
+Dark Queen's music is Miles' AIL v2 again, with its drivers in
+`DQKAssets/DISK1`: `ADLIB.ADV`, `TANDY.ADV` and `PCSPKR.ADV`. Their
+sequencer is the same instruction for instruction in all three, and so
+is the allocator, with other sizes (16 notes and 9 voices on the AdLib, 4
+and 3 on the Tandy, 2 and 1 on the speaker). `src/ail.c` is the AdLib's
+voices and its instruments; the sequencer is the next part, and the
+Tandy's and the speaker's rows come with theirs.
+
+**The chip.** Opening (`114b`, `2d00`) runs the AdLib's detection (the writes
+4<-60, 4<-80, 2<-ff, 4<-21, 4<-60, 4<-80, without the shadow), then the
+start: registers 1 to 0xf5 from a table of 245 values (`0x334 + r`). Closing is
+the same start. Opening makes 502 port writes, closing 490; the rate is
+120 services a second while open and 0 closed. The channels' volume is
+127 from channel 1 to 9 and their programs start as 0x44, 0x30, 0x5f,
+0x4e, 0x29, 0x03, 0x6e, 0x7a on channels 1 to 8. The start writes all
+of its registers; the other writes (`reg`) happen only when the value
+differs from the last one written to that register.
+
+**The instruments.** `INSTR.AD` is a list of 6-byte entries: the patch,
+the bank, and a 32-bit offset into the file. The instrument there is 14
+bytes: the drum's note (`[2]`, 0 for every melodic one), the modulator's
+0x20, 0x40, 0x60, 0x80, 0xE0 and 0xC0 values, and the carrier's five. An
+instrument is installed by a song's request (`156`, `cok_ail_install`); a
+channel takes the installed instrument for its bank and patch when it is
+programmed (controller 114 sets the bank, a program change the patch;
+none installed, the channel is silent). The original keeps 192 at most,
+throwing out the oldest (`13e2`); a whole game asks for fewer than 40,
+and the port keeps every one. Channel 9 is the drums: its note takes the
+instrument of bank 127 with the key, and its note is the drum's `[2]`.
+
+**The voices.** A note takes the first slot free (16 of them) and the
+first voice free (9); with no voice free, the note that gives its voice up
+is the sounding note of the channel with the most voices, the last of
+equals, released first (its key-off is written before the new note). A
+note off releases every slot with that key and channel. The key-on writes
+the voice's registers as the flags 0xf9 say; a voice is always written in one order: the
+operators' flags, the levels, the envelopes, the waveforms, the feedback,
+then the key and the pitch.
+
+**The level.** Volume and velocity scale in the original's way:
+`scale(x, y) = x * y * 2 >> 8`, plus 1 unless it is 0. The level is
+`scale(scale(volume, 127), velocity)`, the velocity from a 16-entry table
+(0x52 to 0x7f). The carrier's attenuation is `(63 - level) * vol / 127`;
+the modulator's only when both operators are heard (the connection bit,
+`t[8] & 1`), else its own. Controller 7 (the volume) and a note's
+velocity are the only ways the level changes.
+
+**The pitch.** The note, less 12, is brought into 0-95 by octaves; its
+F-number is the table's entry for the note in the octave, the block the
+octave minus one, and a block below 0 is the block 0 with the F-number
+halved (so notes below 12 sound an octave up, and the notes above 107 an
+octave down). The F-number's top bit adds one to the block.
+
+**Not ported.** A cited stop: the bends, and controllers 1, 11, 64 (the
+sustain), 112 and 113 (voice protection, patch bank lock), 121 and 123.
+No shipped song sends them (all nine files); a message of those kinds
+sets `cok_ail.unported` to its text and writes nothing. The Tandy's and
+the speaker's rows, the sequencer, the timers and the effects are other
+parts.
+
+**How it was compared.** The digests in `tests/test_ail_data.h` are the
+original's: `ADLIB.ADV` run in the 8086 interpreter of the scratch tools
+(not in the repository), each scenario's opening, messages, installs and
+closing, with the port writes of each as one digest. `test_ail` runs the
+port over the same scenarios (four for the AdLib, the header generated
+from the original, not edited) and over every instrument of `INSTR.AD`,
+and checks the 502 and 490 writes, the rate, the notes' writes, and the
+cited stops. `build/test_ail TITLE` prints one scenario's port writes,
+one a line, to diff against the original's run of the same scenario; for
+the four AdLib scenarios the two are identical. The START table and the
+F-numbers are the file's bytes (their digests are in the test).
+
 ### Time
 
 The original's drivers run from the timer interrupt between any two of
