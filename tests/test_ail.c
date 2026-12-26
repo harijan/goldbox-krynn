@@ -1,8 +1,9 @@
 /* The AdLib music driver's voices (src/ail.c, ADLIB.ADV's lower half): its
  * port writes against the original's, recorded in an 8086 emulator
  * (tests/test_ail_data.h: the scenarios of made-up and shipped runs, and the
- * digests of the original's writes); the instruments of INSTR.AD, every
- * one played; the opening and closing (START, FNUM, 502 and 490 writes, the
+ * digests of the original's writes), and the Tandy's and the speaker's
+ * (src/ail.c, 54c3: their tables, their messages, their volume, and how they
+ * sound); the instruments of INSTR.AD, every one played; the opening and closing (START, FNUM, 502 and 490 writes, the
  * rate); the notes' writes; the songs (their ends, play, volume, stop, the
  * sound they render); and the cited stops. Skipped, saying so, without
  * DQKAssets/. `build/test_ail TITLE` prints one scenario's writes, to diff
@@ -40,17 +41,42 @@ static const char *const instruments = "DQKAssets/DISK1/INSTR.AD";
 static uint8_t *timbres;
 static size_t timbres_size;
 
-/* ADDQ1.XMI, ADDQ2.XMI, ADDQ3.XMI, read once. */
-static const char *const songs_path[3] = {
-    "DQKAssets/DISK1/ADDQ1.XMI", "DQKAssets/DISK1/ADDQ2.XMI", "DQKAssets/DISK1/ADDQ3.XMI"};
-static uint8_t *songs_file[3];
-static size_t songs_size[3];
+/* ADDQ1-3.XMI (0-2), TYDQ1-3.XMI (3-5), PCDQ1-3.XMI (6-8), read once: the
+ * scenario of a driver takes its base (0, 3, 6) and its file's number. */
+static const char *const songs_path[9] = {
+    "DQKAssets/DISK1/ADDQ1.XMI", "DQKAssets/DISK1/ADDQ2.XMI", "DQKAssets/DISK1/ADDQ3.XMI",
+    "DQKAssets/DISK1/TYDQ1.XMI", "DQKAssets/DISK1/TYDQ2.XMI", "DQKAssets/DISK1/TYDQ3.XMI",
+    "DQKAssets/DISK1/PCDQ1.XMI", "DQKAssets/DISK1/PCDQ2.XMI", "DQKAssets/DISK1/PCDQ3.XMI"};
+static uint8_t *songs_file[9];
+static size_t songs_size[9];
+static unsigned songs_base;
 /* The file an 'L' step named, the next 'P' plays. */
 static const uint8_t *pending_xmi;
 static size_t pending_size;
 
 static cok_sound sound;
 static cok_ail ail;
+
+static void traced(void *context, uint16_t port, uint8_t value);
+
+/* The sound for a driver's hardware, reset (cok_sound_init clears the trace). */
+static cok_sound_device hardware_of(cok_ail_driver driver)
+{
+    switch (driver) {
+    case COK_AIL_TANDY: return COK_SOUND_TANDY;
+    case COK_AIL_SPEAKER: return COK_SOUND_SPEAKER;
+    case COK_AIL_ADLIB: return COK_SOUND_ADLIB;
+    }
+    CHECK(!"no driver");
+    return COK_SOUND_NONE;
+}
+
+static void setup(cok_sound_device hardware)
+{
+    cok_sound_init(&sound, hardware);
+    sound.trace = traced;
+    sound.trace_context = NULL;
+}
 
 /* Every write of the run: its digest (FNV-1a, with the 0xee marks), the
  * count, and the first ones, for the checks of one step. */
@@ -111,8 +137,8 @@ static void run_step(const ail_step *st)
     switch (st->op) {
     case 'L':
         if (st->a < 3) {
-            pending_xmi = songs_file[st->a];
-            pending_size = songs_size[st->a];
+            pending_xmi = songs_file[songs_base + st->a];
+            pending_size = songs_size[songs_base + st->a];
         } else {
             pending_xmi = ail_made[st->a - 3];
             pending_size = ail_made_size[st->a - 3];
@@ -139,11 +165,13 @@ static void run_step(const ail_step *st)
  * (each service its own). */
 static void run_scenario(const ail_scenario *sc)
 {
+    setup(hardware_of(sc->driver));
+    songs_base = sc->driver == COK_AIL_ADLIB ? 0 : sc->driver == COK_AIL_TANDY ? 3 : 6;
     reset_run();
     print_step = -1;
     print_op = 'O';
     print_tick = 0;
-    cok_ail_open(&sound, &ail, COK_AIL_ADLIB, timbres, timbres_size);
+    cok_ail_open(&sound, &ail, sc->driver, timbres, timbres_size);
     mark();
     for (size_t k = 0; k < sc->count; ++k) {
         print_step = (int)k;
@@ -201,7 +229,6 @@ static void test_original(void)
     unsigned ran = 0;
     for (size_t i = 0; i < sizeof ail_scenarios / sizeof *ail_scenarios; ++i) {
         const ail_scenario *sc = &ail_scenarios[i];
-        if (sc->driver != COK_AIL_ADLIB) continue;
         run_scenario(sc);
         if (digest != sc->digest || writes != sc->writes) {
             fprintf(stderr, "%s: digest %08x, %u writes; the original's %08x, %u\n", sc->name,
@@ -211,20 +238,25 @@ static void test_original(void)
         CHECK(ail.unported == NULL);
         ++ran;
     }
-    CHECK(ran == 16);
-    /* The tables the other drivers' scenarios use (54c3's). */
-    (void)ail_first_ty;
-    (void)ail_first_pc;
+    CHECK(ran == sizeof ail_scenarios / sizeof *ail_scenarios);
 }
 
-/* The first 200 writes of ADDQ1 after the open's 502. */
+/* The first 200 writes of a song after the open's (opened of them). */
+static void first_after(const char *name, unsigned opened, const uint16_t (*first)[2])
+{
+    run_scenario(scenario(name));
+    CHECK(captured >= opened + 200);
+    for (unsigned i = 0; i < 200; ++i) {
+        CHECK(captured_port[opened + i] == first[i][0] && captured_value[opened + i] == first[i][1]);
+    }
+}
+
+/* ADDQ1 after its 502 opening writes, TYDQ1 after 4 and PCDQ1 after 1. */
 static void test_first(void)
 {
-    run_scenario(scenario("ADDQ1"));
-    CHECK(captured >= 502 + 200);
-    for (unsigned i = 0; i < 200; ++i) {
-        CHECK(captured_port[502 + i] == ail_first_ad[i][0] && captured_value[502 + i] == ail_first_ad[i][1]);
-    }
+    first_after("ADDQ1", 502, ail_first_ad);
+    first_after("TYDQ1", 4, ail_first_ty);
+    first_after("PCDQ1", 1, ail_first_pc);
 }
 
 /* Each song's sequence, played until it is no longer playing: the services
@@ -477,11 +509,10 @@ static void test_open(void)
     CHECK(writes == 490 && captured == 490);
     CHECK(cok_ail_rate(&ail) == 0);
 
-    /* A driver without a row: nothing written, the rate 0. */
+    /* A driver without a row (every one the game has has one now): nothing
+     * written, the rate 0. */
     reset_run();
-    cok_ail_open(&sound, &ail, COK_AIL_TANDY, timbres, timbres_size);
-    CHECK(writes == 0 && cok_ail_rate(&ail) == 0);
-    cok_ail_open(&sound, &ail, COK_AIL_SPEAKER, timbres, timbres_size);
+    cok_ail_open(&sound, &ail, (cok_ail_driver)3, timbres, timbres_size);
     CHECK(writes == 0 && cok_ail_rate(&ail) == 0);
 }
 
@@ -595,16 +626,170 @@ static void test_unported(void)
     cok_ail_close(&sound, &ail);
 }
 
+/* The Tandy's and the speaker's tables, read from the files: their digests,
+ * and the divisors of note 69 (entry 57). */
+static void test_small_tables(void)
+{
+    CHECK(fnv_bytes(cok_ail_tandy_low, 96, 0x811c9dc5u) == 0x77981155u);
+    CHECK(fnv_bytes(cok_ail_tandy_high, 96, 0x811c9dc5u) == 0x511afca2u);
+    CHECK(fnv_bytes(cok_ail_tandy_attenuation, 128, 0x811c9dc5u) == 0xe44c006cu);
+    CHECK(fnv_bytes(cok_ail_velocity_table, 16, 0x811c9dc5u) == 0xac7e0d35u);
+    CHECK(fnv_bytes(cok_ail_speaker_low, 96, 0x811c9dc5u) == 0x28dc1512u);
+    CHECK(fnv_bytes(cok_ail_speaker_high, 96, 0x811c9dc5u) == 0x0d45246eu);
+    CHECK((cok_ail_tandy_low[57] | cok_ail_tandy_high[57] << 4) == 254);
+    CHECK((cok_ail_speaker_low[57] | cok_ail_speaker_high[57] << 8) == 2711);
+}
+
+/* The messages of test_small_messages: a small generator (gen_x its state,
+ * gen_r a number below n), and each message from it: held holds the notes
+ * not yet off (nh of them). */
+static uint32_t gen_x;
+static unsigned gen_r(unsigned n)
+{
+    gen_x = (gen_x * 1103515245u + 12345u) & 0x7fffffffu;
+    return (gen_x >> 16) % n;
+}
+
+static void gen_message(int tandy, uint8_t held[][2], unsigned *nh, uint8_t m[3])
+{
+    unsigned c = tandy ? 1 + gen_r(3) : 1, st;
+    if (gen_r(12) == 0) c = gen_r(16);
+    unsigned k = gen_r(20), a = gen_r(128), b = gen_r(128);
+    if (k < 8) {
+        st = 0x90;
+        if (b <= 9) b = 0;
+        held[*nh][0] = (uint8_t)c;
+        held[(*nh)++][1] = (uint8_t)a;
+    } else if (k < 16) {
+        st = 0x80;
+        if (*nh != 0) {
+            unsigned i = gen_r(*nh);
+            c = held[i][0];
+            a = held[i][1];
+            for (--*nh; i < *nh; ++i) memcpy(held[i], held[i + 1], 2);
+        }
+    } else {
+        st = 0xb0;
+        a = 7;
+    }
+    m[0] = (uint8_t)(st | c);
+    m[1] = (uint8_t)a;
+    m[2] = (uint8_t)b;
+}
+
+/* Six runs of 600 messages a device, straight to its voices: the writes
+ * after the open's, by digest and count, and the generator's own digest
+ * (checked for runs 0 and 1); run 0 starts with the writes given. */
+static void test_small_messages(void)
+{
+    static const uint32_t tandy_digest[6] = {0x4816d5fdu, 0xebbcfde2u, 0x55999dc7u, 0xcf085ea8u, 0x322b50e8u, 0xc0494b40u};
+    static const unsigned tandy_writes[6] = {1179, 1113, 1020, 1068, 1053, 1081};
+    static const uint32_t speaker_digest[6] = {0x184d6624u, 0x49419277u, 0x342dfd8au, 0xb4aed12cu, 0xd93192cfu, 0xb5a58538u};
+    static const unsigned speaker_writes[6] = {1095, 954, 984, 964, 935, 954};
+    static const uint8_t tandy_first[6][2] = {{0x86, 0}, {0x2a, 0}, {0x90, 0}, {0xa7, 0}, {0x32, 0}, {0xb1, 0}};
+    static const uint8_t speaker_first[5][2] = {{0x43, 0xb6}, {0x42, 0xfb}, {0x42, 0x01}, {0x61, 0x03}, {0x61, 0x00}};
+    for (int tandy = 0; tandy < 2; ++tandy) {
+        cok_ail_driver driver = tandy ? COK_AIL_TANDY : COK_AIL_SPEAKER;
+        const uint32_t *digests = tandy ? tandy_digest : speaker_digest;
+        const unsigned *counts = tandy ? tandy_writes : speaker_writes;
+        for (unsigned run = 0; run < 6; ++run) {
+            setup(hardware_of(driver));
+            cok_ail_open(&sound, &ail, driver, timbres, timbres_size);
+            reset_run();
+            static uint8_t held[600][2];
+            unsigned nh = 0;
+            gen_x = run + 1;
+            uint32_t generated = 0x811c9dc5u;
+            for (unsigned k = 0; k < 600; ++k) {
+                uint8_t m[3];
+                gen_message(tandy, held, &nh, m);
+                for (unsigned i = 0; i < 3; ++i) generated = (generated ^ m[i]) * 0x01000193u;
+                cok_ail_message(&sound, &ail, m[0], m[1], m[2]);
+            }
+            if (run < 2) {
+                uint32_t want = tandy ? (run == 0 ? 0xcfed72d0u : 0x3851a7a8u) : (run == 0 ? 0x9ee732cbu : 0x050277c2u);
+                if (generated != want) {
+                    fprintf(stderr, "generator run %u: digest %08x, want %08x\n", run, (unsigned)generated, (unsigned)want);
+                    CHECK(!"the generator differs");
+                }
+            }
+            if (digest != digests[run] || writes != counts[run]) {
+                fprintf(stderr, "%s run %u: digest %08x, %u writes; the original's %08x, %u\n",
+                        tandy ? "Tandy" : "speaker", run, (unsigned)digest, writes, (unsigned)digests[run], counts[run]);
+                CHECK(!"the messages' writes differ from the original's");
+            }
+            if (run == 0) {
+                if (tandy) {
+                    for (unsigned i = 0; i < 6; ++i) CHECK(captured_port[i] == 0xc0 && captured_value[i] == tandy_first[i][0]);
+                } else {
+                    static const uint16_t speaker_ports[5] = {0x43, 0x42, 0x42, 0x61, 0x61};
+                    for (unsigned i = 0; i < 5; ++i) CHECK(captured_port[i] == speaker_ports[i] && captured_value[i] == speaker_first[i][1]);
+                }
+            }
+            CHECK(ail.unported == NULL);
+        }
+    }
+}
+
+/* A note held on the Tandy, then volume 0: the divisor twice, then the
+ * attenuation 15. On the speaker, the same volume writes nothing. */
+static void test_small_volume(void)
+{
+    setup(COK_SOUND_TANDY);
+    cok_ail_open(&sound, &ail, COK_AIL_TANDY, timbres, timbres_size);
+    cok_ail_message(&sound, &ail, 0x91, 69, 127);
+    clear_captured();
+    cok_ail_message(&sound, &ail, 0xb1, 7, 0);
+    CHECK(captured == 3);
+    CHECK(captured_port[0] == 0xc0 && captured_value[0] == (0x80 | cok_ail_tandy_low[57]));
+    CHECK(captured_port[1] == 0xc0 && captured_value[1] == cok_ail_tandy_high[57]);
+    CHECK(captured_port[2] == 0xc0 && captured_value[2] == 0x9f);
+    cok_ail_close(&sound, &ail);
+
+    setup(COK_SOUND_SPEAKER);
+    cok_ail_open(&sound, &ail, COK_AIL_SPEAKER, timbres, timbres_size);
+    cok_ail_message(&sound, &ail, 0x91, 69, 127);
+    clear_captured();
+    cok_ail_message(&sound, &ail, 0xb1, 7, 0);
+    CHECK(captured == 0);
+    cok_ail_close(&sound, &ail);
+}
+
+/* Note 69 at full velocity and volume, a second rendered: 440 rising zero
+ * crossings, +- 2, on each device. */
+static unsigned heard(cok_sound_device hardware, cok_ail_driver driver)
+{
+    static int16_t wave[COK_SOUND_RATE];
+    cok_sound_init(&render_sound, hardware);
+    cok_ail_open(&render_sound, &render_ail, driver, timbres, timbres_size);
+    cok_ail_message(&render_sound, &render_ail, 0xb1, 7, 127);
+    cok_ail_message(&render_sound, &render_ail, 0x91, 69, 127);
+    cok_sound_render(&render_sound, wave, COK_SOUND_RATE);
+    unsigned crossings = 0;
+    for (size_t i = 1; i < COK_SOUND_RATE; ++i) {
+        if (wave[i - 1] < 0 && wave[i] >= 0) ++crossings;
+    }
+    cok_ail_close(&render_sound, &render_ail);
+    cok_sound_free(&render_sound);
+    return crossings;
+}
+
+static void test_small_heard(void)
+{
+    unsigned tandy = heard(COK_SOUND_TANDY, COK_AIL_TANDY);
+    unsigned speaker = heard(COK_SOUND_SPEAKER, COK_AIL_SPEAKER);
+    if (tandy < 438 || tandy > 442 || speaker < 438 || speaker > 442) {
+        fprintf(stderr, "note 69 heard: %u on the Tandy, %u on the speaker crossings; want 440 +- 2\n", tandy, speaker);
+        CHECK(!"the note is not 440");
+    }
+}
+
 /* build/test_ail TITLE: the scenario's writes, one a line. */
 static int print_scenario(const char *title)
 {
     for (size_t i = 0; i < sizeof ail_scenarios / sizeof *ail_scenarios; ++i) {
         const ail_scenario *sc = &ail_scenarios[i];
         if (strcmp(sc->name, title) != 0) continue;
-        if (sc->driver != COK_AIL_ADLIB) {
-            fprintf(stderr, "%s: the other drivers are not ported yet\n", title);
-            return 1;
-        }
         printing = true;
         run_scenario(sc);
         return 0;
@@ -626,7 +811,7 @@ int main(int argc, char **argv)
     timbres = malloc(timbres_size);
     CHECK(timbres != NULL && fread(timbres, 1, timbres_size, f) == timbres_size);
     fclose(f);
-    for (unsigned k = 0; k < 3; ++k) {
+    for (unsigned k = 0; k < 9; ++k) {
         FILE *g = fopen(songs_path[k], "rb");
         CHECK(g != NULL);
         CHECK(fseek(g, 0, SEEK_END) == 0);
@@ -637,15 +822,13 @@ int main(int argc, char **argv)
         CHECK(songs_file[k] != NULL && fread(songs_file[k], 1, songs_size[k], g) == songs_size[k]);
         fclose(g);
     }
-    cok_sound_init(&sound, COK_SOUND_ADLIB);
-    sound.trace = traced;
-    sound.trace_context = NULL;
+    setup(COK_SOUND_ADLIB);
 
     if (argc == 2) {
         int rc = print_scenario(argv[1]);
         cok_sound_free(&sound);
         free(timbres);
-        for (unsigned k = 0; k < 3; ++k) free(songs_file[k]);
+        for (unsigned k = 0; k < 9; ++k) free(songs_file[k]);
         return rc;
     }
     test_original();
@@ -659,9 +842,13 @@ int main(int argc, char **argv)
     test_open();
     test_notes();
     test_unported();
+    test_small_tables();
+    test_small_messages();
+    test_small_volume();
+    test_small_heard();
     cok_sound_free(&sound);
     free(timbres);
-    for (unsigned k = 0; k < 3; ++k) free(songs_file[k]);
+    for (unsigned k = 0; k < 9; ++k) free(songs_file[k]);
     puts("ail: ok");
     return 0;
 }

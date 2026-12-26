@@ -201,7 +201,7 @@ Scoped on 2026-12-26. The original's own drivers (`DISK1/*.ADV`) were run in an
 | 54b3 `dqk-54b3-check` | The title's song against DOSBox-X's capture of the chip (`dqk_music.py`) | to do |
 | 54c1 `dqk-54c1-voc` | The 13 effects on the Sound Blaster: `SFXDQ.VOC` (4-bit ADPCM), `SBDIG.ADV`'s writes, mixed with the AdLib's music | done |
 | 54c2 `dqk-54c2-speaker-fx` | The 13 effects on the PC speaker, for the speaker, Tandy and AdLib rows: `SOUNDS.GLB` (4-bit samples, `28fc:0016`, `10d7:10df`) | done |
-| 54c3 `dqk-54c3-small` | The music on the Tandy and the speaker: `TANDY.ADV`'s and `PCSPKR.ADV`'s voices on the shared sequencer | to do |
+| 54c3 `dqk-54c3-small` | The music on the Tandy and the speaker: `TANDY.ADV`'s and `PCSPKR.ADV`'s voices on the shared sequencer | done |
 
 What is not ported, and why: the MT-32's music (decided; the game says so
 once); what no shipped song sends or the game never calls (bends, the sustain

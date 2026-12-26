@@ -12,8 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The drivers the game has: PCSPKR.ADV, TANDY.ADV, ADLIB.ADV. Only the
- * AdLib's is ported so far. */
+/* The drivers the game has: PCSPKR.ADV, TANDY.ADV, ADLIB.ADV. */
 typedef enum { COK_AIL_SPEAKER, COK_AIL_TANDY, COK_AIL_ADLIB } cok_ail_driver;
 
 struct cok_sound;
@@ -47,6 +46,7 @@ typedef struct {
     int8_t voice;             /* the voice it sounds on, -1 none */
     uint8_t channel, key, note, velocity, dirty;
     uint8_t high;             /* the 0xB0 value its own key-on wrote (its key-off writes it less bit 5) */
+    uint8_t level;            /* the Tandy's attenuation for its volume and velocity (0-15) */
     const uint8_t *timbre;    /* its instrument: 14 bytes in the INSTR.AD given */
 } cok_ail_slot;
 
@@ -85,16 +85,16 @@ typedef struct cok_ail {
     const char *unported;
 } cok_ail;
 
-/* Open the driver on timbres (INSTR.AD, timbres_size bytes): the chip is
- * reset and set up as the original's open does. A driver without a row
- * (the Tandy and the speaker, for now) leaves the struct closed and writes
- * nothing. */
+/* Open the driver on timbres (INSTR.AD, timbres_size bytes; the Tandy and the
+ * speaker take none): the chip is reset and set up as the original's open
+ * does. A driver without a row leaves the struct closed and writes nothing. */
 void cok_ail_open(struct cok_sound *s, cok_ail *a, cok_ail_driver driver, const uint8_t *timbres, size_t timbres_size);
 /* Close: the chip is reset (the start's writes again). */
 void cok_ail_close(struct cok_sound *s, cok_ail *a);
 /* The services a second the driver asks for: 120 when open, 0 when closed. */
 unsigned cok_ail_rate(const cok_ail *a);
-/* The instrument (bank, patch) installed: the channels set to it take it. */
+/* The instrument (bank, patch) installed: the channels set to it take it (the
+ * AdLib's; the Tandy and the speaker have none, so nothing). */
 void cok_ail_install(cok_ail *a, unsigned bank, unsigned patch);
 /* A channel message (status, data1, data2) on an open driver. */
 void cok_ail_message(struct cok_sound *s, cok_ail *a, unsigned status, unsigned data1, unsigned data2);
@@ -118,5 +118,11 @@ void cok_ail_service(struct cok_sound *s, cok_ail *a);
  * start, index 1-245; [0] unused) and FNUM (the 12 notes' F-numbers). */
 extern const uint8_t cok_ail_start_table[246];
 extern const uint16_t cok_ail_fnum_table[12];
+/* VELOCITY (0x42a, both the AdLib's and the Tandy's), the Tandy's and the
+ * speaker's divisors (their notes' entries, 0-95), and the Tandy's
+ * attenuation (0-127), from the files (docs/sound.md). */
+extern const uint8_t cok_ail_velocity_table[16];
+extern const uint8_t cok_ail_tandy_low[96], cok_ail_tandy_high[96], cok_ail_tandy_attenuation[128];
+extern const uint8_t cok_ail_speaker_low[96], cok_ail_speaker_high[96];
 
 #endif
