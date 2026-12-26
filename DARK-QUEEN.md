@@ -177,8 +177,10 @@ start.
    Blaster's music); the Sound Blaster's ADPCM effects; Tandy and the speaker
    on the same sequencer. The MT-32 needs an emulator and its ROMs (decided by
    the user: left out).
-6. **EGA and Tandy** (optional): one 16-colour path quantised from each
-   picture's RGB, as the original does.
+6. **EGA and Tandy** (optional; under way, in seven parts, below): the
+   256-colour libraries turned into 16-colour ones as they load, as the
+   original's `INSTALL.EXE` does on the disk, and drawn as the original's two
+   16-colour displays do.
 7. **Checks against the original:** the full `make dqk-checks` gate, and
    `make dosbox-checks`/`make dkk-checks` unchanged.
 
@@ -212,6 +214,30 @@ pedal, Miles' loops, locks, callbacks, fades, tempo changes, pause;
 played without a driver (`2023:016f`, `DS:a846`); the ports of the command
 line (RB, SB, SI). As before, a toggle typed ahead of a cleared keyboard is
 lost.
+
+### Step 6's parts: EGA and Tandy
+
+Scoped on 2026-12-26. The game converts nothing: the installer turns the
+`.TLB` files into EGA's or the Tandy's, by the EGA colours their palettes
+carry, without dithering; both hold the same pixels. A throw-away port was
+compared with the original in both displays: 0 pixels apart.
+
+| Part | What | State |
+| --- | --- | --- |
+| 55a1 `dqk-55a1-convert` | The installer's art converter in memory: VGA libraries to EGA, byte for byte (`INSTALL.EXE` `0899:14f8`, `129e:0ba4`) | done |
+| 55a2 `dqk-55a2-read16` | The picture decoder reads EGA's and the Tandy's records and palettes | to do |
+| 55a3 `dqk-55a3-check` | `dqk_art`: the converter against INSTALL.EXE's own, run in DOSBox-X, EGA and Tandy | to do |
+| 55b1 `dqk-55b1-colours` | Drawing in 16 colours: libraries converted as they load, one palette, no cycles, EGA's and the Tandy's columns | to do |
+| 55b2 `dqk-55b2-options` | `--display vga`, `ega`, `tandy` in `krynn` and `eclplay`, DQK.CFG's display | to do |
+| 55b3 `dqk-55b3-tandy` | The Tandy's own two: mirrored pictures with their pixel pairs unswapped (`10d7:1fd8`), what the scroll bar leaves (`1b05:0055`) | to do |
+| 55b4 `dqk-55b4-checks` | `dqk_display`: 9 flows beside the original in EGA and Tandy, the port on the user's own files | to do |
+
+Not ported: the installer's Tandy packing (`INSTALL.EXE` `1013:000f`: the
+same pixels as EGA's), its nearest colour (`0899:0001`: only for a palette
+without EGA colours, TOPVIEW.TLB's, whose pictures do not need it), a Tandy
+install over an EGA one (it changes nothing), and the Tandy's "There is not
+enough memory to load sound driver" (`2023:016f`: the port has no memory to
+run out of).
 
 ### Step 4's remaining effects: parts 35-39
 
