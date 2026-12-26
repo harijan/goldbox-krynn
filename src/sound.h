@@ -16,8 +16,10 @@
  * have sounded. Deterministic: the same calls at the same sample positions
  * give the same samples, however the rendering is split. */
 
+#include "ail.h"
 #include "ailfx.h"
 #include "opl2.h"
+#include "queen_sound.h"
 #include "rules.h"
 #include "songs.h"
 
@@ -160,6 +162,10 @@ typedef struct cok_sound {
     /* The Sound Blaster's effects (SFXDQ.VOC, ailfx.h); kind NONE unless a
      * Dark Queen game opens them. */
     cok_ailfx ailfx;
+    /* Dark Queen's song and effect slots (queen_sound.h, part 54a2), and the
+     * AdLib's song sequencer that plays the song (ail.h). */
+    cok_queen_sound queen;
+    cok_ail ail;
 } cok_sound;
 
 /* After COK_SOUND_MUSIC: whether the title's music would play on a
@@ -183,6 +189,11 @@ void cok_sound_free(cok_sound *s);
 
 /* Carry out one of the game's calls at the current time. */
 void cok_sound_call_at(cok_sound *s, cok_sound_call call, unsigned value);
+/* Dark Queen's calls (queen_sound.c, part 54a2): carry a call out up to its
+ * next wait, and return how long that is in ms (1 or more), 0 when the call
+ * is done. With wait false nothing is waited for: 0 always. After a wait, the
+ * same call comes again with the same arguments. */
+unsigned cok_queen_sound_call(cok_sound *s, cok_sound_call call, unsigned value, bool wait);
 
 /* The driver's command n (17e8:0020): ignored while the title's music
  * plays or for n outside 0-15 and 0xff; with the device on, 0 stops the
