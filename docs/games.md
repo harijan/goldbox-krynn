@@ -1244,7 +1244,7 @@ and a byte is still a pixel, holding colours 0-15. Against VGA:
 - a picture's column is 8 pixels on EGA and 2 on the Tandy (4 in VGA): the
   scroll bar's track shows it;
 - the Tandy's mirror of a row turns its bytes but not the two pixels in each,
-  as the original does, and its scroll bar is redrawn at each step: part 55b3.
+  as the original does, and its scroll bar is redrawn at each step.
 
 Left out: the adapter check (the port has every display), and a 640K Tandy's
 "not enough memory" message for its sound driver (the port has no memory to
