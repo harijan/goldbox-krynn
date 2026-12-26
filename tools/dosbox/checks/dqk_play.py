@@ -21,8 +21,9 @@ steers: the colours' cycles (261b:05be), a picture's next frame and the cache's 
 
 --keys, --seed and --saves try keys that are no flow's yet: a game's start from main's menu.
 
-Every call the original makes of its sound driver (2023:0006) is logged too, and compared with the port's sound: and
-music: lines when the states agreed; the toggles flow (`toggles`) also compares Alt-S and Alt-T's flips.
+Every sound call of the original is logged too, in one order: the numbers of 2023:0006, the beep (2102:0193) and the
+toggles of Alt-S and Alt-T (2023:0247, 0272); where the states agreed they are compared with the port's (eclplay
+--sound-calls). The toggles flow (`toggles`) has both toggles in each kind of menu.
 
 Ends with VERDICT: AGREES, or VERDICT: DIFFERS new (...) listing what differs."""
 import argparse
@@ -71,64 +72,86 @@ def pieces(keys):
 
 # ---- the original's sound calls ----
 
-SOUND_SEG = 0x2023      # the sound driver's code segment (resident)
-SOUND_ENTRY = 0x0006    # the game's one sound call: the number is at [bp+6]; push bp; mov bp, sp; sub sp, 4
-SOUND_START = 0x016F    # the start-up routine (run once, dead by then): the logger is written over it
-SOUND_COUNT = 0x019C    # the logger's counter, a word: the next place of the ring
-SOUND_RING = 0x01A0     # the ring of the numbers, 128 bytes
+SOUND_SEG, BEEP_SEG = 0x2023, 0x2102   # the code segments of the sounds and of the beep (resident)
+SOUND_ENTRY = 0x0006    # the game's one sound call: the number is at [bp+6]
+SOUND_START = 0x016F    # the start-up routine (run once, dead by then), to 0x240: the logger is written over it
+SOUND_RING = 0x01C0     # the ring of the calls, 128 bytes, to 0x23f
+SOUND_COUNT = SOUND_START + 2   # the logger's counter: the operand of its mov bx
+BEEP_ENTRY, SOUNDS_ENTRY, MUSIC_ENTRY = 0x0193, 0x0247, 0x0272   # the beep; Alt-S's toggle; Alt-T's
 PROLOGUE = bytes.fromhex("558bec83ec04")
-SOUND_TOGGLE = {"toggle": "S", "music toggle": "T"}   # the port's call: lines of Alt-S and Alt-T
+MARKS = {0xF0: "beep", 0xF1: "Alt-S", 0xF2: "Alt-T"}   # what the ring holds for the calls without a number
+PORT_MARKS = {"beep": "beep", "toggle": "Alt-S", "music toggle": "Alt-T"}   # the port's call: lines
 # The flags of the sounds and of the music (DS:cdc1, DS:24af, DS:a847, DS:24b0): each pair is equal at every wait.
 FLAGS = (0xCDC1, 0x24AF, 0xA847, 0x24B0)
-# The calls of 2023:0006 in each flow with the states agreed: measured with part 54a1 (the title's 0x20 aside, which is
-# before the logger), and the toggles' one call (0xff) with this part. saves and views are not counted (not measured).
+# The numbers sent to 2023:0006 in each flow with the states agreed: measured with part 54a1 (the title's 0x20 aside,
+# which is before the logger), and the toggles' one (0xff) with this part. saves' and views' are not pinned.
 SOUND_COUNTS = {"newgame": 81, "fight": 436, "overland": 290, "ending": 134, "walks-sea": 11, "walks-journey": 3,
                 "walks-garden": 36, "walks-hands": 1, "walks-door": 2, "walks-otyughs": 1, "toggles": 1}
 
 
-def jump(at, to):
-    """A near jump (e9) at SOUND_SEG's offset AT to the offset TO."""
-    return b"\xe9" + struct.pack("<h", to - (at + 3))
+def word(n):
+    return struct.pack("<H", n & 0xFFFF)
 
 
-def logger():
-    """The logger over the start-up routine: push bp, mov bp, sp; the number from [bp+6] stored at the counter's place
-    of the ring, the counter counted on (mod 128); then the game's code at SOUND_ENTRY + 3 (its sub sp, 4)."""
-    code = (bytes.fromhex("558bec5053")                              # push bp; mov bp, sp; push ax; push bx
-            + b"\x2e\x8b\x1e" + struct.pack("<H", SOUND_COUNT)       # mov bx, cs:[count]
-            + b"\x8a\x46\x06"                                       # mov al, [bp+6]
-            + b"\x2e\x88\x87" + struct.pack("<H", SOUND_RING)        # mov cs:[bx+ring], al
-            + b"\x43\x80\xe3\x7f"                                   # inc bx; and bl, 7fh
-            + b"\x2e\x89\x1e" + struct.pack("<H", SOUND_COUNT)       # mov cs:[count], bx
-            + b"\x5b\x58")                                           # pop bx; pop ax
-    code += jump(SOUND_START + len(code), SOUND_ENTRY + 3)
-    assert SOUND_START + len(code) <= SOUND_COUNT, "the logger reaches the counter"
-    return code
+def jump(at, to, op=b"\xe9"):
+    """A near jump (or OP e8: call) at SOUND_SEG's offset AT to the offset TO."""
+    return op + word(to - (at + 3))
+
+
+def logger(box):
+    """The logger over the start-up routine and the jumps to it, as write_paused takes them: a store of al in the ring
+    (mod 128), and a stub for each of the four entries that sets al, calls it, does the bytes the entry's jump replaced
+    and goes on after them."""
+    def at(seg, off):
+        return L.code(box, seg, off)
+
+    toggle, music = box.read(at(SOUND_SEG, SOUNDS_ENTRY), 5), box.read(at(SOUND_SEG, MUSIC_ENTRY), 3)
+    for seg, off in ((SOUND_SEG, SOUND_ENTRY), (SOUND_SEG, SOUND_START), (BEEP_SEG, BEEP_ENTRY)):
+        if box.read(at(seg, off), 6) != PROLOGUE:
+            raise cokbox.BoxError(f"{seg:04x}:{off:04x} does not start with push bp; mov bp, sp; sub sp, 4")
+    if toggle[0] != 0x9A or music != b"\xa0\x47\xa8":   # call far 25ff:01c7; mov al, [a847]
+        raise cokbox.BoxError("2023:0247 or 2023:0272 is not as expected")
+    code = (b"\x53\xbb" + word(0)                              # push bx; mov bx, COUNT (the operand counts)
+            + b"\x2e\x88\x87" + word(SOUND_RING)               # mov cs:[bx+ring], al
+            + b"\x43\x80\xe3\x7f"                              # inc bx; and bl, 7fh
+            + b"\x2e\x89\x1e" + word(SOUND_COUNT)              # mov cs:[COUNT], bx
+            + b"\x5b\xc3")                                     # pop bx; ret
+    stubs = {}
+    beep_to = b"\xea" + word(BEEP_ENTRY + 6) + word(at(BEEP_SEG, 0) >> 4)
+    for name, before, after, to in (
+            ("number", b"\x55\x8b\xec\x50\x8a\x46\x06", b"\x58", SOUND_ENTRY + 3),   # al = [bp+6]; sub sp, 4 is next
+            ("beep", b"\x55\x8b\xec\x50\xb0\xf0", b"\x58\x83\xec\x04", beep_to),
+            ("Alt-S", b"\x50\xb0\xf1", b"\x58" + toggle, SOUNDS_ENTRY + 5),
+            ("Alt-T", b"\x50\xb0\xf2", b"\x58" + music, MUSIC_ENTRY + 3)):
+        stubs[name] = here = SOUND_START + len(code)
+        code += before + jump(here + len(before), SOUND_START, b"\xe8") + after
+        code += to if isinstance(to, bytes) else jump(SOUND_START + len(code), to)
+    assert SOUND_START + len(code) <= SOUND_RING, "the logger reaches the ring"
+    return [(at(SOUND_SEG, SOUND_RING), bytes(128)), (at(SOUND_SEG, SOUND_START), code),
+            (at(SOUND_SEG, SOUND_ENTRY), jump(SOUND_ENTRY, stubs["number"])),
+            (at(SOUND_SEG, SOUNDS_ENTRY), jump(SOUNDS_ENTRY, stubs["Alt-S"])),
+            (at(SOUND_SEG, MUSIC_ENTRY), jump(MUSIC_ENTRY, stubs["Alt-T"])),
+            (at(BEEP_SEG, BEEP_ENTRY), b"\xea" + word(stubs["beep"]) + word(at(SOUND_SEG, 0) >> 4))]
 
 
 class SoundLog:
-    """The original's calls of 2023:0006: the numbers the game sends to its sound driver, each with the key it came
-    after (KEY, set by play). Installed on a paused box in one write: the entry jumps to the logger. drain() reads the
-    ring; it must run at least once for every 127 numbers, so look() calls it at every poll."""
+    """The original's sound calls in order: a number of 2023:0006, or a word of MARKS, each with the key it came after
+    (KEY, set by play). Installed on a paused box in one write. drain() reads the ring; it must run at least once for
+    every 127 calls, so look() calls it at every poll."""
 
     def __init__(self, box):
         self.box = box
         self.next = 0
         self.key = 0
         self.calls = []
-        entry, start = L.code(box, SOUND_SEG, SOUND_ENTRY), L.code(box, SOUND_SEG, SOUND_START)
-        if box.read(entry, 6) != PROLOGUE or box.read(start, 6) != PROLOGUE:
-            raise cokbox.BoxError("2023:0006 or 2023:016f does not start with push bp; mov bp, sp; sub sp, 4")
-        box.write_paused([(L.code(box, SOUND_SEG, SOUND_COUNT), bytes(4 + 128)),   # the counter, then the ring
-                          (start, logger()),
-                          (entry, jump(SOUND_ENTRY, SOUND_START))])
+        box.write_paused(logger(box))
 
     def drain(self):
-        """The numbers stored since the last drain. The counter is read first: every place below it is written."""
-        n = struct.unpack("<H", self.box.read(L.code(self.box, SOUND_SEG, SOUND_COUNT), 2))[0]
+        """The calls stored since the last drain. The counter is read first: every place below it is written."""
+        n = self.box.read(L.code(self.box, SOUND_SEG, SOUND_COUNT), 1)[0]
         ring = self.box.read(L.code(self.box, SOUND_SEG, SOUND_RING), 128)
         while self.next != n:
-            self.calls.append((self.key, ring[self.next]))
+            self.calls.append((self.key, MARKS.get(ring[self.next], ring[self.next])))
             self.next = (self.next + 1) & 127
 
 
@@ -155,21 +178,19 @@ class Flips:
 
 # ---- the port: one run, its state at each key read ----
 
-def port_run(work, name, keys, files, seed, sound_calls=False):
+def port_run(work, name, keys, files, seed):
     """eclplay's run with KEYS from the title's end (main's menu, RandSeed SEED there): its folder, its log and its
-    key reads from main's menu on. FILES are the save folder's own copies ({name: bytes}); SOUND_CALLS adds the
-    call: lines of the sound driver's calls to the log."""
+    key reads from main's menu on. FILES are the save folder's own copies ({name: bytes}). Its log has
+    the sound's calls (--sound-calls: the call: lines)."""
     folder = work / f"port-{name}"
     shutil.rmtree(folder, ignore_errors=True)
     for sub in ("save", "reads"):
         (folder / sub).mkdir(parents=True)
     for file, data in files.items():
         (folder / "save" / file).write_bytes(data)
-    args = [str(cokbox.ECLPLAY), "--game", "dark-queen", "--seed", str(dqk_demo.before_title(seed)), "--mouse",
+    args = [str(cokbox.ECLPLAY), "--sound-calls", "--game", "dark-queen", "--seed", str(dqk_demo.before_title(seed)), "--mouse",
             "--start-menu", "--still", "--saves", str(folder / "save"), "--reads", str(folder / "reads"), "--shots", str(folder / "shots"),
             "--keys", "\\k\\e" + keys.replace(PROTECT, ""), str(dqk_lib.ASSETS)]
-    if sound_calls:
-        args.insert(1, "--sound-calls")
     result = subprocess.run(args, capture_output=True, text=True, errors="replace", cwd=cokbox.ROOT, timeout=300)
     log = result.stdout + result.stderr
     (work / f"port-{name}.txt").write_text(log)
@@ -281,15 +302,15 @@ def look(box, want, sound, seconds=600, still=3.0):
         time.sleep(0.005)
 
 
-def play(v, work, name, keys, files, seed=SEED, port_files=None, sound_calls=False, flips=None):
+def play(v, work, name, keys, files, seed=SEED, port_files=None, flips=None):
     """One flow: KEYS typed one by one from main's menu, in the original (its own copies of FILES in SAVE), and in one
     run of the port; the states compared at every key's wait. The first wait that differs ends the flow. PORT_FILES
-    are the port's saved games where they are not the original's. SOUND_CALLS gives the port's --sound-calls; FLIPS
-    (a Flips) takes the Alt-S and Alt-T flips at each wait. Where the states agreed throughout, the original's calls of
-    2023:0006 are compared with the port's sound and music lines. Returns whether they agreed throughout, the port's
-    folder and the original's SAVE afterwards ({name: bytes})."""
+    are the port's saved games where they are not the original's. FLIPS (a Flips) takes the Alt-S
+    and Alt-T flips at each wait. Where the states agreed throughout, the original's sound calls are compared with the
+    port's. Returns whether they agreed throughout, the port's folder and the original's SAVE afterwards
+    ({name: bytes})."""
     typed = pieces(keys)
-    folder, log, reads = port_run(work, name, keys, files if port_files is None else port_files, seed, sound_calls)
+    folder, log, reads = port_run(work, name, keys, files if port_files is None else port_files, seed)
     count = sum(1 for kind, _ in typed if kind == "key")
     last = log.strip().splitlines()[-1:] or [""]
     v.check(len(reads) == count + 1 and last[0].startswith("(out of keys"),
@@ -345,23 +366,25 @@ def play(v, work, name, keys, files, seed=SEED, port_files=None, sound_calls=Fal
     if not diff:
         v.ok(f"{name}: everything at each of {k + 1} waits",
              f"{sum(draws(folder, reads))} draws, {time.monotonic() - t0:.0f} s")
-        sound_numbers(v, name, sound, log)
+        sound_calls(v, name, sound, log)
     return not diff, folder, saved
 
 
-def sound_numbers(v, name, sound, log):
-    """The original's calls of 2023:0006 (SOUND) against the port's sound: and music: lines of LOG, in order. The title's
-    music 32 is the port's first line: it is before the logger, so it is left out. The counts of SOUND_COUNTS are
-    checked too: a logger that logs nothing would agree with nothing."""
+def sound_calls(v, name, sound, log):
+    """The original's sound calls (SOUND) against the port's in LOG, in order: its sound: and music: lines (the numbers
+    as they are asked for; 2023:0030 changes some) and its call: lines for the beep and the toggles. The title's music
+    32 is the port's first: it is before the logger, so it is left out. The counts of SOUND_COUNTS are checked too: a
+    logger that logs nothing would agree with nothing."""
     theirs = [n for _, n in sound.calls]
-    ours = [int(m) for m in re.findall(r"^(?:sound|music): (\d+)$", log, re.M)]
-    v.check(ours[:1] == [TITLE_SONG], f"{name}: the port's first sound or music line is the title's {TITLE_SONG}",
-            str(ours[:1]))
+    ours = [int(number) if number else PORT_MARKS[mark] for number, mark in
+            re.findall(r"^(?:(?:sound|music): (\d+)|call: (beep|toggle|music toggle))$", log, re.M)]
+    v.check(ours[:1] == [TITLE_SONG], f"{name}: the port's first sound is the title's {TITLE_SONG}", str(ours[:1]))
     ours = ours[1:]
     if name in SOUND_COUNTS:
-        v.check(len(theirs) == SOUND_COUNTS[name], f"{name}: {SOUND_COUNTS[name]} calls of 2023:0006 in the original",
-                f"{len(theirs)}")
-    v.value(f"{name}: the numbers of 2023:0006 ({len(theirs)})", theirs, ours)
+        count = sum(1 for n in theirs if isinstance(n, int))
+        v.check(count == SOUND_COUNTS[name], f"{name}: {SOUND_COUNTS[name]} calls of 2023:0006 in the original",
+                f"{count}")
+    v.value(f"{name}: the sound calls ({len(theirs)}: 2023:0006's numbers, beeps, toggles)", theirs, ours)
     if theirs != ours:
         i = next((k for k, (a, b) in enumerate(zip(theirs, ours)) if a != b), min(len(theirs), len(ours)))
         key = sound.calls[i][0] if i < len(sound.calls) else "none"
@@ -572,25 +595,28 @@ def walks(v, work, name):
              {**shipped(), "SAVGAMA.QSV": view_save(block, geo, walls, square, members)}, seed)
 
 
-# Alt-S and Alt-T with the bar menus, the camp's menu, a timed wait, the amount's prompt and the edited name; not in the
-# coins' or the items' list, where the original beeps: saved game A in block 1, RandSeed 12346, the port with
-# --sound-calls.
+# Alt-S and Alt-T with the bar menus, the camp's menu, a timed wait, the amount's prompt and the edited name: saved game
+# A in block 1, RandSeed 12346.
 TOGGLES = (r"\@s\@tPLT\@tAM\>\>\v\@s\ek\@tB\PS\r\r\r\@tT\@sVT\@s\v\@tS\@s\@t\@t\@s5\@t\@s\rEEI\@t\v\@s\eEE\^")
 TOGGLED = "S T T S T T S S T T S"   # the flips: S for the sounds (Alt-S), T for the music (Alt-T)
+# The same keys in a list (the items': each toggles twice and beeps), in the camp's menu with a member selected and
+# none, and in the rest's menu, which they leave (1396:06dc): the shipped saved game T.
+TOGGLES_LIST = r"PLTAVI\@s\@t\ee\ee"
+TOGGLES_CAMP = r"PLTAXzT\r\e\@sz\@t"
+TOGGLES_REST = r"PLTAB\P\r\r\rP\r\r\r\r\rL\rER\@sR\@t"
 
 
 def toggles(v, work, name):
     """TOGGLES: the flags of the sounds and of the music at each wait (each copy equal to its flag), and the flips in
-    the original and in the port's call: lines of Alt-S and Alt-T, which must both be TOGGLED."""
+    the original, which must be TOGGLED; then the other menus. play compares the calls themselves."""
     flips = Flips()
     play(v, work, name, TOGGLES, {**shipped(), "SAVGAMA.QSV": view_save(1, 2, 1, (4, 24, 2), HEALTHY)}, 12346,
-         sound_calls=True, flips=flips)
+         flips=flips)
     v.check(not flips.copies, f"{name}: DS:cdc1 = DS:24af and DS:a847 = DS:24b0 at every wait",
             str(flips.copies[:3]))
     v.value(f"{name}: the flips of Alt-S (S) and Alt-T (T) in the original", " ".join(flips.marks), TOGGLED)
-    log = (work / f"port-{name}.txt").read_text()
-    ours = [SOUND_TOGGLE[m] for m in re.findall(r"^call: (toggle|music toggle)$", log, re.M)]
-    v.value(f"{name}: the flips of Alt-S and Alt-T in the port's call: lines", " ".join(flips.marks), " ".join(ours))
+    for more, keys in (("list", TOGGLES_LIST), ("camp", TOGGLES_CAMP), ("rest", TOGGLES_REST)):
+        play(v, work, f"{name}-{more}", keys, shipped(), 12346)
 
 
 # {name: the flow}
