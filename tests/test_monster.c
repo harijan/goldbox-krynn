@@ -1943,11 +1943,34 @@ static void test_dark_queen_after_combat(void)
     cok_field_set8(L, a->record, COK_FIELD_ACTIVE, 0);
     cok_field_set8(L, b->record, COK_FIELD_STATUS, 2);
     cok_field_set8(L, b->record, COK_FIELD_ACTIVE, 0);
+    /* The selection a block's entry keeps (DS:acc0) names a record removed here: the port selects none
+     * after it, not the freed record. */
+    dqk.vm.character = b->record;
+    cok_ecl_keep_selection(&dqk.vm);
     dq_combat(&dqk);
     st = cok_dark_queen_end_state_of(&dqk);
     CHECK(dqk.vm.status == COK_ECL_OK && dq_quiet.at == 1); /* the continue prompt's key */
     CHECK(!st.standing && !st.fled && st.out == 2 && st.b7a7);
     CHECK(dqk.party.count == 0 && cok_ecl_var(&dqk.vm, COK_VAR_PARTY_SIZE) == 0);
+    cok_ecl_restore_selection(&dqk.vm);
+    CHECK(dqk.vm.character == NULL && !cok_ecl_selection_freed(&dqk.vm));
+
+    /* Fled with b left behind: kept, b is a freed record after it (none selected, and a script that
+     * reads it stops); a, who fled, stays selected. */
+    for (int kept = 0; kept < 2; ++kept) {
+        a = dq_member(&dqk, 3, 1);
+        b = dq_member(&dqk, 2, 0);
+        dqk.vm.character = kept == 0 ? b->record : a->record;
+        cok_ecl_keep_selection(&dqk.vm);
+        dq_combat(&dqk);
+        CHECK(dqk.vm.status == COK_ECL_OK && dqk.party.count == 1);
+        cok_ecl_restore_selection(&dqk.vm);
+        CHECK(dqk.vm.character == (kept == 0 ? NULL : a->record));
+        CHECK(cok_ecl_selection_freed(&dqk.vm) == (kept == 0));
+        cok_party_free(&dqk.party);
+    }
+    dqk.vm.character = NULL;
+    dqk.vm.selection_freed = dqk.vm.saved_freed = false;
     a = dq_member(&dqk, 2, 0);
     b = dq_member(&dqk, 2, 0);
 

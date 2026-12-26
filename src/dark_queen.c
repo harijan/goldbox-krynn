@@ -4995,6 +4995,13 @@ static void remove_selected(cok_adventure *game, bool counted)
     size_t i = cok_party_index(&game->party, vm->character);
     if (i >= game->party.count) return;
     queen_remove_icons(game, vm->character); /* 177e:1e9d's flag 1 (204c:004d) */
+    /* The selection kept over a block's entry (DS:acc0, 1030; ecl.h's saved_character) goes on naming the
+     * record freed here, and 10a4 selects it again. The port selects none then: after a lost battle its
+     * status is not 0, so Cast does nothing for it as for none (command_cast). */
+    if (vm->saved_character == vm->character) {
+        vm->saved_character = NULL;
+        vm->saved_freed = !own(game)->b7a7;
+    }
     cok_cast_forget(game, game->party.members[i]); /* the spell targets and the pending lists (queen_lists.c) that hold it */
     cok_party_remove(&game->party, i);
     vm->character = cok_party_record(&game->party, i > 0 ? i - 1 : 0);
