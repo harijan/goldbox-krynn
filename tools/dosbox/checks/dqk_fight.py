@@ -5001,11 +5001,14 @@ def cast_run_abort(box, menu, work, tag):
     return out
 
 
-def cast_original(work, patched, data, tag, verbose, run, computer_first=False):
+def cast_original(work, patched, data, tag, verbose, run, computer_first=False, exe=None):
     """The original's run of the fixture DATA (the saved game) from BALTHIR's first menu (to_menu, COMPUTER_FIRST as its),
-    then RUN's steps."""
+    then RUN's steps. EXE: DQK.EXE's bytes in place of the user's (summon_repaired)."""
+    files = {**L.files(patched), "SAVE/SAVGAMA.QSV": data}
+    if exe is not None:
+        files["DQK.EXE"] = exe
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=900,
-                    files={**L.files(patched), "SAVE/SAVGAMA.QSV": data}) as box:
+                    files=files) as box:
         enter(box)
         box.set_seed(SEED)
         menu = to_menu(box, computer_first)
@@ -7356,6 +7359,13 @@ BAND_D6_WAITING = range(10, 18)         # the records still waiting (status 9) a
 BAND_D6_COMBATANTS = [(9, 27, 12, 3), (10, 25, 14, 3)]   # the summoned combatants: n, x, y, size
 BAND_D6_MEMO = BAND_D6_SUMMON | CAST_FORGOTTEN           # BALTHIR's +0xce after the cast: marked (0xfe)
 HOSTILE_AT = 0x66                       # a record's side (+0x66, a word in Dark Queen's records)
+# summon_edge: ROLAND (the list's first record, round whom the summons looks) walks to the map's edge in three rounds, then BALTHIR
+# casts. The original as shipped tries the first cell off the map for ever; with its four jumps repaired (summon_repaired) it
+# passes over it. name: (the keys up to BALTHIR's pending dispatch, ROLAND's combatant, the two summoned: n, x, y, size)
+BAND_D6_EDGES = {
+    "top": (r"EEEEE\^\^\^\^\^\^DEEEE\^\#49\^\^\^DEEEEEEE\^\^DEEECCEE", (1, 28, 0, 1), [(9, 29, 0, 3), (10, 29, 1, 3)]),
+    "bottom": (r"EEEEE\#4F\#51\#51\#51DEEEE\v\#51\v\#51\#51DEEEEEEEE\#51\#51\#51DEEECCEEE", (1, 34, 24, 1), [(9, 35, 23, 3), (10, 33, 23, 3)]),
+}
 
 
 def band_d6_run(box, menu, work, tag):
@@ -7500,10 +7510,57 @@ def band_d6_summon(v, work, opts):
     print(f"eclplay (band d6) ends {p['last']!r} at turn mark {BAND_D6_TAIL_MARK}", flush=True)
 
 
+def summon_repaired():
+    """DQK.EXE's bytes with the summons' four jumps from a cell off the map (7fd8:40aa, 40b3, 40bc, 40c5) landing on the step to
+    the next direction (41a7), not past it (41aa)."""
+    exe = bytearray((dqk_lib.ASSETS / "DQK.EXE").read_bytes())
+    code = bytes.fromhex("807eed317e03e9fd00807eed007d03e9f400807eee187e03e9eb00807eee007d03e9e200")
+    at = exe.find(code)
+    if exe.count(code) != 1:
+        raise cokbox.BoxError("7fd8:40a4 is not where it was expected in DQK.EXE")
+    for k in range(4):
+        exe[at + 9 * k + 7] -= 3
+    return bytes(exe)
+
+
+def summon_edge(v, work, opts, name):
+    """Monster Summoning with the list's first record at the map's edge (BAND_D6_EDGES): the repaired original's next menu against
+    eclplay's stop after the same keys (RandSeed, records, blocks, turn list, chains, combatants, occupants, screen)."""
+    keys, roland, summoned = BAND_D6_EDGES[name]
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: BAND_D6_SUMMON}})
+
+    def run(box, menu, work, tag):
+        box.keys(keys[:-1])
+        box.settled(quiet=1.0, tolerance=0)
+        out = dict(before=box.ds_dword(L.DS_SEED))
+        out["next"] = cast_key(box, work, f"{tag}-next", keys[-1])
+        return out
+
+    o = cast_original(work, wild, save, f"summon-{name}", opts.verbose, run, exe=summon_repaired())
+    s, tag = o["next"], f"the menu after the summons with ROLAND at the {name} edge"
+    entry = saved_entry(work / f"summon-{name}-save", save)
+    p = command_port(work, wild, f"summon-{name}", keys, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    draws = command_state(v, tag, s, p, o["before"])
+    v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    got = [c for c in s["combatants"] if c[0] == 1 or c[0] in (9, 10)]
+    v.check(got == [roland] + summoned, f"at {tag} ROLAND and the two GORGONs stand where they should in the original", f"{got}")
+    _, _, _, cells, occupants, combatants = parse_field(p["base"].with_suffix(".field"))
+    v.check(combatants == s["combatants"], f"eclplay's combatants agree at {tag}", f"eclplay {combatants}, {s['combatants']}")
+    v.check(cells == s["field"]["cells"] and occupants == s["field"]["occupants"], f"the cells and the occupants agree at {tag}")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    print(f"eclplay (band d6, {name} edge) ends {p['last']!r}", flush=True)
+
+
 def band_d6(v, work, opts):
     """Band d6's Monster Summoning (part 33f), the flow band_d6: BALTHIR's pending summons by the original against eclplay's turn
-    mark (band_d6_summon). Stone to Flesh is a repo test here (no stone can be made in a fight before the placement's body stop)."""
+    mark (band_d6_summon), and with the first record at the map's edge (summon_edge). Stone to Flesh is a repo test here (no stone can be made in a fight before the placement's body stop)."""
     band_d6_summon(v, work, opts)
+    for name in BAND_D6_EDGES:
+        summon_edge(v, work, opts, name)
 
 
 # Effects band a's melee (step 4, part 34a, effects-1): BALTHIR's node 1 (his 0x69) rewritten to one of the band's

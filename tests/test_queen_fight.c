@@ -10999,25 +10999,38 @@ static void test_band_d6_summon_none(void)
     battle_clear();
 }
 
-/* The stops: the off-map cell from the head (0, 0): north is off the map, the original retries it forever (undefined, 40aa); a
- * waiting record that is no combatant (40fa): entry 0. Mutant: the off-map cell skipped (the next direction tried). */
+/* The head at each corner of the map: the directions off the map are passed over (the original tries the first of them for
+ * ever, 40aa) and the first two on it, in order, take the two extras. Then a head at 0, 0 whose three cells on the map are not
+ * the floor: the walk goes on to the caster. */
+static void test_band_d6_summon_edge(void)
+{
+    static const int8_t corner[4][6] = { /* the head; the first extra's cell; the second's */
+        {0, 0, 1, 0, 1, 1}, {49, 0, 49, 1, 48, 1}, {0, 24, 0, 23, 1, 23}, {49, 24, 49, 23, 48, 24}};
+    for (unsigned i = 0; i < 5; ++i) {
+        const int8_t *at = corner[i & 3];
+        summon_start(0x17, 1, 0);
+        if (i == 4) game.combat.cells[0][1] = game.combat.cells[1][1] = game.combat.cells[1][0] = 0x1a;
+        cok_character *h = record('H', 0, 0);
+        place(h, at[0], at[1]);
+        cok_character *a = record('A', 0, 0);
+        place(a, 5, 5);
+        cok_field_set8(R->character, a->record, COK_FIELD_ACTIVE, 1);
+        cok_character *w1 = waiting_extra('W', 1, 10), *w2 = waiting_extra('V', 1, 10);
+        game.vm.character = a->record;
+        c6_reset();
+        CHECK(c1_run(0x7e) && game.vm.status == COK_ECL_OK && count_of("gates in") == 2);
+        CHECK(i < 4 ? at_cell(w1, at[2], at[3]) && at_cell(w2, at[4], at[5]) : at_cell(w1, 5, 4) && at_cell(w2, 6, 4));
+        battle_clear();
+    }
+}
+
+/* The stop: a waiting record that is no combatant (40fa): entry 0. */
 static void test_band_d6_summon_stops(void)
 {
     summon_start(0x17, 1, 5);
     cok_character *h = record('H', 0, 0);
-    place(h, 0, 0);
-    cok_character *a = record('A', 0, 0);
-    place(a, 5, 5);
-    waiting_extra('W', 1, 10);
-    game.vm.character = a->record;
-    c6_reset();
-    CHECK(!c1_run(0x7e) && game.vm.status == COK_ECL_UNDEFINED && strstr(game.error, "40aa") != NULL);
-    battle_clear();
-
-    summon_start(0x17, 1, 5);
-    h = record('H', 0, 0);
     place(h, 20, 10);
-    a = record('A', 0, 0);
+    cok_character *a = record('A', 0, 0);
     place(a, 5, 5);
     cok_field_set8(R->character, a->record, COK_FIELD_ACTIVE, 1);
     cok_character *lost = record('W', 1, 0);
@@ -20415,6 +20428,7 @@ int main(void)
     test_band_d6_summon_after();
     test_band_d6_summon_walk();
     test_band_d6_summon_none();
+    test_band_d6_summon_edge();
     test_band_d6_summon_stops();
     test_band_d6_stone_refusal();
     test_band_d6_stone_body();
