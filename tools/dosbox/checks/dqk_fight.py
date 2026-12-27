@@ -1410,11 +1410,12 @@ def field_one(v, work, opts, square, tag):
     placement(v, work, patched, tag, where, square, r)
 
 
-def wild_block(state, river, monster=MONSTER):
-    """Block 1 of the wild flow: the fight block, outside 3D (see dqkecl.fight's GROUND)."""
+def wild_block(state, river, monster=MONSTER, loads=None):
+    """Block 1 of the wild flow: the fight block, outside 3D (see dqkecl.fight's GROUND). LOADS: [(id, count)] in place of
+    COUNT of MONSTER."""
     b = Block()
     b.op("PRESS_KEY")
-    dqkecl.fight(b, [(monster, COUNT)], sprite=SPRITE, pause=True, ground=(state, river))
+    dqkecl.fight(b, loads or [(monster, COUNT)], sprite=SPRITE, pause=True, ground=(state, river))
     b.op("EXIT")
     return b
 
@@ -8034,7 +8035,7 @@ def undead_b_wait(box, traps, where):
 
 
 def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E", data=None, typed_at=None, extra=None,
-                      poke=None, rand=None):
+                      poke=None, rand=None, exe=None):
     """The original's run from the first menu: E typed at each party menu (5045:08cf), each computer dispatch (5045:0891)
     given back at once; at the menu after each count of E in COUNTS the state (stop_state) and the screen, and with ITEMS
     each record's item list (drop_list). FIRST is the keys typed at the first menu (E by default; part 37h's strike types
@@ -8042,8 +8043,11 @@ def undead_b_original(work, patched, tag, counts, verbose, items=False, first="E
     is {count: keys} typed instead of E at the menu after that count (part 39d: a pending cast's End and Aim keys, counted as
     one); EXTRA(box), if given, is read into each state (part 39d: the cloud list). POKE, if given, is {typed: f(box)}: f
     writes into the original at the menu after that count of keys, before its state is read (part 50b: DS:bd91). RAND is the
-    RandSeed set at the block's entry where it is not SEED (part 53a). Returns the first menu and the states by count."""
+    RandSeed set at the block's entry where it is not SEED (part 53a). EXE: DQK.EXE's bytes in place of the user's
+    (spore_longer_frame). Returns the first menu and the states by count."""
     files = L.files(patched) if data is None else {**L.files(patched), "SAVE/SAVGAMA.QSV": data}
+    if exe is not None:
+        files["DQK.EXE"] = exe
     with cokbox.Box(workdir=work / f"box-{tag}", game="dark-queen", verbose=verbose, timeout=1800,
                     files=files) as box:
         enter(box)
@@ -9363,7 +9367,7 @@ def spiders(v, work, opts):
 
 
 # Part 37f, the GAS SPORE (dqk 78e4:3bda the burst 0xb6 on its death, 3e15 the disease 0xb9 on a flag-1 removal). The touch 0xb8
-# (3d76) is the repo tests' only: no short run reaches a spore's blow. Two cases, each the original's state against eclplay's
+# (3d76) is the repo tests' only: no short run reaches a spore's blow. Three cases, each the original's state against eclplay's
 # by number (never RandSeed alone):
 # - burst: BALTHIR's strike at GAS SPORE 2 (record 7, 1 hit point) by Aim's Target (AIM_TARGET_KEYS) on the open ground, saved game A
 #   unchanged. The spore dies, its 0xb6 explodes on the combatants within 2: WALKER's menu is 37 draws past BALTHIR's (RandSeed
@@ -9372,6 +9376,11 @@ def spiders(v, work, opts):
 # - cure: 0xb9 (0x5a0 minutes, value 0xff, flag 1) on BALTHIR's node 1, Heal memorised and his hit points 0x50 (band c6's save),
 #   C, C, T on the open ground (band_c4_enlarge_run). Cure Disease's and Heal's "is Cured" removes it and the removal kills him:
 #   the tail is 14 draws past the menu (RandSeed 5a5d8ae8), BALTHIR 0 hit points, status 6, inactive, no 0xb9.
+# - crowd: more in the burst than the original's frame of eight holds (SPORE_CROWDS). ROARK holds 0xb6 in place of his 0x2f and has 1
+#   hit point; everyone ends his turn until the monsters round him strike him down in the first round, at the sixth E. The
+#   original as shipped goes wrong there: with ten it spares the ninth and tenth (they were copied over the node pointer: the
+#   dice are for combatant 0, no one) and plays on; with thirteen (over the saved BP) it hangs. So it is run with a longer
+#   frame (spore_longer_frame, five bytes), which does all else as it did.
 SPORE_MONSTER = 6                       # MONCHA 6, GAS SPORE (one in the fight)
 SPORE_2 = 7                             # GAS SPORE 2's record (the party's six, then the monsters in order)
 SPORE_BURST_NEXT = (37, 0xBBE9A2E3)     # WALKER's menu after BALTHIR's strike: 37 draws past his, at this RandSeed
@@ -9380,6 +9389,13 @@ SPORE_BURST_SPORE = (1, 0)              # GAS SPORE 2's hit points before and af
 SPORE_BURST_STATUS = 6                  # its status word after the death
 SPORE_DISEASE = (0xB9, 0x5A0, 0xFF, 1)  # the disease node on BALTHIR's node 1 (a day, flag 1)
 SPORE_CURE_TAIL = (14, 0x5A5D8AE8)      # the tail after C, C, T: 14 draws past the menu, at this RandSeed
+SPORE_ROARK = 4                         # ROARK, member and record 4
+SPORE_CROWD_HELD = (0xB6, 0, 0xFF, 0)   # the burst on his node 2, as a GAS SPORE holds it
+SPORE_CROWDS = {                        # name: (the loads, the records in the burst, nearest first)
+    "thirteen": ([(9, 20)], (0, 19, 13, 1, 23, 2, 20, 8, 17, 6, 7, 12, 18)),
+    "ten": ([(SPORE_MONSTER, 3), (9, 15)], (0, 13, 1, 19, 2, 17, 12, 20, 16, 22)),
+}
+SPORE_CROWD_COUNTS = (5, 6, 8)          # E typed before the menus compared: before the burst, after it, and on
 SPORE_CURE_MARK = "01"                  # eclplay's turn mark of the tail (it is the turn's first, as band c6's Heal)
 
 
@@ -9443,10 +9459,59 @@ def spore_cure(v, work, opts):
     print(f"eclplay (spore, cure) ends {p['last']!r} at turn mark {SPORE_CURE_MARK}", flush=True)
 
 
+def spore_longer_frame():
+    """DQK.EXE's bytes with the burst (78e4:3bda) given a frame of 36 words for the combatants it copies, not 8: sub sp,18h
+    becomes 60h, and the four lea of the frame, [bp-16h], [bp-60h]."""
+    exe = bytearray((dqk_lib.ASSETS / "DQK.EXE").read_bytes())
+    entry = bytes.fromhex("558bec83ec1856168d46fa50b0c250")
+    at = exe.find(entry)
+    leas = [k for k in range(at, at + 0x19C) if exe[k:k + 3] in (b"\x8d\x46\xea", b"\x8d\x56\xea")]
+    if exe.count(entry) != 1 or [k - at + 0x3BDA for k in leas] != [0x3C8B, 0x3CB7, 0x3CE8, 0x3D27]:
+        raise cokbox.BoxError("78e4:3bda is not where it was expected in DQK.EXE")
+    exe[at + 5] = 0x60
+    for k in leas:
+        exe[k + 2] = 0xA0
+    return bytes(exe)
+
+
+def spore_crowd(v, work, opts, name):
+    """The burst with more listed than the original's frame holds (SPORE_CROWDS): the original with a longer frame against
+    eclplay after the same E (RandSeed, records, blocks, turn list, effect chains, screen)."""
+    loads, near = SPORE_CROWDS[name]
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], loads=loads)))
+    save = dqk_modify.modified({SPORE_ROARK: {2: SPORE_CROWD_HELD}}, {SPORE_ROARK: {HIT_POINTS: 1}})
+    o = undead_b_original(work, wild, f"spore-{name}", SPORE_CROWD_COUNTS, opts.verbose, data=save, exe=spore_longer_frame())
+    entry = saved_entry(work / f"spore-{name}-save", save)
+    prev, before = o["menu"]["seed"], None
+    for k in SPORE_CROWD_COUNTS:
+        s = o["stops"].get(k)
+        tag = f"the burst in a crowd ({name}), the menu after {k} E"
+        if s is None:
+            v.check(False, f"the original reaches {tag}")
+            continue
+        p = command_port(work, wild, f"spore-{name}-{k}", "E" * k, entry=entry, effects=True)
+        v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+        draws = command_state(v, tag, s, p, prev)
+        v.ok(f"RandSeed draws to {tag}, the original's", str(draws))
+        chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+        command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+        hp = [rec_byte(r, HIT_POINTS) for r in s["records"]]
+        if before is not None and before[SPORE_ROARK] == 1:
+            spared = [i for i in near if hp[i] >= before[i]]
+            v.check(hp[SPORE_ROARK] == 0 and not spared,
+                    f"ROARK dies and his burst hurts all {len(near)} round him in the original with the longer frame",
+                    f"ROARK {hp[SPORE_ROARK]}, spared {spared}")
+        prev, before = s["seed"], hp
+        print(f"eclplay (spore, {name}, {k} E) ends {p['last']!r}", flush=True)
+
+
 def spore(v, work, opts):
-    """Part 37f, the flow spore: the burst 0xb6 on GAS SPORE 2's death (BALTHIR's strike), and the disease 0xb9's death on its cure
-    (Heal). The touch 0xb8 is the repo tests' (see the comment above)."""
+    """Part 37f, the flow spore: the burst 0xb6 on GAS SPORE 2's death (BALTHIR's strike), with a crowd round it, and the disease
+    0xb9's death on its cure (Heal). The touch 0xb8 is the repo tests' (see the comment above)."""
     spore_burst(v, work, opts)
+    for name in SPORE_CROWDS:
+        spore_crowd(v, work, opts, name)
     spore_cure(v, work, opts)
 # Part 37h, the flow sea: the EYE OF THE DEEP (0xd1, 78e4:4bec: its ray at each fight turn), the GIANT ANEMONE's sting
 # (0xd3, 78e4:4def: on its own blows) and acid (0xd4, 78e4:4e63: 0512 finds it on the attacker's combat target, so a blow
