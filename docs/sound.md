@@ -673,7 +673,7 @@ capture falls behind the port by 174 to 282 ms over the song in four runs, most 
 pictures, and its offset falls back by 11.5 to 13.0 ms at most from its highest point. From 10 to 30 seconds, where no
 picture loads, it grew by 8 to 17 ms. The runs share the machine with other boxes, which moves these figures by about
 100 ms at the end of the song. The sound: the envelopes of the two WAVs, in 2-second windows of the first minute, correlate
-above 0.85 in 28 to 30 of the 30 windows (the lowest 0.70 to 0.90). DOSBox-X's levels are 1.36 to 1.38 times the port's
+above 0.85 in 29 or 30 of the 30 windows (the lowest 0.84 to 0.92), each looked for round the whole song's lag. DOSBox-X's levels are 1.36 to 1.38 times the port's
 (printed, not judged: its mixer is louder). `f_sound.compare_music`'s pitch test is not used for this song: the song doubles
 its melody on two voices and its drums are noisy, so the test disagrees in many frames where every register write is equal.
 

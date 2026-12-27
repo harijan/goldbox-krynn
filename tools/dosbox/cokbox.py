@@ -1247,8 +1247,10 @@ class Box:
     def waiting(self, reads_only=False):
         """True when the game waits for a key with none in the buffer: in
         ReadKey, or (unless READS_ONLY) polling KeyPressed (1614:03c2's
-        "key pending", a menu's or the title's wait) in two samples running,
-        not a flush."""
+        "key pending", a menu's or the title's wait) in three samples
+        running, not a flush. Not two: a burst of polls that is no wait (7 ms
+        of them before a battle's first turn, measured) is passed by one
+        sample in it and the next after it (d_altq, one run in four)."""
         if self.buffer():
             return False
         if self.hook("waiting"):
@@ -1262,7 +1264,7 @@ class Box:
             not self._polled_by_non_waiter()
         self._last_polls = polls
         self._streak = self._streak + 1 if advancing else 0
-        return self._streak >= 2
+        return self._streak >= 3
 
     def _polled_by_non_waiter(self):
         """True when the last poll's caller is one of NOT_WAIT_CALLERS."""
