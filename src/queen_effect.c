@@ -2179,10 +2179,12 @@ static cok_character *spore_combatant(cok_adventure *game, uint8_t n, const char
 
 /* 78e4:3bda, the explosion (the holder is not marked by a touch: no 0xc2). "explodes." (row 10, waited), then the combatants
  * within 2 of the holder's cell (5d71:07d7, any direction, its size) are listed. Their indices from the second on are copied
- * to a frame of eight words first (the saves below may list again; [bp-0x16], with 177e:1734's node pointer at [bp-6] right
- * after it), so more than 9 listed is undefined: the ninth and tenth words copied are the node pointer, which each 0xb7 test
- * overwrites before they are read. Each of them makes a save of type 2 (148f:1886, bonus 0; the other spores' too), and one
- * without 0xb7 (the spore's mark) takes 6d6 (148f:199e, 148f:2214's kind 2: a made save halves it). The holder is then inactive
+ * first (the saves below may list again) to a frame of eight words at [bp-0x16]. The original has no room for a ninth: the
+ * ninth and tenth words are 177e:1734's node pointer ([bp-6]), which each 0xb7 test overwrites before they are read, so those
+ * two are spared, and a twelfth goes over the saved BP: it hangs (both measured). Here everyone listed is hit, as the original
+ * does with a longer frame (dqk_fight's flow spore, spore_crowd).
+ * Each of them makes a save of type 2 (148f:1886, bonus 0; the other spores' too), and one without 0xb7 (the spore's mark)
+ * takes 6d6 (148f:199e, 148f:2214's kind 2: a made save halves it). The holder is then inactive
  * with status 6 (00d4 has set both before the event; the same values) and its body is drawn (5837:0d55, the port's
  * cok_arena_kill). The kill draws it again after the event (148f:00d4 at 0141-0154, attack.c's report): with kill_finds_body
  * that second draw is a no-op only where a body was laid (a party member's); a monster's (combat +0x14 set) is drawn twice, in
@@ -2204,13 +2206,8 @@ static bool spore_explode(cok_adventure *game, cok_character *c)
         return false;
     }
     unsigned count = combat->listed_count;
-    if (count > 9) {
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3bda copies more than 8 listed records into its frame (the "
-                                                    "rest overlay 177e:1734's node pointer)");
-        return false;
-    }
     if (count > 1) {
-        uint8_t frame[8];
+        uint8_t frame[COK_COMBATANTS];
         for (unsigned k = 2; k <= count; ++k) frame[k - 2] = combat->listed[k].index;
         for (unsigned k = 1; k < count; ++k) {
             cok_character *t = spore_combatant(game, frame[k - 1], "dqk 78e4:3bda");
@@ -3804,9 +3801,9 @@ static cok_character *blast_combatant(cok_adventure *game, uint8_t n)
 /* 78e4:317f (0xa6, the AURAK's blast; no event list holds it: it runs on a flag-1 removal of its node (148f:017d), and a
  * flag-0 node (0xa0's) never runs it). The holder's area (5d71:07d7, range 1, any direction, its size) is listed first; the
  * holder is killed with status 8 and "explodes!" (cok_combat_kill, event 0x0d) and the listed records from the second on are
- * copied into an 8-word frame after it, so the count is read after the kill. More than 9 listed is undefined: the frame is
- * full at 8 and the ninth word is 177e:1734's node pointer (stopped, cited; the original's flag overwrite starts later: see the
- * commit). Each copied record that is a combatant and active (+0x18b) takes 16d8 (held: the 0xbf strong blast, 177e:1734) or
+ * copied into an 8-word frame after it, so the count is read after the kill. The AURAKs (MONCHA 77 and 91) stand on one
+ * square, so at most eight are beside one and the frame is never too short in the game's own fights; were there more, all of
+ * them are hit here, as by the GAS SPORE (in the original the ninth word is 177e:1734's node pointer). Each copied record that is a combatant and active (+0x18b) takes 16d8 (held: the 0xbf strong blast, 177e:1734) or
  * 3d6 (kind 0, no save first, 148f:2214), then a save of type 4 (148f:1886, bonus 0): a made save stops there; a record
  * holding 0x98, 0xa0 or 0xa6 (the AURAKs, the blast) is immune; else "is stunned" (row 10, waited) and 0x35 (stunned,
  * 0 minutes, value 0xff, flag 0) unless it holds 0x35 already. The pending lists run last (849a:000c, "dqk 78e4:3436").
@@ -3817,7 +3814,7 @@ static bool blast_explode(cok_adventure *game, cok_character *c)
     const cok_character_layout *L = rules->character;
     cok_combat *combat = &game->combat;
     cok_rolls *r = &game->effects.rolls;
-    enum { BLAST_FRAME = 8, BLAST_STRONG = 0xbf, BLAST_STUNNED = 0x35 };
+    enum { BLAST_STRONG = 0xbf, BLAST_STUNNED = 0x35 };
     bool held = cok_character_find_effect(c, BLAST_STRONG) != NULL; /* 177e:1734 before anything else (no draws) */
     if (game->vm.mode != 5)
         return cok_adventure_not_yet(game, "the AURAK's blast outside a battle (the battle's list)",
@@ -3831,12 +3828,7 @@ static bool blast_explode(cok_adventure *game, cok_character *c)
     if (!cok_combat_kill(game, c, 8, "explodes!")) return false;
     /* The count is read after the kill (its event 0x0d may list again: the original reads DS:c2dd at 31f9, after 00d4). */
     unsigned count = combat->listed_count;
-    if (count > BLAST_FRAME + 1) {
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:3203 copies more than 8 listed records into its frame (the "
-                                                    "ninth word is 177e:1734's node pointer)");
-        return false;
-    }
-    uint8_t frame[BLAST_FRAME];
+    uint8_t frame[COK_COMBATANTS];
     for (unsigned k = 2; k <= count; ++k) frame[k - 2] = combat->listed[k].index;
     for (unsigned k = 1; k < count; ++k) {
         cok_character *t = blast_combatant(game, frame[k - 1]);

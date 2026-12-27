@@ -1108,10 +1108,17 @@ Things kept as they are on purpose, to be decided once the port is complete.
   (`dqk_demo`'s flow `fire`, 1423). With the side test taken out of both, so that the ninth is burnt too (481), the
   original again hangs only after the nine draws. (The seeds noted before, 200 and 3307, no longer reach it, in the original either.)
 
+- **A GAS SPORE that bursts with more than eight round it** (done, 2026-12-27; `78e4:3bda`, effect 0xb6; block 66 only).
+  Its frame holds eight as well. Measured in the original as shipped: with ten round it the ninth and tenth are spared (their
+  places in the frame are overwritten before they are read) and the battle goes on; with thirteen it hangs. The port
+  stopped at nine; now everyone in range is hit. With a longer frame (five bytes of a copy of `DQK.EXE`) the original does the
+  same, draw for draw (`dqk_fight`'s flow `spore`: the bursts among thirteen and ten).
+- **An AURAK that explodes** (done, 2026-12-27; `78e4:317f`, effect 0xa6) had the same stop, never listed here. It cannot be
+  reached in the game's own fights: both AURAKs (MONCHA 77 and 91) stand on one square, with room for eight round it. The stop
+  is gone all the same, and everyone beside it is hit (repo test only, `test_blast_explodes`; not compared with the original).
+
 ### Where the original itself fails, and the port stops and says so
 
-- **A GAS SPORE that bursts in a crowd:** with more than nine listed, the
-  original hangs (`src/queen_effect.c` 2208, `78e4:3bda`; block 66 only).
 - **Aim, for a member the battle had no room for** (a fight begun in a very narrow
   place): the member stands on no cell but has turns, and with nobody to aim at the
   original quits to DOS (`src/queen_aim.c` 101, `52db:3465`; 3 of the bot's ~6,600
@@ -1124,7 +1131,7 @@ Things kept as they are on purpose, to be decided once the port is complete.
 - **A ranger drained of a level** with two mage spells memorised: which one goes
   depends on a byte never set (`src/queen_effect.c` 790, `78e4:158d`).
 - **The Hoopak's effect** when TASSLEHOFF or DAWNSHINE has no weapon readied:
-  the original reads an unset local (`src/queen_effect.c` 3143, `7e76:0c28`).
+  the original reads an unset local (`src/queen_effect.c` 3136, `7e76:0c28`).
 - **A potion of Giant Strength** on one whose base strength is 21 or more: an
   unset local (`src/queen_band_c.c` 1164, `7fd8:1cdd`).
 - **A sweep** at a target that is not among the neighbours it counted: a byte
