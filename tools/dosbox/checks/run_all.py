@@ -184,7 +184,7 @@ DQK_SPLIT = {
                   "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                   "effects_4", "effects_3", "undead_a", "undead_b", "undead_c", "undead_d", "mages",
                   "engulf", "golem_fire", "draconians", "greenfire", "breath_cone", "breath_bolt", "resist", "spiders",
-                  "spore", "shadow", "pudding", "sea", "beholder", "worn",
+                  "spore", "rare", "shadow", "pudding", "sea", "beholder", "worn",
                   "weapons", "timers", "gorgon", "throes", "aurak",
                   "blast",
                   "qclouds", "qsquare", "acid",
@@ -211,7 +211,7 @@ DQK_SPLIT = {
     # part 43a (dqk-43a-vault): the vault's menu, its Deposit and the coins (dqk_vault.py's flows)
     "dqk_vault": ["coins", "signed", "items", "full", "take", "save", "load"],
     # part 48a (dqk-48a-levels): the training's new spell and the level drain by a script (dqk_levels.py's flows)
-    "dqk_levels": ["learn", "grimoire", "robes", "drain", "drained", "moons", "loadchar"],
+    "dqk_levels": ["learn", "grimoire", "robes", "drain", "drained", "moons", "ranger", "loadchar"],
     # part 51a (dqk-51a-spoils): the battle's end (the surrender, the engulfing monsters, the weapons lost in combat)
     "dqk_spoils": ["surrender", "squid", "standing", "weapons"],
     # part 52a (dqk-52a-overland): the overland's keys, mouse and picture, the treasure and an event there (dqk_road.py)
@@ -243,7 +243,7 @@ DQK_SPLIT = {
                   # part 46d (dqk-46d-raise): its flows, the seven camp spells that had no handler
                   "raise", "restore",
                   # part 50a (dqk-50a-use): Use an item and a scroll's list (the items compared at each step)
-                  "use", "scroll",
+                  "use", "mighty", "scroll",
                   # part 50b (dqk-50b-powers): the items' powers on and off (the items compared at each step)
                   "powers"],
     # part 51e (dqk-51e-pointer): Aim's Manual with the mouse (the cursor's walk, the strips, the own cell)
@@ -283,7 +283,7 @@ def command(name):
 
 # Minutes each took in a full run (the rest one or less; OUT/telemetry.txt
 # has them all), for the order.
-LONG = {"dqk_fight-spore": 2, "a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce": 2,
+LONG = {"dqk_fight-spore": 2, "dqk_fight-rare": 3, "a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wander": 2, "e_bolt_bounce": 2,
         "d_bozak": 2, "d_cast": 2, "c_catacombs": 1, "f_loading": 1, "e_cloud_dispel": 1,
         "f_display_modes": 1, "b_item_spell0": 1, "d_bolt": 1, "d_aurak": 1, "d_gate": 1,
         "dkk_create": 8, "dkk_views": 5, "dkk_fight-spells": 5, "dkk_shops": 5,
@@ -302,7 +302,7 @@ LONG = {"dqk_fight-spore": 2, "a_demo": 5, "f_frames": 4, "f_sound": 3, "c_wande
         "dqk_vault-take": 1, "dqk_vault-save": 1, "dqk_vault-load": 1, "dqk_stock-drop": 1,
         # part 48a (dqk-48a-levels): measured in its run, 0.2 to 0.6 minutes each
         "dqk_levels-learn": 1, "dqk_levels-grimoire": 1, "dqk_levels-robes": 1, "dqk_levels-drain": 1,
-        "dqk_levels-drained": 1, "dqk_levels-moons": 1, "dqk_levels-loadchar": 1,
+        "dqk_levels-drained": 1, "dqk_levels-moons": 1, "dqk_levels-ranger": 1, "dqk_levels-loadchar": 1,
         # part 51a (dqk-51a-spoils): measured in its run, about 1 minute for the four together
         "dqk_spoils-surrender": 1, "dqk_spoils-squid": 1, "dqk_spoils-standing": 1, "dqk_spoils-weapons": 1,
         # part 52d (dqk-52d-fallen): not yet measured in a full run (a guess of 2)

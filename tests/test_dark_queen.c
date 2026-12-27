@@ -3240,6 +3240,16 @@ static void test_command_aim(void)
     CHECK(strstr(script.all, "Target") == NULL && script.menus == 3);
     CHECK(strncmp(script.menu, "Aim ", 4) == 0); /* the command menu again, not Aim's */
     CHECK(k->view_x == vx && k->view_y == vy);
+    /* One the setup found no cell for (size 0): no one is listed, herself neither, a foe two squares off or not (the original
+     * quits to DOS: 52db:34ae). She is shown, no Target, through Next, Prev and Center, and Exit leaves with her turn kept. */
+    for (int near = 0; near < 2; ++near) {
+        aim_open();
+        if (near) aim_foe(7, 5, 1);
+        k->combatant[cok_combat_index(k, menu_c->record)].size = 0;
+        CHECK(menu_run("ANPCTE") && menu_game.vm.status == COK_ECL_OK);
+        CHECK(strstr(script.all, "Next Prev Manual Center Exit;") != NULL && strstr(script.all, "Target") == NULL);
+        CHECK(strncmp(script.menu, "Aim ", 4) == 0 && menu_c->combat->initiative == 5);
+    }
     aim_open();
     CHECK(menu_run("A") && menu_game.vm.status == COK_ECL_OK && menu_c->combat->initiative == 5);
     CHECK(pixel_in(8, 178, 128, 186, 15) && pixel_in(8, 177, 128, 178, 0x17));
@@ -9806,7 +9816,8 @@ static void test_use_potions(void)
     CHECK(cok_character_find_effect(menu_c, 0x27) == NULL && strstr(script.prints, "is Cured") != NULL);
 
     /* Giant Strength (0x80): a base of 20 is raised: "is stronger", effect 0x71 for 50 to 80 minutes with value 121 (on
-     * remove), the strength 21. A base of 21 is the stop (7fd8:1cdd, undefined). */
+     * remove), the strength 21. A base of 21 or 23 (not raised, the original's value never set: 7fd8:1cdd) says nothing,
+     * adds the same effect and keeps its strength. */
     forget_effects(menu_c);
     menu_game.effects.rolls.spell = 0x80;
     cok_field_set8_at(L, r, COK_FIELD_SCORE_BASE, COK_SCORE_STRENGTH, 20);
@@ -9816,12 +9827,16 @@ static void test_use_potions(void)
     CHECK(e != NULL && e->duration >= 50 && e->duration <= 80 && e->duration % 10 == 0 && e->value == 121 && e->on_remove);
     CHECK(cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == 21 && strstr(script.prints, "is stronger") != NULL);
     forget_effects(menu_c);
-    cok_field_set8_at(L, r, COK_FIELD_SCORE_BASE, COK_SCORE_STRENGTH, 21);
-    menu_game.vm.status = COK_ECL_OK;
-    CHECK(!queen_spell_handler(0x80)(&menu_game) && menu_game.vm.status == COK_ECL_UNDEFINED);
-    CHECK(strstr(menu_game.error, "7fd8:1cdd") != NULL);
-    menu_game.vm.status = COK_ECL_OK;
-    menu_game.error[0] = '\0';
+    for (uint8_t base = 21; base <= 23; base += 2) {
+        forget_effects(menu_c);
+        cok_field_set8_at(L, r, COK_FIELD_SCORE_BASE, COK_SCORE_STRENGTH, base);
+        campcast_clear_said();
+        CHECK(queen_spell_handler(0x80)(&menu_game) && menu_game.vm.status == COK_ECL_OK);
+        e = cok_character_find_effect(menu_c, 0x71);
+        CHECK(e != NULL && e->duration >= 50 && e->duration <= 80 && e->value == 121 && e->on_remove);
+        CHECK(cok_field_u8_at(L, r, COK_FIELD_SCORE, COK_SCORE_STRENGTH) == base && strstr(script.prints, "is stronger") == NULL);
+    }
+    forget_effects(menu_c);
 
     /* Healing (0x83): 2d4 + 2 hit points back (4 to 10 more here), and "is Healed" where it heals; at full hit points nothing. */
     menu_game.effects.rolls.spell = 0x83;

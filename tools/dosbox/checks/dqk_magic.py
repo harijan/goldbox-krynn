@@ -84,6 +84,7 @@ The flows (--flows, one or more of them):
             (94 to 89), the combat-only Magic Missiles (Yes: its last charge gone), Fireball (No keeps two charges, Yes
             leaves one), the Javelin (Yes: gone), CINDER's Invisibility and Protection from dragon breath, and the last
             Fireball charge. Each Use is said ("uses an item") and waited for.
+  mighty    ROLAND of base strength 21 uses Giant Strength, against DQK.EXE with the value it never sets made 121.
   scroll    (part 50a) a fixture (scroll_fixture): TIMASALIN's scrolls and ROARK (thief 11, SCROLL_ITEMS): Use lists the
             spells on a scroll (Cast, Exit) and the picker casts (Dispel Magic, the byte cleared); an unread mage's scroll
             says nothing; a cleric's read scroll casts Restoration; Globe is cast with no picker; ROARK's thief lists
@@ -146,6 +147,7 @@ class Flow:
     seed: object = None     # eclplay's --seed for the port (None: its default)
     make: object = None      # a function returning the saved game's bytes (sweep_fixture, part 46b's
                              # fixtures), or None
+    exe: object = None       # a function returning DQK.EXE's bytes in place of the user's (mighty_exe), or None
     items: bool = False      # the items are compared at each step (eclplay --items; the box's record +8 chain)
 
 
@@ -578,9 +580,31 @@ def use_fixture():
     return put_items(dqk_modify.modified(changes=USE_CHANGES), USE_ITEMS)
 
 
+def mighty_fixture():
+    return put_items(dqk_modify.modified(changes={0: {0x78: 21, 0x79: 21}}), {0: {0: (247, {13: 2})}})
+
+
+def mighty_exe():
+    """DQK.EXE's bytes with Giant Strength's value (7fd8:1c9a's [bp-1], unset where the strength is not raised: 0x3a read, a byte
+    of the data segment's address) 121 from the start: sub sp,2 becomes push 7979h."""
+    exe = bytearray((dqk_lib.ASSETS / "DQK.EXE").read_bytes())
+    code = bytes.fromhex("558bec83ec02168d46ff50b00050b01550ff36e5c5")
+    if exe.count(code) != 1:
+        raise cokbox.BoxError("7fd8:1c9a is not where it was expected in DQK.EXE")
+    at = exe.find(code) + 3
+    exe[at:at + 3] = b"\x68\x79\x79"
+    return bytes(exe)
+
+
 def scroll_fixture():
     return put_items(dqk_modify.modified(changes=SCROLL_CHANGES), SCROLL_ITEMS)
 
+
+# after the port, mighty: Giant Strength on a base strength of 21: nothing is said, the strength stays 21, 0x71 is added
+MIGHTY_STEPS = (
+    Step("ROLAND's Items: Giant Strength at a base of 21, one left", "viu", "say", picture=False),
+    Step("the camp's menu", "\\e\\e"),
+)
 
 # part 50a, use: the Items menu of each member in turn (v, i), Use (u) on the first item and the next; a Use says its
 # text, so each step with a u, c, s or y waits for the say.
@@ -652,6 +676,7 @@ FLOWS = {
     "restore": Flow("restore", RESTORE_STEPS, fixture=RESTORE_CHANGES),
     # part 50a (dqk-50a-use): Use an item and a scroll's list; the items are compared at each step
     "use": Flow("use", USE_STEPS, make=use_fixture, items=True),
+    "mighty": Flow("mighty", MIGHTY_STEPS, make=mighty_fixture, exe=mighty_exe, items=True),
     "scroll": Flow("scroll", SCROLL_STEPS, make=scroll_fixture, items=True),
     # part 50b (dqk-50b-powers): the items' powers on and off; the items are compared at each step
     "powers": Flow("powers", POWER_STEPS, make=power_fixture, items=True, seed=POWER_SEED),
@@ -745,12 +770,14 @@ def run_flow(verdict, flow, work, verbose):
         if "not yet ported" in port.log:
             verdict.check(False, f"{flow.name}: the port runs its keys (no stop)",
                           port.log.strip().splitlines()[-1])
-    files = {"SAVE/SAVGAMA.QSV": fixture} if fixture is not None else None
+    files = {"SAVE/SAVGAMA.QSV": fixture} if fixture is not None else {}
+    if flow.exe:
+        files["DQK.EXE"] = flow.exe()
     box_dir = work / f"box-{flow.name}"
     # The timeout is DOSBox-X's -time-limit, in the game's seconds: a turbo box runs about seven a second, so sweep's two
     # minutes came to its end at 900.
     with cokbox.Box(workdir=box_dir, game="dark-queen", verbose=verbose, timeout=1800,
-                    files=files) as box:
+                    files=files or None) as box:
         for _ in range(600):
             shot = box.screenshot()
             if (shot.width, shot.height) == (320, 200) and len(shot.colours()) >= 8:

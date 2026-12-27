@@ -565,8 +565,7 @@ contents stay, as cited and unreachable.
   readied, and the next effect handler of anyone is replaced by the item power's (`78e4:4f34`),
   which reads the effect's node as an item. It depends on the order of the original's
   memory (measured once: the handler was skipped, nothing was added).
-- **Stays a stop**: the bundles' (above, which no play reaches: the game has no bundle, type 0x49); the potion of Giant Strength on a base strength of
-  21 or more (`7fd8:1cdd`, an unset local); an item gone after its own cast; the levels'
+- **Stays a stop**: the bundles' (above, which no play reaches: the game has no bundle, type 0x49); an item gone after its own cast; the levels'
   put-by of a power when a character joins from the roster.
 - `6fea:0241`, the adventure's Inv, lists the party's plot items, not the members': not
   part of 50; part 52b (dqk-52b-menu) ports it.
@@ -1124,23 +1123,31 @@ Things kept as they are on purpose, to be decided once the port is complete.
   (four bytes of a copy of `DQK.EXE`) the original gates the two monsters in on the same places, draw for draw
   (`dqk_fight`'s flow `band_d6`: ROLAND at the top edge and at the bottom edge).
 
+- **The rest of the original's own failures** (done, 2026-12-27; `dqk_fight`'s flow `rare`, `dqk_levels`' `ranger`,
+  `dqk_magic`'s `mighty`). Each was a stop; each was read or run in the original as shipped first:
+  - **Aim, for a member the battle had no room for** (`52db:3465`). Not as rare as it was thought: in a dungeon the last
+    member of the party has no cell whenever the five others are unconscious as the fight begins. He is in no list, and Aim
+    quits to DOS (seen). Now Aim shows him himself, with no Target, as the original does once its call that quits (`34ae`)
+    is jumped over: the same at each of nine keys.
+  - **Cone of Cold and Fear aimed at the caster** (`849a:1a9d`). The original sends the cone along bytes it never wrote and
+    hits no one (measured: levels 9 and 2, and Fear). Now such a cone has no targets and the spell is spent, draw for draw as
+    the original as shipped in those three. On other ground its stray cone might meet someone; the port's never does.
+  - **A ranger drained of a level with more mage's spells than he may have** (`78e4:158d`). The byte never set was 0x72 in
+    all seven drains it was read in (levels 11 and 15, three members, by a script, a WRAITH and a SPECTRE), so he keeps
+    the spells, and so he does in the port.
+  - **The Hoopak's effect with no weapon readied** (`7e76:0c28`). The original adds a stray byte to the damage (2 and 114
+    read). The port adds nothing, as the original does with one byte of a copy of `DQK.EXE` changed.
+  - **A potion of Giant Strength at a base strength of 21 or more** (`7fd8:1cdd`). The strength stays, nothing is said and the
+    potion is used up, in both; the port's effect has the usual value, 121, where the original's is a stray byte.
+  - **A drain on one with no level left** (`78e4:18ac`), in a battle too: he dies of it, in both. His experience is nonsense
+    in both (0x40000000 here, as in the original outside a battle; 0x41018202 there, read far past his record).
+
 ### Where the original itself fails, and the port stops and says so
 
-- **Aim, for a member the battle had no room for** (a fight begun in a very narrow
-  place): the member stands on no cell but has turns, and with nobody to aim at the
-  original quits to DOS (`src/queen_aim.c` 101, `52db:3465`; 3 of the bot's ~6,600
-  last fights, whose parties are put on squares by chance).
-- **Cone of Cold or Fear aimed at the caster:** the direction is whatever lay in
-  memory (`src/queen_area.c` 305, `849a:1a9d`).
-- **A ranger drained of a level** with two mage spells memorised: which one goes
-  depends on a byte never set (`src/queen_effect.c` 790, `78e4:158d`).
-- **The Hoopak's effect** when TASSLEHOFF or DAWNSHINE has no weapon readied:
-  the original reads an unset local (`src/queen_effect.c` 3136, `7e76:0c28`).
-- **A potion of Giant Strength** on one whose base strength is 21 or more: an
-  unset local (`src/queen_band_c.c` 1164, `7fd8:1cdd`).
 - **A sweep** at a target that is not among the neighbours it counted: a byte
-  never set (`src/attack.c` 865, `432f:110b`). **A second drain** on one who has
-  no level left (`src/queen_effect.c` 843, `78e4:18ac`).
+  never set (`src/attack.c` 865, `432f:110b`, which the three games share). Dark Queen
+  cannot reach it: a sweep needs neighbours below level 1, and no monster of the
+  game's (98 in MONCHA) is below level 1. Left as it is.
 
 ### Where the port stops and the original goes on
 
