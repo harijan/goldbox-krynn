@@ -2287,8 +2287,10 @@ static cok_character *shadow_record(cok_adventure *game, uint8_t n)
 
 /* 78e4:2f61 (0xa1, the FIRESHADOW's immolation; ev 0x0f, the start of the holder's turn, no flag test). The list round
  * the holder (5d71:07d7 at its cell, range 1, any direction, its size) is made first; "immolates" (row 10, waited) is
- * said always, nobody near or not. Then its entries from the second are copied into an 8-word frame: more than 9 listed
- * writes past it in the original, so it stops (undefined). Each copied record that can act (+0x18b) takes DS:bebd 1
+ * said always, nobody near or not. Then its entries from the second are copied into an 8-word frame. A ninth goes over the
+ * saved BP and a tenth, the most that fit round its two cells, over the return address; both are read back from there: the
+ * original burns them like the others and only then hangs, as it returns (measured with a ninth). The port burns them all and goes on (the user's decision,
+ * 2026-12-27; dqk_demo's flow `fire` plays it against the original with a longer frame). Each copied record that can act (+0x18b) takes DS:bebd 1
  * (fire) and, on the other side from the holder (51c2:08fd, the words +0x66), 1d6 of damage, kind 0 and no save
  * (148f:2214). Magic resistance is the party's business at event 6 (36e), not this routine's. Outside a battle the
  * say is the camp's and the list reads the freed tables: a stop. */
@@ -2298,7 +2300,6 @@ static bool shadow_immolate(cok_adventure *game, cok_character *c)
     const cok_character_layout *L = rules->character;
     cok_combat *combat = &game->combat;
     cok_rolls *r = &game->effects.rolls;
-    enum { SHADOW_FRAME = 8 };
     if (game->vm.mode != 5)
         return cok_adventure_not_yet(game, "the FIRESHADOW's immolation outside a battle (the camp's text, then the "
                                            "battle's list)", "dqk 78e4:2f61 outside combat (177e:156e, 5d71:07d7)");
@@ -2310,14 +2311,9 @@ static bool shadow_immolate(cok_adventure *game, cok_character *c)
     }
     if (!cok_arena_say(game, c, "immolates", 10, true)) return false;
     /* The count is read once, after the say (2fba: SI = DS:c2dd - 1 bounds the second loop). The damage's events (event
-     * 6, a death's 0x0d) may list again and change DS:c2dd: the original's loop does not see that, and a larger count
-     * here would read past the frame. */
+     * 6, a death's 0x0d) may list again and change DS:c2dd and the list: the original's loop does not see that. */
     unsigned count = combat->listed_count;
-    if (count > SHADOW_FRAME + 1) {
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 78e4:2f61 copies more than 8 listed records into its frame");
-        return false;
-    }
-    uint8_t frame[SHADOW_FRAME];
+    uint8_t frame[COK_COMBATANTS];
     for (unsigned k = 2; k <= count; ++k) frame[k - 2] = combat->listed[k].index;
     unsigned other = cok_combat_field_word(rules, c->record, COK_FIELD_HOSTILE) == 0 ? 1 : 0;
     for (unsigned k = 1; k < count; ++k) {
