@@ -67,6 +67,8 @@ WOUNDED = 100  # Roland's hit points in the wounded copy (his most is 134: +0x89
 STONED = 7  # the status +0x64 that 7825:0524 tests for stone
 NAME = 0x68  # the record's name, 16 bytes (rules_dark_queen.c's COK_FIELD_NAME)
 
+QUIET = 2.5  # game seconds a screen must stand: "is raised" stands for longer than settled's 0.5 before the menu is back
+
 # The steps: (what, the keys typed at it). Each flow's steps run after the block's entry PRESS KEY.
 DOWN9 = "\\v" * 9  # the list's Down nine times: Stone to Flesh (its index 9)
 TEMPLE_STEPS = [("the temple's menu", ""), ("View's sheet", "v"),
@@ -372,7 +374,7 @@ def original(work, name, steps, patched, qsv, verbose):
         for i, (what, keys) in enumerate(steps):
             if i > 0:
                 box.keys(keys)
-            shot = box.settled(tolerance=64)
+            shot = box.settled(quiet=QUIET, tolerance=64)
             out.append(dict(what=what, screen=shot, vars=block_vars(box),
                             records=[raw for _, raw in L.records(box)],
                             selected=selected_name(box), waiting=box.waiting(),

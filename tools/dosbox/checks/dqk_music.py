@@ -12,8 +12,9 @@ eclplay --wav:
 2. The time: for each write the capture's ms against the port's tick * 9943 / 1193.182 ms, both from the first key-on.
    The offset may fall back by 20 ms at most from its highest point, and grow by under 600 ms over the song. Printed
    every 5 s.
-3. The sound: the envelopes of both WAVs (f_wav), the best lag of each 2-second window of the first 60 seconds. 25 of the
-   30 windows correlate above 0.85. The level's ratio is printed, not judged: DOSBox-X's mixer is louder.
+3. The sound: the envelopes of both WAVs (f_wav), the best lag of each 2-second window of the first 60 seconds both have,
+   round the lag of the whole song. 28 of the 30 windows correlate above 0.85. The level's ratio is printed, not judged:
+   DOSBox-X's mixer is louder.
 
 Not f_sound.compare_music's pitch test: it takes the strongest peak, and this song doubles its melody on two voices.
 
@@ -45,14 +46,17 @@ SONG = "ADDQ1"                       # DQKAssets/DISK1/ADDQ1.XMI: the title's so
 TICK_MS = 9943 / 1193.182            # a service: the PIT's 9,943 counts at 1,193,182 Hz (8.333 ms, 120 a second)
 CAPTURE_CMD = "DX-CAPTURE /-V /-A /-M /O DQK.EXE SB220 SI7 RB330"
 CONF = {"sblaster.sbtype": "sb16", "sblaster.oplmode": "opl2"}
-CAPTURE_MIN, CAPTURE_MAX, QUIET = 62.0, 90.0, 5.0   # s: the song is 62.6 s; stop when quiet 5 s after 62, or at 90
-CAPTURE_WAIT = 150.0                  # s: no capture file at all by then
+CAPTURE_GAME = 68.0                   # s of the game's time from the file's first bytes: the song is 62.9 s from its key-on
+CAPTURE_MAX = 200.0                   # s of the host's: a box this far behind is given up
+CAPTURE_WAIT = 150.0                  # s of the host's: no capture file at all by then
 MAX_FALL, MAX_GROWTH = 20.0, 600.0    # ms
 HOP = 0.005                           # s: f_wav's envelope steps
 WINDOW = 400                          # steps: 2 seconds
 WINDOWS = 30                          # the first 60 seconds, judged
-LAG = 100                             # steps: the search, +- 0.5 s round the onsets' lag
-MIN_R, NEED = 0.85, 25
+LAG = 100                             # steps: the search, +- 0.5 s round the song's lag
+FAR = 600                             # steps: the song's lag's own search, +- 3 s
+COARSE, TUNE = 4, (400, 4400)         # steps: that search's step, and the part of the song it takes (2 to 22 s)
+MIN_R, NEED = 0.85, 28                # good runs have 29 or 30; a song 3% fast 24 or 25
 
 
 # ------------------------------------------------------------ the port's writes
@@ -137,21 +141,19 @@ def capture_writes(path):
 
 
 def wait_capture(box):
-    """Until the capture has not grown for 5 s after its first 62 s, or 90 s after it first exists (the song is 62.6 s)."""
+    """Until CAPTURE_GAME seconds of the game's time (the BIOS's clock) after the capture's file has its first bytes. Not
+    the host's seconds, which cut the song's end off when a loaded machine runs the box behind them, nor until the file
+    stops growing: it grows by 4 KB at a time, 7 to 11 s apart."""
     start = time.monotonic()
-    born = last = size = None
+    born = since = None
     while True:
         now = time.monotonic()
-        files = sorted(box.captures.glob("*.dro"))
-        n = files[0].stat().st_size if files else 0
-        if n and born is None:
-            born = now
-        if n != size:
-            size, last = n, now
-        if born is not None:
-            if now - born >= CAPTURE_MAX or (now - born >= CAPTURE_MIN and now - last >= QUIET):
+        if born is None:
+            if any(f.stat().st_size for f in box.captures.glob("*.dro")):
+                born, since = now, box.ticks()
+            elif now - start >= CAPTURE_WAIT:
                 return
-        if now - start >= CAPTURE_WAIT:
+        elif (box.ticks() - since) / 18.2065 >= CAPTURE_GAME or now - born >= CAPTURE_MAX:
             return
         time.sleep(0.5)
 
@@ -234,9 +236,18 @@ def eclplay_wav(out):
     return wav
 
 
+def song_lag(env_e, env_b):
+    """The lag of the box's song behind eclplay's, in steps, by 20 seconds of it in steps of 20 ms. Not by the first sound
+    in each: the box's WAV starts up to 0.4 s and more after the song does, in the middle of a note, so that its first
+    sound is no onset; the windows' lags then lay at the edge of their search, and past it now and then."""
+    e, b = ([sum(env[i:i + COARSE]) for i in range(0, len(env) - COARSE + 1, COARSE)] for env in (env_e, env_b))
+    lag, r = f_wav.best_lag(e, b, -FAR // COARSE, FAR // COARSE, TUNE[0] // COARSE, (TUNE[1] - TUNE[0]) // COARSE)
+    return (None, r) if lag is None else (lag * COARSE, r)
+
+
 def judge_sound(v, ewav, bwav):
-    """The envelopes of both WAVs, the best lag of each 2-second window from the music's onset (within 0.5 s of the
-    onsets' lag); 25 of 30 windows above 0.85. The level's ratio is printed only."""
+    """The envelopes of both WAVs, the best lag of each 2-second window from the music's onset in eclplay's, or from where
+    the box's has begun (within 0.5 s of the song's lag); 28 of 30 windows above 0.85. The level's ratio is printed only."""
     re_, e = f_wav.read(ewav)
     rb, b = f_wav.read(bwav)
     env_e, env_b = f_wav.envelope(re_, e, HOP), f_wav.envelope(rb, b, HOP)
@@ -244,10 +255,14 @@ def judge_sound(v, ewav, bwav):
     if not v.check(on_e is not None and on_b is not None, "sound: the music in both",
                    f"onsets eclplay {on_e}, DOSBox-X {on_b}"):
         return
-    lag0 = on_b - on_e
+    lag0, r = song_lag(env_e, env_b)
+    if not v.check(lag0 is not None, "sound: the song's lag", "the box's WAV is too short"):
+        return
+    print(f"  sound: DOSBox-X's song {lag0 * HOP * 1000:.0f} ms behind eclplay's in the WAVs (correlation {r:.3f})", flush=True)
     rows = []
+    first = max(on_e, LAG - lag0)  # where the box's WAV has begun, for every lag searched
     for i in range(WINDOWS):
-        start = on_e + i * WINDOW
+        start = first + i * WINDOW
         if start + WINDOW > len(env_e):
             break
         lag, r = f_wav.best_lag(env_e, env_b, lag0 - LAG, lag0 + LAG, start, WINDOW)

@@ -2069,24 +2069,14 @@ def missile_eclplay():
     return checklib.build("eclplay", transforms=[("rules_dark_queen_magic.c", missile_stop)])
 
 
-def wait_trap(box, t, where):
-    """Waits until the trap at WHERE (its copies T, written paused) is reached: the keyboard
-    polls hold over 0.6 s (as keys_original's tail)."""
-    end = time.monotonic() + TAIL_SECONDS
-    while time.monotonic() < end:
-        box.settle(0.5)
-        if L.held(box, t, seconds=0.6)[0]:
-            return
-    raise cokbox.BoxError(f"the original's trap at {where} is not reached after {TAIL_SECONDS} s")
+TURN_HOLD = 4.0                         # a trap's hold (game seconds): a timed wait of the game (1df9:052a) stops the polls too
 
 
-TURN_HOLD = 4.0                         # the turn flow's hold (game seconds): a timed wait of the game (1df9:052a) stops the polls too
-
-
-def wait_spin(box, t, where, seconds=TURN_HOLD):
-    """wait_trap with a longer hold: the spin's polls must not move over SECONDS of game time (a timed wait of the
-    game, such as the message's, stops them for a second or two as a spin does, so the 0.6 s of wait_trap is not
-    enough for the turn flow's traps)."""
+def wait_trap(box, t, where, seconds=TURN_HOLD):
+    """Waits until the trap at WHERE (its copies T, written paused) is reached: the keyboard polls must not move
+    over SECONDS of game time. A timed wait of the game, such as a message's, stops them for a second or two as a
+    spin does: with 0.6 s (until 2026-12-27) the melee flow took the end of SHARKMAN 1's turn for ROLAND OF DUST's
+    menu in about one run in three on a busy machine."""
     end = time.monotonic() + TAIL_SECONDS
     while time.monotonic() < end:
         box.settle(0.5)
@@ -4772,7 +4762,7 @@ def turn_original(work, patched, keys, tag, verbose):
         menu = to_menu(box)
         t = arm(box, menu["handle"], MENU)
         box.keys(keys)
-        wait_spin(box, t, "5045:08cf")
+        wait_trap(box, t, "5045:08cf")
         nxt = snapshot(box)
         nxt.update(tail_state(box), selected=selected(box), attack_over=box.ds_byte(0xBD2E))
         L.untrap(box, t)
@@ -4793,12 +4783,12 @@ def altq_original(work, patched, verbose):
         menu = to_menu(box)
         t = arm(box, menu["handle"], COMPUTER)
         box.keys(TURN_ALTQ_KEYS)
-        wait_spin(box, t, "5045:0891")
+        wait_trap(box, t, "5045:0891")
         first = snapshot(box)
         first.update(tail_state(box), selected=selected(box))
         t2 = arm(box, menu["handle"], MOVE_TAIL)
         L.untrap(box, t)
-        wait_spin(box, t2, "5045:066a")
+        wait_trap(box, t2, "5045:066a")
         second = snapshot(box)
         second.update(tail_state(box), selected=selected(box), attack_over=box.ds_byte(0xBD2E))
         L.untrap(box, t2)
@@ -4921,7 +4911,7 @@ def cast_save(hurt=False):
 
 
 def wait_seed(box, t, where, seconds=TURN_HOLD):
-    """wait_spin for a trap in a flight or a flash: the spin held over SECONDS, and RandSeed unchanged over 1.5 s more
+    """wait_trap for a trap in a flight or a flash: the spin held over SECONDS, and RandSeed unchanged over 1.5 s more
     (the flight polls no key, so the polls alone read the trap held before its draws are done)."""
     end = time.monotonic() + TAIL_SECONDS
     while time.monotonic() < end:
@@ -5209,7 +5199,7 @@ def cast_auto_original(work, patched, data, verbose, tag="cast-auto", to_end=Tru
         magic["magic"] = box.ds_byte(MAGIC)
         t = arm(box, menu["handle"], COMPUTER)
         box.keys("\\@Q")
-        wait_spin(box, t, "5045:0891")
+        wait_trap(box, t, "5045:0891")
         dispatch = snapshot(box)
         dispatch.update(tail_state(box), selected=selected(box))
         L.untrap(box, t)

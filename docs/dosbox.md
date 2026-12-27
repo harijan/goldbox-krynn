@@ -66,7 +66,9 @@ that many run at once, a range such as 110-189 kept for
   by its signature the reads (functions 0 and 0x10, with a flag while one
   waits in the BIOS) and the polls (1 and 0x11) that found no key, with
   their call sites and frames. The game waits when `Crt.ReadKey` waits, or
-  when `KeyPressed` keeps finding nothing (two samples running) at a call
+  when `KeyPressed` keeps finding nothing (three samples running, 30 ms
+  apart: with two, a burst of 7 ms of polls before a battle's first turn
+  passed for a menu about once in four, `d_altq`) at a call
   site other than the flush's (`1614:0467`) and the key read's look before
   its `ReadKey` (`1614:026c`): a menu's, the title's or a rest's poll
   (`1614:03c2`); but not a caller that polls once and goes on
