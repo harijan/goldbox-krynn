@@ -558,8 +558,10 @@ static unsigned status_word(const cok_adventure *game, const cok_character *c)
  * clear, the ground (0x45). A waiting record takes the cell (combatant's size from +0x8a & 7, its hit points +0x89,
  * cok_combat_revive, "gates in") and the next waits; after eight failed directions the anchor moves to the next record,
  * or to the caster (and the walk ends) when the next is none, or when the anchor is waiting. The record's side word
- * (+0x66) is the caster's, each pass. None placed: "summons is not answered" (waited). A cell off the map is the original's
- * hang (3fa4's retry of the same cell, 40aa): undefined. A waiting record with no combatant is undefined (40fa). */
+ * (+0x66) is the caster's, each pass. None placed: "summons is not answered" (waited). A cell off the map is passed
+ * over like a taken one; the original means to, but its four jumps (40aa, 40b3, 40bc, 40c5) go to 41aa, past the step to the
+ * next direction (41a7), so it tries the same cell for ever (dqk_fight's flow band_d6 repairs them, summon_edge). A waiting
+ * record with no combatant is undefined (40fa). */
 static bool summon(cok_adventure *game)
 {
     const cok_rules *rules = cok_game_rules(game);
@@ -598,9 +600,10 @@ static bool summon(cok_adventure *game)
         do {
             int x = x0 + (int8_t)cok_data_u8_at(rules->data, COK_DATA_STEP_X, k);
             int y = y0 + (int8_t)cok_data_u8_at(rules->data, COK_DATA_STEP_Y, k);
-            if (x < 0 || x >= COK_COMBAT_WIDTH || y < 0 || y >= COK_COMBAT_HEIGHT)
-                return undefined(game, "gating tries a cell off the map and tries it again: the game hangs "
-                                       "(dqk 7fd8:40aa)");
+            if (x < 0 || x >= COK_COMBAT_WIDTH || y < 0 || y >= COK_COMBAT_HEIGHT) {
+                ++k;
+                continue;
+            }
             uint8_t occupant, terrain;
             cok_combat_cell(combat, (int8_t)x, (int8_t)y, &occupant, &terrain);
             if (occupant == 0 && terrain == want) {

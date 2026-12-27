@@ -906,7 +906,8 @@ From part 33 (spell band d, 2026-11-24):
   is ported (part 52d, `dqk_fallen`), so that stop no longer stands in a
   Stone to Flesh flow.
 - **Monster Summoning searches around the first list record, not the
-  caster**; an off-map neighbour cell hangs the original (cited stop `40aa`).
+  caster**; an off-map neighbour cell hangs the original (the port passes
+  over it, see "Left for after the port").
   A summoned size past the footprints (size 11) is unmeasured.
 - **Slow Poison 0x16 at camp**: a kill in camp is now measured (0xac's and
   0xb9's): two RandSeed draws, and `cok_combat_kill` has that shape with the camp's say
@@ -1117,15 +1118,18 @@ Things kept as they are on purpose, to be decided once the port is complete.
   reached in the game's own fights: both AURAKs (MONCHA 77 and 91) stand on one square, with room for eight round it. The stop
   is gone all the same, and everyone beside it is hit (repo test only, `test_blast_explodes`; not compared with the original).
 
+- **Monster Summoning with the first combatant at the edge of the map** (done, 2026-12-27; `7fd8:3fa4`). The original means
+  to pass over a place off the map, but its four jumps (`40aa`, `40b3`, `40bc`, `40c5`) land just past the step to the next
+  direction, so it tries the same place for ever (measured). The port stopped; now it passes over it. With the jumps repaired
+  (four bytes of a copy of `DQK.EXE`) the original gates the two monsters in on the same places, draw for draw
+  (`dqk_fight`'s flow `band_d6`: ROLAND at the top edge and at the bottom edge).
+
 ### Where the original itself fails, and the port stops and says so
 
 - **Aim, for a member the battle had no room for** (a fight begun in a very narrow
   place): the member stands on no cell but has turns, and with nobody to aim at the
   original quits to DOS (`src/queen_aim.c` 101, `52db:3465`; 3 of the bot's ~6,600
   last fights, whose parties are put on squares by chance).
-- **Monster Summoning** when the first combatant stands at the edge of the map:
-  the original looks for a free place for ever (`src/queen_band_d.c` 602,
-  `7fd8:40aa`).
 - **Cone of Cold or Fear aimed at the caster:** the direction is whatever lay in
   memory (`src/queen_area.c` 305, `849a:1a9d`).
 - **A ranger drained of a level** with two mage spells memorised: which one goes
