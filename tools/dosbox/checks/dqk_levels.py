@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Dark Queen of Krynn's new spell of a training and the level drain by a script, in the original and in
 eclplay (DARK-QUEEN.md's step 4, part 48a: dqk-48a-levels; docs/checks.md, "Checks against the original": dqk_levels).
-Seven flows (--flows, default all of them).
+Eight flows (--flows, default all of them).
 
 The learn flows (learn, grimoire, robes) play the shipped saved game A from a patched copy in both (fixtures below:
 variables and characters' bytes, nothing inserted): Train Character (the camp's t, or \\v t for the next member)
@@ -11,7 +11,7 @@ the camp in the original, and eclplay's run is started at the camp (the start me
 the same point; each is compared: the screen whole, the variables, RandSeed, the mode, the party's records (pointers
 masked) and the effect chains.
 
-The drain flows (drain, drained, moons, loadchar) run a test block (tools/dqkecl.py) in place of block 1 of a copy of
+The drain flows (drain, drained, moons, ranger, loadchar) run a test block (tools/dqkecl.py) in place of block 1 of a copy of
 DISK3\\ECL.GLB, from the saved game A, with the seed set after the block's entry PRESS KEY (the entry Return is typed
 by the original, and by eclplay's --keys). The block is the shipped script's shape: WHO (the member who is bitten),
 PROGRAM 3 twice (a level drain each), the words, PRESS KEY. Each step is compared as the vault's flows are: the
@@ -136,6 +136,11 @@ FIXTURES = {
         1: {0x19D: 0, 0xAA: 12, 0x44: X(950000), 0xCE: memo([91, 92, 93, 94, 91, 92, 0x80 | 93])},
         2: {0x19D: 7, 0xAA: 12, 0x44: X(950000), 0xCE: memo([91, 92, 93, 94, 91, 92, 0x80 | 93])},
         4: {0xA7: 1, 0xAB: 0, 0x44: X(100), 0x198: 5, 0x89: 5, 0xC0: 5}}),
+    # ranger: 3 BALTHIR cleric 10, ranger 11 and 5 WALKER ranger 15 alone, each with one level-1 mage's spell too many after
+    # two levels (three memorised) and one to memorise
+    "ranger": ({0x12: 4}, {
+        3: {0xA9: 11, 0x44: X(1500000), 0xCE: memo([15, 15, 15, 3, 0x80 | 15])},
+        5: {0xA5: 0, 0xAB: 0, 0xA9: 15, 0x44: X(2400000), 0xCE: memo([15, 15, 15, 0x80 | 15])}}),
     # thin: 0 ROLAND dead (status 6) already; 1 TIMASALIN order 0; 2 CINDER order 7; 3 BALTHIR drained before
     "thin": ({0x12: 4}, {0: {0x64: 6, 0x18B: 0, 0x198: 0}, 1: {0x19D: 0, 0xCE: memo([15, 47, 91])},
                          2: {0x19D: 7, 0xCE: memo([15, 47, 85])}, 3: {0x9E: 12, 0x48: X(1000001), 0xBE: 120}}),
@@ -255,6 +260,11 @@ DRAINS = {
         ("CINDER, order 7, keeps four", "\\r\\vs", 0xF17DDCAB), ("ROARK dies, slowly", "\\r\\v\\vs", 0x23A11198),
         ("ROARK, no level left", "\\r", 0x5B728D6B), ("NEXT", "\\r", 0xFC7BDF17),
     ]),
+    # a ranger's spells over the count are kept: the moon's extra never set (78e4:158d) is 0x72 in every drain read
+    "ranger": ("ranger", BITE * 2, [
+        ("WHO", "", 0x3039), ("BALTHIR bitten", "\\v\\v\\vs", 0x427245C1), ("BALTHIR, a ranger, keeps his spells", "\\r", 0xE1A89974),
+        ("WALKER", "\\r\\v\\vs", 0x720DA7DC), ("WALKER, a ranger, keeps his spells", "\\r", 0xC7A60977),
+    ]),
     "loadchar": ("drain", LOAD, [
         ("ROLAND, not WALKER", "", 0x64E44872), ("the second PROGRAM 3", "\\r", 0xD2C1100D),
         ("NEXT", "\\r", 0x48F85199), ("PROGRAM 4", "\\r", 0x48F85199),
@@ -318,7 +328,7 @@ def check_drain_steps(v, work, patched, name, steps, found, qsv):
         v.check(o["frozen"], f"the frame advance is still frozen at {what} ({name})")
 
 
-FLOWS = {name: name for name in ["learn", "grimoire", "robes", "drain", "drained", "moons", "loadchar"]}
+FLOWS = {name: name for name in ["learn", "grimoire", "robes", "drain", "drained", "moons", "ranger", "loadchar"]}
 
 
 def main():

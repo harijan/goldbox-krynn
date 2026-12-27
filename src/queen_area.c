@@ -285,7 +285,10 @@ static bool cone_add(const cok_combat *combat, const cok_rules *rules, cok_comba
  * alike, 0aea the last call before it). Measured in DOSBox-X at 849a:1c4a: bp-6 0xff3c, 299c's BP; the handler's BP
  * is 0xff3c for a pending cast, 0xff1e at once, 0xff14 for the computer's (the dispatch 849a:21b5's 0xff42, 0xff24,
  * 0xff1a): 0xff, the sides at DS:8dc7, 8dcf, 8dd7, 8ddf (left x + 0x63, left y + 0, right x + 0x53, right y + 0x43:
- * the right end clamped to 0x31, 0x18, or 0, 0x18 from x 45 on). */
+ * the right end clamped to 0x31, 0x18, or 0, 0x18 from x 45 on).
+ * Aimed at the caster's own cell the line has no steps, and the original walks on by bytes it never wrote (1a9d reads
+ * [bp-0x5a] on: 4e 07 2f 12 ..., return addresses and the like, their steps read far past the tables). In the port such a
+ * cone goes nowhere and has no targets: the spell is spent on no one, as in the original's fights measured. */
 bool queen_cone(cok_adventure *game, int8_t x0, int8_t y0, int8_t x1, int8_t y1, uint8_t width, uint8_t len)
 {
     cok_combat *combat = &game->combat;
@@ -299,11 +302,12 @@ bool queen_cone(cok_adventure *game, int8_t x0, int8_t y0, int8_t x1, int8_t y1,
         assert(k < 50);
         dirs[k++] = line.direction;
     }
+    if (k == 0) {
+        game->spell_target_count = 0;
+        return true;
+    }
     uint8_t last = (uint8_t)(k - 1), acc = line.length, len2 = (uint8_t)(len * 2), i = 0;
     while (acc < len2 && x1 < 0x31 && x1 > 0 && y1 < 0x18 && y1 > 0) {
-        if (k == 0)
-            return undefined(game, "dqk 849a:1a9d reads a direction its line never wrote (a cone aimed at "
-                                   "its caster's own cell)");
         uint8_t d = dirs[i];
         if (d <= 7) acc = (uint8_t)(acc + ((d & 1) != 0 ? 3 : 2));
         x1 = (int8_t)(x1 + (int8_t)cok_data_held(D, cok_data_offset(D, COK_DATA_STEP_X, d)));

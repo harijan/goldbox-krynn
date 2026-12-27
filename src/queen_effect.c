@@ -750,14 +750,15 @@ static bool drain_experience(cok_adventure *game, const uint8_t *r, unsigned lev
  * (the spell table's word at +0 and byte at +2) in 36 words zeroed (2093:0015), against the spells a day of that list and
  * level (+0x166 + list * 9 + level): while short, counted; else, in the first pass, cleared unless the spells a day are not
  * 0, the moon's extra is not 0 and the list is 2, when the extra goes down; in the second pass cleared. The moon is read
- * only for a mage: one without a mage level over the count of list 2 reads the unset extra (undefined; off list 2 the byte
- * is cleared whatever the extra), as a count outside the 36 words does (a list past 3, or level 0). An order of 0 or past 6
- * reads the variable 0x1f9 + order past the named moons (part 48a; measured with 0 and 7). */
+ * only for a mage: one without a mage level (a ranger) over the count of list 2 reads the unset extra: 0x72 in every drain
+ * measured (rangers of 11 and 15, three members, by a script and by a WRAITH and a SPECTRE; it looks like the flags' high
+ * byte, left by an interrupt), so the spell is kept. A count outside the 36 words (a list past 3, or level 0) is undefined.
+ * An order of 0 or past 6 reads the variable 0x1f9 + order past the named moons (part 48a; measured with 0 and 7). */
 static bool drain_forget(cok_adventure *game, cok_character *t)
 {
     const cok_character_layout *L = cok_game_rules(game)->character;
     uint8_t *r = t->record;
-    int extra = -1; /* [bp-1], never set for one without a mage level */
+    uint8_t extra = 0x72; /* [bp-1], never set for one without a mage level: the byte found there */
     if (cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, 5) > 0) {
         uint8_t order = cok_field_u8(L, r, COK_FIELD_MAGIC_ORDER);
         /* var 0x1f9 + order for any order: the moons' phases (1-3), their days (4-6), and past them the variables after (78e4:15bc). */
@@ -785,11 +786,7 @@ static bool drain_forget(cok_adventure *game, cok_character *t)
             if (counts[index] < a_day) {
                 ++counts[index];
             } else if (pass == 1 || a_day == 0 || extra == 0 || list != 2) {
-                r[at + i] = 0; /* an unset extra decides nothing off list 2: 0 or not, the byte is cleared */
-            } else if (extra < 0) {
-                cok_adventure_fail(game, COK_ECL_UNDEFINED, "a list 2 spell over the count of one without a mage level "
-                                   "reads the unset moon's extra (dqk 78e4:158d, [bp-1] at 16b0)");
-                return false;
+                r[at + i] = 0;
             } else {
                 --extra;
             }
@@ -800,8 +797,8 @@ static bool drain_forget(cok_adventure *game, cok_character *t)
 /* 78e4:17dd (t, levels): the level drain. NULL t: nothing. Else "gets drained" (177e:156e, row 10, no wait) and the speed's
  * pause (1a62:0949); then for each level: over the seven classes, the count of those with a level or a level before a
  * drain (+0xa5, +0x9e: unsigned), and the class k of the highest level (a higher one takes it; an equal one above 0 takes
- * it when k's level asks more experience than its own: 8bcc:0e9c, signed); k is kept from one level to the next (an
- * unset k, no class with a level, is undefined). The level before a drain (+0x9e + k), the experience before (+0x48,
+ * it when k's level asks more experience than its own: 8bcc:0e9c, signed); k is kept from one level to the next (0 for an
+ * unset one, no class with a level). The level before a drain (+0x9e + k), the experience before (+0x48,
  * signed) and the most hit points before (+0xbe) keep the larger of their own and the present. The experience becomes
  * halfway into the level below (the level below's need plus half the difference, LDIV signed: 0 for level 1, from 0 for 2);
  * the level, above 0, goes down one; a level now at least the level changed class at (+0x92) loses its hit points
@@ -835,15 +832,11 @@ bool queen_level_drain(cok_adventure *game, cok_character *t, uint8_t levels)
             }
         }
         if (k < 0) {
-            /* No class has a level. In a battle the original's class of a local never set is a stop. Outside one, k is 0:
-             * the original's stale class (139 measured) reads and writes memorised bytes that are 0 by then, and with
-             * every level 0 no class's experience or dice are used but row 0's need of level 0, which is 0. The arithmetic
-             * below gives the original's result: best - 1 is 0xff, whose need is 0x7fffffff, so the experience is 0x40000000. */
-            if (game->vm.mode == 5) {
-                cok_adventure_fail(game, COK_ECL_UNDEFINED, "a drained record with no level drains the class of a local "
-                                   "never set (dqk 78e4:18ac, [bp-0xe])");
-                return false;
-            }
+            /* No class has a level (one already dead of a drain). The original takes the class of a local never set: 139
+             * by a script, whose bytes are 0 by then, and 0x3ab9 in a battle, bytes far past the record. The port takes
+             * 0: with every level 0 no class's experience or dice are used but row 0's need of level 0, which is 0. The
+             * arithmetic below gives the original's result: best - 1 is 0xff, whose need is 0x7fffffff, so the
+             * experience is 0x40000000. */
             k = 0;
         }
         size_t ck = (size_t)k;
@@ -3114,8 +3107,9 @@ static const uint8_t *weapons_readied(const cok_character *c)
  * holder's target is measured (51c2:0b26, from the holder) and the holder's THAC0 (+0x18d) is set to its base (+0x87). Within
  * 1 square: 1d6 (counted) plus the strength damage bonus, the readied weapon's bonus (+0x30, unsigned: a cursed 0xff adds
  * 255) and 2 go into the damage word, and the strength hit bonus is added to the THAC0; else 1d4 plus the bonus and 1, and
- * the dexterity missile bonus is added to the THAC0. No readied weapon: the bonus is the routine's uninitialised local
- * ([bp-1], read at both branches), undefined: a stop, cited. A NULL target goes to the measure as it is (the hook takes it). */
+ * the dexterity missile bonus is added to the THAC0. No readied weapon: the original adds its uninitialised local ([bp-1],
+ * read at both branches: 2 or 0x72 measured); the port adds no bonus. A NULL target goes to the measure as it is (the hook
+ * takes it). */
 static bool weapons_hoopak(cok_adventure *game, cok_character *c)
 {
     const cok_rules *rules = cok_game_rules(game);
@@ -3132,12 +3126,7 @@ static bool weapons_hoopak(cok_adventure *game, cok_character *c)
     }
     cok_field_set8(L, c->record, COK_FIELD_THAC0, cok_field_u8(L, c->record, COK_FIELD_BASE_THAC0));
     const uint8_t *weapon = weapons_readied(c);
-    if (weapon == NULL) {
-        cok_adventure_fail(game, COK_ECL_UNDEFINED, "dqk 7e76:0c28 adds the readied weapon's bonus, an uninitialised "
-                                                    "local, with none readied");
-        return false;
-    }
-    int bonus = weapon[rules->item_record.bonus];
+    int bonus = weapon == NULL ? 0 : weapon[rules->item_record.bonus];
     int8_t strength = 0, hit = 0;
     if (d < 2) {
         if (!cok_character_strength_bonus(c->record, rules, true, &strength, why, sizeof why)) {

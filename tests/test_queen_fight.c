@@ -5785,16 +5785,20 @@ static void test_cone(void)
     game.vm.status = COK_ECL_OK;
     CHECK(queen_cone(&game, 44, 10, 45, 10, 2, 1) && game.vm.status == COK_ECL_OK);
     CHECK(game.spell_target_count == 1 && game.spell_targets[1] == t);
-    /* The stop: aimed at the caster's own cell (the walk reads the directions of a line with no steps: 849a:1a9d). */
+    /* Aimed at the caster's own cell (a line with no steps: 849a:1a9d reads directions never written): no targets, for every
+     * width, a neighbour and one on the side's line to the map's corner (the unset side's) spared. */
     battle_clear();
     c = record('C', 0, 0);
     place(c, 10, 10);
     game.vm.character = c->record;
     game.vm.status = COK_ECL_OK;
-    game.error[0] = '\0';
-    CHECK(!queen_cone(&game, 10, 10, 10, 10, 1, 4) && game.vm.status == COK_ECL_UNDEFINED &&
-          strstr(game.error, "849a:1a9d") != NULL);
-    game.vm.status = COK_ECL_OK;
+    cone_target('N', 11, 10);
+    cone_target('S', 11, 11);
+    for (unsigned i = 0; i < 4; ++i) {
+        game.spell_target_count = 7;
+        CHECK(queen_cone(&game, 10, 10, 10, 10, i == 3 ? 0xff : (uint8_t)(i + 1), 4) && game.vm.status == COK_ECL_OK);
+        CHECK(game.spell_target_count == 0);
+    }
     game.vm.character = NULL;
     battle_clear();
 }
@@ -11364,7 +11368,8 @@ static void test_undead_b_drain_class(void)
 
 /* 17dd's ends: level 2 falls to halfway into level 2's need from 0; level 1 to 0 experience, and with no level left "dies
  * from draining" (148f:00d4, status 8), also with its most hit points kept (no loss below +0x92); a level left and no hit points (1 of 40 before: the loss takes the last) "collapses
- * from draining" (status 4). A record with no level at all drains a class never set: undefined. A knight of no order (no
+ * from draining" (status 4). A record with no level at all (the original's class is never set) dies again, its experience
+ * 0x40000000 as by a script. A knight of no order (no
  * row of experience) is undefined. Mutants: status 6 for the death; the any-level test dropped. */
 static void test_undead_b_drain_ends(void)
 {
@@ -11392,11 +11397,13 @@ static void test_undead_b_drain_ends(void)
     b_reset();
     CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 2) == 4);
     CHECK(LOGGED("collapses from draining") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 4);
-    /* No level at all: the class is never set (undefined). */
+    /* No level at all: dead, no level gone below 0. */
     b_drain_duel(&a, &t, 0x65, 0);
     b_reset();
-    CHECK(!cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_UNDEFINED);
-    CHECK(strstr(game.error, "78e4:18ac") != NULL);
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
+    CHECK(LOGGED("dies from draining") && cok_combat_field_word(R, t->record, COK_FIELD_STATUS) == 8);
+    CHECK(cok_field_u32(L, t->record, COK_FIELD_EXPERIENCE) == 0x40000000u);
+    for (unsigned k = 0; k < 7; ++k) CHECK(b_level(t, k) == 0);
     /* A knight of no order: no row of experience (undefined). */
     b_drain_duel(&a, &t, 0x65, 0);
     b_set_level(t, 1, 3);
@@ -11411,7 +11418,8 @@ static void test_undead_b_drain_ends(void)
  * memorise too). A mage of order 1 at level 4 drained to 3, memorising one more level-1 spell of list 2 than level 3's
  * spells a day: with the moon's phase 1 (one extra) or 2 (two) all are kept, with phase 0 the last is cleared; one to
  * memorise (bit 7) over the count is cleared whatever the moon (the second extra of phase 2 is not for it). A cleric (the
- * extra unset) over the count of list 0 is cleared with no stop: the unset extra is read only for list 2. An order past the moons' days is a cited stop. Mutants: the extra not
+ * extra unset) over the count of list 0 is cleared: the extra is read only for list 2. A ranger over the count of list 2
+ * keeps his (the unset extra is the 0x72 found there), one to memorise not. An order past the moons' days is a cited stop. Mutants: the extra not
  * read (the last always cleared); the second pass keeping its bytes. */
 static void test_undead_b_drain_forget(void)
 {
@@ -11462,6 +11470,20 @@ static void test_undead_b_drain_forget(void)
     CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 0) == 4);
     for (unsigned i = 0; i < a_day; ++i) CHECK(t->record[memo + i] == 0x01);
     CHECK(t->record[memo + a_day] == 0);
+    /* A ranger of 11, 10 after: his two over list 2's count kept, the one to memorise cleared. */
+    b_drain_duel(&a, &t, 0x65, 0);
+    b_set_level(t, 4, 11);
+    model = *t;
+    b_set_level(&model, 4, 10);
+    CHECK(cok_queen_levels(&model, R, &game.item_types, error, sizeof error));
+    a_day = cok_field_u8_at2(L, model.record, COK_FIELD_SPELLS_A_DAY, 2, 1);
+    CHECK(a_day > 0 && a_day < 0x40);
+    for (unsigned i = 0; i < a_day + 2u; ++i) t->record[memo + i] = 0x0f;
+    t->record[memo + a_day + 2u] = 0x8f;
+    b_reset();
+    CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK && b_level(t, 4) == 10);
+    for (unsigned i = 0; i < a_day + 2u; ++i) CHECK(t->record[memo + i] == 0x0f);
+    CHECK(t->record[memo + a_day + 2u] == 0);
     /* An order past the moons (part 48a): the moon is var 0x1f9 + order whatever the order (order 7 at 0x200, 0 at 0x1f9,
      * 255 at 0x2f8, the last with 1 only). The extra of 0, 1 and 2 keeps that many more than the day's of list 2. */
     static const struct { uint8_t order; uint16_t var, value; } past[] = {
@@ -17392,8 +17414,8 @@ static void weapons_ready(cok_character *a, uint8_t bonus)
 
 /* 7e76:0c28 (0x83, the Hoopak; events 4 and 0x0a, no flag test). A square off: 1d6 + the strength damage bonus + the weapon's
  * bonus + 2 is the damage word, and the THAC0 is the base plus the strength hit bonus. Two squares off: 1d4 + the bonus + 1,
- * and the THAC0 the base plus the dexterity missile bonus. A cursed bonus (0xff) adds 255. No readied weapon is a stop (the
- * bonus is an uninitialised local); outside a battle nothing is drawn. */
+ * and the THAC0 the base plus the dexterity missile bonus. A cursed bonus (0xff) adds 255. No readied weapon adds no bonus
+ * (the original's is an uninitialised local); outside a battle nothing is drawn. */
 static void test_weapons_hoopak(void)
 {
     cok_character *a, *t;
@@ -17461,12 +17483,20 @@ static void test_weapons_hoopak(void)
         CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
         CHECK(game.effects.rolls.amount16 == die + 2 + 1 && game.vm.seed == x);
     }
-    /* No readied weapon: a stop, cited. */
-    weapons_holder(&a, &t, 6, 0x83);
-    a->slots[0] = 0;
-    b_reset();
-    CHECK(!cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_UNDEFINED);
-    CHECK(strstr(game.effects.error, "7e76:0c28") != NULL);
+    /* No readied weapon: no bonus, a square off and two. */
+    for (int far = 0; far < 2; ++far) {
+        weapons_holder(&a, &t, far ? 7 : 6, 0x83);
+        a->slots[0] = 0;
+        uint32_t x = 1234;
+        int want = cok_dice(&x, 1, far ? 4 : 6) + (far ? 1 : sdam + 2);
+        game.effects.rolls.amount16 = 0;
+        game.vm.seed = 1234;
+        b_reset();
+        CHECK(cok_effects_dispatch(&game.effects, a, 4) && game.vm.status == COK_ECL_OK);
+        CHECK(game.effects.rolls.amount16 == want && game.vm.seed == x);
+        CHECK(cok_field_u8(R->character, a->record, COK_FIELD_THAC0) == (uint8_t)(10 + (far ? dex : shit)));
+        battle_clear();
+    }
     /* Outside a battle: nothing, no draw. */
     weapons_holder(&a, &t, 6, 0x83);
     weapons_ready(a, 2);

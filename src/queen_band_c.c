@@ -1154,15 +1154,14 @@ static bool use_speed(cok_adventure *game)
 
 /* 7fd8:1c9a, Giant Strength (0x80): the first target's strength raised to 21 (enlarges with 0x15, base below it): "is
  * stronger" (row 10, waited), then effect 0x71 for 1d4 * 10 + 40 minutes with the value 121 (queen_add_raw, on remove) and
- * the strength recomputed. Not raised: undefined, the value an unset local (7fd8:1cdd). */
+ * the strength recomputed. Not raised (a base of 21 and up): nothing is said, and the original's value is an unset local
+ * (7fd8:1cdd: 0x3a measured, a byte of the data segment's address); the port's is 121 again. Neither changes the strength. */
 static bool use_giant_strength(cok_adventure *game)
 {
     cok_character *t = queen_first_target(game);
     if (t == NULL) return false;
-    uint8_t value = 0;
-    if (!enlarges(game, t, 0x15, 0, &value))
-        return undefined(game, "dqk 7fd8:1cdd (a strength not raised: the value is an unset local)");
-    if (!cok_arena_say(game, t, "is stronger", 10, true)) return false;
+    uint8_t value = 121;
+    if (enlarges(game, t, 0x15, 0, &value) && !cok_arena_say(game, t, "is stronger", 10, true)) return false;
     uint16_t minutes = (uint16_t)(cok_dice(&game->vm.seed, 1, 4) * 10 + 40);
     if (!queen_add_raw(game, t, 0x71, minutes, value, true)) return false;
     return cok_effects_ability(&game->effects, t, 0) || cok_adventure_effect_failed(game);

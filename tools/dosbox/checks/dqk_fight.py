@@ -244,7 +244,7 @@ DEFAULT_FLOWS = ("setup", "load", "clear", "six", "ground", "encounter", "field"
                  "band_c7", "band_d1", "band_d2", "band_d3", "band_d4", "band_d5", "band_d6", "effects_1", "effects_2",
                  "effects_4", "effects_3", "undead_a",
                  "undead_b", "undead_c", "undead_d", "mages", "engulf", "golem_fire", "draconians", "greenfire",
-                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "shadow", "pudding", "sea", "beholder",
+                 "breath_cone", "breath_bolt", "resist", "spiders", "spore", "rare", "shadow", "pudding", "sea", "beholder",
                  "worn", "weapons",
                  "timers", "gorgon", "throes", "aurak",
                  "blast",
@@ -9570,6 +9570,124 @@ def spore(v, work, opts):
     for name in SPORE_CROWDS:
         spore_crowd(v, work, opts, name)
     spore_cure(v, work, opts)
+# After the port, the flow rare: what the original does badly or not at all, and the port goes on from.
+# - cone: Cone of Cold at mage levels 9 and 2, and Fear, aimed at the caster's own cell (C, C, E, T). The original walks on by
+#   bytes its line never wrote (849a:1a9d; it was read there: 4e 07 2f 12 fa 62 18 00 ..., the same at both levels) and hits no
+#   one; the port's cone has no targets. As shipped, compared after T.
+# - aim: a party whose first five are unconscious when the battle begins leaves WALKER without a cell (59c7:1d34), and his Aim
+#   quits to DOS (52db:34ae, seen as shipped: the box ends with status 0). DQK.EXE without that quit is compared at each key.
+# - hoopak: the Hoopak's effect with no weapon readied (7e76:0c28 adds a byte it never set: 2 and 0x72 read), against DQK.EXE
+#   whose bonus is then 0.
+# - drained: a WRAITH's touch on WALKER with no level in any class (78e4:18ac takes the class of a word never set: 0x3ab9
+#   read): he dies of it in both. The original's experience is what it found far past his record: not compared.
+RARE_CONES = {"cold9": (BAND_B4_COLD, 9), "cold2": (BAND_B4_COLD, 2), "fear": (0x54, 9)}   # name: (the spell, BALTHIR's mage level)
+RARE_AIM_KEYS = ("", "A", "N", "P", "C", "M", "\\e", "\\e", "G")   # Aim, Next, Prev, Center, Manual, its Exit, Aim's, Guard
+RARE_DOWN = {STATUS_AT: 4, 0x18B: 0, HIT_POINTS: 0}      # unconscious before the battle
+RARE_WALKER = (6, 26, 15, 0)            # WALKER's combatant: the last cell tried, size 0
+RARE_HOOPAK_HP = (78, 66)               # SHARKMAN 2 before and after the strike
+RARE_DRAINED_E = 21                     # E's typed to the menu after the WRAITH's touch
+RARE_EXPERIENCE = range(0x44, 0x48)
+
+
+def exe_patched(code, at, value, where):
+    """DQK.EXE's bytes with the byte AT in CODE (hex, found once: WHERE) made VALUE."""
+    exe = bytearray((dqk_lib.ASSETS / "DQK.EXE").read_bytes())
+    code = bytes.fromhex(code)
+    if exe.count(code) != 1:
+        raise cokbox.BoxError(f"{where} is not where it was expected in DQK.EXE")
+    exe[exe.find(code) + at] = value
+    return bytes(exe)
+
+
+def rare_same(v, work, block, entry, tag, s, keys, seed):
+    """The original's state S against eclplay's after KEYS: command_state's, the chains, the combatants and the screen."""
+    p = command_port(work, block, tag, keys, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, f"eclplay stops at {tag} (out of keys)", p["last"])
+    command_state(v, tag, s, p, seed)
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), f" ({tag})")
+    combatants = parse_field(p["base"].with_suffix(".field"))[5]
+    v.check(combatants == s["combatants"], f"eclplay's combatants agree at {tag}", f"eclplay {combatants}, {s['combatants']}")
+    command_screen(v, f"at {tag}", s["screen"], p["base"].with_suffix(".bmp"), SHIELD_POINTER)
+
+
+def rare_cone(v, work, opts, wild, name):
+    spell, level = RARE_CONES[name]
+    save = dqk_modify.modified({}, {CAST_BALTHIR: {CAST_MEMO: spell, BAND_B4_LEVEL: level}})
+
+    def run(box, menu, work, tag):
+        out = {}
+        for step, keys in (("next", "CC"), ("aim", "E"), ("after", "T")):
+            out[step] = cast_key(box, work, f"{tag}-{step}", keys)
+        return out
+
+    o = cast_original(work, wild, save, f"rare-{name}", opts.verbose, run)
+    entry = saved_entry(work / f"rare-{name}-save", save)
+    rare_same(v, work, wild, entry, f"rare-{name}", o["after"], "CCET", o["aim"]["seed"])
+    held = [[n[0] for n in c] for c in o["after"]["chains"]]
+    v.check(not any(0x6F in c for c in held), f"no one runs from the {name} aimed at its caster", f"{held}")
+
+
+def rare_aim(v, work, opts, dungeon):
+    save = dqk_modify.modified({}, {m: RARE_DOWN for m in range(5)})
+
+    def run(box, menu, work, tag):
+        return {k: cast_key(box, work, f"{tag}-{k}", keys) for k, keys in enumerate(RARE_AIM_KEYS)}
+
+    o = cast_original(work, dungeon, save, "rare-aim", opts.verbose, run,
+                      exe=exe_patched("803e3aa90173059a", 5, 0xEB, "52db:34a7"))
+    entry = saved_entry(work / "rare-aim-save", save)
+    walker = [c for c in o[0]["combatants"] if c[0] == 6]
+    v.check(walker == [RARE_WALKER], "WALKER has no cell in the original (size 0)", f"{walker}")
+    for k in range(len(RARE_AIM_KEYS)):
+        rare_same(v, work, dungeon, entry, f"rare-aim-{k}", o[k], "".join(RARE_AIM_KEYS[:k + 1]), o["menu"]["seed"])
+
+
+def rare_hoopak(v, work, opts, wild):
+    save = bytearray(dqk_modify.modified({CAST_BALTHIR: {1: (0x83, 0, 0xFF, 0)}}, {}))
+    items = dqk_modify.record_at(save, CAST_BALTHIR) + 0x19E
+    if save[items] != 0x1E or save[items + 10] != 1:
+        raise cokbox.BoxError("BALTHIR's first item is not his readied weapon in saved game A")
+    save[items + 10] = 0                # not readied
+    save = bytes(save)
+    o = cast_original(work, wild, save, "rare-hoopak", opts.verbose, undead_b_strike_run,
+                      exe=exe_patched("260b470e740b26c45f0c268a4730", 5, 0x08, "7e76:0c3f"))
+    entry = saved_entry(work / "rare-hoopak-save", save)
+    rare_same(v, work, wild, entry, "rare-hoopak", o["next"], AIM_TARGET_KEYS, o["menu"]["seed"])
+    hp = tuple(rec_byte(o[s]["records"][WEAPON_SECOND], HIT_POINTS) for s in ("menu", "next"))
+    v.check(hp == RARE_HOOPAK_HP, f"SHARKMAN 2 goes {RARE_HOOPAK_HP[0]} -> {RARE_HOOPAK_HP[1]} at the strike", f"{hp}")
+
+
+def rare_drained(v, work, opts, wild):
+    save = dqk_modify.modified({}, {CAST_WALKER: {0xA5: 0, 0xAB: 0}})
+    o = undead_b_original(work, wild, "rare-drained", (RARE_DRAINED_E,), opts.verbose, data=save)
+    s = o["stops"][RARE_DRAINED_E]
+    entry = saved_entry(work / "rare-drained-save", save)
+    p = command_port(work, wild, "rare-drained", "E" * RARE_DRAINED_E, entry=entry, effects=True)
+    v.check(BATTLE_STOP.fullmatch(p["last"] or "") is not None, "eclplay stops after the WRAITH's touch (out of keys)", p["last"])
+    seed = parse_field(p["base"].with_suffix(".field"))[0]
+    v.check(seed == s["seed"], f"RandSeed after the touch is the original's ({s['seed']:#x})", f"eclplay {seed:#x}")
+    pairs = [(masked(a), masked(b)) for a, b in zip(ported_records(p), s["records"])]
+    differ = [(i, k) for i, (a, b) in enumerate(pairs) for k in range(len(b))
+            if a[k] != b[k] and not (i == CAST_WALKER and k in RARE_EXPERIENCE)]
+    v.check(not differ and len(pairs) == len(s["records"]), "every record agrees after the touch but for WALKER's experience", f"(record, offset): {differ[:12]}")
+    turns_agree(v, s["turns"], p["base"].with_suffix(".turns"), " after the touch")
+    chains_agree(v, s["chains"], p["base"].with_suffix(".effects"), " (after the touch)")
+    command_screen(v, "after the touch", s["screen"], p["base"].with_suffix(".bmp"), MENU_POINTER)
+    v.check(rec_byte(s["records"][CAST_WALKER], STATUS_AT) == 8, "WALKER is dead (status 8) in the original")
+
+
+def rare(v, work, opts):
+    """After the port, the flow rare: the cone at its caster, Aim with no one to aim at, the Hoopak with no weapon readied and
+    the drain of one with no level (see the comment above)."""
+    glb = (dqk_lib.ASSETS / "DISK3" / "ECL.GLB").read_bytes()
+    wild = hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0])))
+    for name in RARE_CONES:
+        rare_cone(v, work, opts, wild, name)
+    rare_aim(v, work, opts, hlib.replace(glb, JUMP, dqkecl.assemble(fight_block())))
+    rare_hoopak(v, work, opts, wild)
+    rare_drained(v, work, opts, hlib.replace(glb, JUMP, dqkecl.assemble(wild_block(*WILD_GROUNDS[0], monster=36))))
+
+
 # Part 37h, the flow sea: the EYE OF THE DEEP (0xd1, 78e4:4bec: its ray at each fight turn), the GIANT ANEMONE's sting
 # (0xd3, 78e4:4def: on its own blows) and acid (0xd4, 78e4:4e63: 0512 finds it on the attacker's combat target, so a blow
 # that strikes an ANEMONE squirts the striker) and the 2 HEADED TROLL's regeneration (0xb5, 78e4:3baa: at the round's end).
@@ -11045,6 +11163,8 @@ def main():
         spiders(v, work, opts)
     if "spore" in flows:
         spore(v, work, opts)
+    if "rare" in flows:
+        rare(v, work, opts)
     if "pudding" in flows:
         pudding(v, work, opts)
     if "sea" in flows:
