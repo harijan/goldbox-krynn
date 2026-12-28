@@ -37,12 +37,14 @@ class DeathKnightsTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.folder = pathlib.Path(self.temp.name)
 
-    def run_tool(self, tool, *args):
+    def run_tool(self, tool, *args, env=None):
         return subprocess.run([str(BUILD / tool), *map(str, args)], capture_output=True,
-                              text=True, cwd=ROOT)
+                              text=True, cwd=ROOT, env=env)
 
-    def play(self, *args):
-        return self.run_tool("eclplay", *GAME, *args)
+    def play(self, *args, original_bugs=False):
+        # COK_ORIGINAL_BUGS: the original's bugs the port mends (docs/fixes.md).
+        env = dict(os.environ, COK_ORIGINAL_BUGS="1" if original_bugs else "0")
+        return self.run_tool("eclplay", *GAME, *args, env=env)
 
     def test_archives(self):
         archives = sorted(ASSETS.glob("*.DAX"))
@@ -1512,7 +1514,7 @@ class DeathKnightsTests(unittest.TestCase):
             with self.subTest(name):
                 saves = self.saves(ASSETS / "SAVE")
                 result = self.play("--start-menu", "--saves", saves, "--seed", seed, "--keys",
-                                   r"\kx\kx" + keys, ASSETS)
+                                   r"\kx\kx" + keys, ASSETS, original_bugs=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"roster: {name}.PC", result.stdout)
                 files = {f.name: f.read_bytes() for f in saves.iterdir()
@@ -1525,6 +1527,22 @@ class DeathKnightsTests(unittest.TestCase):
                     h.update(n.encode())
                     h.update(self.masked(n, files[n]))
                 self.assertEqual(h.hexdigest(), digest)
+
+    def test_race_scores(self):
+        # A kender's scores by race (docs/fixes.md), as the port mends them
+        # by default and as the original leaves them.
+        # Seed 14: no score at a limit (at CREATED's 13 strength is, 16).
+        keys, seed = next(c[2] for c in self.CREATED if c[0] == "KENDER"), 14
+        scores = {}
+        for bugs in (False, True):
+            saves = self.saves(ASSETS / "SAVE")
+            result = self.play("--start-menu", "--saves", saves, "--seed", seed, "--keys",
+                               r"\kx\kx" + keys, ASSETS, original_bugs=bugs)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            data = (saves / "KENDER.PC").read_bytes()
+            scores[bugs] = [data[0x10 + 2 * a] for a in range(6)]
+        by = [a - b for a, b in zip(scores[False], scores[True])]
+        self.assertEqual(by, [-1, 0, 0, 2, 0, 0], scores)
 
     def test_mouse(self):
         # Initialize Mouse/Joystick (49cb:52cd) by clicks: the start menu's

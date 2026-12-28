@@ -627,6 +627,11 @@ static inline uint8_t cok_game_spell(const cok_adventure *game, cok_named_spell 
  * keys and hooks may be NULL. Returns false with game->error set. Free with
  * cok_adventure_close even on failure, which also frees the party and
  * closes DEBUG.TXT (cok_debug_end). */
+/* Whether COK_ORIGINAL_BUGS is set in the environment (and is not 0): the
+ * programs then keep the original's bugs that the port mends
+ * (effects.original_bugs, docs/fixes.md). */
+bool cok_original_bugs(void);
+
 bool cok_adventure_open(cok_adventure *game, const cok_rules *rules, const char *assets,
                         const cok_keyboard *keys, const cok_adventure_hooks *hooks);
 /* As cok_adventure_open, in the display mode given (cok_adventure_open's

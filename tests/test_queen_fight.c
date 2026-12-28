@@ -11254,7 +11254,7 @@ static void test_undead_b_drain(void)
     cok_character model = *t;
     b_set_level(&model, 2, 4);
     uint32_t seed = game.vm.seed;
-    cok_queen_hit_points(&model, R, &seed, cok_data_held(R->data, 0x63fa + 2), 1, false);
+    cok_queen_hit_points(&model, R, &seed, cok_data_held(R->data, 0x63fa + 2), 1, false, false);
     b_reset();
     CHECK(cok_effects_dispatch(&game.effects, a, 2) && game.vm.status == COK_ECL_OK);
     CHECK(LOGGED("gets drained") && b_level(t, 2) == 4 && game.vm.seed == seed);

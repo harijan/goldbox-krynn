@@ -197,7 +197,8 @@ bool queen_train(cok_adventure *game, cok_character *character, bool silent, boo
     } else {
         silent_spells(c);
     }
-    cok_queen_hit_points(character, rules, &vm->seed, train, (uint8_t)count, true);
+    cok_queen_hit_points(character, rules, &vm->seed, train, (uint8_t)count, true,
+                         game->effects.original_bugs);
     bool may;
     if (!cok_queen_may_train(rules, c, &may, error, sizeof error)) {
         cok_adventure_fail(game, COK_ECL_UNDEFINED, "%s", error);

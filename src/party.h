@@ -601,4 +601,11 @@ bool cok_character_write_file(const cok_character *character, const cok_rules *r
                               const char *dir, const char *base, const char *extension,
                               char *error, size_t error_size);
 
+/* The hit points a level gives, or its loss takes: dice (divided already)
+ * and the classes' constitution bonuses (a signed byte) divided by count,
+ * at least 1. The originals (4def:4b3a, dkk 580d:3193, dqk 86b8:380e) divide
+ * the bonus as an unsigned byte, so that a negative one over two or three
+ * classes gives some 126 or 84 (original_bugs). */
+uint8_t cok_level_hit_points(uint8_t dice, uint8_t bonus, uint8_t count, bool original_bugs);
+
 #endif

@@ -483,7 +483,8 @@ reroll repeats all but the first two.
 The port keeps these quirks:
 
 - No score is adjusted by race: the code tests the race list's loop
-  counter, always 6, the human, instead of the race.
+  counter, always 6, the human, instead of the race (mended: see
+  [fixes](fixes.md)).
 - A multi-class's money is not divided: the test reads the class loop's
   counter, always 7 after it.
 - A multi-class's age is its most, with no roll.
@@ -717,7 +718,8 @@ The port keeps these quirks:
   level for every class (only visible with the kender's limits).
 - A kender at level 6 with strength below 17 is not stopped.
 - The constitution bonus divides unsigned: two or three classes with a
-  negative bonus gain about 127 hit points.
+  negative bonus gain about 127 hit points (mended: see
+  [fixes](fixes.md)).
 - At the top level a fixed amount replaces earlier classes' rolls.
 - Free training trains the unconscious and the dead, raises the
   experience to what each level needs, and at the top level still gives

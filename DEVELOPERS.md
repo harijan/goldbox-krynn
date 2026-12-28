@@ -269,6 +269,7 @@ The rest of the notes are in `docs/`, one file per part of the port:
 - [Spells in combat](docs/combat-spells.md): Spells in combat; clouds, pools and breath.
 - [Treasure and shops](docs/treasure-shops.md): Treasure and the end of combat; shops and the temple.
 - [The start menu](docs/start-menu.md): The start menu, creating characters and training.
+- [The original's bugs, mended](docs/fixes.md): What the port plays differently on purpose, and `COK_ORIGINAL_BUGS`.
 - [DOSBox-X harness](docs/dosbox.md): Running the original in DOSBox-X for checks.
 - [Checks against the original](docs/checks.md): The numbered checks of the port against the original game.
 - [Disassembly image](docs/disassembly.md): The unpacked executables used for disassembly and table checks.

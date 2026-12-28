@@ -51,6 +51,9 @@ ROOT = HERE.parent.parent
 ECLPLAY = pathlib.Path(os.environ.get("COKBOX_ECLPLAY") or ROOT / "build/eclplay")
 KRYNN = pathlib.Path(os.environ.get("COKBOX_KRYNN") or ROOT / "build/krynn")
 PORT_SRC = pathlib.Path(os.environ.get("COKBOX_SRC") or ROOT / "src")
+# The checks compare with the originals as shipped: the port they run keeps the
+# bugs it mends (docs/fixes.md).
+os.environ["COK_ORIGINAL_BUGS"] = "1"
 sys.path.insert(0, str(HERE.parent))
 import ovrmerge  # noqa: E402  (tools/ovrmerge.py: EXEPACK unpacking)
 import telemetry  # noqa: E402  (COKBOX_TRACE: where a check's time goes)

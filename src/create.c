@@ -362,14 +362,28 @@ static void age(cok_adventure *game, uint8_t *c)
     cok_field_set16(L, c, COK_FIELD_AGE, value);
 }
 
+/* What a race adds to a roll of score a (4def:1680, dkk 49cb:1586; Dark
+ * Queen's 66e5:1a90 the same): elves +1 dexterity and -1 constitution,
+ * half-elves +2 dexterity, dwarves +1 constitution and -1 charisma, kender
+ * -1 strength and +2 dexterity. */
+static int race_adjustment(uint8_t race, int a)
+{
+    static const int8_t by_race[6][6] = {
+        {0, 0, 0, 1, -1, 0}, {0, 0, 0, 1, -1, 0}, {0, 0, 0, 2, 0, 0},
+        {0, 0, 0, 0, 1, -1}, {0, 0, 0, 0, 1, -1}, {-1, 0, 0, 2, 0, 0},
+    };
+    return race < 6 ? by_race[race][a] : 0;
+}
+
 /* Roll the six scores (4def:164d): each the best of six 3d6 + 1, then
  * changed by the age's thresholds (DS:3b99 + race * 10), kept within the
  * race's limits (DS:39e0 + race * 16; strength's by gender) and above the
  * class's minimum (DS:3bdf + class * 6), wisdom 13 for a cleric of more
  * than one class, and exceptional strength d100 at 18 for a fighter,
- * ranger or knight (dkk a paladin too), at most the race's. The original's racial
- * adjustments test the race list's loop counter, always 6, the human,
- * which has none: no score is adjusted by race. */
+ * ranger or knight (dkk a paladin too), at most the race's. Each roll is
+ * changed by the race (4def:1680, dkk 49cb:1586: race_adjustment); the
+ * original tests the race list's loop counter there, always 6, the human,
+ * which has none, so that no score is adjusted by race (mended). */
 static void abilities(cok_adventure *game, uint8_t *c)
 {
     const cok_character_layout *L = cok_game_rules(game)->character;
@@ -383,8 +397,9 @@ static void abilities(cok_adventure *game, uint8_t *c)
             ds_word(D, (uint16_t)cok_data_offset2(D, COK_DATA_AGES, (int8_t)race, i)) < age_now;
     for (int a = 0; a < 6; ++a) {
         uint8_t s = 0;
+        int adjustment = game->effects.original_bugs ? 0 : race_adjustment(race, a);
         for (int k = 0; k < 6; ++k) {
-            uint8_t v = (uint8_t)(cok_dice(&game->vm.seed, 3, 6) + 1);
+            uint8_t v = (uint8_t)(cok_dice(&game->vm.seed, 3, 6) + 1 + adjustment);
             if (s < v) s = v;
         }
         uint8_t low, high;

@@ -527,7 +527,8 @@ static void test_durations(void)
     CHECK(cok_cast_duration(&game, 0x28, &minutes) && minutes == d6 * 10);
     /* Magic resistance: Bless on a member of resistance 1 at caster level
      * 12 (an item's power class 4 would be; here 0x69 by a cleric of 12)
-     * wraps to 254, always resisted. */
+     * wraps to 254 in the original, always resisted; mended, never. */
+    game.effects.original_bugs = true;
     kal->record[0xf9] = 12;
     kal->record[0x187] = 1;
     game.effects.rolls.amount = 0;
@@ -535,12 +536,19 @@ static void test_durations(void)
     bool done = false;
     cok_cast_spell(&game, 0x69, false, false, COK_CAST_CAMP, &done);
     CHECK(strstr(s.log, "print: KAL;print: is Unaffected;") != NULL && kal->effects == NULL);
+    game.effects.original_bugs = false;
+    keys("");
+    cok_cast_spell(&game, 0x69, false, false, COK_CAST_CAMP, &done);
+    CHECK(strstr(s.log, "print: KAL;print: is Blessed;") != NULL && count_effects(kal, 1) == 1);
+    CHECK(cok_effects_remove(&game.effects, kal, NULL, 1) && kal->effects == NULL);
     /* Damage left over from before (DS:6b30) skips the check, as nothing
      * a blessing does clears it. */
+    game.effects.original_bugs = true;
     game.effects.rolls.amount = 6;
     keys("");
     cok_cast_spell(&game, 0x69, false, false, COK_CAST_CAMP, &done);
     CHECK(strstr(s.log, "print: KAL;print: is Blessed;") != NULL && count_effects(kal, 1) == 1);
+    game.effects.original_bugs = false;
 }
 
 /* Another game's spells section: every Death Knights spell id has a

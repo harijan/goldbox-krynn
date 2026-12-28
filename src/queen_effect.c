@@ -861,7 +861,8 @@ bool queen_level_drain(cok_adventure *game, cok_character *t, uint8_t levels)
         cok_field_set32(L, r, COK_FIELD_EXPERIENCE, (uint32_t)half + (uint32_t)low);
         if (cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, ck) > 0) cok_field_add8_at(L, r, COK_FIELD_CLASS_LEVEL, ck, -1);
         if (cok_field_u8_at(L, r, COK_FIELD_CLASS_LEVEL, ck) >= cok_field_u8(L, r, COK_FIELD_CHANGE_LEVEL))
-            cok_queen_hit_points(t, rules, &game->vm.seed, cok_data_held(rules->data, 0x63fa + (long)ck), count, false);
+            cok_queen_hit_points(t, rules, &game->vm.seed, cok_data_held(rules->data, 0x63fa + (long)ck), count, false,
+                                 game->effects.original_bugs);
         if (!queen_levels(game, t)) return false;
         if (!drain_forget(game, t)) return false;
     }

@@ -246,7 +246,8 @@ original's behaviour is recorded, its section says what it does):
   `a_demo.py`.
 - #109 Escape then Save in the start menu: unsaved, `Quit anyway?`, No
   opens Save: `a_unsaved.py`.
-- #110 Creation: no racial adjustment shown, a multi-class's money
+- #110 Creation: no racial adjustment shown (the port with
+  `COK_ORIGINAL_BUGS=1`, as in every check: [fixes](fixes.md)), a multi-class's money
   undivided, a human cleric of 19 losing a point of wisdom and one of 21
   not (20 not tried), a thief's skills: `a_create.py`.
 - #111 A knight's Plate Mail, Shield and Long Sword carried, not readied;

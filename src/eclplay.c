@@ -1495,6 +1495,7 @@ static int run(int argc, char **argv)
         cok_adventure_close(&game);
         return 1;
     }
+    game.effects.original_bugs = cok_original_bugs();
     if (still && rules == &cok_rules_dark_queen) cok_dark_queen_still_cycles(&game);
     if (import == NULL) import = saves;
     if ((saves != NULL && strlen(saves) >= sizeof game.save_dir) ||

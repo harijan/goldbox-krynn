@@ -824,7 +824,7 @@ static void test_experience(void)
 }
 
 /* 4def:4b3a: the better of two rolls, the bonus times the dice, divided by
- * the classes, the bonus unsigned. */
+ * the classes, the bonus unsigned in the original. */
 static void test_hit_points(void)
 {
     uint8_t c[COK_CHARACTER_SIZE] = {0};
@@ -839,8 +839,13 @@ static void test_hit_points(void)
     uint8_t gained = (uint8_t)((a > d ? a : d) + 2);
     CHECK(c[0x62] == 20 + gained && c[0x197] == 15 + gained && game.vm.seed == seed);
     CHECK(c[0x11b] == (a > d ? a : d));
-    /* Two classes at constitution 3: -2 each, -4 divided as the byte 252
-     * by 2, 126 more. */
+    /* Two classes at constitution 3: -2 each, -4 by 2, 2 less, at least 1
+     * point; the original divides the byte 252, 126 more. */
+    CHECK(cok_level_hit_points(6, 0xfc, 2, false) == 4 && cok_level_hit_points(6, 0xfc, 2, true) == 132);
+    CHECK(cok_level_hit_points(6, 0xfd, 3, false) == 5 && cok_level_hit_points(6, 0xfd, 3, true) == 90);
+    CHECK(cok_level_hit_points(1, 0xfe, 1, false) == 1 && cok_level_hit_points(1, 0xfe, 1, true) == 255);
+    CHECK(cok_level_hit_points(6, 9, 2, false) == 10 && cok_level_hit_points(6, 9, 2, true) == 10);
+    game.effects.original_bugs = true;
     memset(c, 0, sizeof c);
     c[0xf9] = 2;
     c[0xfb] = 2;
@@ -851,6 +856,11 @@ static void test_hit_points(void)
     uint8_t sum = (uint8_t)((r1 > r2 ? r1 : r2) + (r3 > r4 ? r3 : r4));
     CHECK(cok_train_hit_points(&game, c, 0xff, 2));
     CHECK(c[0x62] == (uint8_t)(126 + sum / 2) && c[0x11b] == sum / 2);
+    game.effects.original_bugs = false;
+    c[0x62] = c[0x197] = c[0x11b] = 0;
+    game.vm.seed = 5;
+    CHECK(cok_train_hit_points(&game, c, 0xff, 2));
+    CHECK(c[0x62] == (sum / 2 > 3 ? sum / 2 - 2 : 1) && c[0x197] == c[0x62] && c[0x11b] == sum / 2);
     /* At the top level a fixed amount replaces what came before. */
     memset(c, 0, sizeof c);
     c[0xf9] = 3;
@@ -1407,10 +1417,70 @@ static cok_character *build(const trainee *t)
     return c;
 }
 
+/* The scores (base, +0x10 on) of a fighter of race (Pick Race's row, from 1)
+ * created with seed, saved and removed again. */
+static void fighter_scores(uint8_t race, uint32_t seed, bool original_bugs, uint8_t scores[6])
+{
+    char typed[64], path[300];
+    size_t n = 0;
+    for (unsigned d = 1; d < race; ++d) typed[n++] = 1, typed[n++] = 'P';
+    memcpy(typed + n, "SS\1PSSNRACE\r\x1bYY", 16);
+    typed[n + 16] = '\0';
+    empty_party();
+    game.vm.seed = seed;
+    game.vm.mem7c00[0x2a8] = 0;
+    game.effects.original_bugs = original_bugs;
+    keys(typed);
+    cok_create(&game);
+    game.effects.original_bugs = false;
+    CHECK(logged("roster: RACE.WHO;"));
+    static const char *const ext[3] = {"WHO", "STF", "SFX"};
+    for (size_t e = 0; e < 3; ++e) {
+        snprintf(path, sizeof path, "%s/RACE.%s", dir, ext[e]);
+        FILE *f = fopen(path, "rb");
+        if (f == NULL) continue;
+        uint8_t data[COK_CHARACTER_SIZE] = {0};
+        CHECK(fread(data, 1, sizeof data, f) > 0);
+        fclose(f);
+        remove(path);
+        for (int a = 0; e == 0 && a < 6; ++a) scores[a] = data[0x10 + 2 * a];
+    }
+}
+
+/* The race's adjustments of the scores (4def:1680), which the original
+ * never makes: with the same seed each score differs by the race's, or by
+ * less where the race's or the class's limits hold it. */
+static void test_race_scores(void)
+{
+    static const int8_t adjustments[7][6] = {
+        {0, 0, 0, 1, -1, 0}, {0, 0, 0, 1, -1, 0}, {0, 0, 0, 2, 0, 0}, {0, 0, 0, 0, 1, -1},
+        {0, 0, 0, 0, 1, -1}, {-1, 0, 0, 2, 0, 0}, {0, 0, 0, 0, 0, 0},
+    };
+    snprintf(game.save_dir, sizeof game.save_dir, "%s", dir);
+    for (uint8_t race = 1; race <= 7; ++race) {
+        bool whole[6] = {false};
+        for (uint32_t seed = 1; seed <= 40; ++seed) {
+            uint8_t mended[6] = {0}, original[6] = {0};
+            fighter_scores(race, seed, false, mended);
+            fighter_scores(race, seed, true, original);
+            /* An 18 for strength rolls a d100 more: other scores after it. */
+            if ((mended[0] == 18) != (original[0] == 18)) continue;
+            for (int a = 0; a < 6; ++a) {
+                int by = adjustments[race - 1][a], got = mended[a] - original[a];
+                CHECK(by >= 0 ? got >= 0 && got <= by : got <= 0 && got >= by);
+                if (got == by) whole[a] = true;
+            }
+        }
+        for (int a = 0; a < 6; ++a) CHECK(whole[a]);
+    }
+    empty_party();
+}
+
 /* Creation, training, the knights' change, Modify and the icon editor
  * against what the original did in the emulator. */
 static void test_vectors(void)
 {
+    game.effects.original_bugs = true;
     snprintf(game.save_dir, sizeof game.save_dir, "%s", dir);
     static char typed[256];
     for (size_t k = 0; k < sizeof created / sizeof *created; ++k) {
@@ -2261,7 +2331,9 @@ static void test_death_knights_saves(void)
           read.item_count == 0);
     test_death_knights_menu();
     test_death_knights_levels();
+    dkk.effects.original_bugs = true;
     test_death_knights_create();
+    dkk.effects.original_bugs = false;
     test_death_knights_drain();
     cok_adventure_close(&dkk);
 }
@@ -2533,6 +2605,8 @@ int main(void)
     test_menu();
     test_title();
     test_vectors();
+    game.effects.original_bugs = false;
+    test_race_scores();
     test_quirks();
     test_roster_rules();
     test_demo();

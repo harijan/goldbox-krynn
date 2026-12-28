@@ -137,13 +137,11 @@ bool cok_train_hit_points(cok_adventure *game, uint8_t *c, uint8_t mask, uint8_t
     if (sum == 0) sum = 1;
     cok_field_set8(L, c, COK_FIELD_BASE_HIT_POINTS,
                    (uint8_t)(cok_field_u8(L, c, COK_FIELD_BASE_HIT_POINTS) + sum));
-    /* The bonus divides as an unsigned byte: a negative one over two or
-     * three classes becomes large. */
-    con = (uint8_t)(con / count);
+    uint8_t gain = cok_level_hit_points(sum, con, count, game->effects.original_bugs);
     uint8_t lacking = (uint8_t)(cok_field_u8(L, c, COK_FIELD_MAX_HIT_POINTS) -
                                 cok_field_u8(L, c, COK_FIELD_HIT_POINTS));
     cok_field_set8(L, c, COK_FIELD_MAX_HIT_POINTS,
-                   (uint8_t)(cok_field_u8(L, c, COK_FIELD_MAX_HIT_POINTS) + con + sum));
+                   (uint8_t)(cok_field_u8(L, c, COK_FIELD_MAX_HIT_POINTS) + gain));
     uint8_t most = cok_field_u8(L, c, COK_FIELD_MAX_HIT_POINTS);
     /* dkk 580d:3193: no lower than 0. */
     if (most < lacking && cok_game_rules(game)->levels.hit_points_floor)
@@ -703,12 +701,11 @@ static bool lose_hit_points(cok_adventure *game, uint8_t *c, uint8_t mask, uint8
     }
     sum = (uint8_t)(sum / count);
     if (sum == 0) sum = 1;
-    con = (uint8_t)(con / count);
     uint8_t max = cok_field_u8(L, c, COK_FIELD_MAX_HIT_POINTS);
     uint8_t lacking = (uint8_t)(max - cok_field_u8(L, c, COK_FIELD_HIT_POINTS));
     uint8_t base = cok_field_u8(L, c, COK_FIELD_BASE_HIT_POINTS);
     cok_field_set8(L, c, COK_FIELD_BASE_HIT_POINTS, base > sum ? (uint8_t)(base - sum) : 0);
-    uint8_t loss = (uint8_t)(sum + con), most;
+    uint8_t loss = cok_level_hit_points(sum, con, count, game->effects.original_bugs), most;
     if (!cok_train_most_hit_points(game, c, &most)) return false;
     if ((int)max - (int)loss > (int)most) loss = (uint8_t)(max - most);
     max = max < loss ? 0 : (uint8_t)(max - loss);

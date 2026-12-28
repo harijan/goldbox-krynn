@@ -475,7 +475,8 @@ static int8_t constitution_hit_points(const cok_rules *rules, const uint8_t *c, 
 }
 
 void cok_queen_hit_points(cok_character *character, const cok_rules *rules, uint32_t *seed,
-                          uint8_t classes, uint8_t divide, bool add)
+                          uint8_t classes, uint8_t divide, bool add,
+                          bool original_bugs)
 {
     uint8_t *c = character->record;
     uint8_t hit = 0, bonus = 0;
@@ -510,16 +511,16 @@ void cok_queen_hit_points(cok_character *character, const cok_rules *rules, uint
     }
     hit = (uint8_t)((int)hit / divide);
     if (hit < 1) hit = 1;
-    bonus = (uint8_t)((int)bonus / divide);
+    uint8_t points = cok_level_hit_points(hit, bonus, divide, original_bugs);
     uint8_t hurt = (uint8_t)(c[0x89] - c[0x198]);
     if (add) {
         c[0xc0] = (uint8_t)(c[0xc0] + hit);
-        c[0x89] = (uint8_t)(c[0x89] + hit + bonus);
+        c[0x89] = (uint8_t)(c[0x89] + points);
         c[0x198] = c[0x89] >= hurt ? (uint8_t)(c[0x89] - hurt) : 0;
         return;
     }
     c[0xc0] = c[0xc0] > hit ? (uint8_t)(c[0xc0] - hit) : 0;
-    uint8_t lose = (uint8_t)(hit + bonus), most = cok_queen_most_hit_points(rules, c);
+    uint8_t lose = points, most = cok_queen_most_hit_points(rules, c);
     if ((int)c[0x89] - lose > most) lose = (uint8_t)(c[0x89] - most);
     c[0x89] = c[0x89] < lose ? 0 : (uint8_t)(c[0x89] - lose);
     c[0x198] = c[0x89] >= hurt ? (uint8_t)(c[0x89] - hurt) : 0;
