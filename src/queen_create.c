@@ -779,7 +779,8 @@ static bool roll(cok_adventure *game, cok_character *ch)
     c[0x89] = c[0xc0] = c[0x198] = 0;
     /* 86b8:380e over every class, divided by their count, added; then Train
      * until nothing more trains (6be8:0022, silent). */
-    cok_queen_hit_points(ch, cok_game_rules(game), &game->vm.seed, 0xff, (uint8_t)classes, true);
+    cok_queen_hit_points(ch, cok_game_rules(game), &game->vm.seed, 0xff, (uint8_t)classes, true,
+                         game->effects.original_bugs);
     return queen_train_silently(game, ch);
 }
 

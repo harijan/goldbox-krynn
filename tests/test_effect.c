@@ -503,9 +503,29 @@ static void test_dispatch(void)
     k->damage_type = 1;
     uint32_t before = vm.seed;
     CHECK(cok_effects_dispatch(&fx, c, 9) && k->pending == 0x34 && vm.seed == before);
-    /* 0x5b and 0x52 lose only the damage; level 12 and up wraps, so that
-     * a resistance of 1 to 4 always resists. */
-    c->record[0x187] = 3;
+    /* Level 12 takes 5 off: a resistance of 3 never resists, one of 8 on a
+     * d100 up to 3; at level 1, 230 + 50 always does. The original's chance
+     * is a byte: 254 always resists, 280 is 24. */
+    for (int bugs = 0; bugs < 2; ++bugs) {
+        fx.original_bugs = bugs != 0;
+        static const struct { uint8_t resistance, level; int mended, original; } wraps[] = {
+            {3, 12, -2, 254}, {8, 12, 3, 3}, {230, 1, 280, 24}, {10, 20, -35, 221}};
+        for (size_t w = 0; w < sizeof wraps / sizeof *wraps; ++w)
+            for (int i = 0; i < 60; ++i) {
+                c->record[0x187] = wraps[w].resistance;
+                c->record[0xfe] = wraps[w].level;
+                k->pending = 0x34;
+                k->amount = 0;
+                uint32_t seed = vm.seed;
+                int d100 = (int)cok_tp_random(&seed, 100) + 1;
+                CHECK(cok_effects_dispatch(&fx, c, 9) && vm.seed == seed);
+                CHECK((k->pending == 0) == (d100 <= (bugs ? wraps[w].original : wraps[w].mended)));
+            }
+    }
+    fx.original_bugs = false;
+    k->amount = 5;
+    /* 0x5b and 0x52 lose only the damage. */
+    c->record[0x187] = 200;
     c->record[0xfe] = 12;
     k->damage_type = 8;
     k->pending = 0x5b;

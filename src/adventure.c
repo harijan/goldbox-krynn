@@ -2824,6 +2824,12 @@ static bool read_item_table_file(cok_adventure *game)
     return true;
 }
 
+bool cok_original_bugs(void)
+{
+    const char *value = getenv("COK_ORIGINAL_BUGS");
+    return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
+}
+
 bool cok_adventure_open(cok_adventure *game, const cok_rules *rules, const char *assets,
                         const cok_keyboard *keys, const cok_adventure_hooks *hooks)
 {

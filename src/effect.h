@@ -74,6 +74,10 @@ struct cok_effects {
     /* The game: its mode (DS:4b49), selected character (DS:6096), moons
      * (0x4bf8 on), party size (0x7f3e) and Random seed. */
     const cok_rules *rules; /* The game's (cok_game_rules). */
+    /* The original's bugs that the port mends, kept as they are: the checks
+     * against the original set it (adventure.h's cok_original_bugs). See
+     * docs/fixes.md. */
+    bool original_bugs;
     cok_ecl *vm;
     cok_party *party; /* DS:609a. */
     const cok_item_types *types;

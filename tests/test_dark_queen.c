@@ -1165,14 +1165,37 @@ static void test_hit_points(void)
                 uint8_t first = cok_dice(&mine, count, sides);
                 uint8_t second = cok_dice(&mine, count, sides);
                 uint8_t hit = first > second ? first : second;
-                int bonus = cok_data_held(D, 0x82d + con);
+                int bonus = (int8_t)cok_data_held(D, 0x82d + con);
                 if (con >= 17) bonus += extra[con - 17];
-                cok_queen_hit_points(&ch, R, &seed, mask, 1, true);
+                cok_queen_hit_points(&ch, R, &seed, mask, 1, true, false);
                 CHECK(seed == mine);
                 CHECK(ch.record[0xc0] == hit);
-                CHECK(ch.record[0x89] == (uint8_t)(hit + bonus * count));
+                int points = hit + bonus * count;
+                CHECK(ch.record[0x89] == (points < 1 ? 1 : points));
                 CHECK(ch.record[0x198] == ch.record[0x89]);
             }
+    }
+    /* A fighter/mage/thief of constitution 3, -2 each: -6 over three classes is
+     * 2 less gained and 2 less lost; the original divides the byte 250, 83
+     * more gained, and a level lost takes them all. */
+    for (int bugs = 0; bugs < 2; ++bugs) {
+        cok_character ch;
+        memset(&ch, 0, sizeof ch);
+        ch.record[0xa5 + 2] = ch.record[0xa5 + 5] = ch.record[0xa5 + 6] = 4;
+        ch.record[0x81] = 3;
+        ch.record[0x89] = ch.record[0x198] = 30;
+        ch.record[0xc0] = 40;
+        uint32_t seed = 7;
+        cok_queen_hit_points(&ch, R, &seed, 0xff, 3, true, bugs != 0);
+        int dice = ch.record[0xc0] - 40, points = dice - 2 < 1 ? 1 : dice - 2;
+        CHECK(ch.record[0x89] == 30 + (bugs ? dice + 83 : points));
+        CHECK(ch.record[0x198] == ch.record[0x89]);
+        ch.record[0x89] = ch.record[0x198] = 15; /* below the levels' most, 18 */
+        ch.record[0xc0] = 40;
+        cok_queen_hit_points(&ch, R, &seed, 0xff, 3, false, bugs != 0);
+        dice = 40 - ch.record[0xc0];
+        points = dice - 2 < 1 ? 1 : dice - 2;
+        CHECK(ch.record[0x89] == (bugs ? 0 : 15 - points));
     }
     for (unsigned deity = 0; deity < 2; ++deity) {
         cok_character ch;
@@ -1182,7 +1205,7 @@ static void test_hit_points(void)
         ch.record[0xa5 + class_] = deity ? cok_data_held(D, 0x640a) : top;
         ch.record[0x19b] = 1;
         ch.record[0x81] = 17;
-        cok_queen_hit_points(&ch, R, &seed, cok_data_held(D, 0x63fa + class_), 1, true);
+        cok_queen_hit_points(&ch, R, &seed, cok_data_held(D, 0x63fa + class_), 1, true, false);
         CHECK(seed == 99 && ch.record[0xc0] == (deity ? 1 : 3) && ch.record[0x89] == ch.record[0xc0]);
     }
 }

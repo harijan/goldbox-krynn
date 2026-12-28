@@ -42,7 +42,7 @@ bool cok_train_hit_die(const uint8_t *c, const cok_rules *rules, unsigned class_
  * sides, a cleric of a deity above 4 one; above 1 one), keeping the better,
  * and its constitution bonus times the dice; at or above it gets a fixed
  * 1-3, which replaces what came before. The sum and the bonus, each
- * divided by count (the bonus unsigned, as a byte), go to the maximum
+ * divided by count (cok_level_hit_points), go to the maximum
  * hit points (+0x62), the sum, at least 1, to +0x11b, and the hit points
  * (+0x197) keep their distance below the maximum. Returns false with
  * game->vm.status set where count is 0, a division by zero. */

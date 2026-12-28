@@ -275,6 +275,13 @@ game's memory) matches the original.
 
 What's different:
 
+- **Three of the original's bugs are fixed.** Non-human characters get their
+  racial score adjustments when they are created (Champions and Death
+  Knights); characters of several classes with a low constitution no longer
+  gain some 127 hit points at a level (all three games); and low magic
+  resistance no longer stops every spell of a high-level caster (Champions
+  and Death Knights). Start the game with `COK_ORIGINAL_BUGS=1` to play with
+  them: `COK_ORIGINAL_BUGS=1 ./build/krynn`. See [docs/fixes.md](docs/fixes.md).
 - **No music on CMS or Roland MT-32.** Those choices play the sound
   effects on the PC speaker, without the title music. **No music on the
   MT-32** in Dark Queen either: its MT-32 choices say so once (`sound: no

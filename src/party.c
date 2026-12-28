@@ -2636,3 +2636,10 @@ void cok_party_move(cok_party *party, size_t index, bool down)
         party->members[other] = moving;
     }
 }
+
+uint8_t cok_level_hit_points(uint8_t dice, uint8_t bonus, uint8_t count, bool original_bugs)
+{
+    if (original_bugs) return (uint8_t)(dice + bonus / count);
+    int points = dice + (int8_t)bonus / count;
+    return (uint8_t)(points < 1 ? 1 : points);
+}

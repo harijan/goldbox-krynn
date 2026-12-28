@@ -438,7 +438,8 @@ resistance (`60f4:04f3`) when the target has some (`+0x187`), an effect
 is pending (`6b2f`) and no damage is, or magic damage (`6b31` bit 8): a
 d100 up to the resistance plus 5 for each level the caster (the selected
 character, `cok_effects_caster_level`, see [Casting](camp.md#casting)) has of the spell
-(`6b33`) below 11, as a byte, clears the damage and the effect (but for
+(`6b33`) below 11 (as a byte, which wraps, in the original: see
+[fixes](fixes.md)), clears the damage and the effect (but for
 0x5b and 0x52). Handlers come from the table at `DS:6b94` (the game's
 `effects.handlers`, see [The spells and effects](games.md#the-spells-and-effects)) that
 `5b04:58ed` fills at startup (`3e99:0835`), and `3f44:38ea` after it

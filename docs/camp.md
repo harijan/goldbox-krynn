@@ -512,8 +512,9 @@ asks "Abort spell? " with `Yes No`, and Yes ends it.
 
 The port keeps these quirks:
 
-- Magic resistance at caster level 12 and up: the chance wraps, so a
-  resistance of 1-4 resists every time. A damage byte left over in
+- Magic resistance at caster level 12 and up: the original's chance wraps,
+  so a resistance of 1-4 resists every time (mended: see
+  [fixes](fixes.md)). A damage byte left over in
   `DS:6b30` (from an earlier attack or damage) skips the check for
   spells that deal none, as nothing clears it.
 - The d2 for 0x4a is rolled for a spell refused outside combat too, so

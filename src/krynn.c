@@ -1772,6 +1772,7 @@ int main(int argc, char **argv)
         show_stop(&f, game.error);
         result = 1;
     } else {
+        game.effects.original_bugs = cok_original_bugs();
         snprintf(game.save_dir, sizeof game.save_dir, "%s", saves);
         snprintf(game.import_dir, sizeof game.import_dir, "%s", import);
         snprintf(game.config_path, sizeof game.config_path, "%s", config_path);

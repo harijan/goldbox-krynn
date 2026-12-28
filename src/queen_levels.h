@@ -58,9 +58,11 @@ uint8_t queen_mage_fifth_spells(const cok_rules *rules, const uint8_t *c);
  * of two rolls of its dice (the first level's several), the sum divided by
  * divide (the classes counted) if that is not 0, added to the most hit
  * points and the base, the hit points kept as they were below the most
- * (add), or taken away (as 86b8:354b's most allows). */
+ * (add), or taken away (as 86b8:354b's most allows). The constitution's
+ * bonus divides as cok_level_hit_points has it. */
 void cok_queen_hit_points(cok_character *character, const cok_rules *rules, uint32_t *seed,
-                          uint8_t classes, uint8_t divide, bool add);
+                          uint8_t classes, uint8_t divide, bool add,
+                          bool original_bugs);
 
 /* 7368:0fe0: a knight's next order: its level lowered while its experience
  * falls short, the hit points with it, and the levels and may-train state

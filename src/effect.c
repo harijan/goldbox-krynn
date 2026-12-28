@@ -3356,9 +3356,12 @@ static bool dispatch_event(cok_effects *fx, cok_character **target, uint8_t even
          * and no damage, or magic damage (dkk 638c:04c9, casting's
          * resist_damage: magic damage with no effect pending too): a d100
          * up to the resistance plus 5 for each caster level of the spell
-         * (DS:6b33) below 11, as a byte, resists the damage and the effect
-         * (but for 0x5b and 0x52). Dark Queen's 02ed (resist_word) is the
-         * other roll: no test of the amount, and a signed word's chance. */
+         * (DS:6b33) below 11 resists the damage and the effect (but for
+         * 0x5b and 0x52). The original's chance is a byte, which wraps: a
+         * low resistance against a level above 11 always resists, a high
+         * one against a low level seldom (mended). Dark Queen's 02ed
+         * (resist_word) is the other roll: no test of the amount, and a
+         * signed word's chance. */
         cok_rolls *r = &fx->rolls;
         uint8_t resistance = cok_field_u8(L, (*target)->record, COK_FIELD_MAGIC_RESISTANCE), level;
         bool magic = (r->damage_type & 8) != 0;
@@ -3379,7 +3382,8 @@ static bool dispatch_event(cok_effects *fx, cok_character **target, uint8_t even
             (r->pending != 0 || (fx->rules->casting.resist_damage && magic)) &&
             (r->amount == 0 || magic)) {
             if (!caster_level(fx, r->spell, &level)) return false;
-            uint8_t chance = (uint8_t)(resistance + 5 * (11 - level));
+            int chance = resistance + 5 * (11 - level);
+            if (fx->original_bugs) chance = (uint8_t)chance;
             if (roll(fx, 1, 100) <= chance) {
                 r->amount = 0;
                 if (!listed(E->resisted_pending, r->pending)) r->pending = 0;
