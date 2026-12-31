@@ -328,11 +328,63 @@ static void test_game(const sample *s)
     }
     combat->turn_index = 2;
     combat->turn[own + 1] = NULL;
+    /* Its map first: the field whole, from the panel's row 11, 4 pixels a
+     * cell. Indoors, then on open ground. */
+    uint32_t dice = 1;
+    CHECK(cok_combat_dungeon(combat, s->rules, &game.view, (int8_t)s->x, (int8_t)s->y, &dice));
+    for (unsigned n = 1; n < combat->count; ++n) {
+        combat->combatant[n].x = (int8_t)(20 + n % 10);
+        combat->combatant[n].y = (int8_t)(8 + n / 10 * 2);
+    }
+    cok_combatant *big = &combat->combatant[own + 1], *edge = &combat->combatant[own + 2];
+    big->size = 4; /* 2 by 2 */
+    big->x = 3;
+    big->y = 20;
+    edge->size = 4; /* past the corner */
+    edge->x = COK_COMBAT_WIDTH - 1;
+    edge->y = COK_COMBAT_HEIGHT - 1;
+    combat->combatant[own + 3].size = 0; /* fallen: not on the map */
+    combat->combatant[own + 3].x = 40;
+    combat->combatant[own + 3].y = 3;
+    combat->cells[3][40] = COK_COMBAT_FLOOR;
+    combat->view_x = 22;
+    combat->view_y = 6;
+    sum = party_sum(&game);
+    cok_companion_draw(&c);
+    CHECK(party_sum(&game) == sum);
+    snprintf(name, sizeof name, "%s-field", s->name);
+    save_picture(&c, name);
+#define FIELD_AT(cx, cy, i, j) c.pixels[(11 + (cy) * 4 + (j)) * COK_COMPANION_WIDTH + (cx) * 4 + (i)]
+    CHECK(FIELD_AT(21, 8, 0, 0) == 11 && FIELD_AT(22, 8, 1, 1) == 15); /* a member; whose turn */
+    CHECK(FIELD_AT(3, 20, 0, 0) == 12 && FIELD_AT(4, 21, 2, 2) == 12 &&
+          FIELD_AT(3, 20, 3, 3) == 12 && FIELD_AT(4, 21, 3, 3) != 12); /* 2 by 2, in one piece */
+    CHECK(FIELD_AT(49, 24, 0, 0) == 12 && FIELD_AT(0, 25, 0, 0) != 12); /* cut at the edge */
+    CHECK(FIELD_AT(40, 3, 1, 1) == 8);
+    CHECK(FIELD_AT(21, 5, 3, 3) == 14 && FIELD_AT(28, 12, 3, 3) == 14); /* the screen's frame */
+    CHECK(coloured(&c, 7) > 1000);                                     /* walls */
+    CHECK(c.hit_count == 1); /* its table; no editing in a battle */
+    combat->view_x = combat->view_y = -3; /* the frame partly off the map */
+    cok_combat_wilderness(combat, s->rules, 4, true, &dice);
+    combat->cells[2][2] = s->rules->fight.under_tiles != NULL ? s->rules->fight.under_tiles[0]
+                                                              : s->rules->fight.cloud_tile;
+    combat->cells[24][0] = 0xff; /* no terrain value */
+    cok_companion_draw(&c);
+    snprintf(name, sizeof name, "%s-ground", s->name);
+    save_picture(&c, name);
+    CHECK(coloured(&c, 2) > 200 && FIELD_AT(2, 2, 1, 1) == 5 && FIELD_AT(0, 24, 1, 1) == 0);
+    size_t water = 0;
+    for (int i = 0; i < 100 * COK_COMPANION_WIDTH; ++i)
+        water += c.pixels[11 * COK_COMPANION_WIDTH + i] == 9;
+    CHECK((water > 500) == (s->rules != &cok_rules_champions)); /* the river */
+#undef FIELD_AT
+    /* The table, and back. */
+    CHECK(click(&c, COK_COMPANION_BATTLE, 1, 0, false));
     cok_companion_draw(&c);
     snprintf(name, sizeof name, "%s-battle", s->name);
     save_picture(&c, name);
-    CHECK(coloured(&c, 12) > 500);
-    CHECK(c.hit_count == 0); /* no editing in a battle */
+    CHECK(coloured(&c, 12) > 500 && coloured(&c, 2) == 0);
+    CHECK(c.hit_count == 1);
+    CHECK(click(&c, COK_COMPANION_BATTLE, 0, 0, false) && !c.battle_table);
     for (unsigned n = (unsigned)own + 1; n < combat->count; ++n) {
         free(combat->combatant[n].character);
         combat->combatant[n].character = NULL;

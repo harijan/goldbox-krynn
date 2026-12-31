@@ -362,6 +362,118 @@ static const cok_character *turn_of(const cok_adventure *game, bool next)
     return NULL;
 }
 
+/* The battle's heading: the enemies standing, and the button to its other
+ * view. */
+static void battle_heading(cok_companion *c)
+{
+    const cok_adventure *game = c->game;
+    const cok_combat *combat = &game->combat;
+    unsigned standing = 0;
+    for (unsigned n = 1; n < combat->count && n <= COK_COMBATANTS; ++n) {
+        const cok_combatant *who = &combat->combatant[n];
+        if (who->character != NULL && who->size != 0 &&
+            byte_of(game, who->character->record, COK_FIELD_ACTIVE) != 0 &&
+            byte_of(game, who->character->record, COK_FIELD_HOSTILE) != 0)
+            ++standing;
+    }
+    put(c, 0, 1, YELLOW, "Battle");
+    put(c, 8, 1, WHITE, "%u %s standing", standing, standing == 1 ? "enemy" : "enemies");
+    button(c, c->battle_table ? 30 : 28, 1, c->battle_table ? "Map" : "Table", true,
+           COK_COMPANION_BATTLE, !c->battle_table, 0);
+}
+
+/* What a cell of the battlefield is, by its terrain value: the walls and
+ * floors are DUNGCOM's in every game, the open ground's values the game's
+ * own WILDCOM's (see combat.c's builders). */
+static uint8_t ground_colour(const cok_rules *rules, uint8_t value)
+{
+    if (value == 0 || value >= cok_data_count(rules->data, COK_DATA_TERRAIN, 0)) return BLACK;
+    if (value == rules->fight.cloud_tile || value == rules->fight.pool_tile) return MAGENTA;
+    for (const uint8_t *t = rules->fight.under_tiles; t != NULL && *t != 0; ++t)
+        if (value == *t) return MAGENTA;
+    if (value >= 0x20 && value <= 0x2b) return GREEN; /* trees, their trunks and logs */
+    bool champions = rules->combat.wilderness == COK_WILDERNESS_CHAMPIONS;
+    if (champions ? value >= 0x3d && value <= 0x41 : value >= 0x35 && value <= 0x3c)
+        return !champions && value >= 0x3a ? BLUE : BRIGHT_BLUE; /* a ford, or the river */
+    uint8_t cost = cok_combat_terrain(rules, value).cost;
+    return cost == 0xff ? GREY : cost > 1 ? BROWN : DARK;
+}
+
+enum { FIELD = 4 }; /* The battlefield's pixels a cell: its 50 are the panel's width. */
+
+/* fill, kept to the battlefield drawn from row top. */
+static void field_fill(cok_companion *c, int top, int x, int y, int w, int h, uint8_t colour)
+{
+    int right = x + w, down = y + h;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (right > COK_COMBAT_WIDTH * FIELD) right = COK_COMBAT_WIDTH * FIELD;
+    if (down > COK_COMBAT_HEIGHT * FIELD) down = COK_COMBAT_HEIGHT * FIELD;
+    if (right > x && down > y) fill(c, x, top + y, right - x, down - y, colour);
+}
+
+/* The battlefield whole: its ground, those on it, and round the 7 by 7
+ * cells the game's screen shows a frame. */
+static void draw_field(cok_companion *c, int top, int bottom)
+{
+    const cok_adventure *game = c->game;
+    const cok_combat *combat = &game->combat;
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character *now = turn_of(game, false);
+    battle_heading(c);
+    for (int y = 0; y < COK_COMBAT_HEIGHT; ++y)
+        for (int x = 0; x < COK_COMBAT_WIDTH; ++x)
+            field_fill(c, top, x * FIELD, y * FIELD, FIELD, FIELD,
+                       ground_colour(rules, combat->cells[y][x]));
+    for (unsigned k = 0; k < COK_COMBAT_BODIES; ++k) {
+        const cok_combat_body *b = &combat->body[k];
+        if (b->character != NULL && b->x >= 0 && b->y >= 0 && b->x < COK_COMBAT_WIDTH &&
+            b->y < COK_COMBAT_HEIGHT && combat->cells[b->y][b->x] == COK_COMBAT_BODY)
+            field_fill(c, top, b->x * FIELD, b->y * FIELD + 1, FIELD - 1, 1, BRIGHT_CYAN);
+    }
+    /* A pixel is left right of and under each combatant, whatever its size,
+     * so that neighbours stay apart and the frame covers none. */
+    for (unsigned n = 1; n < combat->count && n <= COK_COMBATANTS; ++n) {
+        const cok_combatant *who = &combat->combatant[n];
+        if (who->character == NULL || who->size == 0) continue;
+        const uint8_t *r = who->character->record;
+        bool enemy = byte_of(game, r, COK_FIELD_HOSTILE) != 0;
+        bool able = byte_of(game, r, COK_FIELD_ACTIVE) != 0;
+        uint8_t colour = who->character == now ? WHITE
+                         : enemy               ? (able ? BRIGHT_RED : RED)
+                                               : (able ? BRIGHT_CYAN : CYAN);
+        int8_t dx[COK_COMBAT_FOOTPRINT_CELLS], dy[COK_COMBAT_FOOTPRINT_CELLS];
+        unsigned cells = 0;
+        for (unsigned k = 0; k < COK_COMBAT_FOOTPRINT_CELLS; ++k)
+            if (cok_combat_footprint(rules, who->size, k, &dx[cells], &dy[cells])) ++cells;
+        for (unsigned k = 0; k < cells; ++k) {
+            int w = FIELD - 1, h = FIELD - 1;
+            for (unsigned j = 0; j < cells; ++j) {
+                if (dx[j] == dx[k] + 1 && dy[j] == dy[k]) w = FIELD;
+                if (dy[j] == dy[k] + 1 && dx[j] == dx[k]) h = FIELD;
+            }
+            field_fill(c, top, (who->x + dx[k]) * FIELD, (who->y + dy[k]) * FIELD, w, h, colour);
+        }
+    }
+    int x = combat->view_x * FIELD - 1, y = combat->view_y * FIELD - 1, size = 7 * FIELD + 1;
+    field_fill(c, top, x, y, size, 1, YELLOW);
+    field_fill(c, top, x, y + size - 1, size, 1, YELLOW);
+    field_fill(c, top, x, y, 1, size, YELLOW);
+    field_fill(c, top, x + size - 1, y, 1, size, YELLOW);
+
+    /* What the colours are, where there is room. */
+    static const struct { uint8_t column, line, colour; const char *text; } key[] = {
+        {0, 0, WHITE, "Turn"},   {6, 0, BRIGHT_CYAN, "Party"}, {13, 0, BRIGHT_RED, "Enemy"},
+        {20, 0, YELLOW, "On screen"},
+        {0, 1, GREY, "Wall"},    {6, 1, GREEN, "Trees"},       {13, 1, BROWN, "Rough"},
+        {20, 1, BRIGHT_BLUE, "Water"}, {27, 1, MAGENTA, "Cloud"},
+    };
+    int row = top + COK_COMBAT_HEIGHT * FIELD + 4;
+    if (row + 2 * LINE > bottom) return;
+    for (size_t k = 0; k < sizeof key / sizeof *key; ++k)
+        put(c, key[k].column, row + key[k].line * LINE, key[k].colour, "%s", key[k].text);
+}
+
 static void draw_battle(cok_companion *c, int top, int bottom)
 {
     const cok_adventure *game = c->game;
@@ -369,7 +481,7 @@ static void draw_battle(cok_companion *c, int top, int bottom)
     const cok_character_layout *L = cok_game_rules(game)->character;
     const cok_character *now = turn_of(game, false), *next = turn_of(game, true);
     char name[16];
-    put(c, 0, 1, YELLOW, "Battle");
+    battle_heading(c);
     if (now != NULL) {
         cok_field_name(L, now->record, name);
         put(c, 0, top, WHITE, "Turn: %s", name);
@@ -378,7 +490,7 @@ static void draw_battle(cok_companion *c, int top, int bottom)
     put(c, 0, top + LINE, GREY, "Next: %s", next != NULL ? name : "a new round");
     int y = top + 2 * LINE + 3;
     size_t own = party_size(game);
-    unsigned standing = 0, left_out = 0;
+    unsigned left_out = 0;
     for (unsigned n = 1; n < combat->count && n <= COK_COMBATANTS; ++n) {
         const cok_character *who = combat->combatant[n].character;
         if (who == NULL || combat->combatant[n].size == 0 ||
@@ -387,7 +499,6 @@ static void draw_battle(cok_companion *c, int top, int bottom)
         bool enemy = byte_of(game, who->record, COK_FIELD_HOSTILE) != 0;
         bool member = false;
         for (size_t i = 0; i < own && !member; ++i) member = game->party.members[i] == who;
-        if (enemy) ++standing;
         if (member) continue; /* shown with the party */
         char line[COLUMNS];
         effects_line(game, who, line, sizeof line);
@@ -401,7 +512,6 @@ static void draw_battle(cok_companion *c, int top, int bottom)
         y += need;
     }
     if (left_out > 0) put(c, 0, y, GREY, "and %u more", left_out);
-    put(c, 10, 1, WHITE, "%u %s standing", standing, standing == 1 ? "enemy" : "enemies");
 }
 
 /* The party. */
@@ -455,7 +565,8 @@ static void draw_main(cok_companion *c)
         else height += LINE;
     }
     int y = H - height;
-    if (battle) draw_battle(c, 11, y - 3);
+    if (battle && c->battle_table) draw_battle(c, 11, y - 3);
+    else if (battle) draw_field(c, 11, y - 3);
     else draw_map(c, 11, y - 3);
     if (size > 0) fill(c, 0, y - 3, W, 1, GREY);
     for (size_t i = 0; i < size; ++i) {
@@ -774,6 +885,7 @@ bool cok_companion_click(cok_companion *c, int x, int y, bool many)
             c->page = (cok_companion_page)h.a;
             c->spell_top = 0;
             return true;
+        case COK_COMPANION_BATTLE: c->battle_table = h.a != 0; return true;
         case COK_COMPANION_SCROLL: c->spell_top = h.a < 0 ? 0 : h.a; return true;
         case COK_COMPANION_TELEPORT:
             return may && cok_companion_teleport(game, c->map_left + (x - h.x) / c->map_pitch,

@@ -14,7 +14,8 @@ beside the screen and passes it its clicks.
 | --- | --- |
 | Map | in 3D areas, the squares explored: grey the ones the party was on, blue the ones it has only seen, white the walls, yellow the doors and arches, green the party and its facing; the square's coordinates above. A map larger than fits at 5 pixels a square is shown about the party |
 | Party | each member's name, armour class (or what became of it), hit points and their bar, experience and what the next level asks (`TRAIN` when it has it, `top` where its race lets no class rise), and its spell effects by the names Display gives them, with the time left |
-| Battle | in place of the map: whose turn it is and whose is next, and each combatant standing that is not a member, with its armour class, hit points and effects |
+| Battle's map | in place of the map, at 4 pixels a cell: the whole battlefield, 50 cells by 25, where the game's screen shows 7 by 7 of it (the yellow frame). White has the turn, light cyan are the party and its allies, light red the enemies, each as large as its footprint, darker where it cannot act; a cyan dash is a fallen member. Grey is what stops a move, green trees and logs, brown what costs more than a step, light blue the river and dark blue its fords (Champions' water is all light blue), magenta clouds and pools |
+| Battle's table | what the button at the top right (`Table`, then `Map`) shows in the map's place, until it is clicked again: whose turn it is and whose is next, and each combatant standing that is not a member, with its armour class, hit points and effects |
 
 The panel only reads the game: it draws no random number and changes nothing,
 so a game plays the same with it or without. `tests/test_krynn.py` plays one

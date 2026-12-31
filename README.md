@@ -237,8 +237,10 @@ Ctrl-Tab opens a panel beside the game, which the originals never had:
   the saved game itself stays as the original writes it.
 - **Party:** hit points, armour class, experience and what the next level
   needs, and the spells in effect with the time they have left.
-- **Battle:** whose turn it is, whose is next, and every opponent's hit points,
-  armour class and conditions.
+- **Battle:** a map of the whole battlefield, with the ground, both sides and
+  the part the game's screen shows. Click `Table` at the top right for whose
+  turn it is, whose is next, and every opponent's hit points, armour class and
+  conditions, and `Map` to go back.
 
 `--panel` starts with it open. With `--cheats` you can also click the map to
 move the party there, and click a character to edit its scores, hit points,

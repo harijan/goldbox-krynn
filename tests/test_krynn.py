@@ -213,12 +213,18 @@ class FrontEndTests(unittest.TestCase):
 
     def test_panel(self):
         """The panel beside the screen, there from the start or by Ctrl-Tab
-        (\\#94), with cheats or not, changes nothing of the game: the same
+        (\\#94), with cheats or not, and its battle turned to the table by a
+        click, changes nothing of the game: the same
         log, screens and saved game as without it, the window wider by it."""
         runs = {}
-        for name, before, args in (("without", "", ()), ("panel", "", ("--panel", "--cheats")),
-                                   ("toggled", r"\#94", ()), ("twice", r"\#94\#94", ())):
-            runs[name] = self.krynn(before + NEW_GAME, "--log", "--seed", "7", "--helm", "--scale",
+        fight = NEW_GAME.index(r"\@x")  # the first turn of its battle
+        table = NEW_GAME[:fight] + r"\m500,4,1." + NEW_GAME[fight:]
+        for name, keys, args in (("without", NEW_GAME, ()),
+                                 ("panel", NEW_GAME, ("--panel", "--cheats")),
+                                 ("table", table, ("--panel",)),
+                                 ("toggled", r"\#94" + NEW_GAME, ()),
+                                 ("twice", r"\#94\#94" + NEW_GAME, ())):
+            runs[name] = self.krynn(keys, "--log", "--seed", "7", "--helm", "--scale",
                                     "2", *args, name=name)
             self.assertEqual(runs[name][0].returncode, 0, runs[name][0].stderr)
         self.assertIn("window: 640x480\n", runs["without"][0].stderr)
@@ -229,7 +235,7 @@ class FrontEndTests(unittest.TestCase):
         def game(run):
             return [line for line in run.stderr.splitlines()
                     if not line.startswith(("window:", "shown:", "panel:"))]
-        for name in ("panel", "toggled", "twice"):
+        for name in ("panel", "table", "toggled", "twice"):
             self.assertEqual(game(runs["without"][0]), game(runs[name][0]))
             self.assertSameShots(runs["without"][2], runs[name][2])
             self.assertSameSaves(runs["without"][1], runs[name][1])

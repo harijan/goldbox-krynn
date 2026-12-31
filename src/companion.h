@@ -9,8 +9,8 @@
 
 /* The panel krynn shows beside the game's screen (Ctrl-Tab), in the manner
  * of the Gold Box Companion: a map of what the party has explored, the
- * party's hit points, experience and spell effects, in a battle the
- * combatants, and with cheats a character editor and a teleport. None of
+ * party's hit points, experience and spell effects, in a battle its map or
+ * a table of the combatants, and with cheats a character editor and a teleport. None of
  * it is the originals': it only reads the game, draws in a picture of its
  * own with its own font, and draws no random number, so that a game goes
  * the same with it or without it unless a cheat is clicked. It needs no
@@ -32,6 +32,7 @@ typedef enum {
     COK_COMPANION_SPELL,    /* Spell a, one memorized more or less (b). */
     COK_COMPANION_TURN_TO,  /* Page a. */
     COK_COMPANION_SCROLL,   /* The spells' list from row a. */
+    COK_COMPANION_BATTLE,   /* A battle's table (a 1) or its map (0). */
 } cok_companion_action;
 
 typedef struct {
@@ -47,6 +48,7 @@ typedef struct {
     /* The panel as last drawn: a colour of the EGA's 16 a pixel. */
     uint8_t pixels[COK_COMPANION_WIDTH * COK_COMPANION_HEIGHT];
     cok_companion_page page;
+    bool battle_table;  /* A battle as the table of combatants, not the map. */
     size_t member;      /* The editor's, by its place in the party. */
     int spell_top;
     /* Where the panel as last drawn takes clicks. */
