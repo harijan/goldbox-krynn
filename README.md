@@ -106,6 +106,7 @@ shows its choices along the bottom of the screen.
 | Alt-M | in combat, let Auto cast spells or not ("Magic On/Off") |
 | Ctrl-S | sound off and on |
 | Alt-S, Alt-T | Dark Queen: sounds off and on, music off and on |
+| Ctrl-P | show or hide the [side panel](#the-side-panel) |
 | F11 or Alt-Enter | full screen |
 | F12 | save a screenshot as `screenshots/krynnNNN.bmp` |
 
@@ -227,6 +228,25 @@ combatants are set up as in the original.
   writes what it set into `krynn.cfg`, not `DKK.CFG`, so the next start
   goes by `DKK.CFG` again.
 
+## The side panel
+
+Ctrl-P shows a panel beside the game, and hides it again, which the originals never had:
+
+- **Map:** the squares you have explored, with walls, doors and where you are.
+  It is kept with each saved game, in a small extra file (`SAVGAMA.DAT.map`);
+  the saved game itself stays as the original writes it.
+- **Party:** hit points, armour class, experience and what the next level
+  needs, and the spells in effect with the time they have left.
+- **Battle:** a map of the whole battlefield, with the ground, both sides and
+  the part the game's screen shows. Click `Table` at the top right for whose
+  turn it is, whose is next, and every opponent's hit points, armour class and
+  conditions, and `Map` to go back.
+
+If you start the game with `--cheats` you can also click the map to
+move the party there, and click a character to edit its scores, hit points,
+experience, money and memorized spells; both work while the adventure's menu
+waits (Move, Area, Cast...). See [docs/panel.md](docs/panel.md).
+
 ## Options
 
 `./build/krynn --help` lists them all. The useful ones:
@@ -235,6 +255,7 @@ combatants are set up as in the original.
 | --- | --- |
 | `--scale N` | window size, N times 320×200 (default 3). The window can also be resized freely. |
 | `--fullscreen` | start in full screen |
+| `--cheats` | let clicks in the side panel edit characters and move the party |
 | `--aspect 1:1` | square pixels. The default `4:3` stretches the picture as a 1990 monitor did, so the moons and portraits come out round. |
 | `--display ega`, `tandy` or `cga` (Dark Queen: `vga`, `ega` or `tandy`) | the display for this run, in place of the one `KRYNN.CFG` names (`DQK.CFG` for the Dark Queen of Krynn, whose word 0 names it: 1 EGA, 2 Tandy, else VGA) |
 | `--sound tandy`, `adlib`, `speaker`, `off` or `blaster` | sound device for this run (`blaster`: Dark Queen's Sound Blaster, which its `DQK.CFG` names as shipped; see [Sound](docs/sound.md#dark-queens-sounds)). With `off`, Dark Queen still beeps at a wrong key, as the original does: Alt-S or `--no-sound` stops that |

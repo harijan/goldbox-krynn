@@ -1684,6 +1684,7 @@ static void draw_view(cok_adventure *game)
     q->picture_loaded = false;
     q->picture_id = 0xff;
     if (v->geo == NULL) return;
+    cok_adventure_explore(game);
     if (game->overhead) {
         area_map(game);
         return;
@@ -4494,6 +4495,7 @@ static void new_game(cok_adventure *game)
     cok_ecl_store(vm, 0x22, 1);
     cok_ecl_store(vm, 0x12, 4);
     own(game)->text_delay = true; /* 6478:0916 */
+    if (game->explored != NULL) cok_explored_clear(game->explored);
     game->overhead = false; /* 64b2:05b9: DS:ca07 */
     game->picture_shown = game->sprite_shown = false; /* 64b2:05dd, 05e7: DS:ae64, DS:b419 */
     game->rest_ticks = 0; /* 6478:0920: DS:c2e8 */
@@ -5218,6 +5220,8 @@ static bool save_game(cok_adventure *game)
         cok_adventure_fail(game, COK_ECL_LOAD_FAILED, "%s", game->error);
         return false;
     }
+    if (game->explored != NULL && !cok_explored_write(game->explored, path))
+        cok_adventure_log(game, "error", "the explored squares cannot be written");
     cok_adventure_log(game, "save", path);
     q->saved = true;
     bottom_bar(game);
@@ -5985,8 +5989,10 @@ static int commands(cok_adventure *game)
     int result = -1;
     for (bool done = false; !done;) {
         cok_adventure_log(game, "menu", "Area Cast View Encamp Search Look Inv");
+        game->at_commands = true;
         int choice = bar_menu_list(game, "", items, 7, true, false, 0, 0, view_areas,
                                    view_cursors, area_count, -1, false, 0, LIST_PICK);
+        game->at_commands = false;
         if (choice < 0) return -1;
         if (choice >= AREA_MENU) choice = view_codes[choice - AREA_MENU];
         if (choice >= 0x80 || choice == 0x1b) {
@@ -6081,8 +6087,10 @@ static int overland_commands(cok_adventure *game)
                           {y + 16, x + 16, 600, 600}, {y + 16, -2, 600, x + 4},
                           {y + 4, x + 4, y + 16, x + 16}};
         cok_adventure_log(game, "menu", "Encamp");
+        game->at_commands = true;
         int choice = bar_menu_areas(game, "", items, 1, true, false, 0, 0, a, cursors,
                                     game->mouse.on ? 9 : 0, -1, false, 0);
+        game->at_commands = false;
         if (choice < 0) return -1;
         if (choice >= AREA_MENU) choice = codes[choice - AREA_MENU];
         if (choice == 0) {

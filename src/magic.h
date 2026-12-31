@@ -25,6 +25,11 @@ uint8_t cok_spell_effect(const cok_rules *rules, uint8_t id);
  * names would be other data. */
 const char *cok_spell_name(const cok_rules *rules, uint8_t id);
 
+/* What Display calls effect id: the name of the first spell 1 to the
+ * game's display_last (0x38) that adds it, for the ids of spells, or its
+ * own text; NULL for those it does not show (4888:17ae). */
+const char *cok_magic_effect_text(const cok_rules *rules, uint8_t id, char out[41]);
+
 /* Whether an item is a scroll (5b04:5728): type 0x27 or 0x28. */
 bool cok_item_is_scroll(const uint8_t *item);
 

@@ -206,14 +206,9 @@ static bool set_may_train(cok_adventure *game, uint8_t *c)
     return true;
 }
 
-/* Whether class_ (of level) of c is at its race's highest level
- * (COK_DATA_LEVEL_LIMITS, dkk 49cb:43b6's DS:82d4 + race * 8 + class), or
- * where the game has the kender's limits instead, a kender fighter or
- * ranger at 5 below strength 17, at 6 with 17 or at 7 (4def:4d9e). Returns
- * false where the table does not hold the race. */
-static bool at_limit(cok_adventure *game, const uint8_t *c, unsigned class_, int level, bool *at)
+bool cok_train_at_limit(const cok_rules *rules, const uint8_t *c, unsigned class_, int level,
+                        bool *at)
 {
-    const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
     if (rules->levels.race_limits) {
         const cok_data_segment *D = rules->data;
@@ -222,8 +217,7 @@ static bool at_limit(cok_adventure *game, const uint8_t *c, unsigned class_, int
         uint8_t limit;
         if (!cok_data_holds(D, COK_DATA_LEVEL_LIMITS, offset) ||
             !cok_data_byte(D, (uint16_t)offset, &limit))
-            return undefined(game, "training reads a race's highest level past DS:82d4's table "
-                                   "(dkk 49cb:43b6)");
+            return false;
         *at = limit <= (uint8_t)level;
         return true;
     }
@@ -231,6 +225,13 @@ static bool at_limit(cok_adventure *game, const uint8_t *c, unsigned class_, int
     *at = cok_field_u8(L, c, COK_FIELD_RACE) == 5 && (class_ == 2 || class_ == 4) &&
           (level == 7 || (level == 6 && strength == 17) || (level == 5 && strength < 17));
     return true;
+}
+
+static bool at_limit(cok_adventure *game, const uint8_t *c, unsigned class_, int level, bool *at)
+{
+    if (cok_train_at_limit(cok_game_rules(game), c, class_, level, at)) return true;
+    return undefined(game, "training reads a race's highest level past DS:82d4's table "
+                           "(dkk 49cb:43b6)");
 }
 
 /* 4def:4d9e on character (dkk 49cb:43b6, as the levels section words and

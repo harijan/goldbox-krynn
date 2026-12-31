@@ -56,6 +56,8 @@ void cok_dark_queen_random_scroll(const cok_rules *rules, uint32_t *seed,
 
 /* The treasure branch of COMBAT with no monsters (75cc:135c; rules.h's no_monsters_treasure). */
 void cok_dark_queen_no_monsters_treasure(cok_adventure *game);
+/* What Display (7070:12b6) calls effect id; NULL for one it does not list or has no name for. */
+const char *cok_dark_queen_effect_text(uint8_t id);
 /* The colours' cycles no longer step (for a check that has stopped the original's, 261b:05be). */
 void cok_dark_queen_still_cycles(cok_adventure *game);
 /* DS:ae65 set at a battle's end (5045:0781), before that branch: the lost party's words are typed. */

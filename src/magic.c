@@ -916,10 +916,7 @@ static void scribe(cok_adventure *game)
 
 /* Display. */
 
-/* What Display calls effect id: the name of the first spell 1 to the
- * game's display_last (0x38) that adds it, for the ids of spells, or its
- * own text; NULL for those it does not show (4888:17ae). */
-static const char *effect_text(const cok_rules *rules, uint8_t id, char out[41])
+const char *cok_magic_effect_text(const cok_rules *rules, uint8_t id, char out[41])
 {
     const cok_rules_effects *E = &rules->effects;
     assert(E->display_spells != NULL && "the game's Display of effects is not ported");
@@ -967,7 +964,7 @@ static void display(cok_adventure *game)
         size_t shown = 0;
         for (const cok_effect *e = character->effects; e != NULL; e = e->next) {
             char buffer[41], line[41] = " ";
-            const char *what = effect_text(cok_game_rules(game), e->id, buffer);
+            const char *what = cok_magic_effect_text(cok_game_rules(game), e->id, buffer);
             if (what == NULL) continue;
             append_text(line, sizeof line, what);
             ROW(line, false);

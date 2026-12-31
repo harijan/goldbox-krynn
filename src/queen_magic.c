@@ -469,6 +469,12 @@ static bool scribe_display_name(unsigned id, const char **name)
     return false;
 }
 
+const char *cok_dark_queen_effect_text(uint8_t id)
+{
+    const char *name;
+    return scribe_display_name(id, &name) && name[0] != '\0' ? name : NULL;
+}
+
 /* 7070:12b6: Display, the members' effects in the camp's full window: each member's name as a heading row, then
  * " <name>" for each of its effects in chain order whose id is listed (a nameless one is the blank " "), else " <No
  * Spell Effects>" when none is listed, then a blank row. Exit, Escape or Return leaves. Returns false where the run

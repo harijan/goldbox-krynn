@@ -1570,6 +1570,8 @@ bool cok_camp_save_game(cok_adventure *game, char letter)
         cok_roster_erase(game, game->party.members[i]->record);
     }
     if (s->vault != NULL && !save_vault(game, letter)) ok = false;
+    if (game->explored != NULL && !cok_explored_write(game->explored, path))
+        cok_adventure_log(game, "error", "the explored squares cannot be written");
     game->effects.rolls.saved = 1; /* DS:5885 */
     return ok;
 }

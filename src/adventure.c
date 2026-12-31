@@ -522,6 +522,14 @@ static void draw_big(cok_adventure *game)
     if (game->big.pixels != NULL) cok_picture_draw(&game->screen, &game->big, 0, 1, 1, 0, NULL);
 }
 
+void cok_adventure_explore(cok_adventure *game)
+{
+    cok_ecl *vm = &game->vm;
+    if (game->explored == NULL || game->demo) return;
+    cok_explored_see(game->explored, &game->view, vm->file,
+                     (uint8_t)cok_ecl_var(vm, COK_VAR_MAP), vm->map_x, vm->map_y, vm->direction);
+}
+
 /* Draw the 3D view from the party's square (69ea:0820), under the sky that
  * 6945:00ba last picked (DS:6d80), or the overhead map while DS:6d84 is set
  * (69ea:000f). The original draws the map's arrow outside the view for a
@@ -529,6 +537,7 @@ static void draw_big(cok_adventure *game)
 static void draw_view(cok_adventure *game)
 {
     cok_ecl *vm = &game->vm;
+    cok_adventure_explore(game);
     if (game->overhead) {
         if (!cok_view_overhead(&game->screen, &game->view, vm->map_x, vm->map_y,
                                vm->direction))
@@ -3233,6 +3242,7 @@ bool cok_adventure_restore(cok_adventure *game, const char *path)
     const cok_rules *rules = cok_game_rules(game);
     game->error[0] = '\0';
     if (!cok_saved_game_read(path, rules, &saved, game->error, sizeof game->error)) return false;
+    if (game->explored != NULL) cok_explored_read(game->explored, path);
     if (rules->saves.game_size != 0) {
         bool ok = restore_whole(game, path, &saved);
         cok_saved_game_free(&saved);
@@ -3286,6 +3296,7 @@ bool cok_adventure_import_game(cok_adventure *game, const char *path)
     assert(I != NULL && "the game imports no other game's saved games");
     game->error[0] = '\0';
     if (!cok_saved_game_read(path, I->from, &saved, game->error, sizeof game->error)) return false;
+    if (game->explored != NULL) cok_explored_clear(game->explored); /* another game's maps */
     /* Of the variables, the other game's savings alone (46b2:1ef0 reads
      * Champions' word at 0x267 into 0x4c33 and 0x4c34). */
     const cok_rules_var *savings = &I->from->ecl.vars[COK_VAR_SAVINGS];
@@ -3725,6 +3736,7 @@ static int command_read(cok_adventure *game, const char *text, uint8_t *own, boo
     bool keeps = M->adventure_keeps_selection && own != NULL;
     if (keeps) game->selected = *own;
     int key;
+    game->at_commands = true;
     if (M->routine == COK_MENUS_INDEXED) {
         log_text(game, "menu", text);
         cok_keyboard keys = keyboard(game);
@@ -3740,6 +3752,7 @@ static int command_read(cok_adventure *game, const char *text, uint8_t *own, boo
     } else {
         key = menu_read(game, "", text, special);
     }
+    game->at_commands = false;
     if (keeps) *own = game->selected;
     return key;
 }

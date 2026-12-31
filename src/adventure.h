@@ -6,6 +6,7 @@
 #include "debug.h"
 #include "ecl.h"
 #include "effect.h"
+#include "explored.h"
 #include "input.h"
 #include "menu.h"
 #include "party.h"
@@ -403,6 +404,13 @@ struct cok_adventure {
     bool frame_pending;    /* DS:8856: redraw the frame once both have run. */
 
     bool moving;           /* DS:8858: the arrows move the party. */
+    /* The port's own: the squares seen of each map, marked as the view is
+     * drawn, written beside a saved game and read back with it (explored.h);
+     * NULL, as a game opens, to keep none. The front end's. */
+    cok_explored *explored;
+    /* The port's own: the adventure's menu waits for a key (its commands in
+     * 3D or on the overland), where companion.h may change the party. */
+    bool at_commands;
     bool overhead;         /* DS:6d84: the view shows the overhead map (Area). */
     bool helm;             /* Started with Helm: ParamStr(2) is DS:896a's string. */
     bool woof;             /* Started with Woof: ParamStr(1) is 1614:024c's 'Woof', and
@@ -704,6 +712,9 @@ void cok_adventure_screen(cok_adventure *game, cok_screen screen);
  * (0xc04f) and clears game->redraw. Once the party is destroyed
  * (game->party_killed, DS:4b57) it does nothing. */
 void cok_adventure_view(cok_adventure *game);
+/* The view is about to be drawn from the party's square: mark what it shows
+ * in game->explored, unless that is NULL or the demonstration plays. */
+void cok_adventure_explore(cok_adventure *game);
 
 /* Add the characters of a saved game to the party, as 4b6d:1b34 does: for
  * each name it holds, the character files of that name (see
