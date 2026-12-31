@@ -41,6 +41,22 @@ typedef struct {
     int16_t a, b;
 } cok_companion_hit;
 
+/* How safe a rest is somewhere, as the area's camp script sets it
+ * (COK_VAR_REST_EVERY, _CHANCE). */
+typedef enum {
+    COK_COMPANION_REST_UNKNOWN, /* the script does more than set variables */
+    COK_COMPANION_REST_SAFE,
+    COK_COMPANION_REST_RISK,    /* interrupted at chance % each minutes */
+    COK_COMPANION_REST_NEVER,   /* interrupted at once (Dark Queen offers no Rest) */
+} cok_companion_rest_kind;
+
+typedef struct {
+    cok_companion_rest_kind kind;
+    unsigned minutes, chance;
+} cok_companion_rest;
+
+enum { COK_COMPANION_SQUARES = 64 * 64 };
+
 /* Initialize to {0}, then set game (NULL draws an empty panel) and cheats. */
 typedef struct {
     cok_adventure *game;
@@ -56,6 +72,12 @@ typedef struct {
     size_t hit_count;
     int map_left, map_top; /* The map's square shown at the top left, */
     int map_pitch;         /* and the pixels from one square to the next. */
+    /* The rest at each square visited (a cok_companion_rest_kind), worked
+     * out again when what the script reads changes: state is the VM then. */
+    bool rest_known;
+    uint8_t rest_map;
+    cok_ecl state, trial;
+    uint8_t rest_at[COK_COMPANION_SQUARES];
 } cok_companion;
 
 /* Draw the panel as the game now is. */
@@ -72,6 +94,17 @@ bool cok_companion_click(cok_companion *c, int x, int y, bool many);
  * walked onto. False, with nothing changed, off the map, outside a 3D area
  * or while the adventure's menu does not wait. */
 bool cok_companion_teleport(cok_adventure *game, int x, int y);
+
+/* How safe a rest is with the party on square x, y (of the 3D map; where it
+ * is, outside 3D areas): the area's camp script run in *trial, a copy of the
+ * game's VM, which it stops where the script would do more than set
+ * variables and print. The game is not changed. */
+cok_companion_rest cok_companion_rest_on(const cok_adventure *game, cok_ecl *trial, int x, int y);
+
+/* The spells character has ready and those it is to memorize, and the
+ * minutes of rest these take. */
+void cok_companion_spells_of(const cok_adventure *game, const cok_character *character,
+                             unsigned *ready, unsigned *waiting, unsigned *minutes);
 
 /* The experience of record c towards its next level: of its classes that
  * can still rise, the least that one needs (*need), and whether some class
