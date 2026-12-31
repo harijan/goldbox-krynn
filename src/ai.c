@@ -638,10 +638,12 @@ bool cok_ai_cast(cok_adventure *game, cok_character *c, bool *cast)
      * record's bytes, so the record's most holds any game's. */
     uint8_t spells[COK_CHARACTER_MAX];
     unsigned count = 0;
+    bool marks = cok_game_forget_mark(game) != 0; /* spells used stay, marked */
     if (cr->may_cast != 0)
-        for (unsigned i = 1; i < cok_field_count(L, COK_FIELD_MEMORIZED); ++i)
-            if (cok_field_u8_at(L, r, COK_FIELD_MEMORIZED, i) != 0)
-                spells[count++] = cok_field_u8_at(L, r, COK_FIELD_MEMORIZED, i);
+        for (unsigned i = 1; i < cok_field_count(L, COK_FIELD_MEMORIZED); ++i) {
+            uint8_t spell = cok_field_u8_at(L, r, COK_FIELD_MEMORIZED, i);
+            if (spell != 0 && (spell < 0x80 || !marks)) spells[count++] = spell;
+        }
     uint8_t passes = roll(game, 1, 7), level = 7, chosen = 0;
     if (count > 0 && (cok_field_u8(L, r, COK_FIELD_NPC) > 0x7f || combat->magic_on) &&
         combat->sides[cok_combat_opposite(c, cok_game_rules(game))] > 0) {

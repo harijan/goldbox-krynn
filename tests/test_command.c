@@ -292,7 +292,14 @@ static void test_text(void)
     cok_combat_command_text(&game, a, text);
     CHECK(strstr(text, "Cast") == NULL);
     r[0x58] = 0;
-    r[0x1e] = 0x83;
+    r[0x1e] = 0x83; /* used, to be memorized again: the original offers it */
+    cok_combat_command_text(&game, a, text);
+    CHECK(strstr(text, "Cast ") == NULL);
+    game.effects.original_bugs = true;
+    cok_combat_command_text(&game, a, text);
+    CHECK(strstr(text, "Cast ") != NULL);
+    game.effects.original_bugs = false;
+    r[0x1e] = 0x03;
     cok_combat_command_text(&game, a, text);
     CHECK(strstr(text, "Cast ") != NULL);
     a->combat->may_cast = 0;
@@ -1159,7 +1166,7 @@ static void test_cast(void)
     a->record[0x1e] = quick;
     KEYS("C");
     CHECK(cok_combat_cast(&game, &done, false, 0) && done && a->combat->initiative == 0);
-    CHECK(LOGGED("print: Casts a Spell;") && a->record[0x1e] == 0);
+    CHECK(LOGGED("print: Casts a Spell;") && a->record[0x1e] == (quick | 0x80));
     /* A spell that takes time: "Begins Casting", kept for the next turn,
      * the initiative down by the time in thirds, and the caster moved down
      * the order past those of more initiative, and of as much where a d2
@@ -1212,7 +1219,7 @@ static void test_cast(void)
     KEYS("T");
     CHECK(cok_combat_commands(&game, a, 0) && a->combat->spell == 0);
     CHECK(LOGGED("print: A;print: is Blessed;") && LOGGED("print: B;print: is Blessed;"));
-    CHECK(a->combat->initiative == 0 && a->record[0x1e] == 0);
+    CHECK(a->combat->initiative == 0 && a->record[0x1e] == (slow | 0x80));
 }
 
 static void test_yell(void)

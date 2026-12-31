@@ -821,6 +821,11 @@ static void test_cast(void)
     game.vm.seed = seed_seq(1, (const unsigned[]){7, 1, 6});
     start = game.vm.seed;
     CHECK(cok_ai_cast(&game, m, &cast) && !cast);
+    /* One marked to be memorized again is not drawn, and changes no roll. */
+    m->record[0x20] = 0x81;
+    game.vm.seed = seed_seq(1, (const unsigned[]){7, 7, 7});
+    start = game.vm.seed;
+    CHECK(cok_ai_cast(&game, m, &cast) && !cast && game.vm.seed == after(start, 1, (const unsigned[]){7}));
     /* +0x1e is not a memorized spell's byte. */
     m->record[0x20] = 0;
     m->record[0x1e] = 1;
@@ -1003,7 +1008,7 @@ static void test_computer(void)
     CHECK(cok_combat_computer(&game, m) && m->combat->initiative == 0 && m->combat->spell == 0);
     CHECK(LOGGED("print: Casts a Spell;print: Spell:Magic Missile;"));
     CHECK(LOGGED("print: A;print: takes"));
-    CHECK(m->record[0x1e] == 0);
+    CHECK(m->record[0x1e] == 0x8f);
     /* Fleeing in panic, said each turn, then away from the party. */
     a = duel(&m, 6, 5);
     game.vm.character = m->record;

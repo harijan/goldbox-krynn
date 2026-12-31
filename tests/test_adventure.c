@@ -739,11 +739,18 @@ static void test_doors(void)
     strong->record[0x11] = 3;
     play(&game, &s, map, 5, 5, "m\x01H\x01M\x01H" "p");
     CHECK(strcmp(s.log, "at: 5,4,0;at: 5,4,2;menu: Bash Pick Knock Exit;at: 6,4,2;") == 0);
-    /* Knock takes the party through once and is forgotten; the door stays
-     * locked. */
+    /* Knock takes the party through once and is marked to be memorized
+     * again (as shipped: forgotten); the door stays locked. */
     play(&game, &s, map, 5, 5, "m\x01H\x01M\x01H" "k");
     CHECK(strcmp(s.log, "at: 5,4,0;at: 5,4,2;menu: Bash Pick Knock Exit;at: 6,4,2;") == 0);
-    CHECK(thief->record[0x20] == 0 && game.view.map[0x300 + 4 * 16 + 5] == 0x08);
+    CHECK(thief->record[0x20] == 0x9f && game.view.map[0x300 + 4 * 16 + 5] == 0x08);
+    play(&game, &s, map, 5, 5, "m\x01H\x01M\x01H" "\x1b"); /* used: not offered */
+    CHECK(strstr(s.log, "menu: Bash Pick Exit;") != NULL);
+    thief->record[0x20] = 0x1f;
+    game.effects.original_bugs = true;
+    play(&game, &s, map, 5, 5, "m\x01H\x01M\x01H" "k");
+    CHECK(thief->record[0x20] == 0);
+    game.effects.original_bugs = false;
     /* A door that cannot be picked does not offer Pick again after it is
      * chosen. */
     map[2 + 0x300 + 4 * 16 + 5] = 0x0c;

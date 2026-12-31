@@ -2839,6 +2839,12 @@ bool cok_original_bugs(void)
     return value != NULL && *value != '\0' && strcmp(value, "0") != 0;
 }
 
+uint8_t cok_game_forget_mark(const cok_adventure *game)
+{
+    uint8_t mark = cok_game_rules(game)->fight.forget_mark;
+    return mark == 0 && !game->effects.original_bugs ? 0x80 : mark;
+}
+
 bool cok_adventure_open(cok_adventure *game, const cok_rules *rules, const char *assets,
                         const cok_keyboard *keys, const cok_adventure_hooks *hooks)
 {
@@ -4098,12 +4104,15 @@ static uint8_t *memorized(cok_adventure *game, uint8_t spell)
 }
 
 /* Knock (475c:0720): the first member who has memorized spell 0x1f casts
- * it, and the party passes the door once; the door stays locked. */
+ * it, and the party passes the door once; the door stays locked. The spell
+ * is cleared, in Champions but for the original's marked to be memorized
+ * again (cok_game_forget_mark). */
 static bool knock(cok_adventure *game)
 {
     uint8_t *spell = memorized(game, cok_game_spell(game, COK_SPELL_KNOCK));
     if (spell == NULL) return false;
-    *spell = 0;
+    bool relearned = cok_game_rules(game)->fight.forget_mark == 0 && cok_game_forget_mark(game) != 0;
+    *spell = relearned ? (uint8_t)(*spell | 0x80) : 0;
     return true;
 }
 

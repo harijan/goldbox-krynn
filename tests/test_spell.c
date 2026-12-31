@@ -335,7 +335,7 @@ static void test_self(void)
     CHECK(cast(a, 5, false, &done) && done);
     CHECK(LOGGED("cast: A: Detect Magic;print: A;print: Casts a Spell;print: Spell:Detect Magic;"));
     CHECK(LOGGED("sound: 2;sound: 4;print: A;print: is affected;"));
-    CHECK(N == 1 && T(1) == a && a->record[0x1e] == 0 && cok_character_find_effect(a, 5) != NULL);
+    CHECK(N == 1 && T(1) == a && a->record[0x1e] == 0x85 && cok_character_find_effect(a, 5) != NULL);
     CHECK(blank_row(0x17));
     /* No announcement for an item. */
     s.log[0] = '\0';
@@ -395,7 +395,7 @@ static void test_area(void)
     a = record('A', 0, 10, 10);
     KEYS("\x1bN\x1bY");
     CHECK(cast(a, 1, false, &done) && !done && s.at == s.length);
-    CHECK(LOGGED("print: Spell Aborted;") && a->record[0x1e] == 0 && !LOGGED("Blessed"));
+    CHECK(LOGGED("print: Spell Aborted;") && a->record[0x1e] == 0x81 && !LOGGED("Blessed"));
     /* The computer's Bless: on itself, at once. */
     reset();
     m = record('M', 1, 10, 10);
@@ -472,7 +472,7 @@ static void test_silence(void)
     record('M', 1, 12, 10);
     KEYS("\x1bY");
     CHECK(cast(a, 0x19, false, &done) && !done && s.at == s.length);
-    CHECK(LOGGED("print: Spell Aborted;") && a->record[0x1e] == 0);
+    CHECK(LOGGED("print: Spell Aborted;") && a->record[0x1e] == 0x99);
 }
 
 /* Charm Monsters (byte 6 & 15 = 5): picks weighed by hit dice within 2d4;
@@ -511,7 +511,7 @@ static void test_computer(void)
     CHECK(cok_character_add_effect(a, 0x34, 0, 0, false) != NULL);
     bool done;
     CHECK(cast(m, 0x17, true, &done) && !done && N == 0);
-    CHECK(LOGGED("print: Spell Aborted;") && m->record[0x1e] == 0);
+    CHECK(LOGGED("print: Spell Aborted;") && m->record[0x1e] == 0x97);
     /* Not for Magic Missile. */
     s.log[0] = '\0';
     CHECK(cast(m, 0x0f, true, &done) && done && N == 1 && T(1) == a && LOGGED("takes"));
@@ -599,7 +599,7 @@ static void test_delayed(void)
     game.vm.mem4b00[0xe6] = 1;
     KEYS("T");
     CHECK(cok_combat_commands(&game, a, 0) && a->combat->spell == 0 && a->record[0x197] < 200);
-    CHECK(!LOGGED("lost a spell") && a->record[0x1e] == 0 && a->record[0x1f] == 0x2f);
+    CHECK(!LOGGED("lost a spell") && a->record[0x1e] == 0xaf && a->record[0x1f] == 0x2f);
     reset();
     cok_character *m = record('M', 1, 10, 10);
     record('A', 0, 11, 10);
@@ -610,7 +610,7 @@ static void test_delayed(void)
     m->combat->spell = 0x2f;
     game.vm.mem4b00[0xe6] = 1; /* a 3D area: radius 3 */
     CHECK(cok_combat_computer(&game, m) && m->combat->spell == 0);
-    CHECK(LOGGED("print: M;print: lost a spell;") && m->record[0x1e] == 0 && m->record[0x1f] == 0);
+    CHECK(LOGGED("print: M;print: lost a spell;") && m->record[0x1e] == 0xaf && m->record[0x1f] == 0xaf);
 }
 
 /* The computer's item (3afb:04b2, 546c:24d7): Magic Missile from a wand,
@@ -1000,7 +1000,7 @@ static void test_empty(void)
         cok_character *m = record('M', 1, 11, 10), *a = record('A', 0, 10, 10);
         a->record[0x197] = 50;
         bool done;
-        CHECK(cast(m, empty[i], true, &done) && done && m->record[0x1e] == 0);
+        CHECK(cast(m, empty[i], true, &done) && done && m->record[0x1e] == (empty[i] | 0x80));
         CHECK(a->record[0x197] == 50 && a->effects == NULL);
     }
     reset();

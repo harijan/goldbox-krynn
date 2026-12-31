@@ -309,7 +309,7 @@ static bool silence(cok_adventure *game, cok_character *c)
     cok_combat_record *cr = block(c);
     if (cr == NULL) return true;
     if (cr->may_use != 0 && !cok_arena_say(game, c, "is Silenced", 10, true)) return false;
-    if (cr->spell > 0) cok_combat_forget(cok_game_rules(game), c->record, cr->spell);
+    if (cr->spell > 0) cok_combat_forget(game, c->record, cr->spell);
     cr->spell = 0;
     cr->may_use = 0;
     cr->may_cast = 0;
@@ -474,7 +474,7 @@ static bool feeblemind(cok_adventure *game, cok_character *c, bool removing)
         cr->may_cast = 0;
         if (cr->spell > 0) {
             if (!cok_arena_say(game, c, "lost a spell", 12, true)) return false;
-            cok_combat_forget(cok_game_rules(game), c->record, cr->spell);
+            cok_combat_forget(game, c->record, cr->spell);
             cr->spell = 0;
         }
     }

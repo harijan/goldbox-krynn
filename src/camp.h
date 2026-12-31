@@ -33,8 +33,9 @@ uint16_t cok_camp_preparation(cok_character *c, const cok_rules *rules);
 /* Unmark the spells c was to memorize (4888:05fd), which also clears its
  * hours of preparation, and the spells of its scrolls it was to scribe
  * (4888:0640). The camp does this for each member when it starts and ends
- * (4888:06b8). */
-void cok_camp_forget(cok_character *c, const cok_rules *rules);
+ * (4888:06b8). Where the spells used stay marked to be memorized again
+ * (cok_game_forget_mark) only the scrolls' marks go. */
+void cok_camp_forget(const cok_adventure *game, cok_character *c);
 
 /* Take amount of unit (1 minutes ... 4 days) from the rest time, borrowing
  * from larger units; past the days it is all gone (57e4:05ee). Then carry

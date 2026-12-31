@@ -120,9 +120,9 @@ bool cok_combat_sweep(cok_adventure *game, cok_character *attacker, cok_characte
                       bool *swept);
 
 /* 6346:161b: forget the first memorized byte of c equal to spell: cleared,
- * or (fight.forget_mark, dkk 65cd:17c4) marked to memorize again; a spell
+ * or (cok_game_forget_mark, dkk 65cd:17c4) marked to memorize again; a spell
  * marked to be learned does not match. */
-void cok_combat_forget(const cok_rules *rules, uint8_t *c, uint8_t spell);
+void cok_combat_forget(const cok_adventure *game, uint8_t *c, uint8_t spell);
 
 /* 432f:11d4: whether attacker can attack target: none for no target, yes
  * for itself; else unless target's effects for event 1 make it so it

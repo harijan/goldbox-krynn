@@ -523,6 +523,17 @@ static void test_view(void)
     cok_sheet(&game, COK_SHEET_STALE_ZERO, &done);
     CHECK(strstr(s.log, "menu: Items Drop Exit;") != NULL);
     c->record[0xe7] = 0;
+    /* Spells with one memorized; one used, to be memorized again, does not
+     * count, but in the original as shipped. */
+    for (int i = 0; i < 3; ++i) {
+        c->record[0x1e] = i == 0 ? 0x03 : 0x83;
+        game.effects.original_bugs = i == 2;
+        keys("\x1b");
+        cok_sheet(&game, COK_SHEET_STALE_ZERO, &done);
+        CHECK((strstr(s.log, "menu: Items Spells Trade Drop Exit;") != NULL) == (i != 1));
+    }
+    game.effects.original_bugs = false;
+    c->record[0x1e] = 0;
     /* Drop: the coins listed, an amount past what it has is all it has,
      * Backspace takes a digit; Escape at the list ends. */
     keys("d\r" "9" "9" "\b" "\r" "\x1b\x1b");

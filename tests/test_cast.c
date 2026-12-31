@@ -147,8 +147,8 @@ static void test_magic_cast(void)
     CHECK(sir->record[0x197] == (d8 + 2 > 9 ? 9 : d8 + 2));
     CHECK(strstr(s.log, sir->record[0x197] == 9 ? "print: is fully healed;"
                                                 : "print: is partially healed;") != NULL);
-    /* The spell is used up; the marked one stays; the target is kept. */
-    CHECK(kal->record[0x1f] == 0 && kal->record[0x20] == 0x83);
+    /* The spell is marked, to be memorized again; the marked one stays; the target is kept. */
+    CHECK(kal->record[0x1f] == 0x83 && kal->record[0x20] == 0x83);
     CHECK(game.spell_target == sir->record);
     /* Bless, on the whole party on the caster's side. */
     sir->record[0x18a] = 1;
@@ -205,7 +205,7 @@ static void test_cast_spell(void)
     CHECK(!done && kal->record[0x1e] == 0x0f);
     keys("y");
     cast(0x0f, true, &done);
-    CHECK(!done && kal->record[0x1e] == 0);
+    CHECK(!done && kal->record[0x1e] == 0x8f);
     /* Used from an item: "Use it?", Yes uses the item up for nothing. */
     game.effects.rolls.item = 1;
     keys("y");
@@ -226,7 +226,7 @@ static void test_cast_spell(void)
             CHECK(strcmp(s.log, "print: KAL;print: miscasts;print: Shield;") == 0 && !done);
             CHECK(kal->record[0x1e] == 0x13);
         } else {
-            CHECK(done && kal->record[0x1e] == 0 && count_effects(kal, 0x11) > 0);
+            CHECK(done && kal->record[0x1e] == 0x93 && count_effects(kal, 0x11) > 0);
             kal->record[0x1e] = 0x13;
         }
     }
@@ -416,7 +416,7 @@ static void test_handlers(void)
     game.spell_target = sir->record;
     keys("S");
     cast(0x4b, true, &done);
-    CHECK(done && kal->record[0x1e] == 0 && sir->record[0x188] == 6);
+    CHECK(done && kal->record[0x1e] == 0xcb && sir->record[0x188] == 6);
     sir->record[0x188] = 0;
 
     /* Remove Curse: the first cursed item is unreadied but stays cursed;
