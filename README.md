@@ -106,7 +106,7 @@ shows its choices along the bottom of the screen.
 | Alt-M | in combat, let Auto cast spells or not ("Magic On/Off") |
 | Ctrl-S | sound off and on |
 | Alt-S, Alt-T | Dark Queen: sounds off and on, music off and on |
-| Ctrl-Tab | show or hide the [side panel](#the-side-panel) |
+| Ctrl-P | show or hide the [side panel](#the-side-panel) |
 | F11 or Alt-Enter | full screen |
 | F12 | save a screenshot as `screenshots/krynnNNN.bmp` |
 
@@ -230,7 +230,7 @@ combatants are set up as in the original.
 
 ## The side panel
 
-Ctrl-Tab opens a panel beside the game, which the originals never had:
+Ctrl-P shows a panel beside the game, and hides it again, which the originals never had:
 
 - **Map:** the squares you have explored, with walls, doors and where you are.
   It is kept with each saved game, in a small extra file (`SAVGAMA.DAT.map`);
@@ -242,7 +242,7 @@ Ctrl-Tab opens a panel beside the game, which the originals never had:
   turn it is, whose is next, and every opponent's hit points, armour class and
   conditions, and `Map` to go back.
 
-`--panel` starts with it open. With `--cheats` you can also click the map to
+If you start the game with `--cheats` you can also click the map to
 move the party there, and click a character to edit its scores, hit points,
 experience, money and memorized spells; both work while the adventure's menu
 waits (Move, Area, Cast...). See [docs/panel.md](docs/panel.md).
@@ -255,7 +255,6 @@ waits (Move, Area, Cast...). See [docs/panel.md](docs/panel.md).
 | --- | --- |
 | `--scale N` | window size, N times 320×200 (default 3). The window can also be resized freely. |
 | `--fullscreen` | start in full screen |
-| `--panel` | start with the [side panel](#the-side-panel) open |
 | `--cheats` | let clicks in the side panel edit characters and move the party |
 | `--aspect 1:1` | square pixels. The default `4:3` stretches the picture as a 1990 monitor did, so the moons and portraits come out round. |
 | `--display ega`, `tandy` or `cga` (Dark Queen: `vga`, `ega` or `tandy`) | the display for this run, in place of the one `KRYNN.CFG` names (`DQK.CFG` for the Dark Queen of Krynn, whose word 0 names it: 1 EGA, 2 Tandy, else VGA) |

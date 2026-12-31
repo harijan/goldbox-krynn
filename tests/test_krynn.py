@@ -212,30 +212,30 @@ class FrontEndTests(unittest.TestCase):
         self.assertSameShots(shots, cshots)
 
     def test_panel(self):
-        """The panel beside the screen, there from the start or by Ctrl-Tab
-        (\\#94), with cheats or not, and its battle turned to the table by a
-        click, changes nothing of the game: the same
-        log, screens and saved game as without it, the window wider by it."""
+        """The panel beside the screen, shown and hidden by Ctrl-P, with
+        cheats or not, and its battle turned to the table by a click, changes
+        nothing of the game: the same log, screens and saved game as without
+        it, the window wider by it. Nor does Ctrl-P in a battle, where the
+        original takes its 16 for Alt-Q."""
         runs = {}
         fight = NEW_GAME.index(r"\@x")  # the first turn of its battle
-        table = NEW_GAME[:fight] + r"\m500,4,1." + NEW_GAME[fight:]
+        table = r"\cP" + NEW_GAME[:fight] + r"\m500,4,1." + NEW_GAME[fight:]
+        hidden = r"\cP" + NEW_GAME[:fight] + r"\cP" + NEW_GAME[fight:]
         for name, keys, args in (("without", NEW_GAME, ()),
-                                 ("panel", NEW_GAME, ("--panel", "--cheats")),
-                                 ("table", table, ("--panel",)),
-                                 ("toggled", r"\#94" + NEW_GAME, ()),
-                                 ("twice", r"\#94\#94" + NEW_GAME, ())):
+                                 ("panel", r"\cP" + NEW_GAME, ("--cheats",)),
+                                 ("table", table, ()), ("hidden", hidden, ())):
             runs[name] = self.krynn(keys, "--log", "--seed", "7", "--helm", "--scale",
                                     "2", *args, name=name)
             self.assertEqual(runs[name][0].returncode, 0, runs[name][0].stderr)
-        self.assertIn("window: 640x480\n", runs["without"][0].stderr)
-        self.assertIn("window: 960x480\n", runs["panel"][0].stderr)
-        self.assertIn("panel: on, window 960x480\n", runs["toggled"][0].stderr)
-        self.assertIn("panel: off, window 640x480\n", runs["twice"][0].stderr)
+            self.assertIn("window: 640x480\n", runs[name][0].stderr)
+        self.assertNotIn("panel:", runs["without"][0].stderr)
+        self.assertIn("panel: on, window 960x480\n", runs["panel"][0].stderr)
+        self.assertIn("panel: off, window 640x480\n", runs["hidden"][0].stderr)
 
         def game(run):
             return [line for line in run.stderr.splitlines()
                     if not line.startswith(("window:", "shown:", "panel:"))]
-        for name in ("panel", "table", "toggled", "twice"):
+        for name in ("panel", "table", "hidden"):
             self.assertEqual(game(runs["without"][0]), game(runs[name][0]))
             self.assertSameShots(runs["without"][2], runs[name][2])
             self.assertSameSaves(runs["without"][1], runs[name][1])
@@ -248,9 +248,9 @@ class FrontEndTests(unittest.TestCase):
         nothing without."""
         at = NEW_GAME.index(r"\^\^\>\^L") + 2  # one step into Throtl
         x, y = 3 + 2 * 12 + 6, 11 + 3 * 12 + 6  # one member: squares of 12 from 3, 11
-        keys = NEW_GAME[:at] + rf"\m{320 + x},{y},1.\<"
+        keys = r"\cP" + NEW_GAME[:at] + rf"\m{320 + x},{y},1.\<"
         for args, there in ((("--cheats",), True), ((), False)):
-            run, _, _ = self.krynn(keys, "--log", "--seed", "7", "--helm", "--scale", "2", "--panel",
+            run, _, _ = self.krynn(keys, "--log", "--seed", "7", "--helm", "--scale", "2",
                                    *args, name=f"krynn{len(args)}")
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual("at: 2,3," in run.stderr, there, run.stderr[-600:])

@@ -3,9 +3,10 @@
 Part of the [developer notes](../DEVELOPERS.md). None of this is the
 originals': it is the port's own, in the manner of the Gold Box Companion.
 
-Ctrl-Tab (a key INT 16h function 0 drops, so the games never see it) shows a
-panel at the right of the game's screen, or hides it; `krynn --panel` starts
-with it. The window grows and shrinks by it, unless it is full screen or
+Ctrl-P shows a panel at the right of the game's screen, or hides it; a game
+starts without it. The front end keeps the key from the game: none of the
+originals has a command on it, but their battles take its 16 for Alt-Q's scan
+code, which puts the party on Auto. The window grows and shrinks by it, unless it is full screen or
 maximized, where the screen makes room. `src/companion.c` draws it, in a
 picture of 200 by 300 pixels with a font of its own; `src/krynn.c` shows it
 beside the screen and passes it its clicks.
@@ -67,5 +68,5 @@ camp, a shop, an event's menu or a battle):
 
 `tests/test_companion.c` draws and clicks the panel for each game without a
 window; given a folder (`build/test_companion DIR`) it saves what it drew there
-as BMPs. In `krynn`'s `--keys`, `\#94` presses Ctrl-Tab, and `\mX,Y,1.` with X
+as BMPs. In `krynn`'s `--keys`, `\cP` presses Ctrl-P, and `\mX,Y,1.` with X
 320 and up clicks the panel's pixel X - 320, Y.

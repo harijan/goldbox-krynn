@@ -81,7 +81,7 @@ typedef struct {
     SDL_Texture *upscaled; /* It scaled up whole, or NULL without render targets. */
     int up_x, up_y;        /* upscaled's factors across and down. */
     int up_w;              /* The width of what it scales up. */
-    /* The panel beside the screen (companion.h; Ctrl-Tab): whether it
+    /* The panel beside the screen (companion.h; Ctrl-P): whether it
      * shows, what it draws, its pixels as last put in its texture, that
      * texture scaled up whole as the screen's is (upscaled), and whether
      * the pointer is over it, where the window's own cursor shows. */
@@ -181,11 +181,9 @@ static void usage(const char *program)
             "  --aspect A      4:3 (default) shows the 200 lines as 240, as a 4:3\n"
             "                  monitor did; 1:1 keeps the pixels square\n"
             "  --fullscreen    start full screen (F11 or Alt-Enter toggles it)\n"
-            "  --panel         start with the panel beside the screen (Ctrl-Tab toggles\n"
-            "                  it): the explored map, the party's hit points, experience\n"
-            "                  and effects, and a battle's combatants\n"
-            "  --cheats        clicks in the panel edit a character and move the party\n"
-            "                  on the map, while the adventure's menu waits\n"
+            "  --cheats        clicks in the panel beside the screen (Ctrl-P shows and\n"
+            "                  hides it) edit a character and move the party on the map,\n"
+            "                  while the adventure's menu waits\n"
             "  --screenshots DIR  where F12 saves the screen as krynnNNN.bmp (default\n"
             "                  screenshots, created if missing)\n"
             "  --seed N        start Turbo Pascal's Random from N, not the clock\n"
@@ -672,7 +670,7 @@ static bool panel_from_window(const frontend *f, int wx, int wy, int *x, int *y)
     return true;
 }
 
-/* Ctrl-Tab: the panel on or off, the window wider or narrower by it unless
+/* Ctrl-P: the panel on or off, the window wider or narrower by it unless
  * it fills the display. */
 static void toggle_panel(frontend *f)
 {
@@ -780,7 +778,11 @@ static void handle(frontend *f, const SDL_Event *e)
             screenshot(f);
             break;
         }
-        if (k->scancode == SDL_SCANCODE_TAB && (mod & KMOD_CTRL) != 0 && (mod & KMOD_ALT) == 0) {
+        /* Ctrl-P, which the game never sees: its 16 is no command of the
+         * originals', but their battles take it for Alt-Q's scan code
+         * (3995:08d5), Auto. */
+        if (k->sym == SDLK_p && (mod & KMOD_CTRL) != 0 &&
+            (mod & (KMOD_ALT | KMOD_GUI | KMOD_MODE)) == 0) {
             if (!e->key.repeat) toggle_panel(f);
             break;
         }
@@ -835,8 +837,8 @@ static bool stick_read(void *context, unsigned stick, uint16_t *x, uint16_t *y,
 }
 
 /* The scan codes only an enhanced keyboard's INT 16h function 0x10 gives
- * for F11, F12 and Ctrl-Tab, which a script may press for the front end's keys. */
-enum { SCAN_F11 = 0x85, SCAN_F12 = 0x86, SCAN_CTRL_TAB = 0x94 };
+ * for F11 and F12, which a script may press for the front end's keys. */
+enum { SCAN_F11 = 0x85, SCAN_F12 = 0x86 };
 
 /* Press the key that gives code (and scan after a 0) through SDL's events,
  * which pump then turns into the keystroke: as the key's repeat while it
@@ -851,8 +853,6 @@ static bool press(frontend *f, int code, int scan, bool repeat, bool hold)
     if (code == 0 && (scan == SCAN_F11 || scan == SCAN_F12)) {
         SDL_Scancode key = scan == SCAN_F11 ? SDL_SCANCODE_F11 : SDL_SCANCODE_F12;
         e.key.keysym = (SDL_Keysym){key, SDL_GetKeyFromScancode(key), KMOD_NONE, 0};
-    } else if (code == 0 && scan == SCAN_CTRL_TAB) {
-        e.key.keysym = (SDL_Keysym){SDL_SCANCODE_TAB, SDLK_TAB, KMOD_LCTRL, 0};
     } else if (!cok_keymap_find(code, scan, &e.key.keysym)) {
         snprintf(f->script_error, sizeof f->script_error,
                  code == 0 ? "no key gives scan code %02x" : "no key gives %d",
@@ -1731,8 +1731,6 @@ int main(int argc, char **argv)
             f.crt = strcmp(argv[++i], "4:3") == 0;
         } else if (strcmp(option, "--fullscreen") == 0) {
             fullscreen = true;
-        } else if (strcmp(option, "--panel") == 0) {
-            f.panel = true;
         } else if (strcmp(option, "--cheats") == 0) {
             f.companion.cheats = true;
         } else if (strcmp(option, "--screenshots") == 0 && has_value) {
@@ -1838,9 +1836,7 @@ int main(int argc, char **argv)
     int height = f.crt ? 240 : SCREEN_H;
     f.window = SDL_CreateWindow(f.rules->text.name, SDL_WINDOWPOS_CENTERED,
                                 SDL_WINDOWPOS_CENTERED,
-                                SCREEN_W * (int)scale +
-                                    (f.panel ? panel_width(height * (int)scale) : 0),
-                                height * (int)scale,
+                                SCREEN_W * (int)scale, height * (int)scale,
                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
                                     (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     f.fullscreen = fullscreen;

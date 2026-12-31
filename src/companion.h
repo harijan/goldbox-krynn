@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The panel krynn shows beside the game's screen (Ctrl-Tab), in the manner
+/* The panel krynn shows beside the game's screen (Ctrl-P), in the manner
  * of the Gold Box Companion: a map of what the party has explored, the
  * party's hit points, experience and spell effects, in a battle its map or
  * a table of the combatants, and with cheats a character editor and a teleport. None of
