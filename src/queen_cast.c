@@ -399,7 +399,7 @@ cok_character *queen_first_target(cok_adventure *game)
 bool lost_spell(cok_adventure *game, cok_character *c)
 {
     if (!cok_arena_say(game, c, words.lost_spell, 12, true)) return false;
-    cok_combat_forget(cok_game_rules(game), c->record, c->combat->spell);
+    cok_combat_forget(game, c->record, c->combat->spell);
     cok_combat_end_turn(c);
     return true;
 }
@@ -1609,7 +1609,7 @@ static bool campcast_cast(cok_adventure *game, cok_character *c, uint8_t spell, 
             queen_camp_text(game, 1, 0x14, "Can't be cast here...", 7);
             int answer = queen_camp_yes_no(game, "Lose it? ", game->picture_shown);
             if (answer < 0) return false;
-            if (answer == 1) cok_combat_forget(rules, c->record, spell);
+            if (answer == 1) cok_combat_forget(game, c->record, spell);
         }
         go = false;
         announce = false;
@@ -1620,7 +1620,7 @@ static bool campcast_cast(cok_adventure *game, cok_character *c, uint8_t spell, 
         go = false;
         if (!*done) break; /* the spell is kept, back to the list */
         if (!cok_combat_reveal(game, c)) return false; /* 148f:1b2a */
-        if (!item && spell > 0) cok_combat_forget(rules, c->record, spell);
+        if (!item && spell > 0) cok_combat_forget(game, c->record, spell);
         game->effects.rolls.spell = spell;
         if (!handle_spell(game, spell)) return false;
         if (game->vm.abort) return false; /* the keys ran out in the handler (Fire Shield's "Flame type: ") */
@@ -1696,7 +1696,7 @@ bool queen_cast(cok_adventure *game, uint8_t spell, bool ai, bool announce, bool
             if (spell != 0x7c && !flight(game, c, spell)) return false;
             stale_revealed = cok_character_find_effect(c, cok_game_effect(game, COK_EFFECT_INVISIBLE)) != NULL;
             if (!cok_combat_reveal(game, c)) return false; /* 148f:1b2a */
-            if (!item && spell > 0) cok_combat_forget(rules, c->record, spell);
+            if (!item && spell > 0) cok_combat_forget(game, c->record, spell);
             game->effects.rolls.spell = spell;
             if (!handle_spell(game, spell)) return false;
             game->effects.rolls.spell = 0;
@@ -1707,7 +1707,7 @@ bool queen_cast(cok_adventure *game, uint8_t spell, bool ai, bool announce, bool
             if (answer < 0) return true; /* the keys ran out: the turn not ended */
             if (answer == 1) {
                 queen_bar_message(game, cast_aborted);
-                if (!item && spell > 0) cok_combat_forget(rules, c->record, spell);
+                if (!item && spell > 0) cok_combat_forget(game, c->record, spell);
                 go = false;
             }
         }

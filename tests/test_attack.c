@@ -562,7 +562,7 @@ static void test_strike(void)
     game.vm.seed = swing(10, 2, 1);
     CHECK(cok_combat_strike(&game, a, m, false, false, &over));
     CHECK(m->combat->may_cast == 0 && m->combat->spell == 0 && m->combat->initiative == 0);
-    CHECK(m->record[0x1e] == 7 && m->record[0x1f] == 0 && LOGGED("print: M;print: lost a spell;"));
+    CHECK(m->record[0x1e] == 7 && m->record[0x1f] == 0x83 && LOGGED("print: M;print: lost a spell;"));
     /* Events 2 (slot 1) on the attacker after damage, the target up: a
      * poison (0x40) makes it save. */
     reset("");
@@ -1197,7 +1197,7 @@ static void test_damage(void)
     game.effects.rolls.damage_type = 1;
     CHECK(cok_cast_damage(&game, m, 3, 0, false) && m->record[0x197] == 7);
     CHECK(LOGGED("sound: 3;print: M;print: takes 3 points of damage from Fire;"));
-    CHECK(LOGGED("print: M;print: lost a spell;") && m->record[0x1e] == 0);
+    CHECK(LOGGED("print: M;print: lost a spell;") && m->record[0x1e] == 0x84);
     CHECK(m->combat->may_cast == 0 && m->combat->spell == 0 && m->combat->initiative == 0);
     /* Down: "Goes Down, and is Dying" from the row after the text, the
      * battle's effects gone, event 0x0d, off the map; counted out. */

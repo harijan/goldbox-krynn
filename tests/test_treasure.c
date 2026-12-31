@@ -1075,7 +1075,7 @@ static void test_treasure_menu(void)
     CHECK(combat(COK_COMBAT_UNPORTED) == COK_ECL_OK);
     CHECK(LOGGED("menu: View Take Pool Detect Exit;"));
     CHECK(LOGGED("item: * Broad Sword ;"));
-    CHECK(a->record[0x1e + 3] == 0 && !LOGGED("casts"));
+    CHECK(a->record[0x1e + 3] == 0x85 && !LOGGED("casts"));
     /* Not without items. */
     reset("\rEN");
     a = member("A");

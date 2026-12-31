@@ -303,6 +303,9 @@ What's different:
   resistance no longer stops every spell of a high-level caster (Champions
   and Death Knights). Start the game with `COK_ORIGINAL_BUGS=1` to play with
   them: `COK_ORIGINAL_BUGS=1 ./build/krynn`. See [docs/fixes.md](docs/fixes.md).
+- **Champions remembers the spells you cast**, as Death Knights and Dark Queen
+  do: Rest in camp memorizes them again, with no need to pick them in Memorize
+  each time. `COK_ORIGINAL_BUGS=1` turns this off too.
 - **No music on CMS or Roland MT-32.** Those choices play the sound
   effects on the PC speaker, without the title music. **No music on the
   MT-32** in Dark Queen either: its MT-32 choices say so once (`sound: no

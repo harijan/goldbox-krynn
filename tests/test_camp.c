@@ -2,6 +2,7 @@
 
 #include "camp.h"
 #include "arena.h"
+#include "attack.h"
 #include "magic.h"
 #include "test_temp.h"
 
@@ -196,7 +197,11 @@ static void test_preparation(void)
     /* Above level 2, 6 hours; the levels add as a byte. */
     for (size_t i = 0; i < 0x3a; ++i) c->record[0x1e + i] = 0x80 | 0x5c; /* Cone of Cold, 5 */
     CHECK(cok_camp_preparation(c, &cok_rules_champions) == 6 * 60 + (uint8_t)(58 * 5) * 15 && c->record[0x58] == 6);
-    cok_camp_forget(c, &cok_rules_champions);
+    cok_camp_forget(&game, c); /* the marks kept, to be memorized by a rest */
+    CHECK(c->record[0x1e] == (0x80 | 0x5c) && c->record[0x58] == 6 && c->items[0][0x3c] == 101);
+    game.effects.original_bugs = true;
+    cok_camp_forget(&game, c);
+    game.effects.original_bugs = false;
     CHECK(c->record[0x1e] == 0 && c->record[0x58] == 0 && c->items[0][0x3c] == 101);
     cok_character_free(c);
     free(c);
@@ -665,6 +670,7 @@ static void test_camp(void)
 
 static void test_magic(void)
 {
+    game.effects.original_bugs = true; /* the camp unmarks what was not rested for */
     camp_party();
     cok_character *k = game.party.members[0];
     game.vm.character = k->record;
@@ -822,6 +828,51 @@ static void test_magic(void)
     CHECK(!cok_camp(&game));
     CHECK(strstr(s.log, "item:  ;heading: KAL;item:  Poisoned;item:  Find Traps;item:  Shield;"
                         "item:  ;heading: SIRRION;item:  <No Spell Effects>;") != NULL);
+    game.effects.original_bugs = false;
+}
+
+/* A spell used stays marked, through the camp's start and end, and the next
+ * rest memorizes it: 4 hours and 15 minutes a level. As shipped it is
+ * forgotten. */
+static void test_relearn(void)
+{
+    const uint8_t cure = 0x03;
+    for (int bugs = 0; bugs < 2; ++bugs) {
+        camp_party();
+        game.effects.original_bugs = bugs != 0;
+        cok_character *k = game.party.members[0];
+        uint16_t *clock = clock_words();
+        k->record[0x1e] = k->record[0x1f] = cure;
+        cok_combat_forget(&game, k->record, cure);
+        CHECK(k->record[0x1e] == (bugs ? 0 : 0x80 | cure) && k->record[0x1f] == cure);
+        uint8_t left, count; /* its place in the day's spells stays taken */
+        CHECK(cok_magic_slots(k->record, &cok_rules_champions, 1, 0, -1, &left, &count));
+        CHECK(count == (bugs ? 1 : 2));
+        keys("\x1b");
+        CHECK(!cok_camp(&game)); /* in and out */
+        CHECK(k->record[0x1e] == (bugs ? 0 : 0x80 | cure));
+        memset(clock, 0, 7 * sizeof *clock);
+        keys("rr\x1b");
+        CHECK(!cok_camp(&game));
+        CHECK(k->record[0x1e] == (bugs ? 0 : cure) && k->record[0x1f] == cure);
+        CHECK(clock[3] == (bugs ? 0 : 4) && clock[2] == (bugs ? 0 : 1) && clock[1] == (bugs ? 0 : 5));
+        CHECK((strstr(s.log, "has memorized") != NULL) == !bugs);
+        empty_party();
+    }
+    game.effects.original_bugs = false;
+    /* Fix's rest studies the hours first: too short a one, it teaches
+     * nothing. */
+    cok_character *cleric = add(member("CLERIC", 8, 8, 0));
+    cok_character *fighter = add(member("FIGHTER", 6, 8, 2));
+    cleric->record[0x11c] = 2;
+    cleric->record[0x1e] = cure;
+    cleric->record[0x1f] = 0x80 | cure;
+    memset(clock_words(), 0, 7 * sizeof(uint16_t));
+    memset(game.rest, 0, sizeof game.rest);
+    keys("");
+    CHECK(!cok_camp_fix(&game) && fighter->record[0x197] == 8);
+    CHECK(cleric->record[0x1f] == (0x80 | cure));
+    empty_party();
 }
 
 /* Save goes on past a file it cannot write, as the original checks none,
@@ -1038,6 +1089,7 @@ int main(void)
     test_spells();
     test_camp();
     test_magic();
+    test_relearn();
     test_save_errors();
     test_say_typed();
     test_arena_say_camp();

@@ -640,6 +640,12 @@ static inline uint8_t cok_game_spell(const cok_adventure *game, cok_named_spell 
  * (effects.original_bugs, docs/fixes.md). */
 bool cok_original_bugs(void);
 
+/* What a spell used is marked with to be memorized again by resting, 0 if
+ * it is forgotten: the later games' 0x80 (fight.forget_mark), which the port
+ * gives Champions too unless it keeps the original as it was
+ * (effects.original_bugs, docs/fixes.md). */
+uint8_t cok_game_forget_mark(const cok_adventure *game);
+
 bool cok_adventure_open(cok_adventure *game, const cok_rules *rules, const char *assets,
                         const cok_keyboard *keys, const cok_adventure_hooks *hooks);
 /* As cok_adventure_open, in the display mode given (cok_adventure_open's

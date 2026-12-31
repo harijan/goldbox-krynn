@@ -604,10 +604,10 @@ static void test_forget(void)
     uint8_t *r = c->record;
     memset(r + 0xce, 0, 0x89);
     r[0xce + 0x50] = 0x21;
-    cok_combat_forget(R, r, 0x21);
+    cok_combat_forget(&game, r, 0x21);
     CHECK(r[0xce + 0x50] == 0xa1);
     r[0xce + 0x10] = 0x22;
-    cok_combat_forget(R, r, 0x22);
+    cok_combat_forget(&game, r, 0x22);
     CHECK(r[0xce + 0x10] == 0xa2);
     battle_clear();
 }

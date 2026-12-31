@@ -222,9 +222,11 @@ void cok_combat_command_text(cok_adventure *game, cok_character *c, char out[41]
     if (cr->movement > 0) append(out, "Move ");
     append(out, "View Aim ");
     if (cok_field_u8(L, r, COK_FIELD_ITEM_COUNT) > 0) append(out, "Use ");
-    bool memorized = false;
-    for (size_t i = 0; i < cok_field_count(L, COK_FIELD_MEMORIZED); ++i)
-        if (cok_field_u8_at(L, r, COK_FIELD_MEMORIZED, i) > 0) memorized = true;
+    bool memorized = false, marks = cok_game_forget_mark(game) != 0; /* spells used stay, marked */
+    for (size_t i = 0; i < cok_field_count(L, COK_FIELD_MEMORIZED); ++i) {
+        uint8_t spell = cok_field_u8_at(L, r, COK_FIELD_MEMORIZED, i);
+        if (spell > 0 && (spell < 0x80 || !marks)) memorized = true;
+    }
     if (memorized && cr->may_cast != 0 && cok_ecl_var(&game->vm, COK_VAR_NO_MAGIC) == 0)
         append(out, "Cast ");
     bool cleric = cok_field_s8_at(L, r, COK_FIELD_CLASS_LEVEL, 0) > 0 ||

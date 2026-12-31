@@ -185,11 +185,12 @@ static void wait_speed(cok_adventure *game)
     cok_arena_pause(game); /* 1521:0b4b; dqk 1a62:0949 */
 }
 
-void cok_combat_forget(const cok_rules *rules, uint8_t *c, uint8_t spell)
+void cok_combat_forget(const cok_adventure *game, uint8_t *c, uint8_t spell)
 {
+    const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
     const cok_rules_fight *F = &rules->fight;
-    uint8_t mark = F->forget_mark;
+    uint8_t mark = cok_game_forget_mark(game);
     /* From the memorized field's first byte, for the field's count or the descriptor's (Dark
      * Queen's 0x89 bytes, past the field's 0x4a: 177e:1346). */
     size_t at = cok_field_offset(L, COK_FIELD_MEMORIZED);
@@ -421,7 +422,7 @@ static bool report(cok_adventure *game, cok_character *attacker, cok_character *
         wait_speed(game);
         if (cr->spell > 0) {
             if (!cok_arena_say(game, target, W->lost_spell, 12, true)) return false;
-            cok_combat_forget(cok_game_rules(game), t, cr->spell);
+            cok_combat_forget(game, t, cr->spell);
             cok_combat_end_turn(target);
         }
     } else {

@@ -1610,7 +1610,8 @@ typedef struct {
      * (dkk +0x7b) that leaves out one's dying and killed lines, or 0. */
     uint8_t quiet_flag;
     /* A spell lost (6346:161b clears the memorized byte: 0; dkk 65cd:17c4
-     * marks it, | 0x80). */
+     * marks it, | 0x80), as the original has it: read it through
+     * cok_game_forget_mark. */
     uint8_t forget_mark;
     /* The missile (432f:2beb; dkk 5340:28a0; dqk 52db:2888): the item types drawn
      * as arrows, 0-ended; the pictures by kind; whether its flight's ends are first kept on the

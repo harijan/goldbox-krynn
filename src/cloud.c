@@ -596,7 +596,7 @@ static bool dk_square(cok_adventure *game, cok_character *c, bool step)
                      effect_failed(game);
                 if (ok && made && c->combat != NULL && c->combat->spell > 0) {
                     ok = cok_arena_say(game, c, F->words.lost_spell, 12, true);
-                    cok_combat_forget(rules, r, c->combat->spell);
+                    cok_combat_forget(game, r, c->combat->spell);
                     cok_combat_end_turn(c);
                 }
             }

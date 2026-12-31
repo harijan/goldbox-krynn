@@ -25,7 +25,8 @@ and redraws the screen for camp (`6346:2c17`): the frame, the party list,
 the status line and the camp's picture, `PIC` record 0x3b, which the
 menus draw at cell 3, 3 and animate while they wait (see [Playing](front-end.md#playing)). It
 prints `The party makes camp...` on row 18 in light green and unmarks
-every spell marked to memorize or scribe (`4888:06b8`). The menu reads
+every spell marked to memorize or scribe (`4888:06b8`; by default the port keeps
+those to memorize, see [the mended bugs](fixes.md#champions-spells-are-memorized-again)). The menu reads
 `Save View Magic Rest Alter Fix Exit`, prompt in light magenta and items
 in white and light green as the adventure's, and takes keys until Exit or
 Escape, or a rest is interrupted. It keeps the item selected by the last

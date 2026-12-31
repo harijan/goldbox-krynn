@@ -219,12 +219,14 @@ uint16_t cok_camp_preparation(cok_character *character, const cok_rules *rules)
     return (uint16_t)(scribe_sum * 15 + memorize_sum * 15 + hours * 60);
 }
 
-void cok_camp_forget(cok_character *character, const cok_rules *rules)
+void cok_camp_forget(const cok_adventure *game, cok_character *character)
 {
+    const cok_rules *rules = cok_game_rules(game);
     const cok_character_layout *L = rules->character;
     uint8_t *c = character->record;
-    /* dkk 4381:0626: the scrolls' marks alone (05b0). */
-    if (rules->levels.camp_forgets_memorized) {
+    /* dkk 4381:0626: the scrolls' marks alone (05b0), as in Champions where
+     * the spells used stay marked to be memorized again. */
+    if (rules->levels.camp_forgets_memorized && cok_game_forget_mark(game) == 0) {
         for (size_t i = 0; i < cok_field_count(L, COK_FIELD_MEMORIZED); ++i)
             if (cok_field_u8_at(L, c, COK_FIELD_MEMORIZED, i) > 0x7f)
                 cok_field_set8_at(L, c, COK_FIELD_MEMORIZED, i, 0);
@@ -240,7 +242,7 @@ void cok_camp_forget(cok_character *character, const cok_rules *rules)
 static void forget_all(cok_adventure *game)
 {
     for (size_t i = 0; i < game->party.count; ++i)
-        cok_camp_forget(game->party.members[i], cok_game_rules(game));
+        cok_camp_forget(game, game->party.members[i]);
 }
 
 /* The rest time. */
@@ -765,6 +767,11 @@ static bool fix(cok_adventure *game)
         longest = (uint16_t)(longest / ratio);
     }
     set_rest(game, longest);
+    /* The hours of preparation, which the original leaves as they were (0,
+     * but after a rest): the spells marked would be learned at once. */
+    if (cok_game_forget_mark(game) != 0)
+        for (size_t i = 0; i < game->party.count; ++i)
+            cok_camp_preparation(game->party.members[i], cok_game_rules(game));
     bool interrupted = cok_camp_rest(game, false);
     if (interrupted || vm->abort) return interrupted;
     /* 4888:27e9: the spells memorized in that time. */

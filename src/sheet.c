@@ -731,9 +731,11 @@ void cok_sheet(cok_adventure *game, cok_sheet_stale stale, bool *done)
     int key = ' ';
     while (key != 0 && key != 'E' && !*done && !game->vm.abort) {
         char items[41] = "";
-        bool memorized = false;
-        for (size_t i = 0; i < cok_field_count(L, COK_FIELD_MEMORIZED); ++i)
-            if (cok_field_u8_at(L, c, COK_FIELD_MEMORIZED, i) != 0) memorized = true;
+        bool memorized = false, marks = cok_game_forget_mark(game) != 0; /* spells used stay, marked */
+        for (size_t i = 0; i < cok_field_count(L, COK_FIELD_MEMORIZED); ++i) {
+            uint8_t spell = cok_field_u8_at(L, c, COK_FIELD_MEMORIZED, i);
+            if (spell != 0 && (spell < 0x80 || !marks)) memorized = true;
+        }
         bool may_trade = cok_field_u8(L, c, COK_FIELD_NPC) < 0x80 ||
                          cok_field_u8(L, c, COK_FIELD_ACTIVE) == 0 ||
                          cok_field_u8(L, c, COK_FIELD_STATUS) == 1;
