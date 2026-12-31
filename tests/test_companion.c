@@ -125,6 +125,9 @@ typedef struct {
     const char *name, *assets, *saved;
     unsigned file, map;
     int x, y;
+    /* The rest in the area as it starts: the squares where it is safe, and
+     * those where it is interrupted at chance % each minutes. */
+    unsigned safe, risk, chance, minutes;
 } sample;
 
 static bool present(const char *path)
@@ -141,6 +144,88 @@ static uint32_t party_sum(const cok_adventure *game)
         for (size_t k = 0; k < COK_CHARACTER_MAX; ++k)
             sum = sum * 31 + game->party.members[i]->record[k];
     return sum;
+}
+
+/* How safe a rest is, by the area's own script, which must change nothing;
+ * and the spells to memorize. */
+static void test_rest(cok_adventure *game, cok_companion *c, const sample *s)
+{
+    static cok_ecl kept, trial, was;
+    cok_ecl *vm = &game->vm;
+    kept = *vm;
+    CHECK(cok_companion_rest_on(game, &trial, s->x, s->y).kind == COK_COMPANION_REST_UNKNOWN);
+    size_t size;
+    uint8_t *data = cok_adventure_record(game, s->rules->archives.ecl, s->file, (uint8_t)s->map, &size);
+    CHECK(data != NULL && cok_ecl_load(vm, data, size) == COK_ECL_OK);
+    free(data);
+    CHECK(cok_ecl_start(vm, true) == COK_ECL_OK);
+    unsigned safe = 0, risk = 0;
+    int width = (int)cok_explored_width(&game->view), height = (int)cok_explored_height(&game->view);
+    was = *vm;
+    uint32_t sum = party_sum(game);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            cok_companion_rest r = cok_companion_rest_on(game, &trial, x, y);
+            if (r.kind == COK_COMPANION_REST_SAFE && safe == 0) /* one of them visited */
+                cok_explored_see(game->explored, &game->view, (uint8_t)s->file, (uint8_t)s->map, x, y, 0);
+            safe += r.kind == COK_COMPANION_REST_SAFE;
+            if (r.kind == COK_COMPANION_REST_RISK && r.chance == s->chance && r.minutes == s->minutes)
+                ++risk;
+        }
+    CHECK(safe == s->safe && risk == s->risk);
+    cok_companion_draw(c);
+    CHECK(memcmp(&was, vm, sizeof was) == 0 && party_sum(game) == sum);
+    /* The squares visited that are safe, and only they, are green. */
+    unsigned green = 0;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            green += (cok_explored_at(game->explored, (uint8_t)s->file, (uint8_t)s->map, x, y) &
+                      COK_EXPLORED_VISITED) != 0 &&
+                     cok_companion_rest_on(game, &trial, x, y).kind == COK_COMPANION_REST_SAFE;
+    CHECK((coloured(c, 2) > 0) == (green > 0) && (green > 0) == (s->safe > 0));
+    /* In camp, what the script set; it is not run again. */
+    vm->mode = 2;
+    cok_ecl_set_var(vm, COK_VAR_REST_EVERY, 1);
+    cok_ecl_set_var(vm, COK_VAR_REST_CHANCE, 100);
+    CHECK(cok_companion_rest_on(game, &trial, 0, 0).kind == COK_COMPANION_REST_NEVER);
+    vm->mode = 4;
+    /* A script that never ends, and one that does more than set variables. */
+    vm->vectors[2] = 0x8014;
+    const uint8_t loop[] = {COK_ECL_GOTO, COK_ECL_WORD, 0x14, 0x80};
+    memcpy(vm->code + 0x14, loop, sizeof loop);
+    CHECK(cok_companion_rest_on(game, &trial, 0, 0).kind == COK_COMPANION_REST_UNKNOWN);
+    vm->code[0x14] = COK_ECL_COMBAT;
+    CHECK(cok_companion_rest_on(game, &trial, 0, 0).kind == COK_COMPANION_REST_UNKNOWN);
+    vm->code[0x14] = COK_ECL_EXIT;
+    CHECK(cok_companion_rest_on(game, &trial, 0, 0).kind == COK_COMPANION_REST_NEVER);
+
+    /* A spell marked to memorize, and the time as the camp has it. */
+    const cok_character_layout *L = s->rules->character;
+    cok_character *mage = NULL;
+    unsigned ready, waiting, minutes, more;
+    for (size_t i = 0; i < game->party.count && mage == NULL; ++i) {
+        cok_companion_spells_of(game, game->party.members[i], &ready, &waiting, &minutes);
+        if (ready > 1) mage = game->party.members[i];
+    }
+    if (s->rules != &cok_rules_dark_queen) CHECK(mage != NULL); /* hers have none */
+    if (mage != NULL) {
+        CHECK(waiting == 0 && minutes == 0);
+        uint8_t *m = mage->record + cok_field_offset(L, COK_FIELD_MEMORIZED);
+        for (size_t i = 0; i < cok_field_count(L, COK_FIELD_MEMORIZED); ++i)
+            if (m[i] != 0) m[i] |= 0x80;
+        cok_companion_spells_of(game, mage, &more, &waiting, &minutes);
+        CHECK(more == 0 && waiting == ready && minutes == cok_camp_preparation(mage, s->rules));
+        cok_ecl_set_var(vm, COK_VAR_NO_MAGIC, 1);
+        cok_ecl_set_var_at(vm, COK_VAR_MOONS, 0, 1);
+        cok_ecl_set_var_at(vm, COK_VAR_MOONS, 1, 3);
+        cok_ecl_set_var_at(vm, COK_VAR_MOONS, 2, 0);
+        cok_companion_draw(c);
+        char name[64];
+        snprintf(name, sizeof name, "%s-status", s->name);
+        save_picture(c, name);
+        for (size_t i = 0; i < cok_field_count(L, COK_FIELD_MEMORIZED); ++i) m[i] &= 0x7f;
+    }
+    *vm = kept;
 }
 
 static void test_game(const sample *s)
@@ -210,6 +295,8 @@ static void test_game(const sample *s)
     CHECK(coloured(&c, 15) > 100 && coloured(&c, 8) > 100); /* walls and squares walked */
     CHECK(coloured(&c, 13) > 20);                           /* the effect */
     CHECK(c.hit_count == 0);                                /* no cheats: nothing to click */
+
+    test_rest(&game, &c, s);
 
     int32_t need;
     bool may;
@@ -442,10 +529,12 @@ int main(int argc, char **argv)
     if (argc > 1) pictures = argv[1];
     test_explored();
     static const sample samples[] = {
-        {&cok_rules_champions, "champions", "COKAssets", "SAVE/SAVGAMA.DAT", 1, 32, 8, 8},
+        {&cok_rules_champions, "champions", "COKAssets", "SAVE/SAVGAMA.DAT", 1, 32, 8, 8,
+         4, 252, 15, 480},
         {&cok_rules_death_knights, "death-knights", "DKKAssets", "DKKAssets/SAVE/SAVGAMA.PTY", 1, 32,
-         7, 7},
-        {&cok_rules_dark_queen, "dark-queen", "DQKAssets", "DQKAssets/SAVE/SAVGAMA.QSV", 1, 10, 7, 7},
+         7, 7, 55, 201, 40, 25},
+        {&cok_rules_dark_queen, "dark-queen", "DQKAssets", "DQKAssets/SAVE/SAVGAMA.QSV", 1, 10, 7, 7,
+         0, 784, 1, 1270},
     };
     for (size_t i = 0; i < sizeof samples / sizeof *samples; ++i) test_game(&samples[i]);
     test_saved();

@@ -1,7 +1,9 @@
 #include "companion.h"
 
+#include "camp.h"
 #include "dark_queen.h"
 #include "magic.h"
+#include "queen_camp.h"
 #include "queen_levels.h"
 #include "train.h"
 #include "treasure.h"
@@ -18,6 +20,8 @@ enum {
     LEFT = 1,       /* The text's left edge. */
     COLUMNS = 33,
     SPELL_ROWS = 27,
+    BAR = 40,              /* A member's hit points' bar across. */
+    STATUS = 2 * LINE + 3, /* The status lines under the map. */
 };
 
 enum {
@@ -226,6 +230,205 @@ static int window_start(int at, int size, int room)
     return start < 0 ? 0 : start;
 }
 
+/* Resting. */
+
+typedef struct {
+    unsigned steps;
+    bool strange;
+} trial_run;
+
+/* A script that goes on for ever is stopped. */
+static void trial_step(cok_ecl *vm, void *context)
+{
+    trial_run *run = context;
+    if (++run->steps <= 2000) return;
+    run->strange = true;
+    vm->abort = true;
+}
+
+static void trial_opcode(cok_ecl *vm, void *context)
+{
+    trial_run *run = context;
+    switch (cok_ecl_meaning(vm)) {
+    case COK_ECL_EXIT: case COK_ECL_RETURN: case COK_ECL_CLEAR_EXIT: case COK_ECL_PRINT:
+    case COK_ECL_PRINTCLEAR: case COK_ECL_PRINT_RETURN: case COK_ECL_PICTURE: case COK_ECL_DELAY:
+    case COK_ECL_CLEAR_BOX: case COK_ECL_NOTHING: return;
+    default: /* a fight, a question, another block: only camping there tells */
+        run->strange = true;
+        vm->abort = true;
+    }
+}
+
+static cok_companion_rest rest_of(const cok_ecl *vm)
+{
+    unsigned every = cok_ecl_var(vm, COK_VAR_REST_EVERY),
+             chance = cok_ecl_var(vm, COK_VAR_REST_CHANCE);
+    cok_companion_rest rest = {COK_COMPANION_REST_RISK, every * 5, chance};
+    if (every == 0 || chance == 0) rest.kind = COK_COMPANION_REST_SAFE;
+    else if (every == 1 && chance >= 100) rest.kind = COK_COMPANION_REST_NEVER;
+    return rest;
+}
+
+cok_companion_rest cok_companion_rest_on(const cok_adventure *game, cok_ecl *trial, int x, int y)
+{
+    const cok_ecl *vm = &game->vm;
+    const cok_companion_rest unknown = {COK_COMPANION_REST_UNKNOWN, 0, 0};
+    /* In camp the script has run, and may have changed what it reads. */
+    if (vm->mode == 2) return rest_of(vm);
+    if (vm->size == 0) return unknown;
+    *trial = *vm;
+    trial_run run = {0, false};
+    uint8_t record[COK_CHARACTER_MAX] = {0};
+    if (vm->character != NULL) {
+        memcpy(record, vm->character, vm->rules->character->size);
+        trial->character = record;
+    }
+    trial->saved_character = NULL;
+    trial->restore_character = false;
+    trial->hooks = (cok_ecl_hooks){.opcode = trial_opcode, .trace = trial_step, .context = &run};
+    trial->depth = 0;
+    trial->abort = trial->halt = false;
+    if (in_3d(game)) {
+        trial->map_x = (int8_t)x;
+        trial->map_y = (int8_t)y;
+        trial->square = cok_view_square(&game->view, x, y);
+        trial->ahead = cok_view_wall(&game->view, trial->direction, x, y);
+    }
+    cok_ecl_status status = cok_ecl_run(trial, trial->vectors[2]);
+    trial->character = NULL;
+    trial->hooks = (cok_ecl_hooks){0};
+    return status != COK_ECL_OK || run.strange ? unknown : rest_of(trial);
+}
+
+/* Work out the rest at the squares visited, if what the script reads is not
+ * as it was. */
+static void map_rests(cok_companion *c)
+{
+    const cok_adventure *game = c->game;
+    const cok_ecl *vm = &game->vm;
+    cok_ecl *was = &c->state;
+    uint8_t map = (uint8_t)cok_ecl_var(vm, COK_VAR_MAP);
+    if (vm->mode == 2) return; /* as it was when the camp was made */
+    if (c->rest_known && was->rules == vm->rules && was->file == vm->file &&
+        was->block == vm->block && c->rest_map == map && was->map_x == vm->map_x &&
+        was->map_y == vm->map_y && was->direction == vm->direction &&
+        memcmp(was->mem4b00, vm->mem4b00, sizeof vm->mem4b00) == 0 &&
+        memcmp(was->mem7a00, vm->mem7a00, sizeof vm->mem7a00) == 0 &&
+        memcmp(was->mem7c00, vm->mem7c00, sizeof vm->mem7c00) == 0 &&
+        memcmp(was->code, vm->code, sizeof vm->code) == 0)
+        return;
+    c->rest_known = true;
+    c->rest_map = map;
+    *was = *vm;
+    memset(c->rest_at, COK_COMPANION_REST_UNKNOWN, sizeof c->rest_at);
+    int width = (int)cok_explored_width(&game->view), height = (int)cok_explored_height(&game->view);
+    if (game->explored == NULL || width * height > COK_COMPANION_SQUARES) return;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if ((cok_explored_at(game->explored, vm->file, map, x, y) & COK_EXPLORED_VISITED) != 0)
+                c->rest_at[y * width + x] = (uint8_t)cok_companion_rest_on(game, &c->trial, x, y).kind;
+}
+
+void cok_companion_spells_of(const cok_adventure *game, const cok_character *character,
+                             unsigned *ready, unsigned *waiting, unsigned *minutes)
+{
+    const cok_rules *rules = cok_game_rules(game);
+    const cok_character_layout *L = rules->character;
+    *ready = *waiting = *minutes = 0;
+    if (!cok_field_has_spells(L, character->record)) return;
+    const uint8_t *m = character->record + cok_field_offset(L, COK_FIELD_MEMORIZED);
+    size_t bytes = dark_queen(rules) ? 0x89 : cok_field_count(L, COK_FIELD_MEMORIZED);
+    unsigned most = 0, sum = 0;
+    for (size_t i = 0; i < bytes; ++i) {
+        if (m[i] == 0) continue;
+        if (m[i] < 0x80) {
+            ++*ready;
+            continue;
+        }
+        ++*waiting;
+        /* As cok_camp_preparation and queen_camp_minutes count them. */
+        unsigned id = m[i] & 0x7fu;
+        unsigned level = dark_queen(rules) ? queen_camp_spell_level(rules, id)
+                                           : cok_spell_level(rules, (uint8_t)id);
+        if (level == 0) level = dark_queen(rules) ? queen_camp_special_level(id) : 1;
+        if (level > most) most = level;
+        sum += level;
+    }
+    if (*waiting > 0) *minutes = (most > 2 ? 6u : 4u) * 60u + sum * 15;
+}
+
+/* A time as "8h", "45m" or "4h30". */
+static const char *time_text(unsigned minutes, char out[16])
+{
+    if (minutes < 60) snprintf(out, 16, "%um", minutes);
+    else if (minutes % 60 == 0) snprintf(out, 16, "%uh", minutes / 60);
+    else snprintf(out, 16, "%uh%02u", minutes / 60, minutes % 60);
+    return out;
+}
+
+/* A moon at pixel x, y by its phase: 0 new, 1 waxing, 2 full, 3 waning, and
+ * the spells more it gives a mage of its order. */
+static void draw_moon(cok_companion *c, int x, int y, unsigned phase, uint8_t colour)
+{
+    static const uint8_t disc[7] = {0x1c, 0x3e, 0x7f, 0x7f, 0x7f, 0x3e, 0x1c};
+    for (int j = 0; j < 7; ++j)
+        for (int i = 0; i < 7; ++i) {
+            if ((disc[j] >> i & 1) == 0) continue;
+            bool lit = phase == 2 || (phase == 1 && i > 3) || (phase == 3 && i < 3);
+            fill(c, x + i, y + j, 1, 1, lit ? colour : DARK);
+        }
+}
+
+/* The status lines: the day and the time, whether magic works, the moons;
+ * then how safe a rest is where the party is, and the rest that memorizes
+ * what is marked. */
+static void draw_status(cok_companion *c, int y)
+{
+    const cok_adventure *game = c->game;
+    const cok_ecl *vm = &game->vm;
+    if (vm->mode == 0) return; /* the party's menu: no game going on */
+    unsigned day = (cok_ecl_var_at(vm, COK_VAR_CLOCK, COK_CLOCK_YEARS) * 12u +
+                    cok_ecl_var_at(vm, COK_VAR_CLOCK, COK_CLOCK_MONTHS)) * 30u +
+                   cok_ecl_var_at(vm, COK_VAR_CLOCK, COK_CLOCK_DAYS) + 1u;
+    put(c, 0, y, WHITE, "Day %u %u:%u%u", day, cok_ecl_var_at(vm, COK_VAR_CLOCK, COK_CLOCK_HOURS),
+        cok_ecl_var_at(vm, COK_VAR_CLOCK, COK_CLOCK_TENS),
+        cok_ecl_var_at(vm, COK_VAR_CLOCK, COK_CLOCK_MINUTES));
+    if (cok_ecl_var(vm, COK_VAR_NO_MAGIC) != 0) put(c, 15, y, BRIGHT_RED, "No magic");
+    static const uint8_t colours[3] = {WHITE, BRIGHT_RED, BRIGHT_BLUE}; /* the orders' */
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned phase = cok_ecl_var_at(vm, COK_VAR_MOONS, i);
+        int column = 24 + 3 * (int)i;
+        draw_moon(c, LEFT + column * CELL - 2, y, phase, colours[i]);
+        if (phase == 1 || phase == 2) put(c, column + 1, y, colours[i], "%u", phase);
+    }
+
+    y += LINE;
+    char text[16];
+    cok_companion_rest rest = cok_companion_rest_on(game, &c->trial, vm->map_x, vm->map_y);
+    switch (rest.kind) {
+    case COK_COMPANION_REST_SAFE: put(c, 0, y, BRIGHT_GREEN, "Rest: safe"); break;
+    case COK_COMPANION_REST_RISK:
+        put(c, 0, y, rest.chance >= 50 ? BRIGHT_RED : YELLOW, "Rest: %u%% per %s", rest.chance,
+            time_text(rest.minutes, text));
+        break;
+    case COK_COMPANION_REST_NEVER:
+        put(c, 0, y, BRIGHT_RED, dark_queen(vm->rules) ? "Rest: not here" : "Rest: ambush");
+        break;
+    default: put(c, 0, y, GREY, "Rest: ?"); break;
+    }
+    unsigned longest = 0;
+    for (size_t i = 0; i < party_size(game); ++i) {
+        unsigned ready, waiting, minutes;
+        cok_companion_spells_of(game, game->party.members[i], &ready, &waiting, &minutes);
+        if (minutes > longest) longest = minutes;
+    }
+    if (longest > 0) {
+        char line[32];
+        int n = snprintf(line, sizeof line, "relearn %s", time_text(longest, text));
+        put(c, COLUMNS - n, y, BRIGHT_CYAN, "%s", line);
+    }
+}
+
 static void draw_map(cok_companion *c, int top, int bottom)
 {
     cok_adventure *game = c->game;
@@ -258,13 +461,18 @@ static void draw_map(cok_companion *c, int top, int bottom)
     int left = (W - 1 - across * pitch) / 2;
     bool door[16];
     door_types(view, door);
+    map_rests(c);
 
     for (int j = 0; j < rows; ++j)
         for (int i = 0; i < across; ++i) {
             uint8_t seen = cok_explored_at(e, vm->file, map, x0 + i, y0 + j);
-            if (seen != 0)
-                fill(c, left + i * pitch, top + j * pitch, pitch + 1, pitch + 1,
-                     (seen & COK_EXPLORED_VISITED) != 0 ? DARK : BLUE);
+            if (seen == 0) continue;
+            bool visited = (seen & COK_EXPLORED_VISITED) != 0;
+            size_t at = (size_t)((y0 + j) * width + x0 + i);
+            bool safe = visited && at < COK_COMPANION_SQUARES &&
+                        c->rest_at[at] == COK_COMPANION_REST_SAFE;
+            fill(c, left + i * pitch, top + j * pitch, pitch + 1, pitch + 1,
+                 safe ? GREEN : visited ? DARK : BLUE);
         }
     for (int j = 0; j < rows; ++j)
         for (int i = 0; i < across; ++i) {
@@ -529,10 +737,18 @@ static void draw_member(cok_companion *c, size_t i, int y, bool brief)
     if (brief) return;
     unsigned hp = byte_of(game, r, COK_FIELD_HIT_POINTS);
     unsigned most = byte_of(game, r, COK_FIELD_MAX_HIT_POINTS);
-    int bar = most == 0 ? 0 : hp >= most ? 60 : (int)(hp * 60 / most);
+    int bar = most == 0 ? 0 : hp >= most ? BAR : (int)(hp * BAR / most);
     if (hp > 0 && bar == 0) bar = 1;
-    fill(c, LEFT, y + LINE + 1, 60, 4, DARK);
+    fill(c, LEFT, y + LINE + 1, BAR, 4, DARK);
     fill(c, LEFT, y + LINE + 1, bar, 4, health_colour(hp, most));
+    unsigned ready, waiting, minutes;
+    cok_companion_spells_of(game, character, &ready, &waiting, &minutes);
+    if (ready + waiting > 0) {
+        char left[8];
+        int n = snprintf(left, sizeof left, "Sp%u", ready % 1000);
+        put(c, 7, y + LINE, BRIGHT_CYAN, "%s", left);
+        if (waiting > 0) put(c, 7 + n, y + LINE, YELLOW, "+%u", waiting);
+    }
     if (byte_of(game, r, COK_FIELD_NPC) >= 0x80) return; /* one the player does not train */
     int32_t need;
     bool may;
@@ -556,7 +772,9 @@ static void draw_main(cok_companion *c)
         return;
     }
     int lines = battle ? 1 : 2, height = (int)size * (lines * LINE + 1);
-    int most = H - 11 - 110; /* the map's or the battle's at least 110 rows */
+    /* The battle's map at least 110 rows; the map's 16 squares by 5, and the
+     * status under them. */
+    int most = H - 11 - (battle ? 110 : 16 * 5 + 5 + STATUS);
     char effects[COK_PARTY_MAX][COLUMNS];
     for (size_t i = 0; i < size; ++i) {
         effects_line(game, game->party.members[i], effects[i], sizeof effects[i]);
@@ -567,7 +785,10 @@ static void draw_main(cok_companion *c)
     int y = H - height;
     if (battle && c->battle_table) draw_battle(c, 11, y - 3);
     else if (battle) draw_field(c, 11, y - 3);
-    else draw_map(c, 11, y - 3);
+    else {
+        draw_map(c, 11, y - 3 - STATUS);
+        draw_status(c, y - 2 - STATUS);
+    }
     if (size > 0) fill(c, 0, y - 3, W, 1, GREY);
     for (size_t i = 0; i < size; ++i) {
         int from = y;

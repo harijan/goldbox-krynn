@@ -79,6 +79,9 @@ bool queen_scroll_use_up(cok_adventure *game, cok_character *c, size_t index, un
  * time carried and normalised after. Champions' cok_camp_subtract is the same algorithm (the test). */
 void queen_camp_subtract(cok_adventure *game, unsigned amount, unsigned unit);
 
+/* The level of a spell in the spell table (column 2). */
+unsigned queen_camp_spell_level(const cok_rules *rules, unsigned spell);
+
 /* 7070:0001: the minutes member m needs to learn what it has marked, and its study hours written at
  * +0x86. False where the run stopped (a bundle with contents). */
 bool queen_camp_minutes(cok_adventure *game, cok_character *m, unsigned *minutes);

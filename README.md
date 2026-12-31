@@ -235,8 +235,15 @@ Ctrl-P shows a panel beside the game, and hides it again, which the originals ne
 - **Map:** the squares you have explored, with walls, doors and where you are.
   It is kept with each saved game, in a small extra file (`SAVGAMA.DAT.map`);
   the saved game itself stays as the original writes it.
+  Dark green squares are safe to rest on.
+- **Under the map:** the day and time, the moons with the extra spells they give
+  your mages, `No magic` where spells don't work, and how safe it is to rest
+  where you stand: `safe`, a risk such as `15% per 8h`, or `ambush`. A `?` means
+  that making camp starts an event there. `relearn 4h30` is the rest your
+  casters need to memorize their used spells.
 - **Party:** hit points, armour class, experience and what the next level
-  needs, and the spells in effect with the time they have left.
+  needs, the spells in effect with the time they have left, and each caster's
+  spells: `Sp9+3` is 9 ready and 3 to relearn.
 - **Battle:** a map of the whole battlefield, with the ground, both sides and
   the part the game's screen shows. Click `Table` at the top right for whose
   turn it is, whose is next, and every opponent's hit points, armour class and

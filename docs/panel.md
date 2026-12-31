@@ -13,14 +13,36 @@ beside the screen and passes it its clicks.
 
 | Part | Shows |
 | --- | --- |
-| Map | in 3D areas, the squares explored: grey the ones the party was on, blue the ones it has only seen, white the walls, yellow the doors and arches, green the party and its facing; the square's coordinates above. A map larger than fits at 5 pixels a square is shown about the party |
-| Party | each member's name, armour class (or what became of it), hit points and their bar, experience and what the next level asks (`TRAIN` when it has it, `top` where its race lets no class rise), and its spell effects by the names Display gives them, with the time left |
+| Map | in 3D areas, the squares explored: grey the ones the party was on, dark green those of them where a rest is safe, blue the ones it has only seen, white the walls, yellow the doors and arches, green the party and its facing; the square's coordinates above. A map larger than fits at 5 pixels a square is shown about the party |
+| Status | under the map: the day, counted from the game's start, and the time; `No magic` where the area forbids casting; the moons of the White, Red and Black robes (white, red and blue, as on the games' frame), dark when new, half lit when waxing or waning, with the spells more (1 or 2) each now gives its mages; how safe a rest is where the party stands; and `relearn`, the rest that memorizes the spells marked, for the member who needs the longest, as Rest sets it |
+| Party | each member's name, armour class (or what became of it), hit points and their bar, its spells (`Sp9+3`: 9 memorized, 3 marked to be memorized by resting), experience and what the next level asks (`TRAIN` when it has it, `top` where its race lets no class rise), and its spell effects by the names Display gives them, with the time left |
 | Battle's map | in place of the map, at 4 pixels a cell: the whole battlefield, 50 cells by 25, where the game's screen shows 7 by 7 of it (the yellow frame). White has the turn, light cyan are the party and its allies, light red the enemies, each as large as its footprint, darker where it cannot act; a cyan dash is a fallen member. Grey is what stops a move, green trees and logs, brown what costs more than a step, light blue the river and dark blue its fords (Champions' water is all light blue), magenta clouds and pools |
 | Battle's table | what the button at the top right (`Table`, then `Map`) shows in the map's place, until it is clicked again: whose turn it is and whose is next, and each combatant standing that is not a member, with its armour class, hit points and effects |
 
 The panel only reads the game: it draws no random number and changes nothing,
 so a game plays the same with it or without. `tests/test_krynn.py` plays one
 new game both ways and compares the log, every screen and the saved game.
+
+## How safe a rest is
+
+An area's script says when a rest is interrupted: `Encamp` runs its camp vector
+(`vectors[2]`), which sets how many five-minute ticks pass between rolls and the
+percentage of each (`COK_VAR_REST_EVERY`, `_CHANCE`; `0x7ed2` and `0x7ed3`, Dark
+Queen's `0x2b` and `0x2c`), often by the square. The panel runs that vector in a
+copy of the script machine with the party on the square asked for
+(`cok_companion_rest_on`), so that the game and its random numbers are not
+touched.
+
+| Shown | Means |
+| --- | --- |
+| `Rest: safe` | no roll, or none that can interrupt |
+| `Rest: 15% per 8h` | one roll of 15% every 8 hours rested. The count towards the next roll goes on from one rest to the next, as in the games |
+| `Rest: ambush` | interrupted after five minutes, always; `Rest: not here` in Dark Queen, whose camp then offers no Rest |
+| `Rest: ?` | camping starts an event there (a fight, a question, another block), or the script machine has no block: the copy stops rather than guess |
+
+The map's squares are worked out for those visited only, and again when the
+variables, the script or the party's place changes. In camp the vector has run
+already, and what it set is shown.
 
 ## The explored squares
 

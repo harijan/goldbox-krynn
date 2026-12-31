@@ -46,10 +46,14 @@ enum { REST_MEMORIZED = 0xce, REST_MEMORIZED_COUNT = 0x89, REST_STUDY_HOURS = 0x
        REST_ITEM_KIND = 0x28, REST_ITEM_LEFT = 0x29, REST_ITEM_COUNT = 0x35,
        REST_ITEM_SPELLS = 0x36, REST_ITEM_SPELL_COUNT = 3 };
 
+unsigned queen_camp_spell_level(const cok_rules *rules, unsigned spell)
+{
+    return cok_data_held(rules->data, REST_SPELL_TABLE + (long)spell * REST_SPELL_RECORD + 2);
+}
+
 static unsigned rest_level(cok_adventure *game, unsigned spell)
 {
-    const cok_rules *rules = cok_game_rules(game);
-    return cok_data_held(rules->data, REST_SPELL_TABLE + (long)spell * REST_SPELL_RECORD + 2);
+    return queen_camp_spell_level(cok_game_rules(game), spell);
 }
 
 unsigned queen_camp_special_level(unsigned spell)
