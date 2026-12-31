@@ -258,6 +258,7 @@ The rest of the notes are in `docs/`, one file per part of the port:
 
 - [Games](docs/games.md): The games' descriptors, Death Knights of Krynn's differences, the character record's layout, the data segment's tables and the spells.
 - [The front end](docs/front-end.md): `krynn`: playing in a window, startup and the setup, the mouse and the joystick, the display modes.
+- [The panel](docs/panel.md): `krynn`'s panel beside the screen: the explored map, the party, a battle's combatants, and the cheats.
 - [Sound](docs/sound.md): The devices, the effects driver, the title's music, Death Knights' songs, timing and the hardware's emulation.
 - [Images and the library](docs/library.md): Image export, picture composition and the shared library.
 - [Scripts](docs/scripts.md): ECL scripts, how `eclplay` plays them, and the debug mode.

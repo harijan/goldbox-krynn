@@ -135,10 +135,15 @@ class FrontEndTests(unittest.TestCase):
         for name in names:
             self.assertEqual((expected / name).read_bytes(), (shown / name).read_bytes(), name)
 
-    def assertSameDirs(self, a, b):
-        self.assertEqual(sorted(p.name for p in a.iterdir()), sorted(p.name for p in b.iterdir()))
-        for p in a.iterdir():
-            self.assertEqual(p.read_bytes(), (b / p.name).read_bytes(), p.name)
+    def assertSameSaves(self, a, b):
+        """The same files, but for the explored squares krynn alone keeps
+        beside each saved game (explored.h)."""
+        own = sorted(p.name for p in b.glob("SAVGAM?.*.map"))
+        self.assertEqual(own, [p.name + ".map" for p in sorted(b.glob("SAVGAM?.DAT"))])
+        names = sorted(p.name for p in a.iterdir() if p.suffix != ".map")
+        self.assertEqual(names, sorted(p.name for p in b.iterdir() if p.suffix != ".map"))
+        for name in names:
+            self.assertEqual((a / name).read_bytes(), (b / name).read_bytes(), name)
 
     def test_title_and_demonstration(self):
         """The title (a key ends its wait), its menu timing out with \\t,
@@ -172,7 +177,7 @@ class FrontEndTests(unittest.TestCase):
             self.assertIn(f"shown: {width}x{height} at 0,0 of {width}x{height}", run.stderr)
             self.assertSameShots(eshots, shots)
             self.assertTrue((saves / "SAVGAMA.DAT").exists())
-            self.assertSameDirs(esaves, saves)
+            self.assertSameSaves(esaves, saves)
 
     def test_resumed_game(self):
         """A game saved in camp on Throtl's square of the overland map,
@@ -205,6 +210,44 @@ class FrontEndTests(unittest.TestCase):
         self.assertIn("choice: Begin Adventuring\nmenu: Move Encamp\n", run.stderr)
         self.assertNotIn("YOU ARE NEAR", run.stderr)
         self.assertSameShots(shots, cshots)
+
+    def test_panel(self):
+        """The panel beside the screen, there from the start or by Ctrl-Tab
+        (\\#94), with cheats or not, changes nothing of the game: the same
+        log, screens and saved game as without it, the window wider by it."""
+        runs = {}
+        for name, before, args in (("without", "", ()), ("panel", "", ("--panel", "--cheats")),
+                                   ("toggled", r"\#94", ()), ("twice", r"\#94\#94", ())):
+            runs[name] = self.krynn(before + NEW_GAME, "--log", "--seed", "7", "--helm", "--scale",
+                                    "2", *args, name=name)
+            self.assertEqual(runs[name][0].returncode, 0, runs[name][0].stderr)
+        self.assertIn("window: 640x480\n", runs["without"][0].stderr)
+        self.assertIn("window: 960x480\n", runs["panel"][0].stderr)
+        self.assertIn("panel: on, window 960x480\n", runs["toggled"][0].stderr)
+        self.assertIn("panel: off, window 640x480\n", runs["twice"][0].stderr)
+
+        def game(run):
+            return [line for line in run.stderr.splitlines()
+                    if not line.startswith(("window:", "shown:", "panel:"))]
+        for name in ("panel", "toggled", "twice"):
+            self.assertEqual(game(runs["without"][0]), game(runs[name][0]))
+            self.assertSameShots(runs["without"][2], runs[name][2])
+            self.assertSameSaves(runs["without"][1], runs[name][1])
+        for _, saves, _ in runs.values():
+            self.assertTrue((saves / "SAVGAMA.DAT.map").read_bytes().startswith(b"COKMAP1\n"))
+
+    def test_panel_teleport(self):
+        """A click on square 2, 3 of the panel's map (its pixel x, y is
+        \\m's 320 + x, y) takes the party there with --cheats, and does
+        nothing without."""
+        at = NEW_GAME.index(r"\^\^\>\^L") + 2  # one step into Throtl
+        x, y = 3 + 2 * 12 + 6, 11 + 3 * 12 + 6  # one member: squares of 12 from 3, 11
+        keys = NEW_GAME[:at] + rf"\m{320 + x},{y},1.\<"
+        for args, there in ((("--cheats",), True), ((), False)):
+            run, _, _ = self.krynn(keys, "--log", "--seed", "7", "--helm", "--scale", "2", "--panel",
+                                   *args, name=f"krynn{len(args)}")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual("at: 2,3," in run.stderr, there, run.stderr[-600:])
 
     def test_cga(self):
         """CGA mode (--display cga, or KRYNN.CFG's first line C): the
@@ -247,7 +290,7 @@ class FrontEndTests(unittest.TestCase):
         self.assertEqual((run.returncode, run.stdout), (0, "(quit to DOS)\n"), run.stderr)
         self.assertEqual(expected.stdout.splitlines()[-1], "(quit to DOS)")
         self.assertSameShots(eshots, shots)
-        self.assertSameDirs(esaves, saves)
+        self.assertSameSaves(esaves, saves)
         self.assertEqual((saves / "DEBUG.TXT").read_bytes(), b"who: BAAZ  sp#: 67\r\n" * 4)
     def test_keypad_keys(self):
         """NumLock, the keypad and Alt's keypad numbers pressed as keys
@@ -395,7 +438,7 @@ class FrontEndTests(unittest.TestCase):
         run, saves, shots = self.krynn(keys, "--seed", "7", "--helm", "--aspect", "1:1")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertSameShots(eshots, shots)
-        self.assertSameDirs(esaves, saves)
+        self.assertSameSaves(esaves, saves)
         self.assertTrue((saves / "SAVGAMA.DAT").exists())
 
     def test_key_during_the_title(self):

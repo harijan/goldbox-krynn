@@ -6,6 +6,7 @@
  * has changed and sleep until a key, the time a delay asks for, a timed
  * menu's timeout or the small picture's next frame. */
 #include "adventure.h"
+#include "companion.h"
 #include "config.h"
 #include "crt.h"
 #include "keymap.h"
@@ -80,6 +81,17 @@ typedef struct {
     SDL_Texture *upscaled; /* It scaled up whole, or NULL without render targets. */
     int up_x, up_y;        /* upscaled's factors across and down. */
     int up_w;              /* The width of what it scales up. */
+    /* The panel beside the screen (companion.h; Ctrl-Tab): whether it
+     * shows, what it draws, its pixels as last put in its texture, that
+     * texture scaled up whole as the screen's is (upscaled), and whether
+     * the pointer is over it, where the window's own cursor shows. */
+    bool panel;
+    cok_companion companion;
+    uint8_t panel_shown[COK_COMPANION_WIDTH * COK_COMPANION_HEIGHT];
+    uint8_t panel_palette[16][3];
+    bool panel_uploaded, over_panel;
+    SDL_Texture *panel_texture, *panel_upscaled;
+    int panel_factor;
     bool crt;              /* Stretch 200 lines to 240, as a 4:3 monitor showed them. */
     bool fullscreen;
     /* The screen as last put in the texture: its bytes (screen_bytes) and,
@@ -169,6 +181,11 @@ static void usage(const char *program)
             "  --aspect A      4:3 (default) shows the 200 lines as 240, as a 4:3\n"
             "                  monitor did; 1:1 keeps the pixels square\n"
             "  --fullscreen    start full screen (F11 or Alt-Enter toggles it)\n"
+            "  --panel         start with the panel beside the screen (Ctrl-Tab toggles\n"
+            "                  it): the explored map, the party's hit points, experience\n"
+            "                  and effects, and a battle's combatants\n"
+            "  --cheats        clicks in the panel edit a character and move the party\n"
+            "                  on the map, while the adventure's menu waits\n"
             "  --screenshots DIR  where F12 saves the screen as krynnNNN.bmp (default\n"
             "                  screenshots, created if missing)\n"
             "  --seed N        start Turbo Pascal's Random from N, not the clock\n"
@@ -236,12 +253,27 @@ static void say(const frontend *f, const char *format, ...)
 
 /* The display. */
 
+/* The panel's width, in proportion to a height of h. */
+static int panel_width(int h)
+{
+    return (int)((long)h * COK_COMPANION_WIDTH / COK_COMPANION_HEIGHT);
+}
+
 static SDL_Rect fit(const frontend *f)
 {
     int w, h;
     if (SDL_GetRendererOutputSize(f->renderer, &w, &h) != 0) w = SCREEN_W, h = SCREEN_H;
     int aspect_h = f->crt ? 240 : SCREEN_H;
     SDL_Rect r;
+    if (f->panel) {
+        /* The screen and, as high, the panel at its right. */
+        long tall = (long)w * 3 * aspect_h / (3 * SCREEN_W + 2 * aspect_h);
+        r.h = tall < h ? (int)tall : h;
+        r.w = (int)((long)r.h * SCREEN_W / aspect_h);
+        r.x = (w - r.w - panel_width(r.h)) / 2;
+        r.y = (h - r.h) / 2;
+        return r;
+    }
     if ((long)w * aspect_h <= (long)h * SCREEN_W) {
         r.w = w;
         r.h = (int)((long)w * aspect_h / SCREEN_W);
@@ -252,6 +284,13 @@ static SDL_Rect fit(const frontend *f)
     r.x = (w - r.w) / 2;
     r.y = (h - r.h) / 2;
     return r;
+}
+
+/* Where the panel is shown, at the right of the screen; empty without it. */
+static SDL_Rect fit_panel(const frontend *f)
+{
+    SDL_Rect r = fit(f);
+    return (SDL_Rect){r.x + r.w, r.y, f->panel ? panel_width(r.h) : 0, f->panel ? r.h : 0};
 }
 
 /* What the window shows: the text screen while startup shows it, else
@@ -344,6 +383,41 @@ static int factor(int shown, int size)
     return k < 1 ? 1 : k > 16 ? 16 : k;
 }
 
+/* Draw the panel beside the screen, scaled as render does the screen. */
+static void render_panel(frontend *f)
+{
+    if (!f->panel || f->panel_texture == NULL) return;
+    SDL_Rect dst = fit_panel(f);
+    if (dst.w <= 0 || dst.h <= 0) return;
+    if (!f->panel_uploaded || memcmp(f->panel_shown, f->companion.pixels, sizeof f->panel_shown) != 0) {
+        static uint8_t rgb[COK_COMPANION_WIDTH * COK_COMPANION_HEIGHT * 3];
+        for (size_t i = 0; i < sizeof f->panel_shown; ++i)
+            memcpy(rgb + i * 3, f->panel_palette[f->companion.pixels[i] & 15], 3);
+        SDL_UpdateTexture(f->panel_texture, NULL, rgb, COK_COMPANION_WIDTH * 3);
+        memcpy(f->panel_shown, f->companion.pixels, sizeof f->panel_shown);
+        f->panel_uploaded = true;
+    }
+    int k = factor(dst.h, COK_COMPANION_HEIGHT);
+    if (f->panel_factor != k) {
+        if (f->panel_upscaled != NULL) SDL_DestroyTexture(f->panel_upscaled);
+        f->panel_upscaled = NULL;
+        if (SDL_RenderTargetSupported(f->renderer))
+            f->panel_upscaled = SDL_CreateTexture(f->renderer, SDL_PIXELFORMAT_RGB888,
+                                                  SDL_TEXTUREACCESS_TARGET,
+                                                  COK_COMPANION_WIDTH * k, COK_COMPANION_HEIGHT * k);
+        if (f->panel_upscaled != NULL)
+            SDL_SetTextureScaleMode(f->panel_upscaled, SDL_ScaleModeLinear);
+        f->panel_factor = k;
+    }
+    if (f->panel_upscaled != NULL && SDL_SetRenderTarget(f->renderer, f->panel_upscaled) == 0) {
+        SDL_RenderCopy(f->renderer, f->panel_texture, NULL, NULL);
+        SDL_SetRenderTarget(f->renderer, NULL);
+        SDL_RenderCopy(f->renderer, f->panel_upscaled, NULL, &dst);
+    } else {
+        SDL_RenderCopy(f->renderer, f->panel_texture, NULL, &dst);
+    }
+}
+
 /* Draw the screen letterboxed: scaled up by whole numbers across and down
  * to at least the size shown with nearest pixels, then to the size shown
  * smoothly, so that the pixels stay even at any size; at a whole multiple
@@ -378,6 +452,7 @@ static void render(frontend *f, SDL_Rect *where)
     } else {
         SDL_RenderCopy(f->renderer, texture, NULL, &dst);
     }
+    render_panel(f);
     if (where != NULL) *where = dst;
 }
 
@@ -458,6 +533,12 @@ static void save_shown(frontend *f, const SDL_Rect *dst, const char *path)
  * last shown, or the window was exposed or resized. */
 static bool owed(frontend *f)
 {
+    if (f->panel) {
+        cok_companion_draw(&f->companion);
+        if (!f->panel_uploaded ||
+            memcmp(f->panel_shown, f->companion.pixels, sizeof f->panel_shown) != 0)
+            return true;
+    }
     if (f->text != NULL) {
         cok_crt_render(f->text, f->text_pixels);
         return f->expose || !f->text_uploaded ||
@@ -478,6 +559,7 @@ static void present(frontend *f, bool force, const char *path)
     Uint64 now = SDL_GetTicks64();
     if (!force && path == NULL && (!owed(f) || now - f->presented < PRESENT_MS)) return;
     upload(f);
+    if (f->panel) cok_companion_draw(&f->companion);
     SDL_Rect dst;
     render(f, &dst);
     if (f->log && memcmp(&dst, &f->where, sizeof dst) != 0) {
@@ -577,6 +659,38 @@ static void window_from_pointer(const frontend *f, int x, int y, int *wx, int *w
     *wy = (int)((double)cok_window_axis(y, 1, r.y, r.h, 200) / output_scale(f, false));
 }
 
+/* Whether window position wx, wy is over the panel, and its pixel there. */
+static bool panel_from_window(const frontend *f, int wx, int wy, int *x, int *y)
+{
+    if (!f->panel) return false;
+    SDL_Rect r = fit_panel(f);
+    long px = (long)(wx * output_scale(f, true)), py = (long)(wy * output_scale(f, false));
+    if (r.w <= 0 || r.h <= 0 || px < r.x || py < r.y || px >= r.x + r.w || py >= r.y + r.h)
+        return false;
+    *x = (int)((px - r.x) * COK_COMPANION_WIDTH / r.w);
+    *y = (int)((py - r.y) * COK_COMPANION_HEIGHT / r.h);
+    return true;
+}
+
+/* Ctrl-Tab: the panel on or off, the window wider or narrower by it unless
+ * it fills the display. */
+static void toggle_panel(frontend *f)
+{
+    int w, h;
+    SDL_GetWindowSize(f->window, &w, &h);
+    f->panel = !f->panel;
+    f->over_panel = false;
+    f->panel_uploaded = false;
+    f->expose = true;
+    if (!f->fullscreen && (SDL_GetWindowFlags(f->window) & SDL_WINDOW_MAXIMIZED) == 0) {
+        int wider = panel_width(h);
+        if (f->panel) SDL_SetWindowSize(f->window, w + wider, h);
+        else if (w - wider >= SCREEN_W) SDL_SetWindowSize(f->window, w - wider, h);
+        SDL_GetWindowSize(f->window, &w, &h);
+    }
+    say(f, "panel: %s, window %dx%d\n", f->panel ? "on" : "off", w, h);
+}
+
 /* The mouse's buttons as the driver reports them: bit 0 the left, 1 the
  * right, 2 the middle. */
 static unsigned button_bit(Uint8 button)
@@ -595,6 +709,7 @@ static void type_key(frontend *f, const int codes[2], int count)
 
 static void handle(frontend *f, const SDL_Event *e)
 {
+    int panel_x, panel_y;
     switch (e->type) {
     case SDL_QUIT: f->closing = true; break;
     case SDL_WINDOWEVENT:
@@ -609,12 +724,24 @@ static void handle(frontend *f, const SDL_Event *e)
         break;
     }
     case SDL_MOUSEMOTION:
+        f->over_panel = panel_from_window(f, e->motion.x, e->motion.y, &panel_x, &panel_y);
+        if (f->over_panel) break; /* the game's pointer stays where it was */
         if (f->opened && f->text == NULL)
             pointer_from_window(f, e->motion.x, e->motion.y, &f->game->mouse.driver.x,
                                 &f->game->mouse.driver.y);
         break;
     case SDL_MOUSEBUTTONDOWN:
     case SDL_MOUSEBUTTONUP:
+        if (panel_from_window(f, e->button.x, e->button.y, &panel_x, &panel_y)) {
+            /* The panel's, not the game's: but a button let go over it that
+             * went down over the screen comes up for the game too. */
+            if (e->type == SDL_MOUSEBUTTONUP)
+                f->game->mouse.driver.buttons &= ~button_bit(e->button.button);
+            else if (f->opened && f->text == NULL && e->button.button == SDL_BUTTON_LEFT)
+                cok_companion_click(&f->companion, panel_x, panel_y,
+                                    (SDL_GetModState() & KMOD_SHIFT) != 0);
+            break;
+        }
         if (f->opened) {
             cok_mouse_driver *driver = &f->game->mouse.driver;
             if (f->text == NULL) pointer_from_window(f, e->button.x, e->button.y, &driver->x,
@@ -653,6 +780,10 @@ static void handle(frontend *f, const SDL_Event *e)
             screenshot(f);
             break;
         }
+        if (k->scancode == SDL_SCANCODE_TAB && (mod & KMOD_CTRL) != 0 && (mod & KMOD_ALT) == 0) {
+            if (!e->key.repeat) toggle_panel(f);
+            break;
+        }
         int codes[2];
         type_key(f, codes, cok_keymap_event(&f->keyboard, &e->key, codes));
         break;
@@ -680,7 +811,7 @@ static void pump(frontend *f, Uint32 ms)
         }
     }
     /* The game draws its own cursor while its mouse is on. */
-    bool hide = f->game->mouse.on && f->text == NULL;
+    bool hide = f->game->mouse.on && f->text == NULL && !f->over_panel;
     if (hide != f->cursor_hidden) {
         SDL_ShowCursor(hide ? SDL_DISABLE : SDL_ENABLE);
         f->cursor_hidden = hide;
@@ -704,8 +835,8 @@ static bool stick_read(void *context, unsigned stick, uint16_t *x, uint16_t *y,
 }
 
 /* The scan codes only an enhanced keyboard's INT 16h function 0x10 gives
- * for F11 and F12, which a script may press for the front end's keys. */
-enum { SCAN_F11 = 0x85, SCAN_F12 = 0x86 };
+ * for F11, F12 and Ctrl-Tab, which a script may press for the front end's keys. */
+enum { SCAN_F11 = 0x85, SCAN_F12 = 0x86, SCAN_CTRL_TAB = 0x94 };
 
 /* Press the key that gives code (and scan after a 0) through SDL's events,
  * which pump then turns into the keystroke: as the key's repeat while it
@@ -720,6 +851,8 @@ static bool press(frontend *f, int code, int scan, bool repeat, bool hold)
     if (code == 0 && (scan == SCAN_F11 || scan == SCAN_F12)) {
         SDL_Scancode key = scan == SCAN_F11 ? SDL_SCANCODE_F11 : SDL_SCANCODE_F12;
         e.key.keysym = (SDL_Keysym){key, SDL_GetKeyFromScancode(key), KMOD_NONE, 0};
+    } else if (code == 0 && scan == SCAN_CTRL_TAB) {
+        e.key.keysym = (SDL_Keysym){SDL_SCANCODE_TAB, SDLK_TAB, KMOD_LCTRL, 0};
     } else if (!cok_keymap_find(code, scan, &e.key.keysym)) {
         snprintf(f->script_error, sizeof f->script_error,
                  code == 0 ? "no key gives scan code %02x" : "no key gives %d",
@@ -810,6 +943,24 @@ static bool press_device(frontend *f, const cok_device_event *e)
     if (e->kind == 'm') {
         if (!f->opened) return true; /* no driver before the game */
         int wx, wy;
+        if (f->panel && e->x >= SCREEN_W) {
+            /* Past the screen, the panel's pixel x - 320, y: a click of it,
+             * which the game does not see. */
+            SDL_Rect r = fit_panel(f);
+            SDL_Event click = {0};
+            click.type = SDL_MOUSEBUTTONDOWN;
+            click.button.windowID = SDL_GetWindowID(f->window);
+            click.button.button = SDL_BUTTON_LEFT;
+            click.button.state = SDL_PRESSED;
+            click.button.x = (int)((r.x + ((e->x - SCREEN_W) * 2 + 1) * r.w /
+                                              (2.0 * COK_COMPANION_WIDTH)) / output_scale(f, true));
+            click.button.y = (int)((r.y + (e->y * 2 + 1) * r.h / (2.0 * COK_COMPANION_HEIGHT)) /
+                                   output_scale(f, false));
+            present(f, true, NULL); /* what is clicked is what is shown */
+            SDL_PushEvent(&click);
+            pump(f, 0);
+            return true;
+        }
         window_from_pointer(f, e->x > 319 ? 638 : e->x * 2, e->y > 199 ? 199 : e->y, &wx, &wy);
         SDL_Event ev = {0};
         ev.type = SDL_MOUSEMOTION;
@@ -1580,6 +1731,10 @@ int main(int argc, char **argv)
             f.crt = strcmp(argv[++i], "4:3") == 0;
         } else if (strcmp(option, "--fullscreen") == 0) {
             fullscreen = true;
+        } else if (strcmp(option, "--panel") == 0) {
+            f.panel = true;
+        } else if (strcmp(option, "--cheats") == 0) {
+            f.companion.cheats = true;
         } else if (strcmp(option, "--screenshots") == 0 && has_value) {
             f.screenshots = argv[++i];
         } else if (strcmp(option, "--seed") == 0 && has_value &&
@@ -1669,6 +1824,7 @@ int main(int argc, char **argv)
     uint8_t ramp[8] = {0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef};
     cok_image colours = {.width = 16, .height = 1, .pixels = ramp};
     cok_image_rgb(&colours, &f.palette[0][0]);
+    memcpy(f.panel_palette, f.palette, sizeof f.panel_palette); /* in CGA mode too */
 
     /* SDL turns SIGINT and SIGTERM into a quit only where they are not
      * ignored, as a shell ignores SIGINT for a job it starts in the
@@ -1681,7 +1837,10 @@ int main(int argc, char **argv)
     }
     int height = f.crt ? 240 : SCREEN_H;
     f.window = SDL_CreateWindow(f.rules->text.name, SDL_WINDOWPOS_CENTERED,
-                                SDL_WINDOWPOS_CENTERED, SCREEN_W * (int)scale, height * (int)scale,
+                                SDL_WINDOWPOS_CENTERED,
+                                SCREEN_W * (int)scale +
+                                    (f.panel ? panel_width(height * (int)scale) : 0),
+                                height * (int)scale,
                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
                                     (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     f.fullscreen = fullscreen;
@@ -1694,14 +1853,18 @@ int main(int argc, char **argv)
         f.text_texture = SDL_CreateTexture(f.renderer, SDL_PIXELFORMAT_RGB24,
                                            SDL_TEXTUREACCESS_STREAMING, COK_CRT_WIDTH,
                                            COK_CRT_HEIGHT);
+        f.panel_texture = SDL_CreateTexture(f.renderer, SDL_PIXELFORMAT_RGB24,
+                                            SDL_TEXTUREACCESS_STREAMING, COK_COMPANION_WIDTH,
+                                            COK_COMPANION_HEIGHT);
     }
-    if (f.texture == NULL || f.text_texture == NULL) {
+    if (f.texture == NULL || f.text_texture == NULL || f.panel_texture == NULL) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         SDL_Quit();
         return 1;
     }
     SDL_SetTextureScaleMode(f.texture, SDL_ScaleModeNearest);
     SDL_SetTextureScaleMode(f.text_texture, SDL_ScaleModeNearest);
+    SDL_SetTextureScaleMode(f.panel_texture, SDL_ScaleModeNearest);
     SDL_SetWindowMinimumSize(f.window, SCREEN_W, height);
     SDL_StopTextInput(); /* Keys come as key events; no input method's window. */
     /* The joystick: the first SDL finds (or one plugged in later). */
@@ -1746,6 +1909,7 @@ int main(int argc, char **argv)
         } else if (started < 0 && !f.closing) {
             printf("(out of keys in the setup)\n");
         }
+        SDL_DestroyTexture(f.panel_texture);
         SDL_DestroyTexture(f.text_texture);
         SDL_DestroyTexture(f.texture);
         SDL_DestroyRenderer(f.renderer);
@@ -1773,6 +1937,11 @@ int main(int argc, char **argv)
         result = 1;
     } else {
         game.effects.original_bugs = cok_original_bugs();
+        /* What the panel's map shows is kept with the saved games whether
+         * the panel shows or not. */
+        static cok_explored explored;
+        game.explored = &explored;
+        f.companion.game = &game;
         snprintf(game.save_dir, sizeof game.save_dir, "%s", saves);
         snprintf(game.import_dir, sizeof game.import_dir, "%s", import);
         snprintf(game.config_path, sizeof game.config_path, "%s", config_path);
@@ -1822,7 +1991,11 @@ int main(int argc, char **argv)
         }
     }
     audio_close(&f);
+    f.companion.game = NULL;
+    if (game.explored != NULL) cok_explored_clear(game.explored);
     cok_adventure_close(&game);
+    if (f.panel_upscaled != NULL) SDL_DestroyTexture(f.panel_upscaled);
+    SDL_DestroyTexture(f.panel_texture);
     if (f.joystick != NULL) SDL_JoystickClose(f.joystick);
     if (f.upscaled != NULL) SDL_DestroyTexture(f.upscaled);
     SDL_DestroyTexture(f.text_texture);

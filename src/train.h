@@ -25,6 +25,14 @@ bool cok_train_row(const uint8_t *c, const cok_rules *rules, unsigned class_, ui
  * false where it lies past DS:43bf. */
 bool cok_train_experience(const cok_rules *rules, uint8_t row, int level, int32_t *need);
 
+/* Whether class_ (of level) of c is at its race's highest level
+ * (COK_DATA_LEVEL_LIMITS, dkk 49cb:43b6's DS:82d4 + race * 8 + class), or
+ * where the game has the kender's limits instead, a kender fighter or
+ * ranger at 5 below strength 17, at 6 with 17 or at 7 (4def:4d9e). Returns
+ * false where the table does not hold the race. */
+bool cok_train_at_limit(const cok_rules *rules, const uint8_t *c, unsigned class_, int level,
+                        bool *at);
+
 /* 4def:4789: the constitution bonus (DS:3c53 by +0x19) to a hit die of
  * class, one more for a fighter, ranger or knight at 17, two at 18, three
  * at 19-20, four at 21-23 and five at 24-25. */

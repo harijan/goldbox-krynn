@@ -127,6 +127,7 @@ void cok_start_startup(cok_adventure *game)
 void cok_start_reset(cok_adventure *game)
 {
     fresh(game, 2, cok_game_rules(game)->start.reset_wall);
+    if (game->explored != NULL) cok_explored_clear(game->explored);
     cok_debug_reset(game); /* 3e99:0977 */
     game->mouse.party_clicks = true; /* 3e99:0933 */
     clear_menu(game);
